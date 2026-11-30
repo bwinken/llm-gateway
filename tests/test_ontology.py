@@ -22,11 +22,15 @@ NS = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#"
 BASE = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/"
 AREAS = {"identity", "applications", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops",
          "surfaces", "code", "core"}
-ROLES = {"user", "admin", "auditor", "finance", "security", "developer"}
+ROLES = {"user", "admin", "operations", "governance", "auditor", "finance", "security", "developer"}
+ALIGNED = {  # the standard vocabularies alignments.ttl may point at
+    "https://schema.org/", "http://www.w3.org/ns/prov#", "http://xmlns.com/foaf/0.1/",
+    "http://www.w3.org/ns/org#", "http://www.w3.org/2006/time#", "http://www.w3.org/ns/hydra/core#",
+}
 LANGS = {"en", "zh-TW"}
 
 rdflib = pytest.importorskip("rdflib")
-from rdflib import OWL, RDF, RDFS, Literal, Namespace, URIRef  # noqa: E402
+from rdflib import OWL, RDF, RDFS, SKOS, Literal, Namespace, URIRef  # noqa: E402
 from rdflib.compare import isomorphic  # noqa: E402
 
 GW = Namespace(NS)
@@ -102,7 +106,8 @@ def test_each_term_is_declared_once_in_the_file_it_belongs_to(files):
         assert not _ours(g, OWL.AnnotationProperty) or name == "core.ttl", f"an annotation property in {name}"
         individuals = _ours(g, OWL.NamedIndividual)
         if name.startswith("views/"):  # one role and its questions
-            assert {t for i in individuals for t in g.objects(i, RDF.type)} <= {OWL.NamedIndividual, GW.Role, GW.Question}
+            kinds = {t for i in individuals for t in g.objects(i, RDF.type)}
+            assert kinds <= {OWL.NamedIndividual, GW.Role, GW.Concern, GW.CompetencyQuestion}, name
         else:
             assert not individuals or name == "abox.ttl", f"an individual in {name}"
 
@@ -152,7 +157,15 @@ def test_an_individual_is_of_a_concept_and_its_links_fit_their_ends(graph):
     for prop in _ours(graph, OWL.ObjectProperty):
         domain, rng = next(graph.objects(prop, RDFS.domain)), next(graph.objects(prop, RDFS.range))
         for s, o in graph.subject_objects(prop):
-            assert (s, RDF.type, domain) in graph and (o, RDF.type, rng) in graph, (s, prop, o)
+            assert domain in _kinds(graph, s) and rng in _kinds(graph, o), (s, prop, o)
+
+
+def _kinds(graph, individual) -> set[URIRef]:
+    """An individual's classes and all their superclasses (no reasoner here)."""
+    out = set()
+    for t in graph.objects(individual, RDF.type):
+        out |= set(graph.transitive_objects(t, RDFS.subClassOf))
+    return out
 
 
 def test_not_to_confuse_with_points_at_a_concept(graph):
@@ -313,18 +326,27 @@ def test_each_role_has_its_own_file_and_its_questions(files, graph):
         g = files[f"views/{role}.ttl"]
         assert set(g.subjects(RDF.type, GW.Role)) == {GW["role." + role]}
         assert len(_questions(graph, role)) >= 5, role
-        assert _questions(graph, role) == set(g.subjects(RDF.type, GW.Question)), role
+        asked = set(g.subjects(RDF.type, GW.Concern)) | set(g.subjects(RDF.type, GW.CompetencyQuestion))
+        assert _questions(graph, role) == asked, role
+        assert set(g.subjects(RDF.type, GW.CompetencyQuestion)), f"{role} has no competency question"
         assert _langs(graph, GW["role." + role], RDFS.comment) >= LANGS
+
+
+def _all_questions(graph) -> set[URIRef]:
+    return set(graph.subjects(RDF.type, GW.Concern)) | set(graph.subjects(RDF.type, GW.CompetencyQuestion))
 
 
 def test_every_question_says_what_it_is_about_and_where_it_is_answered(graph):
     classes = _ours(graph, OWL.Class)
-    for q in graph.subjects(RDF.type, GW.Question):
+    for q in _all_questions(graph):
         assert _langs(graph, q, RDFS.label) >= LANGS, q
         assert len(list(graph.objects(q, GW.askedBy))) == 1, q
         involved = set(graph.objects(q, GW.involves))
         assert involved and involved <= classes, q
-        assert list(graph.objects(q, GW.answeredAt)) or list(graph.objects(q, GW.answeredBy)), f"{q} is answered nowhere"
+        if (q, RDF.type, GW.Concern) in graph:  # answered by the running gateway: say where
+            assert list(graph.objects(q, GW.answeredAt)) or list(graph.objects(q, GW.answeredBy)), f"{q} is answered nowhere"
+        else:  # answered by the ontology: its query and what it must answer
+            assert len(list(graph.objects(q, GW.sparql))) == 1 and list(graph.objects(q, GW.expects)), q
         if (q, GW.caution, None) in graph:
             assert _langs(graph, q, GW.caution) >= LANGS, q
 
@@ -341,7 +363,7 @@ def test_every_concept_is_of_interest_to_some_role(graph):
     # A concept no role asks about has no reason to be here. A class counts
     # when a question involves it or one of its subclasses.
     involved = set(graph.objects(None, GW.involves))
-    for cls in _ours(graph, OWL.Class) - {GW.Role, GW.Question}:
+    for cls in _ours(graph, OWL.Class) - {GW.Role, GW.Question, GW.Concern, GW.CompetencyQuestion}:
         family = {cls} | set(graph.transitive_subjects(RDFS.subClassOf, cls))
         assert family & involved, f"no role asks about {cls}"
 
@@ -372,3 +394,33 @@ def test_an_endpoint_is_its_routes_under_every_prefix(graph):
     assert limited == {"true", "false"}
     taking = {str(next(graph.objects(e, RDFS.label))) for e in graph.subjects(GW.concurrencyLimited, Literal("true"))}
     assert taking == {"POST chat/completions", "POST responses", "POST messages"}
+
+
+def test_every_competency_question_is_answered_by_the_ontology():
+    # Each runs over the merged ontology and must still give every answer it
+    # expects: a rename, a removed route or a lost link fails here.
+    script = _script()
+    merged = script.merge()
+    questions = script.competency_questions(merged)
+    assert len(questions) >= len(ROLES)
+    for q, role, _, query, expected in questions:
+        got = script.answer(merged, query)
+        assert got, f"{q} answers nothing"
+        assert set(expected) <= set(got), f"{q}: expected {sorted(set(expected) - set(got))}, got {got}"
+
+
+def test_alignments_point_our_concepts_at_standard_vocabularies(files, graph):
+    g = files["alignments.ttl"]
+    classes = _ours(graph, OWL.Class)
+    pairs = [(s, o) for p in (RDFS.subClassOf, SKOS.closeMatch) for s, o in g.subject_objects(p)]
+    assert len(pairs) >= 10
+    for ours, theirs in pairs:
+        assert ours in classes, ours
+        assert any(str(theirs).startswith(v) for v in ALIGNED), theirs
+        assert (theirs, RDF.type, OWL.Class) in g, f"{theirs} is not declared for viewers"
+    # The area files stay free of other vocabularies: alignments live here only.
+    for name, other in files.items():
+        if name != "alignments.ttl":
+            for t in other:
+                for term in t:
+                    assert not any(str(term).startswith(v) for v in ALIGNED), (name, term)

@@ -12,9 +12,12 @@
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/surfaces.ttl" uri="surfaces.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/code.ttl" uri="code.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/relations.ttl" uri="relations.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/alignments.ttl" uri="alignments.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/abox.ttl" uri="abox.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/user.ttl" uri="views/user.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl" uri="views/admin.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/operations.ttl" uri="views/operations.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/governance.ttl" uri="views/governance.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/auditor.ttl" uri="views/auditor.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/finance.ttl" uri="views/finance.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/security.ttl" uri="views/security.ttl"/>

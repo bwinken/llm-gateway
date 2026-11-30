@@ -15,7 +15,7 @@ gw:role.auditor a owl:NamedIndividual , gw:Role ;
     rdfs:comment "Someone who checks afterwards what was done, by whom and when: changes, keys shown, exports, mail, and whether the usage record holds."@en ,
                  "事後查核誰在什麼時候做了什麼的人：變更、看過 key、匯出、寄信，以及用量紀錄是否完整可信。"@zh-TW .
 
-gw:q.auditor.changes a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.changes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Who changed which account or setting, and when?"@en ,
         "誰在什麼時候改了哪個帳號或設定？"@zh-TW ;
@@ -24,35 +24,35 @@ gw:q.auditor.changes a owl:NamedIndividual , gw:Question ;
     gw:caution "Append-only: the database refuses updates and deletes of these rows."@en ,
         "只能新增：資料庫會拒絕修改或刪除這些紀錄。"@zh-TW .
 
-gw:q.auditor.keys-shown a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.keys-shown a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Who saw an API key in full?"@en ,
         "誰看過完整的 API key？"@zh-TW ;
     gw:involves gw:AuditRow , gw:ApiKey ;
     gw:answeredAt "GET /admin/api/audit-log" .
 
-gw:q.auditor.exports a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.exports a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Which data was exported, and by whom?"@en ,
         "匯出過哪些資料？是誰匯出的？"@zh-TW ;
     gw:involves gw:AuditRow ;
     gw:answeredAt "GET /admin/api/audit-log" .
 
-gw:q.auditor.job-changes a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.job-changes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "What did a background job change on its own (a leaver disabled, a department updated)?"@en ,
         "背景工作自己改了什麼（停用離職者、更新部門）？"@zh-TW ;
     gw:involves gw:AuditRow , gw:ScheduledJob , gw:OffboardingMark , gw:Department ;
     gw:answeredAt "GET /admin/api/audit-log" .
 
-gw:q.auditor.mail a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.mail a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Which mail was sent, to whom, and did it arrive?"@en ,
         "寄過哪些信、寄給誰、有沒有寄成功？"@zh-TW ;
     gw:involves gw:ClientMail ;
     gw:answeredAt "GET /admin/client-rules/mail-log" .
 
-gw:q.auditor.record a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.record a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "How long is usage kept, and does it survive a deleted account?"@en ,
         "用量紀錄保留多久？帳號刪除後還在嗎？"@zh-TW ;
@@ -61,9 +61,29 @@ gw:q.auditor.record a owl:NamedIndividual , gw:Question ;
     gw:caution "Usage is kept when an account is deleted; retention is off unless set on purpose, and never deletes past the rollup."@en ,
         "帳號刪除時用量會保留；保留期限預設關閉，就算開了也不會刪到還沒彙總的資料。"@zh-TW .
 
-gw:q.auditor.recompute a owl:NamedIndividual , gw:Question ;
+gw:q.auditor.recompute a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Can a day's figures be recomputed and compared?"@en ,
         "某一天的數字能不能重算、對帳？"@zh-TW ;
     gw:involves gw:DailyRollup , gw:UsageRow , gw:LocalDay ;
     gw:answeredBy "scripts/rollup_usage_daily.py" .
+
+gw:cq.auditor.audit-table a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.auditor ;
+    rdfs:label "Which concepts are kept in the audit log table?"@en ,
+        "稽核紀錄表裡存的是哪些概念？"@zh-TW ;
+    gw:involves gw:AuditRow , gw:Table ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?concept a owl:Class ; gw:inTable gw:table.audit_log ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Audit row" .
+
+gw:cq.auditor.usage-table a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.auditor ;
+    rdfs:label "Which concepts are kept in the usage record?"@en ,
+        "用量紀錄表裡存的是哪些概念？"@zh-TW ;
+    gw:involves gw:UsageRow , gw:Table ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?concept a owl:Class ; gw:inTable gw:table.usage_logs ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Usage row" , "Backend" , "Peak overflow" .

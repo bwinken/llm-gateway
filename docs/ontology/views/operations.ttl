@@ -1,0 +1,101 @@
+# The view of the operations role: what they ask about the gateway, the concepts each question involves,
+# and where it is answered. The concepts themselves are declared once, in the area files.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/operations.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: the view of the operations role"@en , "LLM Gateway：維運的觀點"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:role.operations a owl:NamedIndividual , gw:Role ;
+    rdfs:label "Operations"@en , "維運"@zh-TW ;
+    rdfs:comment "Someone who keeps the gateway running: is it up, is it congested, are its jobs and its database healthy, what to do when something breaks."@en ,
+                 "讓 gateway 持續運作的人：有沒有活著、塞不塞、背景工作和資料庫是否健康、出事時怎麼處理。"@zh-TW .
+
+gw:q.operations.up a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Is the gateway up, and which model servers are down?"@en ,
+        "gateway 有沒有活著？哪些模型伺服器掛了？"@zh-TW ;
+    gw:involves gw:HealthAndVersion , gw:Backend , gw:StandIn , gw:ModelAlias ;
+    gw:answeredAt "GET /readyz" , "GET /healthz" , "GET /v1/status" , "GET /admin" ;
+    gw:caution "/readyz looks at the database only: a model server being down does not take the gateway out of the load balancer."@en ,
+        "/readyz 只看資料庫：模型伺服器掛掉不會讓 gateway 被負載平衡器移除。"@zh-TW .
+
+gw:q.operations.congestion a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Is an on-prem server congested, and who was moved to the cloud?"@en ,
+        "地端伺服器塞車了嗎？哪些人被搬到雲端？"@zh-TW ;
+    gw:involves gw:PeakOverflow , gw:ConcurrencyPool , gw:ConcurrencyLimit , gw:OffPeak ;
+    gw:answeredAt "GET /admin" , "POST /admin/overflow" .
+
+gw:q.operations.jobs a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Are the background jobs and the usage rollup running?"@en ,
+        "背景工作和用量彙總有沒有在跑？"@zh-TW ;
+    gw:involves gw:ScheduledJob , gw:DailyRollup ;
+    gw:answeredAt "GET /admin" ;
+    gw:answeredBy "scripts/rollup_usage_daily.py" .
+
+gw:q.operations.metrics a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "What do the request and latency figures say?"@en ,
+        "請求數和延遲的數字怎麼樣？"@zh-TW ;
+    gw:involves gw:Endpoint , gw:ModelAlias , gw:Backend ;
+    gw:answeredAt "GET /metrics" ;
+    gw:answeredBy "docs/architecture.md" ;
+    gw:caution "Off unless METRICS_ENABLED; nginx keeps it from the outside."@en ,
+        "沒設 METRICS_ENABLED 就不會開；nginx 不讓外部存取。"@zh-TW .
+
+gw:q.operations.rate-limited a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "A cloud model answers 429: what does the gateway do?"@en ,
+        "雲端模型回 429 時，gateway 會怎麼做？"@zh-TW ;
+    gw:involves gw:RateLimitFallback , gw:CloudBudgetFallback ;
+    gw:answeredBy "docs/architecture.md" .
+
+gw:q.operations.database a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Is the database healthy, backed up, and can it be restored?"@en ,
+        "資料庫健康嗎？有備份嗎？還原得回來嗎？"@zh-TW ;
+    gw:involves gw:Table , gw:UsageRow ;
+    gw:answeredBy "deploy/db-health.sh" , "deploy/backup-db.sh" , "deploy/restore-drill.sh" .
+
+gw:q.operations.move a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "How is the gateway moved to another server?"@en ,
+        "要怎麼把 gateway 搬到另一台伺服器？"@zh-TW ;
+    gw:involves gw:Table ;
+    gw:answeredBy "deploy/migration/README.md" .
+
+gw:cq.operations.jobs a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Which jobs run inside the gateway?"@en ,
+        "gateway 裡跑著哪些背景工作？"@zh-TW ;
+    gw:involves gw:ScheduledJob ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?job a gw:ScheduledJob ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "anomaly_scan" , "client_rule_mail" , "cloud_overflow" , "offboarding" , "usage_log_retention" , "weekly_reports" .
+
+gw:cq.operations.probes a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Which routes answer without a key, for the load balancer and monitoring?"@en ,
+        "哪些路由不需要 key，給負載平衡器和監控用？"@zh-TW ;
+    gw:involves gw:Route , gw:HealthAndVersion ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?route a gw:Route ; gw:onSurface gw:HealthAndVersion ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "GET /healthz" , "GET /readyz" , "GET /metrics" , "GET /v1/version" .
+
+gw:cq.operations.leases a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Which operations take a concurrency lease?"@en ,
+        "哪些操作會拿併發租約？"@zh-TW ;
+    gw:involves gw:Endpoint , gw:ConcurrencyLimit ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?endpoint a gw:Endpoint ; gw:concurrencyLimited "true" ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "POST chat/completions" , "POST responses" , "POST messages" .

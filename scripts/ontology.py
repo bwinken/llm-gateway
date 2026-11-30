@@ -3,6 +3,8 @@
 
     uv run python scripts/ontology.py abox            # rewrite docs/ontology/abox.ttl from the code
     uv run python scripts/ontology.py abox --check    # exit 1 when abox.ttl is not what the code says
+    uv run python scripts/ontology.py ask [--role finance]
+                                                      # run the competency questions, print the answers
     uv run python scripts/ontology.py merge -o all.ttl [--format xml] [--view finance]
                                                       # every file in one, for a viewer that takes one file (WebVOWL);
                                                       # --view: only what one role is interested in
@@ -331,7 +333,8 @@ def merge(view: str = ""):
     """Every file of docs/ontology as one graph, under one ontology header
     (WebVOWL takes a single file and cannot follow local imports).
 
-    With ``view`` (user, admin, auditor, finance, security, developer): only
+    With ``view`` (user, admin, operations, governance, auditor, finance,
+    security, developer): only
     what that role is interested in, the concepts its questions involve, their
     superclasses and the relations between them, so a viewer draws the
     role's own picture."""
@@ -366,7 +369,7 @@ def _view(g, view: str):
     props = {p for p in g.subjects(RDF.type, OWL.ObjectProperty)
              if set(g.objects(p, RDFS.domain)) <= concepts and set(g.objects(p, RDFS.range)) <= concepts}
     keep = concepts | props | {role} | questions | set(g.subjects(RDF.type, OWL.AnnotationProperty))
-    keep |= {gw.Role, gw.Question, gw.askedBy}
+    keep |= {gw.Role, gw.Question, gw.Concern, gw.CompetencyQuestion, gw.askedBy}
     out = rdflib.Graph()
     out.bind("gw", NS)
     top = rdflib.URIRef(BASE + "gateway.ttl")
@@ -381,6 +384,40 @@ def _view(g, view: str):
     return out
 
 
+# ---------------------------------------------------------------------------
+# Competency questions: what the ontology answers itself
+# ---------------------------------------------------------------------------
+
+SPARQL_PREFIXES = f"""PREFIX gw: <{NS}>
+PREFIX owl: <http://www.w3.org/2002/07/owl#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+"""
+
+
+def answer(graph, query: str) -> list[str]:
+    """Run a competency question's query; its ?answer values, sorted."""
+    return sorted({str(row.answer) for row in graph.query(SPARQL_PREFIXES + query) if row.answer is not None})
+
+
+def competency_questions(graph, role: str = "") -> list[tuple]:
+    """(question, role, label, query, expected) for each competency question."""
+    import rdflib
+    from rdflib import RDF
+
+    gw = rdflib.Namespace(NS)
+    out = []
+    for q in sorted(graph.subjects(RDF.type, gw.CompetencyQuestion)):
+        asker = next(graph.objects(q, gw.askedBy))
+        if role and asker != gw["role." + role]:
+            continue
+        labels = {o.language: str(o) for o in graph.objects(q, rdflib.RDFS.label)}
+        out.append((q, str(asker).removeprefix(NS + "role."), labels, str(next(graph.objects(q, gw.sparql))),
+                    sorted(str(o) for o in graph.objects(q, gw.expects))))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -389,8 +426,19 @@ def main() -> int:
     m = sub.add_parser("merge", help="write every file as one, for a viewer")
     m.add_argument("-o", "--output", help="file to write (default: stdout)")
     m.add_argument("--format", choices=("turtle", "xml"), default="turtle")
-    m.add_argument("--view", default="", help="only one role's view: user, admin, auditor, finance, security, developer")
+    m.add_argument("--view", default="", help="only one role's view: user, admin, operations, governance, auditor, finance, security, developer")
+    k = sub.add_parser("ask", help="run the competency questions and print their answers")
+    k.add_argument("--role", default="", help="only this role's questions")
     args = parser.parse_args()
+
+    if args.command == "ask":
+        graph = merge()
+        for _, role, labels, query, _ in competency_questions(graph, args.role):
+            print(f"[{role}] {labels.get('zh-TW', '')}  /  {labels.get('en', '')}")
+            for value in answer(graph, query):
+                print(f"    {value}")
+            print()
+        return 0
 
     if args.command == "abox":
         text = build_abox()

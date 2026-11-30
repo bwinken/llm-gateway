@@ -5,7 +5,9 @@ What each thing in the gateway *is* (a service account, a tier, a stand-in, a no
 ## Two layers
 
 1. **Concepts**, each declared once, in the file of its area: what it is, its other and retired names, where it lives (tables, modules, routes, settings), its test and doc section, what is easy to get wrong, what it is confused with.
-2. **Views**, one file per role in `views/`: the questions that role asks about the gateway, the concepts each question involves, and where it is answered (a route, a script, a document). A role is interested in the concepts its questions involve.
+2. **Views**, one file per role in `views/`: the questions that role asks about the gateway and the concepts each involves. A role is interested in the concepts its questions involve. A question is one of two kinds:
+   - a **concern** (`gw:Concern`, as ISO/IEC/IEEE 42010 calls it): its answer is data of the running gateway (what was spent, who changed what), so the view says where it is answered, a route or a file;
+   - a **competency question** (`gw:CompetencyQuestion`, as ontology engineering calls it): the ontology answers it itself, with a SPARQL query (`gw:sparql`) and answers it must give (`gw:expects`). The tests run every one, so they are the ontology's own unit tests; `uv run python scripts/ontology.py ask [--role finance]` prints the answers.
 
 The same concept is asked about by several roles (a daily limit: the user wants to know what is left, finance what the caps add up to, the admin how to set it, the auditor who changed it), so a view never redefines a concept: it asks about it.
 
@@ -13,6 +15,8 @@ The same concept is asked about by several roles (a daily limit: the user wants 
 |---|---|
 | `views/user.ttl` · User 使用者 | which models, what is left, why a request was refused, the key, what to fix |
 | `views/admin.ttl` · Admin 管理員 | accounts and access, models, congestion, client rules, announcements, reports |
+| `views/operations.ttl` · Operations 維運 | is it up, is it congested, are its jobs and database healthy, backups, moving it |
+| `views/governance.ttl` · AI governance AI 治理 | which models for whom, when prompts leave the premises, what is screened and recorded |
 | `views/auditor.ttl` · Auditor 稽核 | who changed what, keys shown, exports, mail, whether the usage record holds |
 | `views/finance.ttl` · Finance 財務 | where the money goes, the caps, overflow spend, who a service account spends for |
 | `views/security.ttl` · Security 資安 | credentials and what they open, the allowlist, leavers, anomalies, the guardrail |
@@ -23,7 +27,7 @@ The same concept is asked about by several roles (a daily limit: the user wants 
 | Viewer | How |
 |---|---|
 | **Protégé** | *File → Open* `gateway.ttl`. `catalog-v001.xml` beside it lets Protégé find the files it imports. *OntoGraf* draws the graph; select a class for its annotations, an individual (a question, a route, a check) under *Individuals*. |
-| **WebVOWL** | It takes one file and does not follow imports, so merge first: `uv run python scripts/ontology.py merge -o gateway-all.ttl`. **One role's picture:** `--view finance` (or `user`, `admin`, `auditor`, `security`, `developer`) keeps only the concepts that role asks about, their superclasses and the edges between them. `--format xml` for RDF/XML. Don't commit the output. |
+| **WebVOWL** | It takes one file and does not follow imports, so merge first: `uv run python scripts/ontology.py merge -o gateway-all.ttl`. **One role's picture:** `--view finance` (or `user`, `admin`, `operations`, `governance`, `auditor`, `security`, `developer`) keeps only the concepts that role asks about, their superclasses and the edges between them. `--format xml` for RDF/XML. Don't commit the output. |
 | **GraphDB**, any RDF store | Load every `.ttl` here (`views/` included), or a merged file. |
 
 ## The files
@@ -31,9 +35,10 @@ The same concept is asked about by several roles (a daily limit: the user wants 
 | File | What it holds |
 |---|---|
 | `gateway.ttl` | Imports every other file: what you open |
-| `core.ttl` | The annotation properties (`gw:storedIn`, `gw:code`, `gw:route`, `gw:setting`, `gw:test`, `gw:doc`, `gw:caution`, `gw:notToConfuseWith`, `gw:involves`, `gw:answeredAt`, ...) and the two classes of the views, `Role` and `Question` |
+| `core.ttl` | The annotation properties (`gw:storedIn`, `gw:code`, `gw:route`, `gw:setting`, `gw:test`, `gw:doc`, `gw:caution`, `gw:notToConfuseWith`, `gw:involves`, `gw:answeredAt`, `gw:sparql`, ...) and the classes of the views: `Role`, `Question`, `Concern`, `CompetencyQuestion` |
 | `identity.ttl`, `applications.ttl`, `models-and-routing.ttl`, `limits.ttl`, `usage.ttl`, `client-governance.ttl`, `security-and-ops.ttl`, `surfaces.ttl`, `code.ttl` | The concepts (`owl:Class`) of one area each: the nodes. `code.ttl` (packages, modules, tables) is the developer's |
 | `relations.ttl` | Every relation (`owl:ObjectProperty`) between two concepts, whichever files they are in: the edges |
+| `alignments.ttl` | Where a concept matches a standard vocabulary: schema.org, W3C PROV-O, FOAF, W3C ORG, OWL-Time, Hydra (`rdfs:subClassOf` when every instance of ours is one of theirs, `skos:closeMatch` when it is only close). Only here: the area files stay free of other vocabularies |
 | `views/*.ttl` | One role and its questions each |
 | `abox.ttl` | **Generated.** The individuals the code fixes, and each concept's links to its modules, tables and routes |
 
@@ -55,7 +60,8 @@ Only what the code itself fixes, generated by `uv run python scripts/ontology.py
 `tests/test_ontology.py` fails when:
 
 - a file, table, column, route, setting, test or doc anchor named here no longer exists, or a table belongs to no concept;
-- a question's answer (`gw:answeredAt`, `gw:answeredBy`) no longer exists, a question names no concept or no answer, or **a concept is asked about by no role** (it has no reason to be here);
+- a concern's answer (`gw:answeredAt`, `gw:answeredBy`) no longer exists, a question names no concept, **a competency question no longer gives an answer it expects**, a role has no competency question, or **a concept is asked about by no role** (it has no reason to be here);
+- an alignment points at a vocabulary other than the six, or another vocabulary appears in an area file;
 - a term is used but not declared, declared in the wrong file (a class outside its area's file, a relation outside `relations.ttl`, an individual outside `abox.ttl` and `views/`), or lacks its English and Chinese label;
 - `gateway.ttl` or `catalog-v001.xml` misses a file;
 - `abox.ttl` is not what the code generates now (run `uv run python scripts/ontology.py abox` and commit it).

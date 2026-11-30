@@ -15,28 +15,14 @@ gw:role.developer a owl:NamedIndividual , gw:Role ;
     rdfs:comment "Someone who changes the gateway's code: where a concept is implemented, how a request flows, what must not break."@en ,
                  "修改 gateway 程式碼的人：概念在哪裡實作、請求怎麼流動、什麼不能壞。"@zh-TW .
 
-gw:q.developer.where a owl:NamedIndividual , gw:Question ;
-    gw:askedBy gw:role.developer ;
-    rdfs:label "Where is a concept implemented, and in which table does it live?"@en ,
-        "一個概念在哪些模組實作、存在哪個 table？"@zh-TW ;
-    gw:involves gw:Module , gw:Package , gw:Table ;
-    gw:answeredBy "docs/ontology/abox.ttl" , "CLAUDE.md" .
-
-gw:q.developer.routes a owl:NamedIndividual , gw:Question ;
-    gw:askedBy gw:role.developer ;
-    rdfs:label "Which module serves a route, and which surface and endpoint is it part of?"@en ,
-        "一條路由由哪個模組處理？屬於哪個入口、哪個端點？"@zh-TW ;
-    gw:involves gw:Route , gw:Endpoint , gw:Surface , gw:Module ;
-    gw:answeredBy "docs/endpoints.md" , "docs/ontology/abox.ttl" .
-
-gw:q.developer.dispatch a owl:NamedIndividual , gw:Question ;
+gw:q.developer.dispatch a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "How is a request dispatched to a backend, and when is it served by another model?"@en ,
         "請求怎麼被分派到後端？什麼時候會換一個模型？"@zh-TW ;
     gw:involves gw:Endpoint , gw:ModelAlias , gw:Backend , gw:ModelSubstitution , gw:StandIn , gw:RateLimitFallback , gw:PeakOverflow , gw:CloudBudgetFallback , gw:ConcurrencyPool ;
     gw:answeredBy "docs/architecture.md" .
 
-gw:q.developer.versions a owl:NamedIndividual , gw:Question ;
+gw:q.developer.versions a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "Does an API change need a new version?"@en ,
         "改 API 需要升版本嗎？"@zh-TW ;
@@ -46,23 +32,53 @@ gw:q.developer.versions a owl:NamedIndividual , gw:Question ;
     gw:caution "A breaking change does; an addition does not."@en ,
         "破壞相容才需要；新增欄位不用。"@zh-TW .
 
-gw:q.developer.jobs a owl:NamedIndividual , gw:Question ;
+gw:q.developer.jobs a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "How does periodic work run, and on which worker?"@en ,
         "定期工作怎麼執行？在哪個 worker 上跑？"@zh-TW ;
     gw:involves gw:ScheduledJob ;
     gw:answeredBy "app/services/scheduler.py" .
 
-gw:q.developer.which-app a owl:NamedIndividual , gw:Question ;
+gw:q.developer.which-app a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "How is the application behind a request recognized?"@en ,
         "怎麼辨認請求是哪個應用送的？"@zh-TW ;
     gw:involves gw:Application ;
     gw:answeredBy "app/services/observability.py" .
 
-gw:q.developer.probes a owl:NamedIndividual , gw:Question ;
+gw:q.developer.probes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "What do the load balancer and the docs page see?"@en ,
         "負載平衡器和 API 文件頁看得到什麼？"@zh-TW ;
     gw:involves gw:HealthAndVersion , gw:ApiDocs ;
     gw:answeredAt "GET /healthz" , "GET /readyz" , "GET /docs" .
+
+gw:cq.developer.implemented a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.developer ;
+    rdfs:label "Which modules implement service accounts?"@en ,
+        "服務帳號由哪些模組實作？"@zh-TW ;
+    gw:involves gw:Module , gw:Package , gw:ServiceAccount ;
+    gw:sparql """
+        SELECT ?answer WHERE { gw:ServiceAccount gw:implementedIn ?module . ?module gw:path ?answer . }
+    """ ;
+    gw:expects "app/models/schema.py" , "app/services/stats.py" .
+
+gw:cq.developer.route-module a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.developer ;
+    rdfs:label "Which module serves GET /v1/me?"@en ,
+        "GET /v1/me 由哪個模組處理？"@zh-TW ;
+    gw:involves gw:Route , gw:Module ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?route a gw:Route ; rdfs:label "GET /v1/me" ; gw:handledBy ?module . ?module gw:path ?answer . }
+    """ ;
+    gw:expects "app/routers/account_api.py" .
+
+gw:cq.developer.users-table a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.developer ;
+    rdfs:label "Which concepts live in the users table?"@en ,
+        "users 表裡存的是哪些概念？"@zh-TW ;
+    gw:involves gw:Table , gw:Account ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?concept a owl:Class ; gw:inTable gw:table.users ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Account" , "Service account" , "API key" , "Department" .

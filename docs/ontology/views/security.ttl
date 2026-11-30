@@ -15,7 +15,7 @@ gw:role.security a owl:NamedIndividual , gw:Role ;
     rdfs:comment "Someone who looks after who can get in, from where, with what, and what looks wrong."@en ,
                  "負責誰能進來、從哪裡、用什麼憑證，以及哪裡看起來不對勁的人。"@zh-TW .
 
-gw:q.security.credentials a owl:NamedIndividual , gw:Question ;
+gw:q.security.credentials a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Which credentials are there, and which surface does each open?"@en ,
         "有哪些憑證？各自能進哪個入口？"@zh-TW ;
@@ -24,14 +24,14 @@ gw:q.security.credentials a owl:NamedIndividual , gw:Question ;
     gw:caution "The model API takes a key only; a key never opens /dashboard or /admin."@en ,
         "模型 API 只收 key；key 絕對打不開 /dashboard 或 /admin。"@zh-TW .
 
-gw:q.security.allowlist a owl:NamedIndividual , gw:Question ;
+gw:q.security.allowlist a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Who may use the API from which addresses?"@en ,
         "誰能從哪些位址使用 API？"@zh-TW ;
     gw:involves gw:IpAllowRule , gw:Department , gw:Account ;
     gw:answeredAt "POST /admin/ip-allowlist/rules" , "POST /admin/ip-allowlist" .
 
-gw:q.security.leavers a owl:NamedIndividual , gw:Question ;
+gw:q.security.leavers a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Can someone who left still use their key?"@en ,
         "離職的人，key 還能用嗎？"@zh-TW ;
@@ -41,14 +41,14 @@ gw:q.security.leavers a owl:NamedIndividual , gw:Question ;
     gw:caution "Yes until the account is disabled: disabling the sign-in does not stop the key. The leaver check tells, or disables."@en ,
         "在帳號被停用前都還能用：停用 SSO 登入擋不住 key。離職檢查會通知管理員，或直接停用。"@zh-TW .
 
-gw:q.security.anomalies a owl:NamedIndividual , gw:Question ;
+gw:q.security.anomalies a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Is any account using the gateway in an unusual way?"@en ,
         "有沒有帳號的用量異常？"@zh-TW ;
     gw:involves gw:AnomalyFinding , gw:AnomalyRule ;
     gw:answeredAt "GET /admin/api/anomalies" , "POST /admin/api/anomalies/{event_id}/ack" .
 
-gw:q.security.guardrail a owl:NamedIndividual , gw:Question ;
+gw:q.security.guardrail a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "What does the content screening catch, and who is repeatedly flagged?"@en ,
         "內容審查抓到什麼？誰一再被標記？"@zh-TW ;
@@ -57,7 +57,7 @@ gw:q.security.guardrail a owl:NamedIndividual , gw:Question ;
     gw:caution "On-prem traffic only, and it lets a request through when it fails."@en ,
         "只審地端流量；審查本身出錯時會放行。"@zh-TW .
 
-gw:q.security.acts-for a owl:NamedIndividual , gw:Question ;
+gw:q.security.acts-for a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "What can an application that acts for its users do, and not do?"@en ,
         "代替使用者送請求的應用，能做什麼、不能做什麼？"@zh-TW ;
@@ -66,17 +66,47 @@ gw:q.security.acts-for a owl:NamedIndividual , gw:Question ;
     gw:caution "The person's own limits and access decide; the header is refused on the account endpoints."@en ,
         "以那個人自己的額度和權限為準；帳號端點不接受這個 header。"@zh-TW .
 
-gw:q.security.admins a owl:NamedIndividual , gw:Question ;
+gw:q.security.admins a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Who has the admin right?"@en ,
         "誰有管理員權限？"@zh-TW ;
     gw:involves gw:AdminScope ;
     gw:answeredBy "docs/keycloak-setup.md" .
 
-gw:q.security.open-routes a owl:NamedIndividual , gw:Question ;
+gw:q.security.open-routes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Which routes answer without signing in?"@en ,
         "哪些路由不需要登入就能打？"@zh-TW ;
     gw:involves gw:HealthAndVersion , gw:ApiDocs ;
     gw:answeredAt "GET /readyz" , "GET /v1/version" ;
     gw:answeredBy "docs/endpoints.md" .
+
+gw:cq.security.key-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "Which surfaces accept an API key?"@en ,
+        "哪些入口接受 API key？"@zh-TW ;
+    gw:involves gw:Surface , gw:ApiKey ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?surface rdfs:subClassOf [ owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiKey ] ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Model API" , "Account endpoints" .
+
+gw:cq.security.sign-in-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "Which surfaces accept an SSO sign-in?"@en ,
+        "哪些入口接受 SSO 登入？"@zh-TW ;
+    gw:involves gw:Surface , gw:SsoSignIn ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?surface rdfs:subClassOf [ owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Account endpoints" , "Dashboard" , "Admin panel" , "Key for a token" .
+
+gw:cq.security.open-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "Which routes answer without signing in?"@en ,
+        "哪些路由不需要登入就會回應？"@zh-TW ;
+    gw:involves gw:Route , gw:HealthAndVersion , gw:ApiDocs ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?route a gw:Route ; gw:onSurface ?surface ; rdfs:label ?answer . FILTER(?surface IN (gw:HealthAndVersion, gw:ApiDocs)) }
+    """ ;
+    gw:expects "GET /readyz" , "GET /v1/version" , "GET /docs" .

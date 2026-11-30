@@ -1,0 +1,58 @@
+# Alignments: where a concept of the gateway matches a term of a standard
+# vocabulary, so tools and other knowledge graphs that know those vocabularies
+# understand these concepts too. Only here: the area files stay free of them.
+#   rdfs:subClassOf  every instance of ours is one of theirs
+#   skos:closeMatch  close enough to use in its place in most uses, not formally the same
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:     <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos:   <http://www.w3.org/2004/02/skos/core#> .
+@prefix schema: <https://schema.org/> .
+@prefix prov:   <http://www.w3.org/ns/prov#> .
+@prefix foaf:   <http://xmlns.com/foaf/0.1/> .
+@prefix org:    <http://www.w3.org/ns/org#> .
+@prefix time:   <http://www.w3.org/2006/time#> .
+@prefix hydra:  <http://www.w3.org/ns/hydra/core#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/alignments.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: alignments with standard vocabularies"@en , "LLM Gateway：與標準詞彙的對應"@zh-TW ;
+    rdfs:comment "schema.org, W3C PROV-O, FOAF, W3C ORG, OWL-Time and Hydra. The external terms are declared here only so a viewer can show them; their ontologies are not imported."@en ,
+                 "對應 schema.org、W3C PROV-O、FOAF、W3C ORG、OWL-Time 和 Hydra。外部詞彙只在這裡宣告，讓檢視工具顯示得出來；不匯入它們的 ontology。"@zh-TW .
+
+# ── Who ──
+gw:Account     rdfs:subClassOf foaf:OnlineAccount .
+gw:Person      rdfs:subClassOf prov:Person ;
+               skos:closeMatch schema:Person .
+gw:Department  rdfs:subClassOf org:OrganizationalUnit .
+gw:Application rdfs:subClassOf prov:SoftwareAgent , schema:SoftwareApplication .
+gw:ScheduledJob rdfs:subClassOf prov:SoftwareAgent .
+
+# ── Records: each row says what happened, so it is a PROV entity ──
+gw:UsageRow      rdfs:subClassOf prov:Entity .
+gw:AuditRow      rdfs:subClassOf prov:Entity .
+gw:AnomalyFinding rdfs:subClassOf prov:Entity .
+gw:Violation     rdfs:subClassOf prov:Entity .
+gw:ClientEvent   rdfs:subClassOf prov:Entity .
+gw:WeeklyReport  skos:closeMatch schema:Report .
+
+# ── Time and the API ──
+gw:LocalDay    rdfs:subClassOf time:ProperInterval .
+gw:Endpoint    skos:closeMatch hydra:Operation .
+
+# ── Code ──
+gw:Module      rdfs:subClassOf schema:SoftwareSourceCode .
+
+# ── The external terms, declared for viewers ──
+foaf:OnlineAccount       a owl:Class ; rdfs:label "Online account (FOAF)"@en .
+prov:Person              a owl:Class ; rdfs:label "Person (PROV-O)"@en .
+prov:SoftwareAgent       a owl:Class ; rdfs:label "Software agent (PROV-O)"@en .
+prov:Entity              a owl:Class ; rdfs:label "Entity (PROV-O)"@en .
+schema:Person            a owl:Class ; rdfs:label "Person (schema.org)"@en .
+schema:SoftwareApplication a owl:Class ; rdfs:label "Software application (schema.org)"@en .
+schema:SoftwareSourceCode a owl:Class ; rdfs:label "Software source code (schema.org)"@en .
+schema:Report            a owl:Class ; rdfs:label "Report (schema.org)"@en .
+org:OrganizationalUnit   a owl:Class ; rdfs:label "Organizational unit (W3C ORG)"@en .
+time:ProperInterval      a owl:Class ; rdfs:label "Proper interval (OWL-Time)"@en .
+hydra:Operation          a owl:Class ; rdfs:label "Operation (Hydra)"@en .
