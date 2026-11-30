@@ -2,6 +2,8 @@
 
 How each subsystem behaves, and why. [CLAUDE.md](../CLAUDE.md) is the short map and the list of rules; this file is the reference you read before changing a subsystem. Keep both in sync: a behavior change belongs here, and a new *rule* also gets a line in CLAUDE.md.
 
+The concepts themselves (what a service account, a tier, a stand-in or a notice *is*, how they relate, where each lives) are in [ontology.ttl](ontology.ttl), as OWL to open in a viewer such as WebVOWL or Protégé; `tests/test_ontology.py` keeps every path, table, route and setting it names true.
+
 ## Contents
 
 - **Request path**: [Request flow](#request-flow) · [Unified `/v1/*` dispatch](#unified-v1-dispatch) · [Authentication](#authentication) · [Service accounts](#service-accounts) · [Acting for a user (`X-On-Behalf-Of`)](#acting-for-a-user-x-on-behalf-of) · [Account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices`, `/v1/settings`)](#account-endpoints-v1me-v1status-v1usage-v1service-accounts-v1notices-v1settings) · [Dashboard (`app/routers/dashboard`)](#dashboard-approutersdashboard) · [API versions (`GET /v1/version`)](#api-versions-get-v1version)
