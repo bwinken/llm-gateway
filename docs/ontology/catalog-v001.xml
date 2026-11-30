@@ -3,6 +3,7 @@
 <catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl" uri="core.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/identity.ttl" uri="identity.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/applications.ttl" uri="applications.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/models-and-routing.ttl" uri="models-and-routing.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/limits.ttl" uri="limits.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/usage.ttl" uri="usage.ttl"/>
@@ -12,5 +13,11 @@
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/code.ttl" uri="code.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/relations.ttl" uri="relations.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/abox.ttl" uri="abox.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/user.ttl" uri="views/user.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl" uri="views/admin.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/auditor.ttl" uri="views/auditor.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/finance.ttl" uri="views/finance.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/security.ttl" uri="views/security.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/developer.ttl" uri="views/developer.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/gateway.ttl" uri="gateway.ttl"/>
 </catalog>

@@ -14,7 +14,7 @@
 
 gw:area a owl:AnnotationProperty ;
     rdfs:label "area"@en , "區塊"@zh-TW ;
-    rdfs:comment "Which part of the gateway, and so which file declares it: identity, models-and-routing, limits, usage, client-governance, security-and-ops, surfaces, code."@en ,
+    rdfs:comment "Which part of the gateway, and so which file declares it: identity, applications, models-and-routing, limits, usage, client-governance, security-and-ops, surfaces, code; core for the two classes of the views."@en ,
                  "屬於 gateway 的哪一塊，也就是由哪個檔案宣告。"@zh-TW .
 
 gw:storedIn a owl:AnnotationProperty ;
@@ -82,3 +82,44 @@ gw:covers a owl:AnnotationProperty ;
     rdfs:label "covers"@en , "涵蓋"@zh-TW ;
     rdfs:comment "An API version to the surfaces it covers: the account endpoints, the model API, POST /auth/api-key and /dashboard/api/*. An annotation, since it points at a class, not at an individual."@en ,
                  "API 版本連到它涵蓋的入口：帳號端點、模型 API、POST /auth/api-key 和 /dashboard/api/*。指向的是類別而不是實例，所以用 annotation。"@zh-TW .
+
+# ── The views: who asks what (views/*.ttl) ──
+
+gw:Role a owl:Class ;
+    rdfs:label "Role"@en , "角色"@zh-TW ;
+    rdfs:comment "Someone who looks at the gateway with interests of their own: a user, an admin, an auditor, finance, security, a developer."@en ,
+                 "以自己的角度看 gateway 的人：使用者、管理員、稽核、財務、資安、開發維護者。"@zh-TW ;
+    gw:area "core" ;
+    gw:code "docs/ontology/views" .
+
+gw:Question a owl:Class ;
+    rdfs:label "Question"@en , "問題"@zh-TW ;
+    skos:altLabel "competency question"@en ;
+    rdfs:comment "Something a role wants to know about the gateway: the concepts it involves, and where it is answered."@en ,
+                 "某個角色想知道的事：牽涉哪些概念、在哪裡找得到答案。"@zh-TW ;
+    gw:area "core" ;
+    gw:code "docs/ontology/views" .
+
+gw:involves a owl:AnnotationProperty ;
+    rdfs:label "involves"@en , "牽涉"@zh-TW ;
+    rdfs:comment "A question to a concept it is about. What a role is interested in is the concepts its questions involve."@en ,
+                 "問題連到它牽涉的概念。一個角色關心哪些概念，就由它的問題推出來。"@zh-TW .
+
+gw:answeredAt a owl:AnnotationProperty ;
+    rdfs:label "answered at"@en , "答案在路由"@zh-TW ;
+    rdfs:comment "A route that answers the question, as METHOD /path."@en , "回答這個問題的路由，寫成 METHOD /path。"@zh-TW .
+
+gw:answeredBy a owl:AnnotationProperty ;
+    rdfs:label "answered by"@en , "答案在檔案"@zh-TW ;
+    rdfs:comment "A file of this repository that answers the question: a script, a document, a template."@en ,
+                 "回答這個問題的 repo 檔案：腳本、文件或頁面模板。"@zh-TW .
+
+gw:concurrencyLimited a owl:AnnotationProperty ;
+    rdfs:label "takes a concurrency lease"@en , "受併發限制"@zh-TW ;
+    rdfs:comment "Generated: whether the endpoint's routes take a concurrency lease (a limited_* dependency)."@en ,
+                 "自動產生：端點的路由是否會拿併發租約（有 limited_* dependency）。"@zh-TW .
+
+gw:availableUnder a owl:AnnotationProperty ;
+    rdfs:label "available under"@en , "可用前綴"@zh-TW ;
+    rdfs:comment "Generated: a prefix the endpoint is served under (/v1, none, /azure/v1, /aws/v1 ...)."@en ,
+                 "自動產生：端點可用的網址前綴（/v1、無前綴、/azure/v1、/aws/v1…）。"@zh-TW .

@@ -130,3 +130,13 @@ gw:ConcurrencyPool a owl:Class ;
     gw:test "tests/test_concurrency_limit.py" ;
     gw:caution "A cloud alias served on-prem (no access, cloud budget fallback) counts as local; an overflowed request counts as cloud."@en ,
                "雲端模型名稱但由地端服務的請求（沒權限、雲端額度改走地端）算 local；尖峰溢出的請求算 cloud。"@zh-TW .
+
+gw:ModelType a owl:Class ;
+    rdfs:label "Model type"@en , "模型類型"@zh-TW ;
+    rdfs:comment "What a model does: llm, vlm, embedding, vision_embedding, reranker, vision_reranker or systemone (model_order.TYPE_ORDER). Decides which endpoints may name it and which model stands in for it."@en ,
+                 "模型做什麼：llm、vlm、embedding、vision_embedding、reranker、vision_reranker、systemone（model_order.TYPE_ORDER）。決定哪些端點能用它、由哪個模型替代它。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:storedIn "usage_logs.model_type" ;
+    gw:code "app/services/model_order.py" , "app/services/model_fallback.py" ;
+    gw:doc "docs/architecture.md#unified-v1-dispatch" ;
+    gw:test "tests/test_model_order.py" .

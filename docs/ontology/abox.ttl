@@ -14,6 +14,61 @@
     rdfs:comment "Generated from the code by scripts/ontology.py."@en , "由 scripts/ontology.py 從程式碼產生。"@zh-TW ;
     owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
 
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/aws" , "/aws/v1" , "/azure" , "/azure/v1" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "GET models" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions/render> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST chat/completions/render" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/aws" , "/aws/v1" , "/azure" , "/azure/v1" , "/v1" ;
+    gw:concurrencyLimited "true" ;
+    rdfs:label "POST chat/completions" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/embeddings> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST embeddings" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/aws" , "/aws/v1" , "/azure" , "/azure/v1" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST messages/count_tokens" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/aws" , "/aws/v1" , "/azure" , "/azure/v1" , "/v1" ;
+    gw:concurrencyLimited "true" ;
+    rdfs:label "POST messages" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/rerank> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST rerank" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/responses> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/azure" , "/azure/v1" , "/v1" ;
+    gw:concurrencyLimited "true" ;
+    rdfs:label "POST responses" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/score> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST score" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/systemone> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST systemone" .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/tokenize> a gw:Endpoint , owl:NamedIndividual ;
+    gw:availableUnder "(no prefix)" , "/v1" ;
+    gw:concurrencyLimited "false" ;
+    rdfs:label "POST tokenize" .
+
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.web_ui ;
     gw:onSurface gw:WelcomePages ;
@@ -149,24 +204,28 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/aws/models> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> ;
     gw:path "/aws/models" ;
     rdfs:label "GET /aws/models" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/aws/v1/models> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> ;
     gw:path "/aws/v1/models" ;
     rdfs:label "GET /aws/v1/models" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/azure/models> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> ;
     gw:path "/azure/models" ;
     rdfs:label "GET /azure/models" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/azure/v1/models> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> ;
     gw:path "/azure/v1/models" ;
     rdfs:label "GET /azure/v1/models" .
 
@@ -245,6 +304,7 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/models> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> ;
     gw:path "/models" ;
     rdfs:label "GET /models" .
 
@@ -275,6 +335,7 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/v1/models> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/GET/models> ;
     gw:path "/v1/models" ;
     rdfs:label "GET /v1/models" .
 
@@ -617,96 +678,112 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/aws/chat/completions> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> ;
     gw:path "/aws/chat/completions" ;
     rdfs:label "POST /aws/chat/completions" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/aws/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> ;
     gw:path "/aws/messages/count_tokens" ;
     rdfs:label "POST /aws/messages/count_tokens" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/aws/messages> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> ;
     gw:path "/aws/messages" ;
     rdfs:label "POST /aws/messages" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/aws/v1/chat/completions> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> ;
     gw:path "/aws/v1/chat/completions" ;
     rdfs:label "POST /aws/v1/chat/completions" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/aws/v1/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> ;
     gw:path "/aws/v1/messages/count_tokens" ;
     rdfs:label "POST /aws/v1/messages/count_tokens" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/aws/v1/messages> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.aws_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> ;
     gw:path "/aws/v1/messages" ;
     rdfs:label "POST /aws/v1/messages" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/chat/completions> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> ;
     gw:path "/azure/chat/completions" ;
     rdfs:label "POST /azure/chat/completions" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> ;
     gw:path "/azure/messages/count_tokens" ;
     rdfs:label "POST /azure/messages/count_tokens" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/messages> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> ;
     gw:path "/azure/messages" ;
     rdfs:label "POST /azure/messages" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/responses> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/responses> ;
     gw:path "/azure/responses" ;
     rdfs:label "POST /azure/responses" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/v1/chat/completions> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> ;
     gw:path "/azure/v1/chat/completions" ;
     rdfs:label "POST /azure/v1/chat/completions" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/v1/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> ;
     gw:path "/azure/v1/messages/count_tokens" ;
     rdfs:label "POST /azure/v1/messages/count_tokens" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/v1/messages> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> ;
     gw:path "/azure/v1/messages" ;
     rdfs:label "POST /azure/v1/messages" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/azure/v1/responses> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.azure_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/responses> ;
     gw:path "/azure/v1/responses" ;
     rdfs:label "POST /azure/v1/responses" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/chat/completions/render> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions/render> ;
     gw:path "/chat/completions/render" ;
     rdfs:label "POST /chat/completions/render" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/chat/completions> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> ;
     gw:path "/chat/completions" ;
     rdfs:label "POST /chat/completions" .
 
@@ -743,66 +820,77 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/embeddings> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/embeddings> ;
     gw:path "/embeddings" ;
     rdfs:label "POST /embeddings" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> ;
     gw:path "/messages/count_tokens" ;
     rdfs:label "POST /messages/count_tokens" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/messages> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> ;
     gw:path "/messages" ;
     rdfs:label "POST /messages" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/rerank> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/rerank> ;
     gw:path "/rerank" ;
     rdfs:label "POST /rerank" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/responses> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/responses> ;
     gw:path "/responses" ;
     rdfs:label "POST /responses" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/score> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/score> ;
     gw:path "/score" ;
     rdfs:label "POST /score" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/systemone> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/systemone> ;
     gw:path "/systemone" ;
     rdfs:label "POST /systemone" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/tokenize> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/tokenize> ;
     gw:path "/tokenize" ;
     rdfs:label "POST /tokenize" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/chat/completions/render> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions/render> ;
     gw:path "/v1/chat/completions/render" ;
     rdfs:label "POST /v1/chat/completions/render" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/chat/completions> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/chat/completions> ;
     gw:path "/v1/chat/completions" ;
     rdfs:label "POST /v1/chat/completions" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/embeddings> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/embeddings> ;
     gw:path "/v1/embeddings" ;
     rdfs:label "POST /v1/embeddings" .
 
@@ -815,12 +903,14 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages/count_tokens> ;
     gw:path "/v1/messages/count_tokens" ;
     rdfs:label "POST /v1/messages/count_tokens" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/messages> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/messages> ;
     gw:path "/v1/messages" ;
     rdfs:label "POST /v1/messages" .
 
@@ -833,30 +923,35 @@
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/rerank> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/rerank> ;
     gw:path "/v1/rerank" ;
     rdfs:label "POST /v1/rerank" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/responses> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/responses> ;
     gw:path "/v1/responses" ;
     rdfs:label "POST /v1/responses" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/score> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/score> ;
     gw:path "/v1/score" ;
     rdfs:label "POST /v1/score" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/systemone> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/systemone> ;
     gw:path "/v1/systemone" ;
     rdfs:label "POST /v1/systemone" .
 
 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/POST/v1/tokenize> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
+    gw:partOfEndpoint <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#endpoint/POST/tokenize> ;
     gw:path "/v1/tokenize" ;
     rdfs:label "POST /v1/tokenize" .
 
@@ -895,6 +990,8 @@ gw:ApiKey gw:atRoute <https://github.com/bwinken/llm-gateway/tree/main/docs/onto
 
 gw:ApiVersion gw:atRoute <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/v1/version> ;
     gw:implementedIn gw:mod.app.core.api_versions .
+
+gw:Application gw:implementedIn gw:mod.app.services.observability .
 
 gw:AuditRow gw:implementedIn gw:mod.app.services.audit ;
     gw:inTable gw:table.audit_log .
@@ -946,6 +1043,8 @@ gw:Dashboard gw:atRoute <https://github.com/bwinken/llm-gateway/tree/main/docs/o
 gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.users , gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
 
+gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azure_api , gw:mod.app.routers.v1_api .
+
 gw:GuardrailVerdict gw:implementedIn gw:mod.app.services.guardrail , gw:mod.app.services.langfuse_reader .
 
 gw:HealthAndVersion gw:atRoute <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/healthz> , <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/readyz> , <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#route/GET/v1/version> ;
@@ -973,6 +1072,9 @@ gw:ModelChange gw:atRoute <https://github.com/bwinken/llm-gateway/tree/main/docs
     gw:inTable gw:table.model_change_states , gw:table.model_changes .
 
 gw:ModelSubstitution gw:implementedIn gw:mod.app.routers.v1_api .
+
+gw:ModelType gw:implementedIn gw:mod.app.services.model_fallback , gw:mod.app.services.model_order ;
+    gw:inTable gw:table.usage_logs .
 
 gw:Module gw:implementedIn gw:pkg.app .
 
@@ -1051,6 +1153,27 @@ gw:api.v1 a gw:ApiVersion , owl:NamedIndividual ;
     gw:covers gw:AccountEndpoints , gw:Dashboard , gw:KeyForToken , gw:ModelApi ;
     gw:status "stable" ;
     rdfs:label "v1" .
+
+gw:app.anthropic-python a gw:Application , owl:NamedIndividual ;
+    rdfs:label "anthropic-python" .
+
+gw:app.browser a gw:Application , owl:NamedIndividual ;
+    rdfs:label "browser" .
+
+gw:app.claude-code a gw:Application , owl:NamedIndividual ;
+    rdfs:label "claude-code" .
+
+gw:app.codex-cli a gw:Application , owl:NamedIndividual ;
+    rdfs:label "codex-cli" .
+
+gw:app.kilo-code a gw:Application , owl:NamedIndividual ;
+    rdfs:label "kilo-code" .
+
+gw:app.openai-python a gw:Application , owl:NamedIndividual ;
+    rdfs:label "openai-python" .
+
+gw:app.roo-code a gw:Application , owl:NamedIndividual ;
+    rdfs:label "roo-code" .
 
 gw:backend.azure a gw:Backend , owl:NamedIndividual ;
     rdfs:label "azure" .
@@ -1761,3 +1884,24 @@ gw:tier.both a gw:Tier , owl:NamedIndividual ;
 
 gw:tier.everyone a gw:Tier , owl:NamedIndividual ;
     rdfs:label "everyone" .
+
+gw:type.embedding a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "embedding" .
+
+gw:type.llm a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "llm" .
+
+gw:type.reranker a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "reranker" .
+
+gw:type.systemone a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "systemone" .
+
+gw:type.vision_embedding a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "vision_embedding" .
+
+gw:type.vision_reranker a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "vision_reranker" .
+
+gw:type.vlm a gw:ModelType , owl:NamedIndividual ;
+    rdfs:label "vlm" .

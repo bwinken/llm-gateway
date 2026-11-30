@@ -144,3 +144,15 @@ gw:ApiVersion a owl:Class ;
     gw:doc "docs/architecture.md#api-versions-get-v1version" ;
     gw:test "tests/test_api_version.py" ;
     gw:caution "A breaking change is a new version; an addition is not."@en , "破壞相容的改動才需要新版本；新增欄位不用。"@zh-TW .
+
+gw:Endpoint a owl:Class ;
+    rdfs:label "Endpoint"@en , "端點"@zh-TW ;
+    skos:altLabel "operation"@en ;
+    rdfs:comment "One operation a client calls, whatever the prefix: POST chat/completions is /v1/chat/completions, /chat/completions, /azure/v1/chat/completions and /aws/v1/chat/completions. Its individuals are generated from the model API's routes."@en ,
+                 "client 呼叫的一個操作，跟網址前綴無關：POST chat/completions 就是 /v1/chat/completions、/chat/completions、/azure/v1/chat/completions、/aws/v1/chat/completions。實例由模型 API 的路由產生。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/v1_api.py" , "app/routers/azure_api.py" , "app/routers/aws_api.py" ;
+    gw:doc "docs/architecture.md#unified-v1-dispatch" ;
+    gw:test "tests/test_unified_dispatch.py" ;
+    gw:caution "Only chat completions, responses and messages take a concurrency lease; /v1/responses has no Bedrock dispatch; tokenize, render and count_tokens are never billed."@en ,
+               "只有 chat completions、responses、messages 會拿併發租約；/v1/responses 不會分派到 Bedrock；tokenize、render、count_tokens 不計費。"@zh-TW .

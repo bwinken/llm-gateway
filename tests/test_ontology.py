@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "docs" / "ontology"
 NS = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#"
 BASE = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/"
-AREAS = {"identity", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops", "surfaces", "code"}
+AREAS = {"identity", "applications", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops",
+         "surfaces", "code", "core"}
+ROLES = {"user", "admin", "auditor", "finance", "security", "developer"}
 LANGS = {"en", "zh-TW"}
 
 rdflib = pytest.importorskip("rdflib")
@@ -39,12 +41,12 @@ def _parse(*paths: Path):
 
 @pytest.fixture(scope="module")
 def files() -> dict[str, object]:
-    return {p.name: _parse(p) for p in sorted(DIR.glob("*.ttl"))}
+    return {p.relative_to(DIR).as_posix(): _parse(p) for p in sorted(DIR.rglob("*.ttl"))}
 
 
 @pytest.fixture(scope="module")
 def graph():
-    return _parse(*sorted(DIR.glob("*.ttl")))
+    return _parse(*sorted(DIR.rglob("*.ttl")))
 
 
 def _ours(g, kind) -> set[URIRef]:
@@ -98,7 +100,11 @@ def test_each_term_is_declared_once_in_the_file_it_belongs_to(files):
             assert name == f"{area}.ttl", f"{cls} is in {name}, its area is {area}"
         assert not _ours(g, OWL.ObjectProperty) or name == "relations.ttl", f"a relation in {name}"
         assert not _ours(g, OWL.AnnotationProperty) or name == "core.ttl", f"an annotation property in {name}"
-        assert not _ours(g, OWL.NamedIndividual) or name == "abox.ttl", f"an individual in {name}"
+        individuals = _ours(g, OWL.NamedIndividual)
+        if name.startswith("views/"):  # one role and its questions
+            assert {t for i in individuals for t in g.objects(i, RDF.type)} <= {OWL.NamedIndividual, GW.Role, GW.Question}
+        else:
+            assert not individuals or name == "abox.ttl", f"an individual in {name}"
 
 
 def test_every_term_it_uses_is_declared(graph):
@@ -285,7 +291,7 @@ def test_merge_is_one_file_with_everything(graph):
     onto = list(merged.subjects(RDF.type, OWL.Ontology))
     assert onto == [URIRef(BASE + "gateway.ttl")]
     assert list(merged.objects(None, OWL.imports)) == []
-    headers = {URIRef(BASE + p.name) for p in DIR.glob("*.ttl")} - {URIRef(BASE + "gateway.ttl")}
+    headers = {URIRef(BASE + p.relative_to(DIR).as_posix()) for p in DIR.rglob("*.ttl")} - {URIRef(BASE + "gateway.ttl")}
     kept = rdflib.Graph()
     for t in graph:
         if t[0] not in headers and t[1] != OWL.imports:
@@ -293,3 +299,76 @@ def test_merge_is_one_file_with_everything(graph):
     # Only the per-file headers and the imports are gone (blank nodes differ
     # between two parses, so compared as graphs).
     assert isomorphic(merged, kept)
+
+
+# ── the views: who asks what ──
+
+def _questions(graph, role: str) -> set[URIRef]:
+    return set(graph.subjects(GW.askedBy, GW["role." + role]))
+
+
+def test_each_role_has_its_own_file_and_its_questions(files, graph):
+    assert {str(r).removeprefix(NS + "role.") for r in graph.subjects(RDF.type, GW.Role)} == ROLES
+    for role in ROLES:
+        g = files[f"views/{role}.ttl"]
+        assert set(g.subjects(RDF.type, GW.Role)) == {GW["role." + role]}
+        assert len(_questions(graph, role)) >= 5, role
+        assert _questions(graph, role) == set(g.subjects(RDF.type, GW.Question)), role
+        assert _langs(graph, GW["role." + role], RDFS.comment) >= LANGS
+
+
+def test_every_question_says_what_it_is_about_and_where_it_is_answered(graph):
+    classes = _ours(graph, OWL.Class)
+    for q in graph.subjects(RDF.type, GW.Question):
+        assert _langs(graph, q, RDFS.label) >= LANGS, q
+        assert len(list(graph.objects(q, GW.askedBy))) == 1, q
+        involved = set(graph.objects(q, GW.involves))
+        assert involved and involved <= classes, q
+        assert list(graph.objects(q, GW.answeredAt)) or list(graph.objects(q, GW.answeredBy)), f"{q} is answered nowhere"
+        if (q, GW.caution, None) in graph:
+            assert _langs(graph, q, GW.caution) >= LANGS, q
+
+
+def test_every_answer_is_there(graph):
+    routes = _registered_routes()
+    for q, route in _values(graph, "answeredAt"):
+        assert route in routes, f"{q}: {route} is not registered"
+    for q, path in _values(graph, "answeredBy"):
+        assert (ROOT / path).exists(), f"{q}: {path}"
+
+
+def test_every_concept_is_of_interest_to_some_role(graph):
+    # A concept no role asks about has no reason to be here. A class counts
+    # when a question involves it or one of its subclasses.
+    involved = set(graph.objects(None, GW.involves))
+    for cls in _ours(graph, OWL.Class) - {GW.Role, GW.Question}:
+        family = {cls} | set(graph.transitive_subjects(RDFS.subClassOf, cls))
+        assert family & involved, f"no role asks about {cls}"
+
+
+def test_a_view_is_the_roles_concepts_and_the_edges_between_them(graph):
+    script = _script()
+    for role in ROLES:
+        view = script.merge(role)
+        involved = {c for q in _questions(graph, role) for c in graph.objects(q, GW.involves)}
+        assert involved <= _ours(view, OWL.Class), role
+        assert (GW["role." + role], RDF.type, GW.Role) in view
+        assert not _ours(view, OWL.NamedIndividual) - {GW["role." + role]} - _questions(graph, role)
+        for prop in _ours(view, OWL.ObjectProperty):  # an edge only between two concepts drawn
+            for end in (*view.objects(prop, RDFS.domain), *view.objects(prop, RDFS.range)):
+                assert end in _ours(view, OWL.Class), (role, prop, end)
+    finance = script.merge("finance")
+    assert GW.Package not in _ours(finance, OWL.Class) and GW.UsageRow in _ours(finance, OWL.Class)
+    assert GW.Package in _ours(script.merge("developer"), OWL.Class)
+
+
+def test_an_endpoint_is_its_routes_under_every_prefix(graph):
+    chat = URIRef(NS + "endpoint/POST/chat/completions")
+    routes = {str(r) for r in graph.subjects(GW.partOfEndpoint, chat)}
+    for path in ("/v1/chat/completions", "/chat/completions", "/azure/v1/chat/completions", "/aws/v1/chat/completions"):
+        assert NS + "route/POST" + path in routes
+    # The rule in CLAUDE.md: leases on chat completions, responses and messages only.
+    limited = {str(o) for o in graph.objects(None, GW.concurrencyLimited)}
+    assert limited == {"true", "false"}
+    taking = {str(next(graph.objects(e, RDFS.label))) for e in graph.subjects(GW.concurrencyLimited, Literal("true"))}
+    assert taking == {"POST chat/completions", "POST responses", "POST messages"}

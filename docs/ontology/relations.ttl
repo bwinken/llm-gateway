@@ -235,3 +235,28 @@ gw:onOs a owl:ObjectProperty ;
     rdfs:domain gw:Machine ; rdfs:range gw:OsFamily ;
     rdfs:label "on OS"@en , "作業系統"@zh-TW ;
     gw:storedIn "client_events.os" .
+
+# ── Applications, models, endpoints ──
+
+gw:ofType a owl:ObjectProperty ;
+    rdfs:domain gw:ModelAlias ; rdfs:range gw:ModelType ;
+    rdfs:label "of type"@en , "類型是"@zh-TW .
+
+gw:calls a owl:ObjectProperty ;
+    rdfs:domain gw:Application ; rdfs:range gw:Endpoint ;
+    rdfs:label "calls"@en , "呼叫"@zh-TW .
+
+gw:names a owl:ObjectProperty ;
+    rdfs:domain gw:Endpoint ; rdfs:range gw:ModelAlias ;
+    rdfs:label "names a model"@en , "指定模型"@zh-TW ;
+    rdfs:comment "The model field of the request body."@en , "請求 body 的 model 欄位。"@zh-TW .
+
+gw:partOfEndpoint a owl:ObjectProperty ;
+    rdfs:domain gw:Route ; rdfs:range gw:Endpoint ;
+    rdfs:label "route of"@en , "屬於端點"@zh-TW .
+
+# ── Views ──
+
+gw:askedBy a owl:ObjectProperty ;
+    rdfs:domain gw:Question ; rdfs:range gw:Role ;
+    rdfs:label "asked by"@en , "提問者"@zh-TW .
