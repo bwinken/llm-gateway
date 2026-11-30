@@ -223,7 +223,8 @@ OAUTH2_CLIENT_SECRET=<client 的 secret>
 #（不設 = 1h，AuthCenter 用的值。）
 OAUTH2_COOKIE_REFRESH=4m
 # 登出時連 Keycloak 的登入一起結束，不只刪掉 gateway 的 cookie
-#（{id_token} 照寫：oauth2-proxy 會自己填入）。改回 AuthCenter 時拿掉。
+#（{id_token} 照寫：oauth2-proxy 會自己填入）。完整步驟和驗證方式見下面的
+#「讓登出也結束 Keycloak 的登入」。
 OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/protocol/openid-connect/logout?id_token_hint={id_token}
 ```
 
@@ -251,12 +252,74 @@ systemctl --user restart llm-gateway
 - **切換後每個網頁都回 500**，nginx error log 有 `auth request unexpected status: 502`：oauth2-proxy 沒在跑，`docker logs llm-gateway-oauth2-proxy --tail 20` 會說原因。`x509: certificate signed by unknown authority`：Keycloak 的憑證是內部 CA 簽的，而容器只認公開的 CA，看不到主機的信任清單。在 `deploy/.env` 設 `OAUTH2_PROXY_PROVIDER_CA_FILES=<主機上 CA 憑證（PEM）的絕對路徑>`（要讓其他使用者讀得到；compose 檔會把它掛進容器），再跑一次 `docker compose up -d`。`issuer did not match`：`OIDC_ISSUER_URL` 跟 realm 自稱的不是一字不差。`no such host`：容器解析不到 Keycloak 的網域（compose 檔裡的 `extra_hosts`）。
 - **在 Keycloak 登入成功，回來卻是 502（或又被要求登入）**，nginx error log 有 `upstream sent too big header`：Keycloak 的 session 一個 cookie 放不下（oauth2-proxy 的 log 會有 *Multiple cookies are required*），nginx 預設的緩衝區裝不下 oauth2-proxy 的回應，cookie 送不到瀏覽器。在網站設定檔的 `location /oauth2/` 和 `location = /oauth2/auth` **兩個都**加上 `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;`（範例檔已經有），然後 `nginx -t` 並 reload。只加第一個的話，登入會成功，之後每一頁都是 500。
 - **登入後出現 `400 Request Header Or Cookie Too Large`**：瀏覽器把那幾個 cookie 放在同一行 `Cookie` header 送回來，超過 nginx 預設的 8k。在網站設定檔的 `server` 區塊加 `large_client_header_buffers 4 32k;`（範例檔已經有）。
-- **按 Logout 沒反應**（下一頁不用輸密碼又登入了）：Keycloak 的登入還在。`/oauth2/sign_out` 只刪 gateway 的 cookie；照第 2 步設 `OAUTH2_PROXY_BACKEND_LOGOUT_URL`，再跑 `docker compose up -d`。已經設了的話，`docker logs llm-gateway-oauth2-proxy` 會有 `error while calling backend logout` 和原因。改過 `OAUTH2_COOKIE_NAME` 之後留在瀏覽器裡的舊名稱 cookie，oauth2-proxy 不會讀，不會讓任何人保持登入。
+- **按 Logout 沒反應**（下一頁不用輸密碼又登入了）：Keycloak 的登入還在。見[讓登出也結束 Keycloak 的登入](#讓登出也結束-keycloak-的登入)。改過 `OAUTH2_COOKIE_NAME` 之後留在瀏覽器裡的舊名稱 cookie，oauth2-proxy 不會讀，不會讓任何人保持登入。
 - **幾分鐘後每一頁都變成 401**：`OAUTH2_COOKIE_REFRESH` 沒有比 access token 的壽命短。
 - **一登入就是 401**：gateway 的 log 會寫原因（`JWT issuer mismatch`：`KEYCLOAK_ISSUER_URL` 和 token 的 `iss` 不同；`Keycloak signing keys not read`：gateway 連不到 Keycloak 或不信任它的憑證；`JWT audience mismatch`：`KEYCLOAK_CLIENT_ID` 不是 oauth2-proxy 用的那個 client）。
 - **403 `Insufficient scope`**：這個帳號沒有 client role `read`。
 - **終端機工具**（`POST /auth/api-key`）之後要送 Keycloak 的 access token。工具若用自己的（public）client，需要一個 *Audience* mapper 把 gateway 的 client 加進 `aud`，並讓它的 token 帶有 gateway client 的 role。
 - **換回去**：把 `.env` 的 `SSO_PROVIDER` 拿掉、`deploy/.env` 還原成 AuthCenter 的值（並拿掉 `OAUTH2_COOKIE_REFRESH`），兩邊再套用一次。
+
+### 讓登出也結束 Keycloak 的登入
+
+*Logout*（`/oauth2/sign_out`）刪掉的是 oauth2-proxy 的 cookie，它在 gateway 的網域上。Keycloak 自己的登入是 Keycloak 網域上的 cookie，gateway 碰不到，所以沒設這個的話，下一頁會被送去 Keycloak，不用輸密碼就直接登回來：看起來像按了 Logout 沒反應。設了 `OAUTH2_PROXY_BACKEND_LOGOUT_URL` 之後，oauth2-proxy 會再從伺服器端帶著這個 session 的 ID token 呼叫 Keycloak 的登出端點，由 Keycloak 結束它的登入。同一個瀏覽器裡、經由同一個 Keycloak 登入的其他系統也會一起登出。
+
+**誰需要：** 透過 Keycloak 登入的站。用 AuthCenter 的話不要設，什麼都不會變。
+
+**會動到什麼：** 只有 oauth2-proxy 容器。gateway、nginx 和 Keycloak 主控台都不用改，沒有資料庫 migration，套用時也不會有人被登出：登入狀態存在 cookie 裡，用 `OAUTH2_COOKIE_SECRET` 加密，而這個值不變。
+
+**檔案在哪裡。** 用 `setup.sh` 安裝的主機，實際運作的 compose 檔和 `deploy/.env` 在安裝目錄 **`~/opt/llm-gateway/deploy/`**，不在 git clone 的目錄：只跑 `git pull` 兩個都不會變。以容器執行 gateway 的主機（`deploy/migration/`）用的是 checkout 目錄裡的 `deploy/`。下面的步驟用 `$DEPLOY` 代表這個目錄：
+
+```bash
+DEPLOY=~/opt/llm-gateway/deploy        # setup.sh 安裝的主機
+# DEPLOY=/path/to/checkout/deploy      # 容器部署的主機（deploy/migration/）
+```
+
+**1. 先拿到會把設定傳進容器的 compose 檔。** 照[更新程式碼](#更新程式碼)更新（`git pull`，再跑 `setup.sh` 或快速更新；容器部署的主機在 checkout 目錄 `git pull`）。然後確認運作中的 compose 檔有這一行；沒有的話，設定永遠進不了容器：
+
+```bash
+grep -n OAUTH2_PROXY_BACKEND_LOGOUT_URL "$DEPLOY/docker-compose.yml"   # 一定要印出一行
+```
+
+**2. 算出網址。** 就是 realm 的登出端點，加上 ID token 當提示：`$DEPLOY/.env` 裡 `OIDC_ISSUER_URL` 的值，後面接 `/protocol/openid-connect/logout?id_token_hint={id_token}`。preflight 會印出你這個 realm 的那一行（*oauth2-proxy* → *Logout*）：
+
+```bash
+grep '^OIDC_ISSUER_URL=' "$DEPLOY/.env"
+cd ~/opt/llm-gateway && uv run python scripts/keycloak_preflight.py   # 看 "Logout" 那一行
+```
+
+**3. 寫進 `$DEPLOY/.env`**，`{id_token}` 照原樣寫（每次登出時由 oauth2-proxy 填入），不要加引號：
+
+```bash
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/protocol/openid-connect/logout?id_token_hint={id_token}
+```
+
+**4. 套用。** 因為 oauth2-proxy 的設定變了，`up -d` 會重建它；PostgreSQL 不受影響。不要用 `restart`：它不會重新讀 `.env`。
+
+```bash
+docker compose -f "$DEPLOY/docker-compose.yml" up -d    # setup.sh 安裝的主機
+# bash deploy/migration/compose.sh up -d               # 容器部署的主機，在 checkout 目錄執行
+```
+
+**5. 確認容器裡有這個設定**，而且正常啟動：
+
+```bash
+docker exec llm-gateway-oauth2-proxy env | grep BACKEND_LOGOUT    # 印出網址，含 {id_token}
+docker logs llm-gateway-oauth2-proxy --tail 20                    # 重啟後沒有錯誤
+```
+
+**6. 用瀏覽器試：** 登入、按 *Logout*，再打開 `/dashboard`。Keycloak 一定要要求輸入密碼。試的時候開著 `docker logs -f llm-gateway-oauth2-proxy`：呼叫成功時不會有任何 log。
+
+**沒有作用的話：**
+
+| 看到的現象 | 原因 | 怎麼處理 |
+|---|---|---|
+| 直接又登入了，oauth2-proxy 的 log 什麼都沒有 | 容器裡沒有這個設定 | 第 5 步印不出東西：回到第 1 步（compose 檔是舊的），或那一行寫到了別的目錄的 `deploy/.env` |
+| `error while calling backend logout: ... x509: certificate signed by unknown authority` | 容器不信任 Keycloak 的憑證 | 照[將 SSO 換成 Keycloak](#將-sso-換成-keycloak)第 2 步設 `OAUTH2_PROXY_PROVIDER_CA_FILES`；登出的呼叫和登入用同一套信任設定 |
+| `error while calling backend logout: ... no such host` | 容器解析不到 Keycloak 的網域 | compose 檔裡的 `extra_hosts` |
+| `error while calling backend logout url, returned error code 400`（或 404） | 不是這個 realm 的登出網址，或少了 `{id_token}` | 跟第 2 步比對；preflight 的 *Logout* 那一行會說哪裡不對 |
+| 登出成功（沒有錯誤 log），但下次在 Keycloak 登入還是不用輸密碼 | Keycloak 自己幫人登入：Windows 整合登入（Kerberos / SPNEGO），或 Keycloak 後面接的其他身分提供者自己的登入還在 | Keycloak 的設定（realm 的驗證流程、身分提供者的登出）；跟 gateway 無關 |
+
+**退回：** 從 `$DEPLOY/.env` 刪掉那一行，再做一次第 4 步。登出就回到只刪 gateway 的 cookie。改回 AuthCenter 時也要刪掉。
 
 ## 離職者的帳號
 
