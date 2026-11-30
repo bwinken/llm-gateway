@@ -1,0 +1,35 @@
+# Code: the repository's own structure (packages, modules, tables), the other way of
+# dividing the gateway. A concept is linked to the modules that implement it
+# (gw:implementedIn, in abox.ttl); the concepts are not filed by folder.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/code.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: code"@en , "LLM Gateway：程式碼"@zh-TW ;
+    rdfs:comment "Code: packages, modules and tables. Their individuals are generated from app/ into abox.ttl."@en ,
+                 "程式碼：package、模組、table。它們的實例由 app/ 產生到 abox.ttl。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:Package a owl:Class ;
+    rdfs:label "Package"@en , "Package（資料夾）"@zh-TW ;
+    rdfs:comment "A directory of Python code under app/, such as app/services."@en , "app/ 底下放 Python 程式的資料夾，例如 app/services。"@zh-TW ;
+    gw:area "code" ;
+    gw:code "app" .
+
+gw:Module a owl:Class ;
+    rdfs:label "Module"@en , "模組"@zh-TW ;
+    rdfs:comment "One Python file under app/."@en , "app/ 底下的一個 Python 檔。"@zh-TW ;
+    gw:area "code" ;
+    gw:code "app" .
+
+gw:Table a owl:Class ;
+    rdfs:label "Table"@en , "資料表"@zh-TW ;
+    rdfs:comment "A database table, as app/models/schema.py declares it."@en , "資料庫的 table，以 app/models/schema.py 的宣告為準。"@zh-TW ;
+    gw:area "code" ;
+    gw:code "app/models/schema.py" , "alembic/versions" .

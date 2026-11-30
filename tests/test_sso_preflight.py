@@ -692,8 +692,43 @@ class TestOauth2Proxy:
         assert "\n    large_client_header_buffers 4 32k;\n" in https
 
     def test_already_keycloaks(self):
-        env = {"OIDC_ISSUER_URL": ISSUER, "OAUTH2_CLIENT_ID": CLIENT}
+        env = {"OIDC_ISSUER_URL": ISSUER, "OAUTH2_CLIENT_ID": CLIENT,
+               preflight.LOGOUT_SETTING: preflight.logout_url(ISSUER)}
         assert {c.status for c in preflight.check_oauth2_proxy(env, KC)} == {"ok"}
+
+    # ── Logout: the gateway's cookie, and Keycloak's session ──
+
+    def test_logout_that_leaves_keycloaks_session_is_a_to_do_then_a_warning(self):
+        # /oauth2/sign_out alone deletes the gateway's cookie; Keycloak signs
+        # the person straight back in. Never a fail: everything else works.
+        before = {"OIDC_ISSUER_URL": "http://auth.company.test", "OAUTH2_CLIENT_ID": CLIENT}
+        check = _by_name(preflight.check_oauth2_proxy(before, KC))["Logout"]
+        assert check.status == "todo"
+        assert f"{preflight.LOGOUT_SETTING}={ISSUER}/protocol/openid-connect/logout?id_token_hint={{id_token}}" in check.fix
+        after = {"OIDC_ISSUER_URL": ISSUER, "OAUTH2_CLIENT_ID": CLIENT}
+        assert _by_name(preflight.check_oauth2_proxy(after, KC))["Logout"].status == "warn"
+
+    @pytest.mark.parametrize("value", [
+        "https://other.example.test/realms/x/protocol/openid-connect/logout?id_token_hint={id_token}",
+        f"{ISSUER}/protocol/openid-connect/logout",
+        f"{ISSUER}/protocol/openid-connect/logout?client_id=llm_gateway",
+    ])
+    def test_a_logout_url_that_would_not_end_the_session(self, value):
+        env = {"OIDC_ISSUER_URL": ISSUER, "OAUTH2_CLIENT_ID": CLIENT, preflight.LOGOUT_SETTING: value}
+        check = _by_name(preflight.check_oauth2_proxy(env, KC))["Logout"]
+        assert check.status == "warn" and preflight.logout_url(ISSUER) in check.fix
+
+    def test_an_older_compose_file_does_not_pass_the_logout_on(self):
+        env = {"OIDC_ISSUER_URL": ISSUER, "OAUTH2_CLIENT_ID": CLIENT,
+               preflight.LOGOUT_SETTING: preflight.logout_url(ISSUER)}
+        check = _by_name(preflight.check_oauth2_proxy(env, KC, "services:\n  oauth2-proxy:\n"))["Logout"]
+        assert check.status == "warn" and "git pull" in check.fix
+
+    def test_the_compose_file_passes_the_logout_on_and_nothing_when_unset(self):
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parent.parent / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+        assert "      OAUTH2_PROXY_BACKEND_LOGOUT_URL:\n" in text
 
     # ── Keycloak's CA: the container has only the public ones ──
 

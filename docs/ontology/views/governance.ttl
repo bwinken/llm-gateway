@@ -1,0 +1,94 @@
+# The view of the governance role: what they ask about the gateway, the concepts each question involves,
+# and where it is answered. The concepts themselves are declared once, in the area files.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/governance.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: the view of the governance role"@en , "LLM Gateway：AI 治理的觀點"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:role.governance a owl:NamedIndividual , gw:Role ;
+    rdfs:label "AI governance"@en , "AI 治理"@zh-TW ;
+    rdfs:comment "Someone who decides how models and data may be used: which models are allowed and for whom, when prompts leave the premises, what is screened and recorded."@en ,
+                 "決定模型和資料怎麼被使用的人：哪些模型准用、給誰用，prompt 什麼時候會離開公司，哪些內容被審查、被記錄。"@zh-TW .
+
+gw:q.governance.allowed-models a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "Which models may people use, and who may use cloud models?"@en ,
+        "哪些模型可以用？誰能用雲端模型？"@zh-TW ;
+    gw:involves gw:ModelAlias , gw:Tier , gw:Backend ;
+    gw:answeredAt "GET /admin/models" , "POST /admin/users/{user_id}/toggle-azure" , "POST /admin/users/{user_id}/toggle-bedrock" .
+
+gw:q.governance.leave-premises a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "Can a prompt leave the premises without the person choosing a cloud model?"@en ,
+        "使用者沒選雲端模型時，prompt 會不會被送出公司？"@zh-TW ;
+    gw:involves gw:PeakOverflow , gw:Person , gw:ServiceAccount ;
+    gw:answeredAt "POST /admin/users/{user_id}/toggle-overflow" , "POST /admin/overflow" ;
+    gw:caution "Yes, by peak overflow, for people whose can_overflow_cloud is on (the default) while overflow is enforcing; never for a service account."@en ,
+        "會，透過尖峰溢出：在溢出啟用時，對 can_overflow_cloud 打開（預設）的人；服務帳號永遠不會。"@zh-TW .
+
+gw:q.governance.screening a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "What does the content screening refuse or flag, under which policy?"@en ,
+        "內容審查會拒絕或標記什麼？依照什麼政策？"@zh-TW ;
+    gw:involves gw:GuardrailVerdict ;
+    gw:answeredAt "POST /admin/guardrail" , "POST /admin/guardrail/test" ;
+    gw:caution "On-prem traffic only; the default action is monitor, which never refuses."@en ,
+        "只審地端流量；預設動作是 monitor，不會拒絕任何請求。"@zh-TW .
+
+gw:q.governance.recorded a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "What of the prompts and answers is recorded, and where?"@en ,
+        "prompt 和回覆有哪些被記錄？記在哪裡？"@zh-TW ;
+    gw:involves gw:UsageRow , gw:GuardrailVerdict , gw:Application ;
+    gw:answeredBy "docs/architecture.md" ;
+    gw:caution "The usage record holds counts and costs, never text; Langfuse holds the input and output only with I/O capture on."@en ,
+        "用量紀錄只有數量和費用，沒有文字；Langfuse 只有在打開 I/O capture 時才記錄輸入和輸出。"@zh-TW .
+
+gw:q.governance.retire a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "A model is being retired: who is told, and who still names it?"@en ,
+        "某個模型要退役：通知了誰？還有誰在用？"@zh-TW ;
+    gw:involves gw:ModelChange , gw:ClientCheck , gw:ModelAlias ;
+    gw:answeredAt "POST /admin/model-changes" , "GET /admin" .
+
+gw:q.governance.safe-clients a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "Are people's clients set up safely (auto mode, plain http, old versions)?"@en ,
+        "大家的 client 設定安全嗎（auto mode、明文 http、舊版本）？"@zh-TW ;
+    gw:involves gw:ClientCheck , gw:Violation , gw:Application ;
+    gw:answeredAt "POST /admin/client-rules/{rule_id}" , "GET /admin" .
+
+gw:cq.governance.substitutions a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "In which ways can a request be served by another model than it named?"@en ,
+        "請求在哪些情況下會由不是它指定的模型服務？"@zh-TW ;
+    gw:involves gw:ModelSubstitution ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?kind rdfs:subClassOf gw:ModelSubstitution ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Stand-in" , "Peak overflow" , "Rate-limit fallback" , "Cloud budget fallback" .
+
+gw:cq.governance.backends a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "Which backends can serve a request?"@en ,
+        "哪些後端可能服務一個請求？"@zh-TW ;
+    gw:involves gw:Backend ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?backend a gw:Backend ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "vllm" , "azure" , "bedrock" .
+
+gw:cq.governance.applications a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "Which applications does the gateway recognize by name?"@en ,
+        "gateway 認得哪些應用的名稱？"@zh-TW ;
+    gw:involves gw:Application ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?app a gw:Application ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "claude-code" , "codex-cli" , "roo-code" .

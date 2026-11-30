@@ -1,0 +1,126 @@
+# The view of the admin role: what they ask about the gateway, the concepts each question involves,
+# and where it is answered. The concepts themselves are declared once, in the area files.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: the view of the admin role"@en , "LLM Gateway：管理員的觀點"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:role.admin a owl:NamedIndividual , gw:Role ;
+    rdfs:label "Admin"@en , "管理員"@zh-TW ;
+    rdfs:comment "Someone who runs the gateway day to day: accounts and their access, models, limits, client rules, announcements, reports."@en ,
+                 "日常管理 gateway 的人：帳號與權限、模型、限制、client 規則、公告、週報。"@zh-TW .
+
+gw:q.admin.accounts a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "How do I create an account or a service account, give it cloud access and set its limits?"@en ,
+        "怎麼建立帳號或服務帳號、給雲端權限、設定額度？"@zh-TW ;
+    gw:involves gw:Account , gw:Person , gw:ServiceAccount , gw:Tier , gw:DailyLimit , gw:CloudCap , gw:Department ;
+    gw:answeredAt "POST /admin/users/create" , "POST /admin/users/{user_id}/limit" , "POST /admin/users/{user_id}/cloud-limit" , "POST /admin/users/{user_id}/toggle-azure" , "POST /admin/users/{user_id}/department" ;
+    gw:caution "A person's account is created by their first sign-in, not here; this creates service accounts."@en ,
+        "人的帳號是第一次登入時建立的，不在這裡建；這裡建立的是服務帳號。"@zh-TW .
+
+gw:q.admin.admins a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Who is an admin, and where is that decided?"@en ,
+        "誰是管理員？在哪裡決定的？"@zh-TW ;
+    gw:involves gw:AdminScope , gw:SsoSignIn ;
+    gw:answeredBy "docs/keycloak-setup.md" ;
+    gw:caution "Only the SSO token's admin scope or role; the gateway has no switch for it."@en ,
+        "只看 SSO token 的 admin scope 或 role；gateway 裡沒有開關可以設定。"@zh-TW .
+
+gw:q.admin.bulk a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "How do I change many accounts at once?"@en ,
+        "怎麼一次調整很多帳號？"@zh-TW ;
+    gw:involves gw:Account , gw:ConcurrencyLimit , gw:DailyLimit ;
+    gw:answeredAt "POST /admin/users/bulk-update" .
+
+gw:q.admin.models a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "How do I add, list, order or hide a model, and set what stands in for it?"@en ,
+        "怎麼新增、列出、排序或隱藏模型，設定它的替代和溢出目標？"@zh-TW ;
+    gw:involves gw:ModelAlias , gw:ModelType , gw:Backend , gw:StandIn , gw:PeakOverflow , gw:RateLimitFallback ;
+    gw:answeredAt "GET /admin/models" , "PUT /admin/api/config" , "POST /admin/api/test-model" .
+
+gw:q.admin.congestion a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "The on-prem servers are congested: what can I turn?"@en ,
+        "地端伺服器塞車時，我能調整什麼？"@zh-TW ;
+    gw:involves gw:PeakOverflow , gw:OverflowBudget , gw:ConcurrencyPool , gw:ConcurrencyLimit , gw:OffPeak , gw:CloudBudgetFallback ;
+    gw:answeredAt "POST /admin/overflow" , "POST /admin/concurrency-limit" , "POST /admin/concurrency-offpeak" , "POST /admin/cloud-budget-fallback" .
+
+gw:q.admin.client-rules a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Which clients are set up wrong, and do I mail their owners?"@en ,
+        "哪些 client 設定有問題？要不要寄信通知？"@zh-TW ;
+    gw:involves gw:ClientCheck , gw:Violation , gw:Notice , gw:ClientMail ;
+    gw:answeredAt "POST /admin/client-rules/{rule_id}" , "POST /admin/client-rules/mail-all" , "GET /admin/client-rules/mail-log" ;
+    gw:caution "Nothing is mailed unless an admin asks (or the monthly reminder is on)."@en ,
+        "除非管理員按下寄送（或開了每月提醒），否則不會寄信。"@zh-TW .
+
+gw:q.admin.retire-model a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "How do I announce that a model is being replaced?"@en ,
+        "怎麼公告某個模型要汰換？"@zh-TW ;
+    gw:involves gw:ModelChange , gw:Tier , gw:ModelAlias ;
+    gw:answeredAt "POST /admin/model-changes" , "POST /admin/model-changes/{change_id}/shown" , "POST /admin/model-changes/{change_id}/mail" .
+
+gw:q.admin.client-setup a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "What should people's clients be set to by default?"@en ,
+        "使用者的 client 預設該設成什麼？"@zh-TW ;
+    gw:involves gw:ClientSetting ;
+    gw:answeredAt "POST /admin/client-settings" .
+
+gw:q.admin.installs a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Which tools and versions are people running, on which machines?"@en ,
+        "大家裝了哪些工具、哪個版本、在哪些機器上？"@zh-TW ;
+    gw:involves gw:ClientEvent , gw:ClientEventType , gw:ComponentKind , gw:Machine , gw:OsFamily , gw:Application ;
+    gw:answeredAt "GET /admin" .
+
+gw:q.admin.in-force a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "What is in force now, and why does each setting exist?"@en ,
+        "現在生效的設定是什麼？每個設定為什麼存在？"@zh-TW ;
+    gw:involves gw:AdminPanel ;
+    gw:answeredAt "GET /admin/guide" , "GET /admin" .
+
+gw:q.admin.reports a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Who gets the weekly reports, and when?"@en ,
+        "週報寄給誰、什麼時候寄？"@zh-TW ;
+    gw:involves gw:WeeklyReport ;
+    gw:answeredAt "POST /admin/reports/{name}" , "GET /admin/reports/{name}/preview" .
+
+gw:q.admin.jobs a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Are the background jobs running?"@en ,
+        "背景工作有沒有正常在跑？"@zh-TW ;
+    gw:involves gw:ScheduledJob ;
+    gw:answeredAt "GET /admin" .
+
+gw:cq.admin.checks a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Which client checks are there?"@en ,
+        "有哪些 client 檢查？"@zh-TW ;
+    gw:involves gw:ClientCheck ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?check a gw:ClientCheck ; rdfs:label ?label . BIND(STRBEFORE(STR(?label), " ") AS ?answer) }
+    """ ;
+    gw:expects "CC001" , "CC002" , "CC003" , "CC004" , "CC005" .
+
+gw:cq.admin.kinds a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "What kinds of thing can a setup tool install?"@en ,
+        "安裝工具可以裝哪幾種東西？"@zh-TW ;
+    gw:involves gw:ComponentKind , gw:ClientEvent ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?kind a gw:ComponentKind ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "app" , "skill" , "mcp" , "plugin" .

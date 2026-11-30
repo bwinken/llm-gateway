@@ -1,6 +1,6 @@
 [project]
 name = "llm-gateway"
-version = "0.2.2"
+version = "0.2.3"
 description = "OpenAI-compatible reverse proxy gateway for vLLM clusters"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -31,6 +31,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
+    "rdflib>=7.6.0",
     "ruff>=0.6",
 ]
 [tool.ruff]

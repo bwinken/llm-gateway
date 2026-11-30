@@ -1,0 +1,52 @@
+# Usage: the usage record and its daily rollup.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/usage.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: usage"@en , "LLM Gateway：用量"@zh-TW ;
+    rdfs:comment "Usage: the usage record and its daily rollup."@en , "用量：用量紀錄和每日彙總。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:UsageRow a owl:Class ;
+    rdfs:label "Usage row"@en , "用量紀錄"@zh-TW ;
+    skos:altLabel "usage log"@en ;
+    rdfs:comment "One billed request: account, model, backend, tokens, cost, and the service account it came through. The bill and the audit record."@en ,
+                 "一個計費請求：帳號、模型、後端、token、費用，以及經由哪個服務帳號。是帳單也是稽核紀錄。"@zh-TW ;
+    gw:area "usage" ;
+    gw:storedIn "usage_logs" , "usage_logs.via_user_id" ;
+    gw:code "app/services/billing.py" ;
+    gw:doc "docs/architecture.md#database" ;
+    gw:test "tests/test_pricing.py" , "tests/test_on_behalf.py" ;
+    gw:caution "Written only by billing._log_usage. A report spanning more than today reads through usage_rollup.aggregate, never a new scan of this table."@en ,
+               "只由 billing._log_usage 寫入。跨過今天的報表一律經過 usage_rollup.aggregate，不要另外掃這個表。"@zh-TW .
+
+gw:DailyRollup a owl:Class ;
+    rdfs:label "Daily rollup"@en , "每日彙總"@zh-TW ;
+    skos:altLabel "usage_daily"@en , "watermark"@en ;
+    rdfs:comment "Closed local days of usage rows summed per account, backend, model, endpoint, overflow and service account; the watermark says how far it has gone."@en ,
+                 "已結束的本地日，依帳號、後端、模型、端點、overflow、服務帳號加總；watermark 記錄彙總到哪一天。"@zh-TW ;
+    gw:area "usage" ;
+    gw:storedIn "usage_daily" , "usage_rollup_state" ;
+    gw:setting "USAGE_ROLLUP_INTERVAL_S" ;
+    gw:code "app/services/usage_rollup.py" ;
+    gw:doc "docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy" ;
+    gw:test "tests/test_usage_rollup.py" ;
+    gw:caution "Only the rollup writes it. Every report gives the same numbers whether it has run or not."@en ,
+               "只有彙總程序會寫它。不論有沒有彙總過，每份報表的數字都要一樣。"@zh-TW .
+
+gw:LocalDay a owl:Class ;
+    rdfs:label "Local day"@en , "本地日"@zh-TW ;
+    skos:altLabel "Asia/Taipei day"@en ;
+    rdfs:comment "A calendar day in Asia/Taipei: what every limit, report and finding counts by."@en ,
+                 "台北時間的日曆日：所有額度、報表、異常紀錄都以它為單位。"@zh-TW ;
+    gw:area "usage" ;
+    gw:code "app/core/timeutil.py" ;
+    gw:doc "docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy" ;
+    gw:test "tests/test_monthly_overview.py" ;
+    gw:caution "Never a UTC day or month."@en , "不是 UTC 的日或月。"@zh-TW .

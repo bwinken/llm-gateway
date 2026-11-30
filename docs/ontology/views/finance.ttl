@@ -1,0 +1,94 @@
+# The view of the finance role: what they ask about the gateway, the concepts each question involves,
+# and where it is answered. The concepts themselves are declared once, in the area files.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/finance.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: the view of the finance role"@en , "LLM Gateway：財務的觀點"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:role.finance a owl:NamedIndividual , gw:Role ;
+    rdfs:label "Finance"@en , "財務"@zh-TW ;
+    rdfs:comment "Someone who looks after the money: where it goes, the limits on it, and whether it can run over."@en ,
+                 "看錢的人：花在哪裡、上限多少、會不會超支。"@zh-TW .
+
+gw:q.finance.monthly-spend a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "How much did each department and account spend this month, and how much of it on cloud models?"@en ,
+        "這個月每個部門、每個帳號花了多少？其中多少是雲端？"@zh-TW ;
+    gw:involves gw:UsageRow , gw:DailyRollup , gw:Department , gw:Backend , gw:LocalDay ;
+    gw:answeredAt "GET /admin/api/export/usage.xlsx" , "GET /admin/api/export/user-backend-costs.csv" , "GET /admin" ;
+    gw:caution "Months are Asia/Taipei calendar months."@en ,
+        "月份以台北時間的日曆月計算。"@zh-TW .
+
+gw:q.finance.pricing a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "How is a request's cost worked out?"@en ,
+        "一個請求的費用是怎麼算出來的？"@zh-TW ;
+    gw:involves gw:UsageRow , gw:ModelAlias ;
+    gw:answeredBy "docs/architecture.md" ;
+    gw:caution "Tokens at the configured prices: an estimate, notional for on-prem models, not an invoice."@en ,
+        "依設定的價格乘上 token 數：是估算，地端模型的費用只是名目上的，不是帳單。"@zh-TW .
+
+gw:q.finance.caps a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "How much can each account spend a day, and what do the caps add up to?"@en ,
+        "每個帳號一天最多能花多少？上限加起來是多少？"@zh-TW ;
+    gw:involves gw:AccountLimit , gw:DailyLimit , gw:CloudCap , gw:Account ;
+    gw:answeredAt "GET /admin/api/export/users.csv" , "POST /admin/default-limit" , "POST /admin/cloud-limit" ;
+    gw:caution "0 is a $0 budget, not unlimited."@en ,
+        "0 代表 $0 額度，不是無上限。"@zh-TW .
+
+gw:q.finance.overflow a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "What does peak overflow cost, and what bounds it?"@en ,
+        "尖峰溢出花了多少？上限在哪？"@zh-TW ;
+    gw:involves gw:PeakOverflow , gw:OverflowBudget ;
+    gw:answeredAt "POST /admin/overflow" , "GET /admin" .
+
+gw:q.finance.fallback a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "When an account's cloud cap is spent, does its work move to on-prem?"@en ,
+        "帳號雲端額度用完時，工作會轉到地端嗎？"@zh-TW ;
+    gw:involves gw:CloudBudgetFallback , gw:CloudCap ;
+    gw:answeredAt "POST /admin/cloud-budget-fallback" .
+
+gw:q.finance.via-application a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "Requests sent through a service account: whose spend are they?"@en ,
+        "透過服務帳號送的請求，算在誰身上？"@zh-TW ;
+    gw:involves gw:ServiceAccount , gw:Person , gw:UsageRow ;
+    gw:answeredAt "GET /v1/usage" , "GET /admin/users/{user_id}/detail" ;
+    gw:caution "The person's, with the service account recorded beside it; never added to the service account's own month as well."@en ,
+        "算在那個人身上，並記錄經由哪個服務帳號；不會同時算進服務帳號自己的月用量。"@zh-TW .
+
+gw:q.finance.trend a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "How is spending moving week by week?"@en ,
+        "花費每週的趨勢如何？"@zh-TW ;
+    gw:involves gw:WeeklyReport , gw:DailyRollup ;
+    gw:answeredAt "GET /admin/reports/{name}/preview" ;
+    gw:answeredBy "scripts/weekly_report.py" .
+
+gw:cq.finance.limits a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "What bounds an account's spending?"@en ,
+        "什麼東西限制了帳號的花費？"@zh-TW ;
+    gw:involves gw:AccountLimit ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?limit rdfs:subClassOf gw:AccountLimit ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Daily limit" , "Cloud cap" , "Concurrency limit" .
+
+gw:cq.finance.backends a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.finance ;
+    rdfs:label "Which backends is spending split by?"@en ,
+        "花費依哪些後端分開計算？"@zh-TW ;
+    gw:involves gw:Backend , gw:UsageRow ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?backend a gw:Backend ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "vllm" , "azure" , "bedrock" .

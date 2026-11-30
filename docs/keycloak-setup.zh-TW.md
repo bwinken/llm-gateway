@@ -282,7 +282,11 @@ OAUTH2_CLIENT_ID=llm_gateway
 OAUTH2_CLIENT_SECRET=<第 2 步的 secret>
 # 要比 Access Token Lifespan 短，不然第一個 token 過期後網頁全部變成 401
 OAUTH2_COOKIE_REFRESH=4m
+# 登出時一併結束 Keycloak 的登入（{id_token} 照寫：oauth2-proxy 會自己填入）
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://<keycloak>/realms/<realm>/protocol/openid-connect/logout?id_token_hint={id_token}
 ```
+
+最後一行的原因：*Logout*（`/oauth2/sign_out`）刪掉的是 oauth2-proxy 的 cookie，在 gateway 的網域上。Keycloak 自己的登入是 Keycloak 網域上的 cookie，gateway 碰不到，所以下一頁會被送去 Keycloak，不用輸密碼又直接登回來：看起來像按了 Logout 沒反應。加了這行，oauth2-proxy 刪 cookie 時也會從伺服器端帶著這個 session 的 ID token 呼叫 Keycloak 的登出端點，由 Keycloak 結束它的登入（這個瀏覽器裡經由它登入的其他系統也一起登出）。它信任 Keycloak 憑證的方式和登入相同（下面的 CA）。Keycloak 主控台不用另外設定。preflight 會給出你這個 realm 的那一行（*oauth2-proxy* → *Logout*）。
 
 Keycloak 是內部 CA 的話，oauth2-proxy 也要拿到那張 CA 憑證。它的容器只認公開的 CA，**看不到這台主機的信任清單**，所以就算主機已經信任公司的 CA，容器還是不認得。沒給的話 oauth2-proxy 會起不來（`docker logs llm-gateway-oauth2-proxy` 顯示 `x509: certificate signed by unknown authority`），所有網頁都回 500。在 `deploy/.env` 填主機上 CA 憑證（PEM）的絕對路徑：
 
@@ -328,6 +332,7 @@ systemctl --user restart llm-gateway
 - [ ] 用自己的帳號登入 dashboard：是原本的帳號，API key 沒變
 - [ ] 有 `admin` 的帳號打得開 `/admin`；沒有的回 403
 - [ ] 等超過 Access Token Lifespan（預設 5 分鐘）再重新整理一次，還是登入狀態
+- [ ] 按 *Logout*，再打開 dashboard：Keycloak 要求輸入密碼
 - [ ] 一個 API 請求照常成功（API key 不受影響）
 - [ ] 再跑一次 `scripts/keycloak_preflight.py`：`SSO_PROVIDER` 顯示 `keycloak`，oauth2-proxy 區塊全部 `ok`
 
@@ -338,7 +343,7 @@ systemctl --user restart llm-gateway
 ## 10. 退回 AuthCenter
 
 1. `.env` 拿掉 `SSO_PROVIDER=keycloak`（`KEYCLOAK_*` 可以留著）。
-2. `deploy/.env` 的 `OIDC_ISSUER_URL`、`OAUTH2_CLIENT_ID`、`OAUTH2_CLIENT_SECRET` 改回 AuthCenter 的值，拿掉 `OAUTH2_COOKIE_REFRESH`。
+2. `deploy/.env` 的 `OIDC_ISSUER_URL`、`OAUTH2_CLIENT_ID`、`OAUTH2_CLIENT_SECRET` 改回 AuthCenter 的值，拿掉 `OAUTH2_COOKIE_REFRESH` 和 `OAUTH2_PROXY_BACKEND_LOGOUT_URL`。
 3. 同樣兩個指令套用。
 
 帳號、key、用量都不會因為切換或退回而改變。離職檢查不受影響，可以繼續開著。

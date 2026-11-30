@@ -1,0 +1,34 @@
+# The gateway's ontology: open this file. It imports every other file here.
+#   Protégé: File > Open, this file; catalog-v001.xml beside it finds the others.
+#   WebVOWL: takes one file, so first: uv run python scripts/ontology.py merge -o gateway-all.ttl
+# README.md says what is in each file and how they are kept true.
+
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/gateway.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway concepts"@en , "LLM Gateway 概念"@zh-TW ;
+    rdfs:comment "What each thing in the gateway is, how the things relate, and where each lives in the code."@en ,
+                 "gateway 裡每個東西是什麼、彼此的關係、在程式碼的哪裡。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/identity.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/applications.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/models-and-routing.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/limits.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/usage.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/client-governance.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/security-and-ops.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/surfaces.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/code.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/relations.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/alignments.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/abox.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/user.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/integrator.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/operations.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/governance.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/auditor.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/finance.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/security.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/developer.ttl> .

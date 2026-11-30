@@ -247,6 +247,10 @@ OAUTH2_CLIENT_SECRET=<the client's secret>
 # Shorter than the access token lifespan, or the web UI turns 401 once the
 # first token expires. (Not set = 1h, what AuthCenter uses.)
 OAUTH2_COOKIE_REFRESH=4m
+# Logout ends the Keycloak session too, not only the gateway's cookie
+# (write {id_token} as it is: oauth2-proxy fills it in). Step by step, and how
+# to check it: "Logout that ends the Keycloak session" below.
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/protocol/openid-connect/logout?id_token_hint={id_token}
 ```
 
 **3. Gateway (`.env`)**
@@ -273,11 +277,74 @@ Everyone signs in again. Then check: the dashboard opens under your existing acc
 - **Every page answers 500** right after the switch, and the nginx error log says `auth request unexpected status: 502`: oauth2-proxy is not running. `docker logs llm-gateway-oauth2-proxy --tail 20` says why. `x509: certificate signed by unknown authority`: Keycloak's certificate is from an internal CA, and the container sees only the public CAs, not this host's trust store. Set `OAUTH2_PROXY_PROVIDER_CA_FILES=<absolute path of the CA's PEM on this host>` in `deploy/.env` (readable by others; the compose file mounts it into the container) and run `docker compose up -d` again. `issuer did not match`: `OIDC_ISSUER_URL` is not letter for letter the realm's own. `no such host`: the container cannot resolve Keycloak's name (`extra_hosts` in the compose file).
 - **Signing in at Keycloak works, then a 502 (or being asked to sign in again)**, and the nginx error log says `upstream sent too big header`: Keycloak's session is larger than one cookie (oauth2-proxy logs *Multiple cookies are required*), and nginx's default buffers cannot hold oauth2-proxy's answer, so the cookie never reaches the browser. Add `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;` to **both** `location /oauth2/` and `location = /oauth2/auth` of the site (the example file has them), then `nginx -t` and reload. With only the first, sign-in works and every page after it is a 500.
 - **`400 Request Header Or Cookie Too Large`** after signing in: the browser sends those cookies back in one `Cookie` header, over nginx's 8k default. Add `large_client_header_buffers 4 32k;` to the site's `server` block (the example file has it).
+- **Logout does nothing** (the next page is signed in again without a password): Keycloak's session is still there. See [Logout that ends the Keycloak session](#logout-that-ends-the-keycloak-session). A cookie under the old name after `OAUTH2_COOKIE_NAME` was changed is not read by oauth2-proxy and signs nobody in.
 - **401 on every page after a few minutes**: `OAUTH2_COOKIE_REFRESH` is not shorter than the access token lifespan.
 - **401 right away**: the gateway log says why (`JWT issuer mismatch`: `KEYCLOAK_ISSUER_URL` is not the token's `iss`; `Keycloak signing keys not read`: the gateway cannot reach Keycloak or does not trust its certificate; `JWT audience mismatch`: `KEYCLOAK_CLIENT_ID` is not the client oauth2-proxy uses).
 - **403 `Insufficient scope`**: the account lacks the client role `read`.
 - **Terminal tools** (`POST /auth/api-key`) then send a Keycloak access token. A tool with its own (public) client needs an *Audience* mapper adding the gateway's client to `aud`, and the gateway client's roles in its tokens.
 - **Going back**: remove `SSO_PROVIDER` from `.env`, restore the AuthCenter values in `deploy/.env` (and remove `OAUTH2_COOKIE_REFRESH`), apply both again.
+
+### Logout that ends the Keycloak session
+
+*Logout* (`/oauth2/sign_out`) deletes oauth2-proxy's cookie, which lives on the gateway's domain. Keycloak's own session is a cookie on Keycloak's domain, which the gateway cannot touch, so without this the next page goes to Keycloak and comes straight back signed in, without a password: Logout looks as if it did nothing. With `OAUTH2_PROXY_BACKEND_LOGOUT_URL` set, oauth2-proxy also calls Keycloak's logout endpoint from the server, with the session's ID token, and Keycloak ends that session. It also signs the person out of every other application that uses the same Keycloak in that browser.
+
+**Who needs it:** a site that signs in through Keycloak. With AuthCenter leave it unset; nothing changes.
+
+**What it touches:** the oauth2-proxy container only. The gateway, nginx and Keycloak's console are not changed, nothing is migrated, and nobody is signed out by the change: sessions live in the cookie, encrypted with `OAUTH2_COOKIE_SECRET`, which stays as it is.
+
+**Where the files are.** On a host installed with `setup.sh`, the running compose file and `deploy/.env` are in the install directory, **`~/opt/llm-gateway/deploy/`**, not in the git clone: `git pull` alone changes neither. A host that runs the gateway container (`deploy/migration/`) uses `deploy/` of its checkout. The steps below say `$DEPLOY` for that directory:
+
+```bash
+DEPLOY=~/opt/llm-gateway/deploy        # setup.sh install
+# DEPLOY=/path/to/checkout/deploy      # container host (deploy/migration/)
+```
+
+**1. Get the compose file that passes the setting on.** Update the code as in [Updating Code](#updating-code) (`git pull`, then `setup.sh` or the quick update; on a container host, `git pull` in the checkout). Then check that the running compose file has the line; without it the setting never reaches the container:
+
+```bash
+grep -n OAUTH2_PROXY_BACKEND_LOGOUT_URL "$DEPLOY/docker-compose.yml"   # must print a line
+```
+
+**2. Work out the URL.** It is the realm's logout endpoint with the ID token as the hint: the value of `OIDC_ISSUER_URL` in `$DEPLOY/.env`, then `/protocol/openid-connect/logout?id_token_hint={id_token}`. The preflight prints it for your realm (*oauth2-proxy* → *Logout*):
+
+```bash
+grep '^OIDC_ISSUER_URL=' "$DEPLOY/.env"
+cd ~/opt/llm-gateway && uv run python scripts/keycloak_preflight.py   # see "Logout"
+```
+
+**3. Add it to `$DEPLOY/.env`**, with `{id_token}` written as it is (oauth2-proxy fills it in at each logout) and no quotes:
+
+```bash
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/protocol/openid-connect/logout?id_token_hint={id_token}
+```
+
+**4. Apply.** `up -d` recreates oauth2-proxy because its settings changed; PostgreSQL is left alone. Not `restart`: it does not read `.env` again.
+
+```bash
+docker compose -f "$DEPLOY/docker-compose.yml" up -d    # setup.sh install
+# bash deploy/migration/compose.sh up -d               # container host, from the checkout
+```
+
+**5. Check that the container has it**, and started cleanly:
+
+```bash
+docker exec llm-gateway-oauth2-proxy env | grep BACKEND_LOGOUT    # the URL, {id_token} included
+docker logs llm-gateway-oauth2-proxy --tail 20                    # no error since the restart
+```
+
+**6. Try it in a browser:** sign in, press *Logout*, then open `/dashboard` again. Keycloak must ask for the password. While trying, watch `docker logs -f llm-gateway-oauth2-proxy`: nothing is logged when the call works.
+
+**If it does not work:**
+
+| What you see | Why | What to do |
+|---|---|---|
+| Signed straight back in, nothing in oauth2-proxy's log | The setting is not in the container | Step 5 prints nothing: step 1 (an old compose file), or the line was added to a `deploy/.env` in another directory |
+| `error while calling backend logout: ... x509: certificate signed by unknown authority` | The container does not trust Keycloak's certificate | `OAUTH2_PROXY_PROVIDER_CA_FILES`, as in step 2 of [Switching SSO to Keycloak](#switching-sso-to-keycloak); the logout call uses the same trust as the sign-in |
+| `error while calling backend logout: ... no such host` | The container cannot resolve Keycloak's name | `extra_hosts` in the compose file |
+| `error while calling backend logout url, returned error code 400` (or 404) | Not this realm's logout URL, or `{id_token}` is missing | Compare with step 2; the preflight's *Logout* line says what is wrong |
+| Logout works (no error logged), but the next sign-in at Keycloak still asks for no password | Keycloak signs the person in by itself: Windows sign-in (Kerberos / SPNEGO), or another identity provider behind Keycloak that still has its own session | Keycloak's settings (the realm's authentication flow, the identity provider's logout); nothing in the gateway |
+
+**Going back:** remove the line from `$DEPLOY/.env` and run step 4 again. Logout then deletes the gateway's cookie only, as before. Remove it too when going back to AuthCenter.
 
 ## Accounts of people who left
 

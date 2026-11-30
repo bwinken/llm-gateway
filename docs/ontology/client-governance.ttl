@@ -1,0 +1,154 @@
+# Client governance: checks, notices, patches, model changes, client settings and events.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/client-governance.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: client-governance"@en , "LLM Gateway：client 管理"@zh-TW ;
+    rdfs:comment "Client governance: checks, notices, patches, model changes, client settings and events."@en , "client 管理：檢查、提醒、patch、模型汰換、client 設定和事件。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:ClientCheck a owl:Class ;
+    rdfs:label "Client check"@en , "client 檢查"@zh-TW ;
+    skos:altLabel "client rule"@en , "CC001…"@en ;
+    rdfs:comment "Something wrong in how a client is set up, detected from its requests (CC001 auto mode, CC002 plain http, CC003 old Claude Code, CC004 unknown model, CC005 cloud model without access)."@en ,
+                 "從請求看出的 client 設定問題（CC001 auto mode、CC002 明文 http、CC003 舊版 Claude Code、CC004 不存在的模型、CC005 沒權限的雲端模型）。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_rule_settings" , "client_versions" ;
+    gw:code "app/services/client_checks.py" , "app/services/client_rules.py" ;
+    gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
+    gw:test "tests/test_client_rules.py" ;
+    gw:caution "What is detected is code, never admin input. A check leaves as deprecated, then retired; its id is never reused."@en ,
+               "偵測什麼寫在程式裡，不是管理員設定。檢查退場分兩步：deprecated 再 retired，編號永不重用。"@zh-TW .
+
+gw:Violation a owl:Class ;
+    rdfs:label "Violation"@en , "違規紀錄"@zh-TW ;
+    rdfs:comment "An account seen failing a check: counted for 15 days after it was last seen, until the account says it applied the fix."@en ,
+                 "某帳號被看到違反某項檢查：最後一次被看到後 15 天內有效，直到帳號表示已修正。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_violations" ;
+    gw:code "app/services/client_rules.py" ;
+    gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
+    gw:test "tests/test_client_rules.py" ;
+    gw:caution "Resolved is client_rules.is_resolved: the account pressed I've applied it and was not seen violating after the 14 quiet days. One clean request proves nothing."@en ,
+               "是否已解決只看 client_rules.is_resolved：帳號按了 I've applied it，而且之後 14 天的靜默期過後沒再違反。一次正常的請求不代表什麼。"@zh-TW .
+
+gw:Notice a owl:Class ;
+    rdfs:label "Notice"@en , "提醒"@zh-TW ;
+    rdfs:comment "What an account is shown of its open violations: on the dashboard and in GET /v1/notices, with one combined patch."@en ,
+                 "帳號看到的未解決違規：在 dashboard 和 GET /v1/notices，附一份合併的 patch。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:code "app/services/client_rules.py" , "app/services/account_view.py" , "app/templates/_client_notices.html" ;
+    gw:route "GET /v1/notices" , "POST /v1/notices/resolved" ;
+    gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
+    gw:test "tests/test_client_rules.py" , "tests/test_status_usage.py" ;
+    gw:notToConfuseWith gw:ModelChange .
+
+gw:SettingsPatch a owl:Class ;
+    rdfs:label "Settings patch"@en , "設定 patch"@zh-TW ;
+    skos:altLabel "patch.bat / patch.sh"@en ;
+    rdfs:comment "Environment variables to set or remove in the env block of ~/.claude/settings.json, per tier, as text and as a script. The fix a notice offers."@en ,
+                 "要在 ~/.claude/settings.json 的 env 區塊設定或移除的環境變數，依層級不同，提供文字和腳本。是提醒附的修正方式。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:code "app/services/client_patch.py" , "app/services/client_rules.py" ;
+    gw:route "GET /dashboard/client-rules/all/patch.{fmt}" , "GET /dashboard/api-key/patch.{fmt}" ;
+    gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
+    gw:test "tests/test_client_rules.py" ;
+    gw:caution "The env block only. A line NAME=@setup takes its value from the client settings; every reader goes through client_rules.effective_env."@en ,
+               "只動 env 區塊。NAME=@setup 這種寫法的值來自 client 設定；每個讀取的地方都經過 client_rules.effective_env。"@zh-TW ;
+    gw:notToConfuseWith gw:ClientSetting .
+
+gw:ModelChange a owl:Class ;
+    rdfs:label "Model change"@en , "模型汰換公告"@zh-TW ;
+    skos:altLabel "MC<id>"@en ;
+    rdfs:comment "An admin's announcement that a model is being replaced: old name, new name, per tier, shown while its switch is on, with a rename script of its own."@en ,
+                 "管理員公告某個模型要被取代：舊名稱、新名稱、適用層級，開關打開時才顯示，附自己的改名腳本。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "model_changes" , "model_change_states" ;
+    gw:code "app/services/model_changes.py" , "app/templates/_model_changes.html" ;
+    gw:route "GET /dashboard/model-changes/patch.{fmt}" ;
+    gw:doc "docs/architecture.md#model-changes-appservicesmodel_changespy" ;
+    gw:test "tests/test_model_changes.py" ;
+    gw:caution "An announcement, not a violation: it detects nothing, and in GET /v1/notices it is the model_changes block, never an entry of notices."@en ,
+               "是公告不是違規：什麼都不偵測；在 GET /v1/notices 裡是 model_changes 區塊，不會出現在 notices 清單。"@zh-TW .
+
+gw:ClientSetting a owl:Class ;
+    rdfs:label "Client setting"@en , "client 設定"@zh-TW ;
+    skos:altLabel "client setup"@en , "client_settings.json"@en ;
+    rdfs:comment "A variable a setup tool may offer an account, with a default and options per tier, from the admin's client_settings.json."@en ,
+                 "安裝工具可以提供給帳號的一個變數，每個層級各有預設值和選項，來自管理員的 client_settings.json。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:code "app/services/client_settings.py" , "client_settings.json.example" ;
+    gw:route "GET /v1/settings" , "POST /admin/client-settings" ;
+    gw:doc "docs/architecture.md#settings-fields-v1settings" ;
+    gw:test "tests/test_status_usage.py" ;
+    gw:caution "Never reads the checks or their patches: a patch may take a value from here, never the other way."@en ,
+               "不讀檢查也不讀 patch：patch 可以從這裡取值，反過來不行。"@zh-TW .
+
+gw:ClientEvent a owl:Class ;
+    rdfs:label "Client event"@en , "client 事件"@zh-TW ;
+    rdfs:comment "What a setup tool says it did on a machine: installed, updated, uninstalled or configured which component, in which version."@en ,
+                 "安裝工具回報它在某台機器做了什麼：安裝、更新、移除或設定了哪個元件、哪個版本。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_events" ;
+    gw:code "app/services/client_events.py" ;
+    gw:route "POST /v1/events" ;
+    gw:doc "docs/architecture.md#client-events-appservicesclient_eventspy" ;
+    gw:test "tests/test_client_events.py" ;
+    gw:caution "The client's claim, telemetry only: nothing routes, limits, refuses or mails by it."@en ,
+               "是 client 自己說的，只是遙測：不會據此路由、限制、拒絕或寄信。"@zh-TW .
+
+gw:Machine a owl:Class ;
+    rdfs:label "Machine"@en , "機器"@zh-TW ;
+    rdfs:comment "An account × the host name its tool reports × the OS. Without a name, an account's machines of one OS count as one."@en ,
+                 "帳號 × 工具回報的主機名稱 × 作業系統。沒有主機名稱時，同一作業系統的機器算成一台。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_events.hostname" , "client_events.os" ;
+    gw:code "app/services/client_events.py" ;
+    gw:doc "docs/architecture.md#client-events-appservicesclient_eventspy" ;
+    gw:test "tests/test_client_events.py" .
+
+gw:ClientMail a owl:Class ;
+    rdfs:label "Client mail"@en , "通知信"@zh-TW ;
+    rdfs:comment "Mail to an account about everything it has open (notices, model changes): one mail per account, in paced batches, every attempt logged."@en ,
+                 "寄給帳號、涵蓋它所有未解決事項（提醒、模型汰換）的信：每個帳號一封，分批慢慢寄，每次嘗試都有紀錄。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_mail_log" ;
+    gw:setting "CLIENT_RULE_MAIL_BATCH" ;
+    gw:code "app/services/client_mail.py" , "app/services/mailer.py" ;
+    gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
+    gw:test "tests/test_client_rules.py" ;
+    gw:caution "Nothing is mailed unasked: only an admin's click or the monthly reminder queues mail."@en ,
+               "不會自己寄信：只有管理員按下按鈕或每月提醒才會排入寄送。"@zh-TW .
+
+gw:ClientEventType a owl:Class ;
+    rdfs:label "Client event type"@en , "client 事件種類"@zh-TW ;
+    rdfs:comment "What a setup tool did: installed, updated, uninstalled or settings_applied (client_events.EVENTS)."@en ,
+                 "安裝工具做了什麼：installed、updated、uninstalled、settings_applied（client_events.EVENTS）。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_events.event" ;
+    gw:code "app/services/client_events.py" ;
+    gw:test "tests/test_client_events.py" .
+
+gw:ComponentKind a owl:Class ;
+    rdfs:label "Component kind"@en , "元件種類"@zh-TW ;
+    rdfs:comment "What sort of thing was installed: an app, or a skill, MCP server or plugin added to an app (client_events.KINDS)."@en ,
+                 "安裝的是什麼：一個 app，或加到 app 裡的 skill、MCP server、plugin（client_events.KINDS）。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_events.kind" ;
+    gw:code "app/services/client_events.py" ;
+    gw:test "tests/test_client_events.py" .
+
+gw:OsFamily a owl:Class ;
+    rdfs:label "OS family"@en , "作業系統"@zh-TW ;
+    rdfs:comment "windows, linux or macos (client_events.OS_FAMILIES): part of what a machine is."@en ,
+                 "windows、linux 或 macos（client_events.OS_FAMILIES）：機器的識別之一。"@zh-TW ;
+    gw:area "client-governance" ;
+    gw:storedIn "client_events.os" ;
+    gw:code "app/services/client_events.py" ;
+    gw:test "tests/test_client_events.py" .

@@ -1,0 +1,27 @@
+# Applications: the programs that call the gateway.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/applications.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: applications"@en , "LLM Gateway：應用"@zh-TW ;
+    rdfs:comment "Applications: the programs that call the gateway."@en , "應用：呼叫 gateway 的程式。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:Application a owl:Class ;
+    rdfs:label "Application"@en , "應用"@zh-TW ;
+    skos:altLabel "client"@en , "agent"@en , "tool"@en ;
+    rdfs:comment "A program that sends requests: a coding agent (Claude Code, Roo Code, Codex CLI ...), an SDK, a browser, a setup tool, or a business application that holds a service account key. Recognized by observability.classify_client: its X-Title, a known tool, else its User-Agent's product."@en ,
+                 "送請求的程式：coding agent（Claude Code、Roo Code、Codex CLI…）、SDK、瀏覽器、安裝工具，或持有服務帳號 key 的業務系統。由 observability.classify_client 辨認：先看 X-Title，再看已知工具，最後看 User-Agent 的產品名稱。"@zh-TW ;
+    gw:area "applications" ;
+    gw:code "app/services/observability.py" ;
+    gw:doc "docs/architecture.md#observability-appservicesobservabilitypy" ;
+    gw:test "tests/test_observability.py" ;
+    gw:caution "Which application sent a request is in Langfuse only (the generation's version, the client score and tag), never a usage column or a Prometheus label, and nothing may route, limit or refuse by it."@en ,
+               "哪個應用送的請求只記在 Langfuse（generation 的 version、client score 和 tag），不在用量紀錄的欄位、也不是 Prometheus label；不能據此路由、限制或拒絕。"@zh-TW ;
+    gw:notToConfuseWith gw:ServiceAccount .

@@ -1,0 +1,131 @@
+# The view of the integrator role: what they ask about the gateway, the concepts each question involves,
+# and where it is answered. The concepts themselves are declared once, in the area files.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/integrator.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: the view of the integrator role"@en , "LLM Gateway：前端與工具整合者的觀點"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:role.integrator a owl:NamedIndividual , gw:Role ;
+    rdfs:label "Client integrator"@en , "前端與工具整合者"@zh-TW ;
+    rdfs:comment "Someone who builds a GUI or TUI on the gateway (a dashboard frontend, a terminal tool, a status line, a setup tool): which routes to build against, how to sign in, what the answers promise, how to tell what is supported."@en ,
+                 "在 gateway 上開發 GUI 或 TUI 的人（dashboard 前端、終端工具、狀態列、安裝工具）：要串哪些路由、怎麼登入、回應保證什麼、怎麼知道支援哪些功能。"@zh-TW .
+
+gw:q.integrator.which-routes a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "Which routes do I build a dashboard or a status line on?"@en ,
+        "要做 dashboard 或狀態列，該串哪些路由？"@zh-TW ;
+    gw:involves gw:AccountEndpoints , gw:UsageRow , gw:DailyLimit , gw:ModelAlias , gw:ServiceAccount ;
+    gw:answeredAt "GET /v1/me" , "GET /v1/status" , "GET /v1/usage" , "GET /v1/service-accounts" , "GET /v1/notices" ;
+    gw:answeredBy "docs/client-guide.md" ;
+    gw:caution "The account endpoints show what the dashboard shows, through the same functions: never build your own figure from another route."@en ,
+        "帳號端點顯示的就是 dashboard 的內容，用的是同一套函式：不要自己從別的路由拼出數字。"@zh-TW .
+
+gw:q.integrator.sign-in-tui a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "How does a terminal tool sign in, without asking for an API key?"@en ,
+        "終端工具要怎麼登入，不必請使用者貼 API key？"@zh-TW ;
+    gw:involves gw:KeyForToken , gw:SsoSignIn , gw:ApiKey ;
+    gw:answeredAt "POST /auth/api-key" ;
+    gw:answeredBy "docs/client-guide.md" ;
+    gw:caution "It sends the SSO access token once and receives the account's existing key; it never issues a new one, so the user's other machines keep working."@en ,
+        "送一次 SSO access token，換回帳號既有的 key；不會發新 key，所以使用者其他機器的 key 照樣能用。"@zh-TW .
+
+gw:q.integrator.sign-in-gui a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "How does a browser frontend read the account endpoints?"@en ,
+        "瀏覽器前端要怎麼讀帳號端點？"@zh-TW ;
+    gw:involves gw:SsoSignIn , gw:AccountEndpoints , gw:Dashboard ;
+    gw:answeredAt "GET /v1/me" ;
+    gw:answeredBy "deploy/llm-gateway-example.nginx.conf" ;
+    gw:caution "Served from the gateway's own origin, through the proxy's /dashboard/v1/ (the session cookie becomes the token there). The page's script holds neither a key nor a token, and CORS is never opened for another origin."@en ,
+        "前端要和 gateway 同源，經過 proxy 的 /dashboard/v1/（在那裡把登入 cookie 換成 token）。頁面的 script 不持有 key 也不持有 token；不會為了其他網域打開 CORS。"@zh-TW .
+
+gw:q.integrator.promises a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "What does an answer promise, and how will it change?"@en ,
+        "回應保證什麼？之後會怎麼變？"@zh-TW ;
+    gw:involves gw:AccountEndpoints , gw:ApiVersion , gw:ApiDocs ;
+    gw:answeredAt "GET /openapi.json" , "GET /docs" , "GET /v1/version" ;
+    gw:caution "Changed by addition only: no key is renamed or removed, no value respelled, never a null (a key without a value is left out). A break is a new version."@en ,
+        "只會新增：欄位不會改名或移除、值的拼法不會變、永遠不回 null（沒有值的欄位直接省略）。會破壞相容的改動一定是新版本。"@zh-TW .
+
+gw:q.integrator.supported a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "How does my tool tell which API version the gateway serves?"@en ,
+        "我的工具要怎麼知道 gateway 支援哪個 API 版本？"@zh-TW ;
+    gw:involves gw:ApiVersion , gw:HealthAndVersion ;
+    gw:answeredAt "GET /v1/version" ;
+    gw:caution "Read versions and stable, never the release number in gateway."@en ,
+        "看 versions 和 stable，不要用 gateway 欄位的版本號判斷。"@zh-TW .
+
+gw:q.integrator.apply-fixes a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "How does a tool apply the recommended settings and the fixes for the account's notices?"@en ,
+        "工具要怎麼套用建議設定，以及帳號提醒的修正？"@zh-TW ;
+    gw:involves gw:ClientSetting , gw:Notice , gw:SettingsPatch , gw:ModelChange , gw:Tier ;
+    gw:answeredAt "GET /v1/settings" , "GET /v1/notices" , "POST /v1/notices/resolved" ;
+    gw:caution "Apply the settings' defaults first, then the notices' {set, unset} patch on top; the model_changes block is renames, kept apart. The gateway does not merge them."@en ,
+        "先套用 /v1/settings 的預設值，再把提醒的 {set, unset} patch 疊上去；model_changes 區塊是改名，分開處理。gateway 不會幫你合併。"@zh-TW .
+
+gw:q.integrator.report-installs a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "How does a setup tool report what it installed?"@en ,
+        "安裝工具要怎麼回報它裝了什麼？"@zh-TW ;
+    gw:involves gw:ClientEvent , gw:Machine , gw:Application ;
+    gw:answeredAt "POST /v1/events" ;
+    gw:caution "One event a request, at most 300 an hour per account (then a 429 with Retry-After: 3600); an unknown event, kind or OS is a 400, unknown keys are ignored."@en ,
+        "每個請求一個事件，每個帳號每小時最多 300 個（超過回 429，Retry-After: 3600）；不認得的事件、種類或作業系統會回 400，不認得的欄位會被忽略。"@zh-TW .
+
+gw:q.integrator.name-my-tool a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "How is my tool recorded, so its usage can be told apart?"@en ,
+        "我的工具會被記成什麼名字，用量才分得出來？"@zh-TW ;
+    gw:involves gw:Application ;
+    gw:answeredBy "app/services/observability.py" ;
+    gw:caution "Send X-Title with your tool's name; otherwise it is recognized by its User-Agent."@en ,
+        "送 X-Title header 帶上工具名稱；沒送的話會用 User-Agent 辨認。"@zh-TW .
+
+gw:q.integrator.errors a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "Which errors must my tool handle?"@en ,
+        "我的工具要處理哪些錯誤？"@zh-TW ;
+    gw:involves gw:AccountEndpoints , gw:DailyLimit , gw:IpAllowRule ;
+    gw:answeredAt "GET /docs" ;
+    gw:answeredBy "docs/client-guide.md" ;
+    gw:caution "401: a bad credential. 403: a disabled account, an address the allowlist does not admit, or X-On-Behalf-Of sent to an account endpoint. 429: this address sent too many different invalid keys and is locked for a while, or (POST /v1/events) more than 300 events in the last hour, with Retry-After. /v1/me answers even when the budget is spent."@en ,
+        "401：憑證錯誤。403：帳號停用、位址不在白名單，或對帳號端點送了 X-On-Behalf-Of。429：這個位址送了太多把不同的錯誤 key，暫時被鎖住；或 POST /v1/events 在一小時內超過 300 個事件，附 Retry-After。額度用完時 /v1/me 照樣會回應。"@zh-TW .
+
+gw:cq.integrator.account-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "Which routes make up the account endpoints?"@en ,
+        "帳號端點包含哪些路由？"@zh-TW ;
+    gw:involves gw:AccountEndpoints , gw:Route ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?route a gw:Route ; gw:onSurface gw:AccountEndpoints ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "GET /v1/me" , "GET /v1/status" , "GET /v1/usage" , "GET /v1/service-accounts" , "GET /v1/notices" , "POST /v1/notices/resolved" , "GET /v1/settings" , "POST /v1/events" .
+
+gw:cq.integrator.stable a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "Which API version is stable?"@en ,
+        "哪個 API 版本是 stable？"@zh-TW ;
+    gw:involves gw:ApiVersion ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?version a gw:ApiVersion ; gw:status "stable" ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "v1" .
+
+gw:cq.integrator.event-vocabulary a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "Which values does POST /v1/events accept for event, kind and os?"@en ,
+        "POST /v1/events 的 event、kind、os 接受哪些值？"@zh-TW ;
+    gw:involves gw:ClientEventType , gw:ComponentKind , gw:OsFamily ;
+    gw:sparql """
+        SELECT ?answer WHERE { { ?x a gw:ClientEventType } UNION { ?x a gw:ComponentKind } UNION { ?x a gw:OsFamily } ?x rdfs:label ?answer . }
+    """ ;
+    gw:expects "installed" , "updated" , "uninstalled" , "settings_applied" , "app" , "skill" , "mcp" , "plugin" , "windows" , "linux" , "macos" .

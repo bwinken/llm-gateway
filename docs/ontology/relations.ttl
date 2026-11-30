@@ -1,0 +1,262 @@
+# Relations: every edge between two concepts, whichever files the concepts are in.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/relations.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: relations"@en , "LLM Gateway：關係"@zh-TW ;
+    rdfs:comment "Relations: every edge between two concepts, whichever files the concepts are in."@en , "關係：概念之間的每一條邊，不論概念在哪個檔案。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:ownedBy a owl:ObjectProperty ;
+    rdfs:domain gw:ServiceAccount ; rdfs:range gw:Person ;
+    rdfs:label "owned by"@en , "擁有者是"@zh-TW ;
+    rdfs:comment "An admin assigns people as owners; an owner sees the account's key and usage on their dashboard while in its department."@en ,
+                 "由管理員指定；擁有者在同一部門時，dashboard 上看得到它的 key 和用量。"@zh-TW ;
+    gw:storedIn "app_owners" .
+
+gw:actsFor a owl:ObjectProperty ;
+    rdfs:domain gw:ServiceAccount ; rdfs:range gw:Person ;
+    rdfs:label "acts for"@en , "代替…送請求"@zh-TW ;
+    rdfs:comment "With acts_for_users on, every model request names a person in X-On-Behalf-Of and is billed to that person."@en ,
+                 "打開 acts_for_users 後，每個模型請求都要在 X-On-Behalf-Of 寫明是誰，並算在那個人身上。"@zh-TW ;
+    gw:storedIn "users.acts_for_users" , "usage_logs.via_user_id" ;
+    gw:doc "docs/architecture.md#acting-for-a-user-x-on-behalf-of" ;
+    gw:test "tests/test_on_behalf.py" .
+
+gw:inDepartment a owl:ObjectProperty ;
+    rdfs:domain gw:Account ; rdfs:range gw:Department ;
+    rdfs:label "in department"@en , "屬於部門"@zh-TW ;
+    gw:storedIn "users.org_code" .
+
+gw:holds a owl:ObjectProperty ;
+    rdfs:domain gw:Account ; rdfs:range gw:ApiKey ;
+    rdfs:label "holds"@en , "持有"@zh-TW ;
+    gw:storedIn "users.api_key" .
+
+gw:signsInWith a owl:ObjectProperty ;
+    rdfs:domain gw:Person ; rdfs:range gw:SsoSignIn ;
+    rdfs:label "signs in with"@en , "用…登入"@zh-TW .
+
+gw:carries a owl:ObjectProperty ;
+    rdfs:domain gw:SsoSignIn ; rdfs:range gw:AdminScope ;
+    rdfs:label "may carry"@en , "可能帶有"@zh-TW .
+
+gw:hasTier a owl:ObjectProperty ;
+    rdfs:domain gw:Account ; rdfs:range gw:Tier ;
+    rdfs:label "has tier"@en , "屬於層級"@zh-TW ;
+    gw:storedIn "users.can_use_azure" , "users.can_use_bedrock" .
+
+gw:accepts a owl:ObjectProperty ;
+    rdfs:domain gw:Surface ; rdfs:range gw:Credential ;
+    rdfs:label "accepts"@en , "接受"@zh-TW ;
+    rdfs:comment "Which credential a surface takes (the restrictions on each surface say which)."@en ,
+                 "入口接受哪種憑證（每個入口上的限制寫明是哪一種）。"@zh-TW .
+
+gw:routesTo a owl:ObjectProperty ;
+    rdfs:domain gw:ModelAlias ; rdfs:range gw:Backend ;
+    rdfs:label "routes to"@en , "分派到"@zh-TW .
+
+gw:substitutes a owl:ObjectProperty ;
+    rdfs:domain gw:ModelSubstitution ; rdfs:range gw:ModelAlias ;
+    rdfs:label "substitutes"@en , "取代"@zh-TW .
+
+gw:moves a owl:ObjectProperty ;
+    rdfs:domain gw:PeakOverflow ; rdfs:range gw:Person ;
+    rdfs:label "moves"@en , "搬移"@zh-TW ;
+    rdfs:comment "People only, and only with can_overflow_cloud on; never a service account."@en ,
+                 "只搬人，而且要 can_overflow_cloud 打開；從不搬服務帳號。"@zh-TW ;
+    gw:storedIn "overflow_stays" .
+
+gw:boundedBy a owl:ObjectProperty ;
+    rdfs:domain gw:PeakOverflow ; rdfs:range gw:OverflowBudget ;
+    rdfs:label "bounded by"@en , "受限於"@zh-TW .
+
+gw:limits a owl:ObjectProperty ;
+    rdfs:domain gw:AccountLimit ; rdfs:range gw:Account ;
+    rdfs:label "limits"@en , "限制"@zh-TW .
+
+gw:countsPer a owl:ObjectProperty ;
+    rdfs:domain gw:ConcurrencyLimit ; rdfs:range gw:ConcurrencyPool ;
+    rdfs:label "counts per"@en , "分開計算"@zh-TW .
+
+gw:lifts a owl:ObjectProperty ;
+    rdfs:domain gw:OffPeak ; rdfs:range gw:ConcurrencyLimit ;
+    rdfs:label "lifts (local only)"@en , "解除（只限 local）"@zh-TW .
+
+gw:billedTo a owl:ObjectProperty ;
+    rdfs:domain gw:UsageRow ; rdfs:range gw:Account ;
+    rdfs:label "billed to"@en , "計費給"@zh-TW ;
+    gw:storedIn "usage_logs.user_id" .
+
+gw:sentVia a owl:ObjectProperty ;
+    rdfs:domain gw:UsageRow ; rdfs:range gw:ServiceAccount ;
+    rdfs:label "sent via"@en , "經由"@zh-TW ;
+    rdfs:comment "0 when the person used their own key."@en , "用自己的 key 時是 0。"@zh-TW ;
+    gw:storedIn "usage_logs.via_user_id" .
+
+gw:servedBy a owl:ObjectProperty ;
+    rdfs:domain gw:UsageRow ; rdfs:range gw:Backend ;
+    rdfs:label "served by"@en , "由…服務"@zh-TW ;
+    gw:storedIn "usage_logs.backend" .
+
+gw:sums a owl:ObjectProperty ;
+    rdfs:domain gw:DailyRollup ; rdfs:range gw:UsageRow ;
+    rdfs:label "sums"@en , "加總"@zh-TW .
+
+gw:perDay a owl:ObjectProperty ;
+    rdfs:domain gw:DailyRollup ; rdfs:range gw:LocalDay ;
+    rdfs:label "per"@en , "以…為單位"@zh-TW ;
+    gw:storedIn "usage_daily.day" .
+
+gw:ofCheck a owl:ObjectProperty ;
+    rdfs:domain gw:Violation ; rdfs:range gw:ClientCheck ;
+    rdfs:label "of check"@en , "違反"@zh-TW ;
+    gw:storedIn "client_violations.rule_id" .
+
+gw:byAccount a owl:ObjectProperty ;
+    rdfs:domain gw:Violation ; rdfs:range gw:Account ;
+    rdfs:label "by account"@en , "違反者"@zh-TW ;
+    gw:storedIn "client_violations.username" .
+
+gw:shows a owl:ObjectProperty ;
+    rdfs:domain gw:Notice ; rdfs:range gw:Violation ;
+    rdfs:label "shows"@en , "顯示"@zh-TW .
+
+gw:offers a owl:ObjectProperty ;
+    rdfs:domain gw:Notice ; rdfs:range gw:SettingsPatch ;
+    rdfs:label "offers"@en , "提供"@zh-TW .
+
+gw:takesValueFrom a owl:ObjectProperty ;
+    rdfs:domain gw:SettingsPatch ; rdfs:range gw:ClientSetting ;
+    rdfs:label "takes a value from (@setup)"@en , "取值自（@setup）"@zh-TW .
+
+gw:announcedTo a owl:ObjectProperty ;
+    rdfs:domain gw:ModelChange ; rdfs:range gw:Tier ;
+    rdfs:label "announced to"@en , "公告給"@zh-TW ;
+    gw:storedIn "model_changes.renames" , "model_changes.renames_azure" , "model_changes.renames_aws" .
+
+gw:renames a owl:ObjectProperty ;
+    rdfs:domain gw:ModelChange ; rdfs:range gw:ModelAlias ;
+    rdfs:label "renames"@en , "改名"@zh-TW .
+
+gw:reportedBy a owl:ObjectProperty ;
+    rdfs:domain gw:ClientEvent ; rdfs:range gw:Account ;
+    rdfs:label "reported by"@en , "回報者"@zh-TW ;
+    gw:storedIn "client_events.username" .
+
+gw:onMachine a owl:ObjectProperty ;
+    rdfs:domain gw:ClientEvent ; rdfs:range gw:Machine ;
+    rdfs:label "on machine"@en , "在機器上"@zh-TW .
+
+gw:mailedTo a owl:ObjectProperty ;
+    rdfs:domain gw:ClientMail ; rdfs:range gw:Account ;
+    rdfs:label "mailed to"@en , "寄給"@zh-TW .
+
+gw:admitsAccount a owl:ObjectProperty ;
+    rdfs:domain gw:IpAllowRule ; rdfs:range gw:Account ;
+    rdfs:label "admits account"@en , "放行帳號"@zh-TW ;
+    gw:storedIn "ip_allow_rules.usernames" .
+
+gw:admitsDepartment a owl:ObjectProperty ;
+    rdfs:domain gw:IpAllowRule ; rdfs:range gw:Department ;
+    rdfs:label "admits department"@en , "放行部門"@zh-TW ;
+    gw:storedIn "ip_allow_rules.org_codes" .
+
+gw:raises a owl:ObjectProperty ;
+    rdfs:domain gw:GuardrailVerdict ; rdfs:range gw:AnomalyFinding ;
+    rdfs:label "raises (repeated unsafe)"@en , "觸發（多次 unsafe）"@zh-TW .
+
+gw:about a owl:ObjectProperty ;
+    rdfs:domain gw:AnomalyFinding ; rdfs:range gw:Account ;
+    rdfs:label "about"@en , "關於"@zh-TW ;
+    gw:storedIn "anomaly_events.user_id" .
+
+gw:marks a owl:ObjectProperty ;
+    rdfs:domain gw:OffboardingMark ; rdfs:range gw:Person ;
+    rdfs:label "marks"@en , "標記"@zh-TW .
+
+gw:readsUsageFrom a owl:ObjectProperty ;
+    rdfs:domain gw:WeeklyReport ; rdfs:range gw:DailyRollup ;
+    rdfs:label "reads usage from"@en , "用量取自"@zh-TW ;
+    rdfs:comment "Tokens, requests and cost through usage_rollup.aggregate, never from Langfuse."@en ,
+                 "token、請求數和費用經過 usage_rollup.aggregate，不取自 Langfuse。"@zh-TW .
+
+gw:sentBy a owl:ObjectProperty ;
+    rdfs:domain gw:WeeklyReport ; rdfs:range gw:ScheduledJob ;
+    rdfs:label "sent by"@en , "由…寄出"@zh-TW ;
+    gw:storedIn "report_schedules.last_period" .
+
+gw:actor a owl:ObjectProperty ;
+    rdfs:domain gw:AuditRow ; rdfs:range gw:Account ;
+    rdfs:label "actor"@en , "操作者"@zh-TW .
+
+# ── Code structure ──
+
+gw:inPackage a owl:ObjectProperty ;
+    rdfs:domain gw:Module ; rdfs:range gw:Package ;
+    rdfs:label "in package"@en , "在 package"@zh-TW .
+
+gw:subPackageOf a owl:ObjectProperty ;
+    rdfs:domain gw:Package ; rdfs:range gw:Package ;
+    rdfs:label "sub-package of"@en , "子 package"@zh-TW .
+
+gw:definedIn a owl:ObjectProperty ;
+    rdfs:domain gw:Table ; rdfs:range gw:Module ;
+    rdfs:label "defined in"@en , "定義於"@zh-TW .
+
+gw:handledBy a owl:ObjectProperty ;
+    rdfs:domain gw:Route ; rdfs:range gw:Module ;
+    rdfs:label "handled by"@en , "由…處理"@zh-TW .
+
+# ── Vocabularies the code fixes ──
+
+gw:ofRule a owl:ObjectProperty ;
+    rdfs:domain gw:AnomalyFinding ; rdfs:range gw:AnomalyRule ;
+    rdfs:label "of rule"@en , "依規則"@zh-TW ;
+    gw:storedIn "anomaly_events.rule" .
+
+gw:hasEventType a owl:ObjectProperty ;
+    rdfs:domain gw:ClientEvent ; rdfs:range gw:ClientEventType ;
+    rdfs:label "event type"@en , "事件種類"@zh-TW ;
+    gw:storedIn "client_events.event" .
+
+gw:ofComponentKind a owl:ObjectProperty ;
+    rdfs:domain gw:ClientEvent ; rdfs:range gw:ComponentKind ;
+    rdfs:label "component kind"@en , "元件種類"@zh-TW ;
+    gw:storedIn "client_events.kind" .
+
+gw:onOs a owl:ObjectProperty ;
+    rdfs:domain gw:Machine ; rdfs:range gw:OsFamily ;
+    rdfs:label "on OS"@en , "作業系統"@zh-TW ;
+    gw:storedIn "client_events.os" .
+
+# ── Applications, models, endpoints ──
+
+gw:ofType a owl:ObjectProperty ;
+    rdfs:domain gw:ModelAlias ; rdfs:range gw:ModelType ;
+    rdfs:label "of type"@en , "類型是"@zh-TW .
+
+gw:calls a owl:ObjectProperty ;
+    rdfs:domain gw:Application ; rdfs:range gw:Endpoint ;
+    rdfs:label "calls"@en , "呼叫"@zh-TW .
+
+gw:names a owl:ObjectProperty ;
+    rdfs:domain gw:Endpoint ; rdfs:range gw:ModelAlias ;
+    rdfs:label "names a model"@en , "指定模型"@zh-TW ;
+    rdfs:comment "The model field of the request body."@en , "請求 body 的 model 欄位。"@zh-TW .
+
+gw:partOfEndpoint a owl:ObjectProperty ;
+    rdfs:domain gw:Route ; rdfs:range gw:Endpoint ;
+    rdfs:label "route of"@en , "屬於端點"@zh-TW .
+
+# ── Views ──
+
+gw:askedBy a owl:ObjectProperty ;
+    rdfs:domain gw:Question ; rdfs:range gw:Role ;
+    rdfs:label "asked by"@en , "提問者"@zh-TW .
