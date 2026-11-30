@@ -1,0 +1,117 @@
+# Identity: accounts, credentials, departments, the admin right.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/identity.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: identity"@en , "LLM Gateway：身分"@zh-TW ;
+    rdfs:comment "Identity: accounts, credentials, departments, the admin right."@en , "身分：帳號、憑證、部門、管理員權限。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:Account a owl:Class ;
+    rdfs:label "Account"@en , "帳號"@zh-TW ;
+    rdfs:comment "A row in users: whoever holds an API key and is billed. Either a person or a service account."@en ,
+                 "users 表的一列：持有 API key、被計費的對象。不是人就是服務帳號。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users" , "users.is_disabled" ;
+    gw:code "app/models/schema.py" , "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_disable_user.py" ;
+    gw:caution "Deleting an account keeps its usage rows (usage_logs, usage_daily): code reading usage must tolerate user ids with no account."@en ,
+               "刪除帳號會保留用量紀錄，讀用量的程式要能處理找不到帳號的 user id。"@zh-TW .
+
+gw:Person a owl:Class ;
+    rdfs:subClassOf gw:Account ;
+    owl:disjointWith gw:ServiceAccount ;
+    rdfs:label "Person"@en , "使用者（人）"@zh-TW ;
+    rdfs:comment "An account of a human: created on the first SSO sign-in, by auth._sync_user and nowhere else."@en ,
+                 "人的帳號：第一次 SSO 登入時由 auth._sync_user 建立，沒有別的建立方式。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users.is_service_account" , "users.display_name" ;
+    gw:code "app/core/auth.py" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_service_accounts.py" .
+
+gw:ServiceAccount a owl:Class ;
+    rdfs:subClassOf gw:Account ;
+    rdfs:label "Service account"@en , "服務帳號"@zh-TW ;
+    skos:altLabel "app account"@en , "app_ 帳號"@zh-TW ;
+    rdfs:comment "An account for a program: API key only, nobody signs in under its name. Created by an admin; may have owners, a department and a one-line description."@en ,
+                 "給程式用的帳號：只有 API key，沒有人能用它的名字登入。由管理員建立，可以有擁有者、部門和一行說明。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users.is_service_account" , "users.description" , "users.acts_for_users" ;
+    gw:code "app/models/schema.py" , "app/routers/admin/users.py" , "app/services/stats.py" ;
+    gw:route "GET /v1/service-accounts" ;
+    gw:doc "docs/architecture.md#service-accounts" ;
+    gw:test "tests/test_service_accounts.py" ;
+    gw:caution "One is a service account by users.is_service_account, never by its name: the app_ prefix decides nothing."@en ,
+               "是不是服務帳號只看 users.is_service_account，名稱開頭是不是 app_ 沒有任何意義。"@zh-TW .
+
+gw:Department a owl:Class ;
+    rdfs:label "Department"@en , "部門"@zh-TW ;
+    skos:altLabel "org code"@en , "org_code"@en ;
+    rdfs:comment "An org code. A person's comes from their sign-in (or the offboarding job, when it reads the attribute); a service account's is set by an admin and is the department its owners must be in."@en ,
+                 "部門代碼。人的來自登入（或離職檢查讀到的屬性）；服務帳號的由管理員設定，代表擁有者必須在那個部門。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users.org_code" ;
+    gw:code "app/core/auth.py" , "app/routers/admin/users.py" , "app/services/offboarding.py" ;
+    gw:doc "docs/architecture.md#service-accounts" ;
+    gw:test "tests/test_service_account_department.py" ;
+    gw:caution "A service account's department opens no address in the IP allowlist: a rule for a department admits its people only."@en ,
+               "服務帳號的部門不會讓它通過 IP 白名單：以部門開的規則只放行那個部門的人。"@zh-TW .
+
+gw:Credential a owl:Class ;
+    rdfs:label "Credential"@en , "憑證"@zh-TW ;
+    rdfs:comment "What a request proves who it is with: an API key or an SSO sign-in."@en ,
+                 "請求用來證明身分的東西：API key 或 SSO 登入。"@zh-TW ;
+    gw:area "identity" ;
+    gw:code "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#authentication" .
+
+gw:ApiKey a owl:Class ;
+    rdfs:subClassOf gw:Credential ;
+    owl:disjointWith gw:SsoSignIn ;
+    rdfs:label "API key"@en , "API key"@zh-TW ;
+    rdfs:comment "An account's one key: 256 random bits, issued only by schema.issue_api_key. Auth is an exact lookup."@en ,
+                 "帳號唯一的一把 key：256 位元亂數，只由 schema.issue_api_key 發出。驗證是精確比對。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users.api_key" , "users.api_key_created_at" , "users.api_key_last_used_at" ;
+    gw:code "app/models/schema.py" , "app/core/deps.py" , "app/services/auth_throttle.py" ;
+    gw:route "GET /dashboard/api/api-key" , "POST /auth/api-key" ;
+    gw:doc "docs/architecture.md#api-key-exposure" ;
+    gw:test "tests/test_api_key_hardening.py" , "tests/test_api_key_exposure.py" ;
+    gw:caution "Shown in full only under /dashboard and given only by POST /auth/api-key; an account endpoint masks it."@en ,
+               "完整的 key 只在 /dashboard 顯示、只由 POST /auth/api-key 給出；帳號端點一律遮罩。"@zh-TW ;
+    gw:notToConfuseWith gw:SsoSignIn .
+
+gw:SsoSignIn a owl:Class ;
+    rdfs:subClassOf gw:Credential ;
+    rdfs:label "SSO sign-in"@en , "SSO 登入"@zh-TW ;
+    skos:altLabel "access token"@en , "JWT"@en , "AuthCenter token"@en , "Keycloak token"@en ;
+    rdfs:comment "A person's access token from AuthCenter or Keycloak (SSO_PROVIDER). A browser holds it in oauth2-proxy's cookie; nginx turns that into Authorization: Bearer."@en ,
+                 "AuthCenter 或 Keycloak 發的 access token（看 SSO_PROVIDER）。瀏覽器把它放在 oauth2-proxy 的 cookie 裡，由 nginx 轉成 Authorization: Bearer。"@zh-TW ;
+    gw:area "identity" ;
+    gw:setting "SSO_PROVIDER" , "OAUTH2_PROXY_BACKEND_LOGOUT_URL" ;
+    gw:code "app/core/auth.py" , "app/core/keycloak.py" , "deploy/docker-compose.yml" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" ;
+    gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API never takes it. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
+               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 不收。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
+
+gw:AdminScope a owl:Class ;
+    rdfs:label "Admin scope"@en , "管理員權限"@zh-TW ;
+    skos:altLabel "admin client role"@en , "users.is_admin (retired)"@en ;
+    rdfs:comment "The admin right: the admin scope in an AuthCenter token, or the admin role of the sign-in client in a Keycloak token. Nothing else grants it."@en ,
+                 "管理員權限：AuthCenter token 的 admin scope，或 Keycloak 登入 client 的 admin role。沒有別的來源。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users.is_admin" ;
+    gw:code "app/core/auth.py" , "app/core/keycloak.py" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_admin_flag_retired.py" ;
+    gw:caution "users.is_admin is retired and grants nothing; an API key carries no admin right."@en ,
+               "users.is_admin 已經不用、不授予任何權限；API key 不帶管理員權限。"@zh-TW .

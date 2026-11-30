@@ -1,0 +1,107 @@
+# Security and operations: allowlist, audit, guardrail, anomalies, offboarding, jobs, reports.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/security-and-ops.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: security-and-ops"@en , "LLM Gateway：安全與維運"@zh-TW ;
+    rdfs:comment "Security and operations: allowlist, audit, guardrail, anomalies, offboarding, jobs, reports."@en , "安全與維運：白名單、稽核、內容審查、異常、離職、背景工作、週報。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:IpAllowRule a owl:Class ;
+    rdfs:label "IP allow rule"@en , "IP 白名單規則"@zh-TW ;
+    rdfs:comment "An address range × who (accounts and / or departments; none = everyone) × a time window. With the allowlist enforcing, an API key's request needs one that covers it."@en ,
+                 "位址範圍 × 對象（帳號或部門，都沒填 = 所有人）× 時間區間。白名單啟用時，API key 的請求要有一條規則涵蓋它。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "ip_allow_rules" ;
+    gw:setting "[app].ip_allowlist_mode" ;
+    gw:code "app/services/ip_allowlist.py" ;
+    gw:doc "docs/architecture.md#api-ip-allowlist-appservicesip_allowlistpy" ;
+    gw:test "tests/test_ip_allowlist.py" ;
+    gw:caution "About keys: an SSO sign-in is not checked, and the web UI, admin and health paths never are."@en ,
+               "只管 API key：SSO 登入不檢查，網頁、後台和健康檢查也不檢查。"@zh-TW .
+
+gw:AuditRow a owl:Class ;
+    rdfs:label "Audit row"@en , "稽核紀錄"@zh-TW ;
+    rdfs:comment "One write under /admin or /dashboard, one key shown, one export, or one change a job made: who, what, outcome. Append-only."@en ,
+                 "/admin 或 /dashboard 的一次寫入、一次顯示 key、一次匯出，或背景工作的一次變更：誰、做了什麼、結果。只能新增。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "audit_log" ;
+    gw:code "app/services/audit.py" ;
+    gw:doc "docs/architecture.md#audit-log-appservicesauditpy" ;
+    gw:test "tests/test_audit_log.py" ;
+    gw:caution "Written by AuditMiddleware, never by handlers; stores usernames, never user ids."@en ,
+               "由 AuditMiddleware 寫，不由各個 handler 寫；存使用者名稱，不存 user id。"@zh-TW .
+
+gw:GuardrailVerdict a owl:Class ;
+    rdfs:label "Guardrail verdict"@en , "內容審查結果"@zh-TW ;
+    rdfs:comment "Qwen3Guard-Gen's judgement of the newest user turn of a local request: safe, controversial or unsafe, with categories. Kept in Langfuse only."@en ,
+                 "Qwen3Guard-Gen 對地端請求最新一輪使用者輸入的判斷：safe、controversial 或 unsafe，附類別。只存在 Langfuse。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:code "app/services/guardrail.py" , "app/services/langfuse_reader.py" ;
+    gw:doc "docs/architecture.md#guardrail-appservicesguardrailpy" ;
+    gw:test "tests/test_guardrail.py" ;
+    gw:caution "Local traffic only, fails open, and never billed."@en , "只審地端流量；出錯時放行；不計費。"@zh-TW .
+
+gw:AnomalyFinding a owl:Class ;
+    rdfs:label "Anomaly finding"@en , "異常紀錄"@zh-TW ;
+    rdfs:comment "What the hourly scan found about an account or the site, one row per scope × rule × local day, shown under Needs attention. Detection only."@en ,
+                 "每小時掃描對某帳號或全站的發現，每個對象 × 規則 × 本地日一列，顯示在 Needs attention。只偵測，不阻擋。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "anomaly_events" ;
+    gw:setting "ANOMALY_SCAN_INTERVAL_S" ;
+    gw:code "app/services/anomaly_scan.py" ;
+    gw:doc "docs/architecture.md#database" ;
+    gw:test "tests/test_anomaly_scan.py" .
+
+gw:OffboardingMark a owl:Class ;
+    rdfs:label "Offboarding mark"@en , "離職標記"@zh-TW ;
+    skos:altLabel "sso_disabled_at"@en ;
+    rdfs:comment "Keycloak reported this person's sign-in as disabled. monitor tells the admin; enforce also disables the account."@en ,
+                 "Keycloak 回報此人的登入已停用。monitor 模式通知管理員；enforce 模式同時停用帳號。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "users.sso_disabled_at" ;
+    gw:setting "OFFBOARDING_MODE" ;
+    gw:code "app/services/offboarding.py" ;
+    gw:doc "docs/architecture.md#people-who-left-or-moved-appservicesoffboardingpy" ;
+    gw:test "tests/test_offboarding.py" ;
+    gw:caution "What the provider said, not a permission: whether an account works is users.is_disabled alone."@en ,
+               "只是記錄 Keycloak 說了什麼，不是權限：帳號能不能用只看 users.is_disabled。"@zh-TW .
+
+gw:ScheduledJob a owl:Class ;
+    rdfs:label "Scheduled job"@en , "背景工作"@zh-TW ;
+    rdfs:comment "Periodic work inside the gateway (anomaly scan, retention, client mail, weekly reports, offboarding, overflow), claimed per interval so one worker runs it."@en ,
+                 "在 gateway 裡定期執行的工作（異常掃描、保留期限、通知信、週報、離職檢查、尖峰溢出），每個週期只由一個 worker 搶到並執行。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "scheduled_jobs" ;
+    gw:code "app/services/scheduler.py" ;
+    gw:doc "docs/architecture.md#in-gateway-jobs-appservicesschedulerpy" ;
+    gw:test "tests/test_scheduled_jobs.py" ;
+    gw:caution "Never a systemd timer or cron entry. The usage rollup is the one loop of its own."@en ,
+               "不用 systemd timer 或 cron。用量彙總是唯一自己跑迴圈的例外。"@zh-TW .
+
+gw:WeeklyReport a owl:Class ;
+    rdfs:label "Weekly report"@en , "週報"@zh-TW ;
+    rdfs:comment "One of two mails (usage, guardrail) about the last local week: tokens and cost from the usage record, latency, errors and verdicts from Langfuse."@en ,
+                 "兩封週報之一（用量、內容審查），內容是上一個本地週：token 和費用來自用量紀錄，延遲、錯誤和審查結果來自 Langfuse。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "report_schedules" ;
+    gw:code "app/services/weekly_reports.py" , "app/services/report_content.py" , "app/services/report_charts.py" ;
+    gw:doc "docs/architecture.md#weekly-reports-appservicesweekly_reportspy" ;
+    gw:test "tests/test_weekly_reports.py" .
+
+gw:AnomalyRule a owl:Class ;
+    rdfs:label "Anomaly rule"@en , "異常規則"@zh-TW ;
+    rdfs:comment "One thing the hourly scan looks for (cost_spike, off_hours, burst_rate, ...): a detect_* function of anomaly_scan, its thresholds constants beside it."@en ,
+                 "每小時掃描要找的一種狀況（cost_spike、off_hours、burst_rate…）：anomaly_scan 裡的一個 detect_* 函式，門檻是旁邊的常數。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "anomaly_events.rule" ;
+    gw:code "app/services/anomaly_scan.py" ;
+    gw:test "tests/test_anomaly_scan.py" ;
+    gw:caution "A rule about an account compares it with its own busy day, never with a median or a fixed count alone."@en ,
+               "針對帳號的規則是跟它自己的忙碌日比，不是跟中位數或固定數字比。"@zh-TW .

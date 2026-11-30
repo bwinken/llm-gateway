@@ -1,0 +1,132 @@
+# Models and routing: names, backends, tiers, the ways a request is served by another model.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/models-and-routing.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: models-and-routing"@en , "LLM Gateway：模型與路由"@zh-TW ;
+    rdfs:comment "Models and routing: names, backends, tiers, the ways a request is served by another model."@en , "模型與路由：模型名稱、後端、層級、換一個模型的幾種方式。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:ModelAlias a owl:Class ;
+    rdfs:label "Model alias"@en , "模型名稱"@zh-TW ;
+    skos:altLabel "model"@en ;
+    rdfs:comment "The name a client sends in model: one entry of [models.*], [azure_models.*] or [bedrock_models.*] in config.toml, unique across the three."@en ,
+                 "client 在 model 欄位送的名稱：config.toml 的 [models.*]、[azure_models.*] 或 [bedrock_models.*] 其中一筆，三者之間不能重複。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:setting "list_in_api" , "hidden" , "display_order" ;
+    gw:code "app/core/config.py" , "app/services/model_catalog.py" , "app/services/model_order.py" ;
+    gw:route "GET /v1/models" , "GET /admin/models" ;
+    gw:doc "docs/architecture.md#unified-v1-dispatch" ;
+    gw:test "tests/test_models_endpoint.py" , "tests/test_model_order.py" ;
+    gw:caution "Two lists, two switches: list_in_api decides GET /v1/models, hidden decides the pages. Neither refuses a request; an unknown alias falls back instead of a 404."@en ,
+               "兩份清單各有開關：list_in_api 管 GET /v1/models，hidden 管網頁。兩者都不會拒絕請求；不認得的名稱會改用替代模型，不回 404。"@zh-TW .
+
+gw:Backend a owl:Class ;
+    rdfs:label "Backend"@en , "後端"@zh-TW ;
+    skos:altLabel "vllm / azure / bedrock"@en , "local (what the pages and reports call vllm)"@en , "/aws (the URL prefix of bedrock)"@en ;
+    rdfs:comment "What serves a request: vllm (on-prem, shown as local on the pages), azure (Azure OpenAI) or bedrock (AWS Bedrock). The values are stats.SPEND_BACKENDS."@en ,
+                 "實際服務請求的一方：vllm（地端，網頁上顯示為 local）、azure（Azure OpenAI）、bedrock（AWS Bedrock）。值見 stats.SPEND_BACKENDS。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:storedIn "usage_logs.backend" ;
+    gw:code "app/routers/v1_api.py" , "app/services/vllm_proxy.py" , "app/services/azure_proxy.py" , "app/services/bedrock_proxy.py" , "app/services/stats.py" ;
+    gw:doc "docs/architecture.md#unified-v1-dispatch" ;
+    gw:test "tests/test_unified_dispatch.py" , "tests/test_service_layering.py" ;
+    gw:caution "The URL prefix is /aws, everything else (config, flags, the backend tag) says bedrock; the stored value for on-prem is vllm, not local."@en ,
+               "網址前綴是 /aws，其他地方（設定、欄位、backend 值）都叫 bedrock；地端存的值是 vllm，不是 local。"@zh-TW ;
+    gw:notToConfuseWith gw:Tier , gw:ConcurrencyPool .
+
+gw:Tier a owl:Class ;
+    rdfs:label "Tier"@en , "層級（雲端權限）"@zh-TW ;
+    skos:altLabel "everyone / azure / aws / both"@en ;
+    rdfs:comment "An account's cloud access: may it pick Azure models, AWS models, both or neither. Patches, client settings and model changes are written per tier."@en ,
+                 "帳號的雲端權限：能不能選 Azure 模型、AWS 模型、兩者或都不行。patch、client 設定和模型汰換都依層級分開寫。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:storedIn "users.can_use_azure" , "users.can_use_bedrock" ;
+    gw:code "app/services/client_settings.py" , "app/services/client_rules.py" , "app/services/model_changes.py" ;
+    gw:route "GET /v1/settings" ;
+    gw:doc "docs/architecture.md#settings-fields-v1settings" ;
+    gw:test "tests/test_status_usage.py" ;
+    gw:caution "Who may pick a cloud model, not who serves a request. A cloud alias asked for without access is served on-prem, silently."@en ,
+               "代表「能不能選雲端模型」，不是「誰服務這個請求」。沒有權限卻指定雲端模型，會默默改由地端服務。"@zh-TW ;
+    gw:notToConfuseWith gw:ConcurrencyPool .
+
+gw:ModelSubstitution a owl:Class ;
+    rdfs:label "Model substitution"@en , "換一個模型"@zh-TW ;
+    rdfs:comment "Serving a request with another model than the one it named. There are four, each for its own reason, each deciding at its own moment."@en ,
+                 "用不是請求指定的模型來服務它。共有四種，原因和決定的時機各不相同。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:code "app/routers/v1_api.py" ;
+    gw:doc "docs/architecture.md#unified-v1-dispatch" .
+
+gw:StandIn a owl:Class ;
+    rdfs:subClassOf gw:ModelSubstitution ;
+    rdfs:label "Stand-in"@en , "替代模型"@zh-TW ;
+    skos:altLabel "fallback model"@en , "X-Model-Fallback"@en ;
+    rdfs:comment "An on-prem model that is down, or a name the gateway does not have, is served by another on-prem model (model_fallback.pick: exact, then same type, then any alive). Per request."@en ,
+                 "地端模型掛了，或名稱不認得時，改由另一個地端模型服務（model_fallback.pick：同名、同類型、任何活著的）。每個請求各自決定。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:code "app/services/model_fallback.py" , "app/services/vllm_proxy.py" ;
+    gw:route "GET /v1/status" ;
+    gw:doc "docs/architecture.md#vllm-proxy-appservicesvllm_proxypy" ;
+    gw:test "tests/test_model_fallback.py" , "tests/test_failover.py" ;
+    gw:caution "The pages name the same stand-in through model_catalog.fallback_target: never a guess of their own."@en ,
+               "網頁顯示的替代模型也經過 model_catalog.fallback_target，不能自己猜。"@zh-TW ;
+    gw:notToConfuseWith gw:PeakOverflow , gw:RateLimitFallback , gw:CloudBudgetFallback .
+
+gw:PeakOverflow a owl:Class ;
+    rdfs:subClassOf gw:ModelSubstitution ;
+    rdfs:label "Peak overflow"@en , "尖峰溢出"@zh-TW ;
+    skos:altLabel "overflow"@en , "overflow_to"@en , "stay"@en ;
+    rdfs:comment "While an on-prem server's queue stays long, a job moves whole accounts (people who allow it) onto the cloud model each on-prem model names in overflow_to, and back later. Per account and server, never per request."@en ,
+                 "地端伺服器排隊一直很長時，背景工作把整個帳號（允許的人）搬到該模型 overflow_to 指定的雲端模型，之後再搬回來。以帳號和伺服器為單位，不是每個請求。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:setting "overflow_to" , "[app].overflow_mode" , "OVERFLOW_TICK_S" ;
+    gw:storedIn "overflow_servers" , "overflow_stays" , "usage_logs.overflow" , "users.can_overflow_cloud" ;
+    gw:code "app/services/overflow.py" ;
+    gw:doc "docs/architecture.md#peak-overflow-appservicesoverflowpy" ;
+    gw:test "tests/test_overflow.py" ;
+    gw:caution "A stay is a lease the job renews: a stopped job returns everyone on-prem. If the cloud refuses, the request is served on-prem."@en ,
+               "stay 是背景工作續約的租約：工作停了，所有人會回到地端。雲端拒絕時改由地端服務。"@zh-TW ;
+    gw:notToConfuseWith gw:RateLimitFallback , gw:CloudBudgetFallback .
+
+gw:RateLimitFallback a owl:Class ;
+    rdfs:subClassOf gw:ModelSubstitution ;
+    rdfs:label "Rate-limit fallback"@en , "限流改用"@zh-TW ;
+    rdfs:comment "A cloud entry answered 429: the next entry its rate_limit_fallback names, on the same backend, before the client got a byte, up to 3 hops."@en ,
+                 "雲端回 429 時，改用 rate_limit_fallback 指定的下一筆，同一個後端，在 client 收到任何資料前，最多 3 次。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:setting "rate_limit_fallback" ;
+    gw:code "app/services/rate_limit_fallback.py" ;
+    gw:doc "docs/architecture.md#rate-limit-fallback-appservicesrate_limit_fallbackpy" ;
+    gw:test "tests/test_rate_limit_fallback.py" ;
+    gw:notToConfuseWith gw:CloudBudgetFallback .
+
+gw:CloudBudgetFallback a owl:Class ;
+    rdfs:subClassOf gw:ModelSubstitution ;
+    rdfs:label "Cloud budget fallback"@en , "雲端額度用完改走地端"@zh-TW ;
+    rdfs:comment "An account whose cloud cap is spent is served on-prem instead of a 429, only when [app].cloud_budget_fallback is on, and only on /v1/*."@en ,
+                 "帳號的雲端上限用完時改由地端服務、不回 429。只在 [app].cloud_budget_fallback 打開時，而且只限 /v1/*。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:setting "[app].cloud_budget_fallback" ;
+    gw:code "app/routers/v1_api.py" , "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
+    gw:test "tests/test_cloud_budget_fallback.py" .
+
+gw:ConcurrencyPool a owl:Class ;
+    rdfs:label "Concurrency pool"@en , "併發池"@zh-TW ;
+    skos:altLabel "local / cloud"@en ;
+    rdfs:comment "Which count a request's concurrency lease goes into: local or cloud, by the backend that will really serve it."@en ,
+                 "請求的併發租約算在哪一邊：local 或 cloud，依實際服務它的後端決定。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:storedIn "concurrency_leases.pool" ;
+    gw:code "app/services/concurrency.py" , "app/routers/v1_api.py" ;
+    gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
+    gw:test "tests/test_concurrency_limit.py" ;
+    gw:caution "A cloud alias served on-prem (no access, cloud budget fallback) counts as local; an overflowed request counts as cloud."@en ,
+               "雲端模型名稱但由地端服務的請求（沒權限、雲端額度改走地端）算 local；尖峰溢出的請求算 cloud。"@zh-TW .

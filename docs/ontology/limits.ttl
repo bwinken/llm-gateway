@@ -1,0 +1,87 @@
+# Limits: what an account may spend or run at once.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/limits.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: limits"@en , "LLM Gateway：限制"@zh-TW ;
+    rdfs:comment "Limits: what an account may spend or run at once."@en , "限制：帳號能花多少、同時跑多少。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:AccountLimit a owl:Class ;
+    rdfs:label "Account limit"@en , "帳號限制"@zh-TW ;
+    rdfs:comment "A bound on what one account may spend or run at once."@en , "限制一個帳號能花多少、同時跑多少。"@zh-TW ;
+    gw:area "limits" ;
+    gw:code "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" .
+
+gw:DailyLimit a owl:Class ;
+    rdfs:subClassOf gw:AccountLimit ;
+    rdfs:label "Daily limit"@en , "每日額度"@zh-TW ;
+    rdfs:comment "What an account may spend in a local day, all backends together. Spent: a 429 with Retry-After until local midnight."@en ,
+                 "帳號一個本地日能花的金額，所有後端合計。用完回 429，Retry-After 到本地午夜。"@zh-TW ;
+    gw:area "limits" ;
+    gw:storedIn "users.daily_limit_usd" ;
+    gw:setting "[app].default_daily_limit_usd" ;
+    gw:code "app/core/deps.py" , "app/routers/admin/common.py" ;
+    gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
+    gw:test "tests/test_daily_limit.py" ;
+    gw:caution "0 is a $0 budget, never unlimited."@en , "0 代表額度 $0，不是無上限。"@zh-TW ;
+    gw:notToConfuseWith gw:CloudCap .
+
+gw:CloudCap a owl:Class ;
+    rdfs:subClassOf gw:AccountLimit ;
+    rdfs:label "Cloud cap"@en , "雲端每日上限"@zh-TW ;
+    skos:altLabel "azure_daily_limit_usd (retired)"@en , "bedrock_daily_limit_usd (retired)"@en ;
+    rdfs:comment "One cap for Azure and Bedrock together, for accounts with cloud access: the account's own, or the [app] default when it has none."@en ,
+                 "Azure 和 Bedrock 合計的單一上限，只對有雲端權限的帳號：帳號自己的，沒有就用 [app] 的預設值。"@zh-TW ;
+    gw:area "limits" ;
+    gw:storedIn "users.cloud_daily_limit_usd" ;
+    gw:setting "[app].cloud_daily_limit_usd" ;
+    gw:code "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
+    gw:test "tests/test_cloud_limit.py" ;
+    gw:caution "NULL means follow the [app] default, not no cap. Read it only through deps.effective_cloud_limit."@en ,
+               "NULL 代表沿用 [app] 預設值，不是沒有上限。只能透過 deps.effective_cloud_limit 讀。"@zh-TW .
+
+gw:ConcurrencyLimit a owl:Class ;
+    rdfs:subClassOf gw:AccountLimit ;
+    rdfs:label "Concurrency limit"@en , "併發上限"@zh-TW ;
+    rdfs:comment "How many requests one account may have running at once, counted per pool (concurrency_limit local, concurrency_cloud_limit cloud) with leases."@en ,
+                 "一個帳號同時能跑幾個請求，依併發池分開算（local 看 concurrency_limit、cloud 看 concurrency_cloud_limit），用租約計數。"@zh-TW ;
+    gw:area "limits" ;
+    gw:setting "[app].concurrency_limit_mode" , "[app].concurrency_limit" , "[app].concurrency_cloud_limit" ;
+    gw:storedIn "concurrency_leases" , "users.concurrency_waived" ;
+    gw:code "app/services/concurrency.py" , "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
+    gw:test "tests/test_concurrency_limit.py" ;
+    gw:caution "Unlimited is mode off, never 0. A lease is held for the whole stream."@en ,
+               "無上限是 mode 設 off，不是 0。租約在整個串流期間都會保留。"@zh-TW .
+
+gw:OffPeak a owl:Class ;
+    rdfs:label "Off-peak hours"@en , "離峰時段"@zh-TW ;
+    rdfs:comment "Hours (Asia/Taipei, may cross midnight, optionally weekends) when the local concurrency limit is lifted."@en ,
+                 "解除地端併發上限的時段（台北時間，可跨午夜，可含週末）。"@zh-TW ;
+    gw:area "limits" ;
+    gw:setting "[app].concurrency_offpeak_start" , "[app].concurrency_offpeak_end" ;
+    gw:code "app/services/concurrency.py" ;
+    gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
+    gw:test "tests/test_concurrency_limit.py" ;
+    gw:caution "Lifts the local pool only; a request still takes its lease then."@en ,
+               "只解除 local；離峰時請求還是會拿租約。"@zh-TW .
+
+gw:OverflowBudget a owl:Class ;
+    rdfs:label "Overflow budget"@en , "尖峰溢出預算"@zh-TW ;
+    rdfs:comment "What peak overflow may spend in a day, for the whole site: nobody new at the stop percentage, everyone back at 100 %."@en ,
+                 "尖峰溢出全站一天能花的錢：到停止比例不再搬新的人，到 100 % 全部搬回。"@zh-TW ;
+    gw:area "limits" ;
+    gw:storedIn "overflow_budget" ;
+    gw:setting "[app].overflow_daily_budget_usd" ;
+    gw:code "app/services/overflow.py" ;
+    gw:doc "docs/architecture.md#peak-overflow-appservicesoverflowpy" ;
+    gw:test "tests/test_overflow.py" .

@@ -1,0 +1,146 @@
+# Surfaces: the groups of routes and the credential each takes.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/surfaces.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: surfaces"@en , "LLM Gateway：入口"@zh-TW ;
+    rdfs:comment "Surfaces: the groups of routes and the credential each takes."@en , "入口：各組路由，以及各自接受的憑證。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+
+gw:Surface a owl:Class ;
+    rdfs:label "Surface"@en , "入口"@zh-TW ;
+    rdfs:comment "A group of routes with its own sign-in and its own promises."@en , "一組路由，各有自己的登入方式和承諾。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers" ;
+    gw:doc "docs/architecture.md#request-flow" .
+
+gw:ModelApi a owl:Class ;
+    rdfs:subClassOf gw:Surface ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiKey ] ;
+    rdfs:label "Model API"@en , "模型 API"@zh-TW ;
+    skos:altLabel "/v1 inference"@en , "/azure/v1"@en , "/aws/v1"@en ;
+    rdfs:comment "The routes that call a model: billed, limited, routed to a backend. By API key only."@en ,
+                 "會呼叫模型的路由：計費、受限制、分派到後端。只收 API key。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/v1_api.py" , "app/routers/azure_api.py" , "app/routers/aws_api.py" ;
+    gw:route "POST /v1/chat/completions" , "POST /v1/messages" , "GET /v1/models" ;
+    gw:doc "docs/architecture.md#unified-v1-dispatch" ;
+    gw:test "tests/test_unified_dispatch.py" ;
+    gw:notToConfuseWith gw:AccountEndpoints .
+
+gw:AccountEndpoints a owl:Class ;
+    rdfs:subClassOf gw:Surface ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiKey ] ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+    rdfs:label "Account endpoints"@en , "帳號端點"@zh-TW ;
+    skos:altLabel "/v1/me, /v1/status, /v1/usage, ..."@en ;
+    rdfs:comment "What an account reads and reports about itself, the dashboard's data as JSON. By API key or SSO sign-in; never billed; changed by addition only."@en ,
+                 "帳號讀取、回報自己的資訊，也就是 dashboard 的資料（JSON）。收 API key 或 SSO 登入；不計費；只能新增不能改。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/account_api.py" , "app/services/account_view.py" , "app/services/account_schema.py" ;
+    gw:route "GET /v1/me" , "GET /v1/status" , "GET /v1/usage" ;
+    gw:doc "docs/architecture.md#account-endpoints-v1me-v1status-v1usage-v1service-accounts-v1notices-v1settings" ;
+    gw:test "tests/test_status_usage.py" , "tests/test_account_schema.py" ;
+    gw:caution "Shares the /v1 prefix with the model API and nothing else. X-On-Behalf-Of is refused here."@en ,
+               "和模型 API 共用 /v1 前綴，除此之外毫無關係。這裡不接受 X-On-Behalf-Of。"@zh-TW .
+
+gw:Dashboard a owl:Class ;
+    rdfs:subClassOf gw:Surface ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+    rdfs:label "Dashboard"@en , "使用者 dashboard"@zh-TW ;
+    rdfs:comment "A person's page, and what an API key must never do: a key in full, regenerating one, the patch scripts. By SSO sign-in only."@en ,
+                 "個人頁面，以及 API key 絕不能做的事：看完整 key、重新產生 key、下載 patch 腳本。只收 SSO 登入。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/dashboard" , "app/services/dashboard_view.py" , "app/templates/dashboard.html" ;
+    gw:route "GET /dashboard" ;
+    gw:doc "docs/architecture.md#dashboard-approutersdashboard" ;
+    gw:test "tests/test_dashboard_api.py" .
+
+gw:AdminPanel a owl:Class ;
+    rdfs:subClassOf gw:Surface ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+    rdfs:label "Admin panel"@en , "管理後台"@zh-TW ;
+    rdfs:comment "/admin, /admin/models and /admin/guide: by SSO sign-in with the admin scope."@en ,
+                 "/admin、/admin/models、/admin/guide：SSO 登入且有管理員權限。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/admin" , "app/templates/admin.html" , "app/services/admin_nav.py" , "app/services/admin_guide.py" ;
+    gw:route "GET /admin" , "GET /admin/guide" ;
+    gw:doc "docs/architecture.md#admin-users-tab-apptemplates_admin_user_tablehtml" ;
+    gw:test "tests/test_admin.py" .
+
+gw:KeyForToken a owl:Class ;
+    rdfs:subClassOf gw:Surface ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+    rdfs:label "Key for a token"@en , "用 token 換 key"@zh-TW ;
+    skos:altLabel "POST /auth/api-key"@en ;
+    rdfs:comment "How a terminal tool signs in: it sends its SSO token once and receives the account's existing API key."@en ,
+                 "終端工具的登入方式：送一次 SSO token，換回帳號既有的 API key。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/auth_api.py" ;
+    gw:route "POST /auth/api-key" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_auth_exchange.py" ;
+    gw:caution "Returns the existing key and never issues one; throttled, allowlisted and audited."@en ,
+               "回傳既有的 key，從不發新的；有失敗次數限制、IP 白名單和稽核紀錄。"@zh-TW .
+
+gw:WelcomePages a owl:Class ;
+    rdfs:subClassOf gw:Surface ;
+    rdfs:label "Welcome pages"@en , "歡迎頁"@zh-TW ;
+    rdfs:comment "/ and /setup: the welcome page and the Windows setup page, behind the proxy's sign-in."@en ,
+                 "/ 和 /setup：歡迎頁和 Windows 安裝頁，在 proxy 的登入後面。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:setting "SETUP_PAGE_ENABLED" ;
+    gw:code "app/routers/web_ui.py" ;
+    gw:route "GET /" , "GET /setup" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_setup_page.py" .
+
+gw:HealthAndVersion a owl:Class ;
+    rdfs:subClassOf gw:Surface ;
+    rdfs:label "Health and version"@en , "健康檢查與版本"@zh-TW ;
+    rdfs:comment "The routes without a key: the probes, /metrics, and GET /v1/version, which says which API versions are served."@en ,
+                 "不需要 key 的路由：健康檢查、/metrics，以及說明提供哪些 API 版本的 GET /v1/version。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/health_api.py" , "app/core/api_versions.py" ;
+    gw:route "GET /healthz" , "GET /readyz" , "GET /v1/version" ;
+    gw:doc "docs/architecture.md#health-probes-approutershealth_apipy" ;
+    gw:test "tests/test_health_probes.py" , "tests/test_api_version.py" ;
+    gw:caution "/readyz gates on the database only; GET /v1/version is the one route under /v1 without a key and says nothing about the site."@en ,
+               "/readyz 只看資料庫；GET /v1/version 是 /v1 底下唯一不需要 key 的路由，不透露任何站內資訊。"@zh-TW .
+
+gw:ApiDocs a owl:Class ;
+    rdfs:subClassOf gw:Surface ;
+    rdfs:label "API docs"@en , "API 文件"@zh-TW ;
+    rdfs:comment "/docs and openapi.json: every route outside /admin described to one plan."@en ,
+                 "/docs 和 openapi.json：/admin 以外的每條路由，照同一個格式描述。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/main.py" , "app/core/api_docs.py" ;
+    gw:route "GET /docs" , "GET /openapi.json" ;
+    gw:doc "docs/architecture.md#api-versions-get-v1version" ;
+    gw:test "tests/test_account_schema.py" .
+
+gw:Route a owl:Class ;
+    rdfs:label "Route"@en , "路由"@zh-TW ;
+    rdfs:comment "One method and path the gateway registers. Its individuals are generated from the app into abox.ttl, each with the module that serves it and its surface."@en ,
+                 "gateway 註冊的一個 method + path。實例由 app 產生到 abox.ttl，各自標明服務它的模組和所屬入口。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers" , "docs/endpoints.md" ;
+    gw:doc "docs/architecture.md#request-flow" ;
+    gw:test "tests/test_endpoint_inventory.py" .
+
+gw:ApiVersion a owl:Class ;
+    rdfs:label "API version"@en , "API 版本"@zh-TW ;
+    rdfs:comment "A version of the API a client builds against (stable, deprecated with a sunset, or nightly), as api_versions.VERSIONS declares it."@en ,
+                 "client 據以開發的 API 版本（stable、有停用日期的 deprecated、或 nightly），以 api_versions.VERSIONS 為準。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/core/api_versions.py" ;
+    gw:route "GET /v1/version" ;
+    gw:doc "docs/architecture.md#api-versions-get-v1version" ;
+    gw:test "tests/test_api_version.py" ;
+    gw:caution "A breaking change is a new version; an addition is not."@en , "破壞相容的改動才需要新版本；新增欄位不用。"@zh-TW .

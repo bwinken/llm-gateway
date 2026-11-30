@@ -1,34 +1,50 @@
-"""``docs/ontology.ttl`` says what each concept of the gateway is and where
-it lives. It is only worth opening while that is true, so everything it
-names is checked here against the code: the files, tables, columns, routes,
-settings, tests and doc anchors, and every table belongs to a concept.
+"""``docs/ontology/`` says what each concept of the gateway is and where it
+lives. It is only worth opening while that is true, so everything it names
+is checked here against the code: the files, tables, columns, routes,
+settings, tests and doc anchors; every table belongs to a concept; each
+term is declared in the file it belongs to; and the generated ``abox.ttl``
+is what the code says now.
 
-rdflib is a dev dependency: nothing in the gateway reads the file."""
+rdflib is a dev dependency: nothing in the gateway reads these files."""
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-TTL = ROOT / "docs" / "ontology.ttl"
-NS = "https://github.com/bwinken/llm-gateway/blob/main/docs/ontology.ttl#"
-AREAS = {"identity", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops", "surfaces"}
+DIR = ROOT / "docs" / "ontology"
+NS = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#"
+BASE = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/"
+AREAS = {"identity", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops", "surfaces", "code"}
 LANGS = {"en", "zh-TW"}
 
 rdflib = pytest.importorskip("rdflib")
 from rdflib import OWL, RDF, RDFS, Literal, Namespace, URIRef  # noqa: E402
+from rdflib.compare import isomorphic  # noqa: E402
 
 GW = Namespace(NS)
 
 
+def _parse(*paths: Path):
+    g = rdflib.Graph()
+    for p in paths:
+        g.parse(p, format="turtle")
+    return g
+
+
+@pytest.fixture(scope="module")
+def files() -> dict[str, object]:
+    return {p.name: _parse(p) for p in sorted(DIR.glob("*.ttl"))}
+
+
 @pytest.fixture(scope="module")
 def graph():
-    g = rdflib.Graph()
-    g.parse(TTL, format="turtle")
-    return g
+    return _parse(*sorted(DIR.glob("*.ttl")))
 
 
 def _ours(g, kind) -> set[URIRef]:
@@ -43,16 +59,53 @@ def _langs(g, subject, prop) -> set[str]:
     return {o.language for o in g.objects(subject, prop) if isinstance(o, Literal)}
 
 
-# ── the file itself ──
+def _script():
+    spec = importlib.util.spec_from_file_location("ontology_script", ROOT / "scripts" / "ontology.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-def test_it_parses_and_has_concepts_and_relations(graph):
-    assert len(_ours(graph, OWL.Class)) >= 30
-    assert len(_ours(graph, OWL.ObjectProperty)) >= 20
+
+# ── the files and what goes in which ──
+
+def test_it_parses_and_has_concepts_relations_and_individuals(graph):
+    assert len(_ours(graph, OWL.Class)) >= 50
+    assert len(_ours(graph, OWL.ObjectProperty)) >= 40
+    assert len(_ours(graph, OWL.NamedIndividual)) >= 250  # routes alone are more
+
+
+def test_gateway_ttl_imports_every_file_and_the_catalog_finds_each(files):
+    names = sorted(n for n in files if n != "gateway.ttl")
+    imported = {str(o) for o in files["gateway.ttl"].objects(None, OWL.imports)}
+    assert imported == {BASE + n for n in names}
+    catalog = ET.parse(DIR / "catalog-v001.xml").getroot()
+    mapped = {e.get("name"): e.get("uri") for e in catalog}
+    assert mapped == {BASE + n: n for n in files}
+    for name, g in files.items():  # each file is the ontology its IRI says
+        assert (URIRef(BASE + name), RDF.type, OWL.Ontology) in g, name
+
+
+def test_each_term_is_declared_once_in_the_file_it_belongs_to(files):
+    where: dict[URIRef, list[str]] = {}
+    for name, g in files.items():
+        for kind in (OWL.Class, OWL.ObjectProperty, OWL.AnnotationProperty, OWL.NamedIndividual):
+            for term in _ours(g, kind):
+                where.setdefault(term, []).append(name)
+    assert {t: n for t, n in where.items() if len(n) != 1} == {}
+    for name, g in files.items():
+        for cls in _ours(g, OWL.Class):
+            area = str(next(g.objects(cls, GW.area)))
+            assert name == f"{area}.ttl", f"{cls} is in {name}, its area is {area}"
+        assert not _ours(g, OWL.ObjectProperty) or name == "relations.ttl", f"a relation in {name}"
+        assert not _ours(g, OWL.AnnotationProperty) or name == "core.ttl", f"an annotation property in {name}"
+        assert not _ours(g, OWL.NamedIndividual) or name == "abox.ttl", f"an individual in {name}"
 
 
 def test_every_term_it_uses_is_declared(graph):
     # A typo (gw:SeviceAccount) would otherwise be a new, silent node.
-    declared = _ours(graph, OWL.Class) | _ours(graph, OWL.ObjectProperty) | _ours(graph, OWL.AnnotationProperty)
+    declared = set()
+    for kind in (OWL.Class, OWL.ObjectProperty, OWL.AnnotationProperty, OWL.NamedIndividual):
+        declared |= _ours(graph, kind)
     used = {t for triple in graph for t in triple if isinstance(t, URIRef) and str(t).startswith(NS)}
     assert sorted(used - declared) == []
 
@@ -62,9 +115,10 @@ def test_every_term_is_labelled_and_explained_in_both_languages(graph):
         assert _langs(graph, term, RDFS.label) >= LANGS, term
     for cls in _ours(graph, OWL.Class):
         assert _langs(graph, cls, RDFS.comment) >= LANGS, cls
-        for prop in ("caution",):
-            if (cls, GW[prop], None) in graph:
-                assert _langs(graph, cls, GW[prop]) >= LANGS, (cls, prop)
+        if (cls, GW.caution, None) in graph:
+            assert _langs(graph, cls, GW.caution) >= LANGS, cls
+    for ind in _ours(graph, OWL.NamedIndividual):
+        assert list(graph.objects(ind, RDFS.label)), ind
 
 
 def test_every_concept_has_its_area_and_its_code(graph):
@@ -76,12 +130,23 @@ def test_every_concept_has_its_area_and_its_code(graph):
 
 def test_every_relation_is_an_edge_between_two_concepts(graph):
     # One domain and one range, both concepts here: that is what a viewer
-    # draws as an edge.
+    # draws as an edge, whichever files the two concepts are in.
     classes = _ours(graph, OWL.Class)
     for prop in _ours(graph, OWL.ObjectProperty):
         domains, ranges = list(graph.objects(prop, RDFS.domain)), list(graph.objects(prop, RDFS.range))
         assert len(domains) == 1 and domains[0] in classes, prop
         assert len(ranges) == 1 and ranges[0] in classes, prop
+
+
+def test_an_individual_is_of_a_concept_and_its_links_fit_their_ends(graph):
+    classes = _ours(graph, OWL.Class)
+    for ind in _ours(graph, OWL.NamedIndividual):
+        types = {t for t in graph.objects(ind, RDF.type) if t != OWL.NamedIndividual}
+        assert len(types) == 1 and types <= classes, ind
+    for prop in _ours(graph, OWL.ObjectProperty):
+        domain, rng = next(graph.objects(prop, RDFS.domain)), next(graph.objects(prop, RDFS.range))
+        for s, o in graph.subject_objects(prop):
+            assert (s, RDF.type, domain) in graph and (o, RDF.type, rng) in graph, (s, prop, o)
 
 
 def test_not_to_confuse_with_points_at_a_concept(graph):
@@ -95,7 +160,7 @@ def test_not_to_confuse_with_points_at_a_concept(graph):
 # ── what it names exists ──
 
 def test_every_path_exists(graph):
-    for subject, path in _values(graph, "code") + [(s, p) for s, p in _values(graph, "test")]:
+    for subject, path in _values(graph, "code") + _values(graph, "test"):
         assert (ROOT / path).exists(), f"{subject}: {path}"
     for _, path in _values(graph, "test"):
         assert path.startswith("tests/test_") and path.endswith(".py"), path
@@ -119,7 +184,7 @@ def test_every_table_and_column_exists(graph):
 
 def test_every_table_belongs_to_a_concept(graph):
     named = {where.partition(".")[0] for _, where in _values(graph, "storedIn")}
-    assert sorted(set(_tables()) - named) == [], "a table no concept in docs/ontology.ttl stores"
+    assert sorted(set(_tables()) - named) == [], "a table no concept in docs/ontology stores"
 
 
 def _registered_routes() -> set[str]:
@@ -176,3 +241,55 @@ def test_the_anchor_slug_is_githubs():
     # The slugs CLAUDE.md already links to.
     assert _slug("Account endpoints (`/v1/me`, `/v1/status`)") == "account-endpoints-v1me-v1status"
     assert _slug("Unified `/v1/*` dispatch") == "unified-v1-dispatch"
+
+
+# ── the generated part ──
+
+def test_abox_is_what_the_code_says_now():
+    # A new check, job, route or table changes it: run
+    # uv run python scripts/ontology.py abox, and commit docs/ontology/abox.ttl.
+    assert (DIR / "abox.ttl").read_text(encoding="utf-8") == _script().build_abox()
+
+
+def test_abox_has_what_the_code_fixes_and_no_account(graph):
+    from app.services.client_checks import CHECKS
+
+    labels = {str(o) for ind in _ours(graph, OWL.NamedIndividual) for o in graph.objects(ind, RDFS.label)}
+    assert {"vllm", "azure", "bedrock", "everyone", "both", "local", "cloud", "v1"} <= labels
+    assert {c.id for c in CHECKS} <= {label.split()[0] for label in labels}
+    assert {"anomaly_scan", "cost_spike", "users", "GET /v1/me", "app/services/overflow.py"} <= labels
+    # Nothing from a database: the only things typed as an account are none.
+    for cls in (GW.Account, GW.Person, GW.ServiceAccount, GW.ApiKey, GW.Department):
+        assert list(graph.subjects(RDF.type, cls)) == [], cls
+
+
+def test_a_concept_is_linked_to_its_modules_tables_and_routes(graph):
+    assert (GW.ServiceAccount, GW.implementedIn, GW["mod.app.services.stats"]) in graph
+    assert (GW.ServiceAccount, GW.inTable, GW["table.users"]) in graph
+    assert (GW.AccountEndpoints, GW.atRoute, URIRef(NS + "route/GET/v1/me")) in graph
+    route = URIRef(NS + "route/GET/v1/me")
+    assert (route, GW.onSurface, GW.AccountEndpoints) in graph
+    assert (route, GW.handledBy, GW["mod.app.routers.account_api"]) in graph
+
+
+def test_every_route_has_a_surface(graph):
+    surfaces = {c for c in _ours(graph, OWL.Class) if (c, RDFS.subClassOf, GW.Surface) in graph}
+    routes = list(graph.subjects(RDF.type, GW.Route))
+    assert len(routes) == len({r for r in _registered_routes() if not r.startswith("HEAD ")})
+    for route in routes:
+        assert set(graph.objects(route, GW.onSurface)) <= surfaces and list(graph.objects(route, GW.onSurface)), route
+
+
+def test_merge_is_one_file_with_everything(graph):
+    merged = _script().merge()
+    onto = list(merged.subjects(RDF.type, OWL.Ontology))
+    assert onto == [URIRef(BASE + "gateway.ttl")]
+    assert list(merged.objects(None, OWL.imports)) == []
+    headers = {URIRef(BASE + p.name) for p in DIR.glob("*.ttl")} - {URIRef(BASE + "gateway.ttl")}
+    kept = rdflib.Graph()
+    for t in graph:
+        if t[0] not in headers and t[1] != OWL.imports:
+            kept.add(t)
+    # Only the per-file headers and the imports are gone (blank nodes differ
+    # between two parses, so compared as graphs).
+    assert isomorphic(merged, kept)

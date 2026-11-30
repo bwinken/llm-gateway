@@ -1,0 +1,84 @@
+# Core: the annotation properties every other file uses.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: core"@en , "LLM Gateway：核心"@zh-TW ;
+    rdfs:comment "Core: the annotation properties every other file uses."@en , "核心：其他檔案共用的 annotation property。"@zh-TW .
+
+gw:area a owl:AnnotationProperty ;
+    rdfs:label "area"@en , "區塊"@zh-TW ;
+    rdfs:comment "Which part of the gateway, and so which file declares it: identity, models-and-routing, limits, usage, client-governance, security-and-ops, surfaces, code."@en ,
+                 "屬於 gateway 的哪一塊，也就是由哪個檔案宣告。"@zh-TW .
+
+gw:storedIn a owl:AnnotationProperty ;
+    rdfs:label "stored in"@en , "存在"@zh-TW ;
+    rdfs:comment "A database table, or table.column."@en , "資料庫的 table 或 table.column。"@zh-TW .
+
+gw:code a owl:AnnotationProperty ;
+    rdfs:label "code"@en , "程式碼"@zh-TW ;
+    rdfs:comment "A file or directory of this repository, relative to its root."@en , "repo 裡的檔案或目錄（相對路徑）。"@zh-TW .
+
+gw:route a owl:AnnotationProperty ;
+    rdfs:label "route"@en , "路由"@zh-TW ;
+    rdfs:comment "A route the gateway registers, as METHOD /path (docs/endpoints.md lists them all)."@en ,
+                 "gateway 註冊的路由，寫成 METHOD /path。"@zh-TW .
+
+gw:setting a owl:AnnotationProperty ;
+    rdfs:label "setting"@en , "設定"@zh-TW ;
+    rdfs:comment "A setting that changes it: a config.toml key ([app].x, or a per-model key) or an environment variable."@en ,
+                 "會影響它的設定：config.toml 的鍵，或環境變數。"@zh-TW .
+
+gw:test a owl:AnnotationProperty ;
+    rdfs:label "test"@en , "測試"@zh-TW ;
+    rdfs:comment "The test file that pins its rules."@en , "釘住它規則的測試檔。"@zh-TW .
+
+gw:doc a owl:AnnotationProperty ;
+    rdfs:label "documentation"@en , "文件"@zh-TW ;
+    rdfs:comment "Its section in docs/architecture.md."@en , "docs/architecture.md 裡的章節。"@zh-TW .
+
+gw:caution a owl:AnnotationProperty ;
+    rdfs:label "caution"@en , "注意"@zh-TW ;
+    rdfs:comment "What is easy to get wrong about it."@en , "容易搞錯的地方。"@zh-TW .
+
+gw:notToConfuseWith a owl:AnnotationProperty ;
+    rdfs:label "not to confuse with"@en , "不要和它混淆"@zh-TW ;
+    rdfs:comment "A concept it is easily mixed up with (read both ways)."@en , "容易混在一起的概念（雙向）。"@zh-TW .
+
+# ── Links the generated abox.ttl adds (scripts/ontology.py), never written by hand ──
+
+gw:implementedIn a owl:AnnotationProperty ;
+    rdfs:label "implemented in"@en , "實作於"@zh-TW ;
+    rdfs:comment "A concept to a module or package of app/, from its gw:code."@en , "概念連到 app/ 底下的模組或 package，取自它的 gw:code。"@zh-TW .
+
+gw:inTable a owl:AnnotationProperty ;
+    rdfs:label "in table"@en , "存在表"@zh-TW ;
+    rdfs:comment "A concept or relation to a table, from its gw:storedIn."@en , "概念或關係連到 table，取自它的 gw:storedIn。"@zh-TW .
+
+gw:atRoute a owl:AnnotationProperty ;
+    rdfs:label "at route"@en , "路由"@zh-TW ;
+    rdfs:comment "A concept to a route, from its gw:route."@en , "概念連到路由，取自它的 gw:route。"@zh-TW .
+
+gw:onSurface a owl:AnnotationProperty ;
+    rdfs:label "on surface"@en , "屬於入口"@zh-TW ;
+    rdfs:comment "A route to the surface it belongs to, by the router module that serves it."@en , "路由連到它所屬的入口，依服務它的 router 模組決定。"@zh-TW .
+
+gw:status a owl:AnnotationProperty ;
+    rdfs:label "status"@en , "狀態"@zh-TW ;
+    rdfs:comment "The stage of a client check (active, deprecated, retired) or the status of an API version (stable, deprecated, nightly)."@en ,
+                 "client 檢查的階段（active、deprecated、retired），或 API 版本的狀態（stable、deprecated、nightly）。"@zh-TW .
+
+gw:path a owl:AnnotationProperty ;
+    rdfs:label "path"@en , "路徑"@zh-TW ;
+    rdfs:comment "A module's or package's path in the repository, or a route's path."@en , "模組或 package 在 repo 裡的路徑，或路由的路徑。"@zh-TW .
+
+gw:covers a owl:AnnotationProperty ;
+    rdfs:label "covers"@en , "涵蓋"@zh-TW ;
+    rdfs:comment "An API version to the surfaces it covers: the account endpoints, the model API, POST /auth/api-key and /dashboard/api/*. An annotation, since it points at a class, not at an individual."@en ,
+                 "API 版本連到它涵蓋的入口：帳號端點、模型 API、POST /auth/api-key 和 /dashboard/api/*。指向的是類別而不是實例，所以用 annotation。"@zh-TW .
