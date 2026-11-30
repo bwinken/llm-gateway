@@ -22,7 +22,7 @@ NS = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#"
 BASE = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/"
 AREAS = {"identity", "applications", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops",
          "surfaces", "code", "core"}
-ROLES = {"user", "admin", "operations", "governance", "auditor", "finance", "security", "developer"}
+ROLES = {"user", "integrator", "admin", "operations", "governance", "auditor", "finance", "security", "developer"}
 ALIGNED = {  # the standard vocabularies alignments.ttl may point at
     "https://schema.org/", "http://www.w3.org/ns/prov#", "http://xmlns.com/foaf/0.1/",
     "http://www.w3.org/ns/org#", "http://www.w3.org/2006/time#", "http://www.w3.org/ns/hydra/core#",

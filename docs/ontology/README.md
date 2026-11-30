@@ -14,6 +14,7 @@ The same concept is asked about by several roles (a daily limit: the user wants 
 | Role | Asks about |
 |---|---|
 | `views/user.ttl` · User 使用者 | which models, what is left, why a request was refused, the key, what to fix |
+| `views/integrator.ttl` · Client integrator 前端與工具整合者 | building a GUI or TUI: which routes, how to sign in from a browser or a terminal, what an answer promises, which version, applying settings and fixes, reporting installs, errors |
 | `views/admin.ttl` · Admin 管理員 | accounts and access, models, congestion, client rules, announcements, reports |
 | `views/operations.ttl` · Operations 維運 | is it up, is it congested, are its jobs and database healthy, backups, moving it |
 | `views/governance.ttl` · AI governance AI 治理 | which models for whom, when prompts leave the premises, what is screened and recorded |
@@ -27,7 +28,7 @@ The same concept is asked about by several roles (a daily limit: the user wants 
 | Viewer | How |
 |---|---|
 | **Protégé** | *File → Open* `gateway.ttl`. `catalog-v001.xml` beside it lets Protégé find the files it imports. *OntoGraf* draws the graph; select a class for its annotations, an individual (a question, a route, a check) under *Individuals*. |
-| **WebVOWL** | It takes one file and does not follow imports, so merge first: `uv run python scripts/ontology.py merge -o gateway-all.ttl`. **One role's picture:** `--view finance` (or `user`, `admin`, `operations`, `governance`, `auditor`, `security`, `developer`) keeps only the concepts that role asks about, their superclasses and the edges between them. `--format xml` for RDF/XML. Don't commit the output. |
+| **WebVOWL** | It takes one file and does not follow imports, so merge first: `uv run python scripts/ontology.py merge -o gateway-all.ttl`. **One role's picture:** `--view finance` (or `user`, `integrator`, `admin`, `operations`, `governance`, `auditor`, `security`, `developer`) keeps only the concepts that role asks about, their superclasses and the edges between them. `--format xml` for RDF/XML. Don't commit the output. |
 | **GraphDB**, any RDF store | Load every `.ttl` here (`views/` included), or a merged file. |
 
 ## The files

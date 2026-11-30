@@ -24,6 +24,7 @@
                 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/alignments.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/abox.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/user.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/integrator.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/operations.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/governance.ttl> ,

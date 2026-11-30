@@ -333,8 +333,8 @@ def merge(view: str = ""):
     """Every file of docs/ontology as one graph, under one ontology header
     (WebVOWL takes a single file and cannot follow local imports).
 
-    With ``view`` (user, admin, operations, governance, auditor, finance,
-    security, developer): only
+    With ``view`` (user, integrator, admin, operations, governance, auditor,
+    finance, security, developer): only
     what that role is interested in, the concepts its questions involve, their
     superclasses and the relations between them, so a viewer draws the
     role's own picture."""
@@ -426,7 +426,7 @@ def main() -> int:
     m = sub.add_parser("merge", help="write every file as one, for a viewer")
     m.add_argument("-o", "--output", help="file to write (default: stdout)")
     m.add_argument("--format", choices=("turtle", "xml"), default="turtle")
-    m.add_argument("--view", default="", help="only one role's view: user, admin, operations, governance, auditor, finance, security, developer")
+    m.add_argument("--view", default="", help="only one role's view: user, integrator, admin, operations, governance, auditor, finance, security, developer")
     k = sub.add_parser("ask", help="run the competency questions and print their answers")
     k.add_argument("--role", default="", help="only this role's questions")
     args = parser.parse_args()

@@ -15,6 +15,7 @@
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/alignments.ttl" uri="alignments.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/abox.ttl" uri="abox.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/user.ttl" uri="views/user.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/integrator.ttl" uri="views/integrator.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl" uri="views/admin.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/operations.ttl" uri="views/operations.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/governance.ttl" uri="views/governance.ttl"/>

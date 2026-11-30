@@ -87,8 +87,8 @@ gw:covers a owl:AnnotationProperty ;
 
 gw:Role a owl:Class ;
     rdfs:label "Role"@en , "角色"@zh-TW ;
-    rdfs:comment "Someone who looks at the gateway with interests of their own: a user, an admin, operations, AI governance, an auditor, finance, security, a developer."@en ,
-                 "以自己的角度看 gateway 的人：使用者、管理員、維運、AI 治理、稽核、財務、資安、開發維護者。"@zh-TW ;
+    rdfs:comment "Someone who looks at the gateway with interests of their own: a user, a client integrator (GUI, TUI), an admin, operations, AI governance, an auditor, finance, security, a developer."@en ,
+                 "以自己的角度看 gateway 的人：使用者、前端與工具整合者（GUI、TUI）、管理員、維運、AI 治理、稽核、財務、資安、開發維護者。"@zh-TW ;
     gw:area "core" ;
     gw:code "docs/ontology/views" .
 
