@@ -22,7 +22,8 @@ answer is no:
 - **oauth2-proxy**: what ``deploy/.env`` must say at the switch, and
   whether its container will trust Keycloak: it sees only the public CAs,
   not this host's trust store, so a company CA has to be handed to it
-  (``OAUTH2_PROXY_PROVIDER_CA_FILES``).
+  (``OAUTH2_PROXY_PROVIDER_CA_FILES``), and whether Logout ends the
+  Keycloak session too (``OAUTH2_PROXY_BACKEND_LOGOUT_URL``).
 
 It reads and never writes: not the database, not Keycloak, not a setting.
 Nothing here runs in the gateway; it is a script's module, kept under
@@ -768,6 +769,48 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 CA_SETTING = "OAUTH2_PROXY_PROVIDER_CA_FILES"
+LOGOUT_SETTING = "OAUTH2_PROXY_BACKEND_LOGOUT_URL"
+
+
+def logout_url(issuer: str) -> str:
+    """What ``OAUTH2_PROXY_BACKEND_LOGOUT_URL`` should be for this realm:
+    its RP-initiated logout endpoint, with the session's ID token as the
+    hint (oauth2-proxy fills in ``{id_token}``), so Keycloak knows which
+    session to end and asks nobody to confirm."""
+    return f"{issuer.rstrip('/')}/protocol/openid-connect/logout?id_token_hint={{id_token}}"
+
+
+def check_sign_out(deploy_env: dict[str, str], kc: dict[str, str], compose_text: str = "") -> Check:
+    """Does the web UI's Logout end the Keycloak session too?
+
+    ``/oauth2/sign_out`` deletes oauth2-proxy's cookie only. Keycloak's own
+    session lives on Keycloak's domain, which this site cannot touch, so
+    the next page goes to Keycloak and comes back signed in without a
+    password: Logout looks as if it did nothing. oauth2-proxy ends that
+    session from the server when ``OAUTH2_PROXY_BACKEND_LOGOUT_URL`` is
+    set. Never a ``fail``: without it everything works except Logout."""
+    wanted = logout_url(kc["issuer"])
+    switched = deploy_env.get("OIDC_ISSUER_URL", "") == kc["issuer"]
+    have = deploy_env.get(LOGOUT_SETTING, "")
+    if not have:
+        return Check(
+            "oauth2-proxy", "Logout", WARN if switched else TODO,
+            "Logout deletes the gateway's cookie only; Keycloak's session stays, and the next page signs the "
+            "person straight back in",
+            f"In deploy/.env: {LOGOUT_SETTING}={wanted} (then docker compose up -d)",
+        )
+    if compose_text and LOGOUT_SETTING not in compose_text:
+        return Check("oauth2-proxy", "Logout", WARN,
+                     f"this deploy/docker-compose.yml does not pass {LOGOUT_SETTING} to the container",
+                     "It is an older copy: update the repository (git pull), then docker compose up -d")
+    endpoint = wanted.partition("?")[0]
+    if not have.startswith(endpoint + "?") or "id_token_hint={id_token}" not in have:
+        return Check(
+            "oauth2-proxy", "Logout", WARN, f"{have}: not this realm's logout with the session's ID token",
+            f"In deploy/.env: {LOGOUT_SETTING}={wanted} (without id_token_hint={{id_token}} Keycloak does not "
+            "know which session to end)",
+        )
+    return Check("oauth2-proxy", "Logout", OK, "ends the Keycloak session too", "")
 
 
 def publicly_trusted(url: str) -> bool | None:
@@ -825,6 +868,7 @@ def check_oauth2_proxy(
             "4 32k; (as in deploy/llm-gateway-example.nginx.conf). Without them the sign-in comes back as a 502 "
             "('upstream sent too big header') or a 400 ('Request Header Or Cookie Too Large')",
         ))
+    out.append(check_sign_out(deploy_env, kc, compose_text))
     ca = deploy_env.get(CA_SETTING, "")
     if not ca:
         if public is False:

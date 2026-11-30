@@ -98,6 +98,16 @@ services:
       # 這裡刻意不寫值：沒設定時容器裡根本不會有這個變數，行為和原本一樣。
       OAUTH2_PROXY_PROVIDER_CA_FILES:
 
+      # ─── 登出時一併結束 SSO 的登入（Keycloak）───
+      # /oauth2/sign_out 只刪得掉本站的 cookie；SSO 那邊的登入還在的話，下一頁
+      # 就不必輸密碼又登回來，看起來像沒登出。設了這個，oauth2-proxy 刪 cookie 時
+      # 會從伺服器端呼叫這個網址（{id_token} 換成這個 session 的 ID token），
+      # 由 Keycloak 結束它的登入。用的信任設定和上面的 CA 相同。
+      # 在 deploy/.env 設：
+      #   OAUTH2_PROXY_BACKEND_LOGOUT_URL=<OIDC_ISSUER_URL>/protocol/openid-connect/logout?id_token_hint={id_token}
+      # 這裡刻意不寫值：沒設定時容器裡根本不會有這個變數，登出和原本一樣。
+      OAUTH2_PROXY_BACKEND_LOGOUT_URL:
+
     volumes:
       # 沒設定時掛的是 /dev/null（一個空檔案，沒有任何作用）。
       - ${OAUTH2_PROXY_PROVIDER_CA_FILES:-/dev/null}:${OAUTH2_PROXY_PROVIDER_CA_FILES:-/tmp/no-provider-ca}:ro

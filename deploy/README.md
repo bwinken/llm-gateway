@@ -247,6 +247,10 @@ OAUTH2_CLIENT_SECRET=<the client's secret>
 # Shorter than the access token lifespan, or the web UI turns 401 once the
 # first token expires. (Not set = 1h, what AuthCenter uses.)
 OAUTH2_COOKIE_REFRESH=4m
+# Logout ends the Keycloak session too, not only the gateway's cookie
+# (write {id_token} as it is: oauth2-proxy fills it in). Remove it when going
+# back to AuthCenter.
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/protocol/openid-connect/logout?id_token_hint={id_token}
 ```
 
 **3. Gateway (`.env`)**
@@ -273,6 +277,7 @@ Everyone signs in again. Then check: the dashboard opens under your existing acc
 - **Every page answers 500** right after the switch, and the nginx error log says `auth request unexpected status: 502`: oauth2-proxy is not running. `docker logs llm-gateway-oauth2-proxy --tail 20` says why. `x509: certificate signed by unknown authority`: Keycloak's certificate is from an internal CA, and the container sees only the public CAs, not this host's trust store. Set `OAUTH2_PROXY_PROVIDER_CA_FILES=<absolute path of the CA's PEM on this host>` in `deploy/.env` (readable by others; the compose file mounts it into the container) and run `docker compose up -d` again. `issuer did not match`: `OIDC_ISSUER_URL` is not letter for letter the realm's own. `no such host`: the container cannot resolve Keycloak's name (`extra_hosts` in the compose file).
 - **Signing in at Keycloak works, then a 502 (or being asked to sign in again)**, and the nginx error log says `upstream sent too big header`: Keycloak's session is larger than one cookie (oauth2-proxy logs *Multiple cookies are required*), and nginx's default buffers cannot hold oauth2-proxy's answer, so the cookie never reaches the browser. Add `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;` to **both** `location /oauth2/` and `location = /oauth2/auth` of the site (the example file has them), then `nginx -t` and reload. With only the first, sign-in works and every page after it is a 500.
 - **`400 Request Header Or Cookie Too Large`** after signing in: the browser sends those cookies back in one `Cookie` header, over nginx's 8k default. Add `large_client_header_buffers 4 32k;` to the site's `server` block (the example file has it).
+- **Logout does nothing** (the next page is signed in again without a password): Keycloak's session is still there. `/oauth2/sign_out` deletes only the gateway's cookie; set `OAUTH2_PROXY_BACKEND_LOGOUT_URL` as in step 2 and run `docker compose up -d`. If it is set, `docker logs llm-gateway-oauth2-proxy` says `error while calling backend logout` with the reason. A cookie under the old name after `OAUTH2_COOKIE_NAME` was changed is not read by oauth2-proxy and signs nobody in.
 - **401 on every page after a few minutes**: `OAUTH2_COOKIE_REFRESH` is not shorter than the access token lifespan.
 - **401 right away**: the gateway log says why (`JWT issuer mismatch`: `KEYCLOAK_ISSUER_URL` is not the token's `iss`; `Keycloak signing keys not read`: the gateway cannot reach Keycloak or does not trust its certificate; `JWT audience mismatch`: `KEYCLOAK_CLIENT_ID` is not the client oauth2-proxy uses).
 - **403 `Insufficient scope`**: the account lacks the client role `read`.

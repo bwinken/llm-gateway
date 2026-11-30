@@ -222,6 +222,9 @@ OAUTH2_CLIENT_SECRET=<client 的 secret>
 # 要比 access token 的壽命短，否則第一張 token 過期後 Web UI 就會變成 401。
 #（不設 = 1h，AuthCenter 用的值。）
 OAUTH2_COOKIE_REFRESH=4m
+# 登出時連 Keycloak 的登入一起結束，不只刪掉 gateway 的 cookie
+#（{id_token} 照寫：oauth2-proxy 會自己填入）。改回 AuthCenter 時拿掉。
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/protocol/openid-connect/logout?id_token_hint={id_token}
 ```
 
 **3. Gateway（`.env`）**
@@ -248,6 +251,7 @@ systemctl --user restart llm-gateway
 - **切換後每個網頁都回 500**，nginx error log 有 `auth request unexpected status: 502`：oauth2-proxy 沒在跑，`docker logs llm-gateway-oauth2-proxy --tail 20` 會說原因。`x509: certificate signed by unknown authority`：Keycloak 的憑證是內部 CA 簽的，而容器只認公開的 CA，看不到主機的信任清單。在 `deploy/.env` 設 `OAUTH2_PROXY_PROVIDER_CA_FILES=<主機上 CA 憑證（PEM）的絕對路徑>`（要讓其他使用者讀得到；compose 檔會把它掛進容器），再跑一次 `docker compose up -d`。`issuer did not match`：`OIDC_ISSUER_URL` 跟 realm 自稱的不是一字不差。`no such host`：容器解析不到 Keycloak 的網域（compose 檔裡的 `extra_hosts`）。
 - **在 Keycloak 登入成功，回來卻是 502（或又被要求登入）**，nginx error log 有 `upstream sent too big header`：Keycloak 的 session 一個 cookie 放不下（oauth2-proxy 的 log 會有 *Multiple cookies are required*），nginx 預設的緩衝區裝不下 oauth2-proxy 的回應，cookie 送不到瀏覽器。在網站設定檔的 `location /oauth2/` 和 `location = /oauth2/auth` **兩個都**加上 `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;`（範例檔已經有），然後 `nginx -t` 並 reload。只加第一個的話，登入會成功，之後每一頁都是 500。
 - **登入後出現 `400 Request Header Or Cookie Too Large`**：瀏覽器把那幾個 cookie 放在同一行 `Cookie` header 送回來，超過 nginx 預設的 8k。在網站設定檔的 `server` 區塊加 `large_client_header_buffers 4 32k;`（範例檔已經有）。
+- **按 Logout 沒反應**（下一頁不用輸密碼又登入了）：Keycloak 的登入還在。`/oauth2/sign_out` 只刪 gateway 的 cookie；照第 2 步設 `OAUTH2_PROXY_BACKEND_LOGOUT_URL`，再跑 `docker compose up -d`。已經設了的話，`docker logs llm-gateway-oauth2-proxy` 會有 `error while calling backend logout` 和原因。改過 `OAUTH2_COOKIE_NAME` 之後留在瀏覽器裡的舊名稱 cookie，oauth2-proxy 不會讀，不會讓任何人保持登入。
 - **幾分鐘後每一頁都變成 401**：`OAUTH2_COOKIE_REFRESH` 沒有比 access token 的壽命短。
 - **一登入就是 401**：gateway 的 log 會寫原因（`JWT issuer mismatch`：`KEYCLOAK_ISSUER_URL` 和 token 的 `iss` 不同；`Keycloak signing keys not read`：gateway 連不到 Keycloak 或不信任它的憑證；`JWT audience mismatch`：`KEYCLOAK_CLIENT_ID` 不是 oauth2-proxy 用的那個 client）。
 - **403 `Insufficient scope`**：這個帳號沒有 client role `read`。

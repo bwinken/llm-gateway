@@ -276,7 +276,11 @@ OAUTH2_CLIENT_ID=llm_gateway
 OAUTH2_CLIENT_SECRET=<the secret from step 2>
 # Shorter than the Access Token Lifespan, or every page turns 401 once the first token expires
 OAUTH2_COOKIE_REFRESH=4m
+# Logout ends the Keycloak session too (write {id_token} as it is: oauth2-proxy fills it in)
+OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://<keycloak>/realms/<realm>/protocol/openid-connect/logout?id_token_hint={id_token}
 ```
+
+Why the last line: *Logout* (`/oauth2/sign_out`) deletes oauth2-proxy's cookie, on the gateway's domain. Keycloak's own session is a cookie on Keycloak's domain, which the gateway cannot touch, so the next page goes to Keycloak, which signs the person straight back in without a password: Logout looks as if it did nothing. With the line, oauth2-proxy also calls Keycloak's logout endpoint from the server, with the session's ID token, and Keycloak ends that session (and with it every other application signed in through it in that browser). It trusts Keycloak's certificate the same way as the sign-in (the CA below). Nothing to set in Keycloak's console. The preflight gives the line for your realm (*oauth2-proxy* → *Logout*).
 
 With an internal CA oauth2-proxy must be given it too. Its container sees only the public CAs, **not this host's trust store**, so a company CA this host trusts is still unknown to it. Without it oauth2-proxy does not start (`x509: certificate signed by unknown authority` in `docker logs llm-gateway-oauth2-proxy`) and every page answers 500. In `deploy/.env`, the absolute path of the CA's PEM on this host:
 
@@ -322,6 +326,7 @@ systemctl --user restart llm-gateway
 - [ ] the dashboard opens under your own account, with the same API key
 - [ ] `/admin` opens for an account with `admin` and answers 403 for one without
 - [ ] wait longer than the Access Token Lifespan and reload: still signed in
+- [ ] *Logout*, then open the dashboard again: Keycloak asks for the password
 - [ ] an API request works as before
 - [ ] `scripts/keycloak_preflight.py` once more: `SSO_PROVIDER` says `keycloak` and the oauth2-proxy part is all `ok`
 
@@ -332,7 +337,7 @@ Afterwards `view-clients` and `view-realm` can be taken off the checking client 
 ## 10. Going back to AuthCenter
 
 1. Remove `SSO_PROVIDER=keycloak` from `.env` (the `KEYCLOAK_*` values may stay).
-2. Put AuthCenter's values back in `deploy/.env` (`OIDC_ISSUER_URL`, `OAUTH2_CLIENT_ID`, `OAUTH2_CLIENT_SECRET`) and remove `OAUTH2_COOKIE_REFRESH`.
+2. Put AuthCenter's values back in `deploy/.env` (`OIDC_ISSUER_URL`, `OAUTH2_CLIENT_ID`, `OAUTH2_CLIENT_SECRET`) and remove `OAUTH2_COOKIE_REFRESH` and `OAUTH2_PROXY_BACKEND_LOGOUT_URL`.
 3. Apply with the same two commands.
 
 Neither the switch nor going back changes an account, a key or usage. The leaver check is not affected and can stay on.
