@@ -45,6 +45,15 @@ def _totals(entry: dict | None) -> dict:
     }
 
 
+def _cache_counts(entry: dict) -> dict:
+    """An ``aggregate`` entry's prompt-cache reads and writes (both part of
+    its ``input_tokens``), for a model row."""
+    return {
+        "cached_tokens": int(entry.get("cached_tokens", 0) or 0),
+        "cache_write_tokens": int(entry.get("cache_write_tokens", 0) or 0),
+    }
+
+
 def get_user_daily_summary(session: Session, user_id: int) -> dict:
     """Total tokens, cost, and request count for today (Asia/Taipei day).
 
@@ -311,6 +320,7 @@ def get_usage_sources(session: Session, user: User, period: str = "month") -> li
             "input_tokens": int(entry["input_tokens"]),
             "output_tokens": int(entry["output_tokens"]),
             "cost_usd": round(float(entry["cost_usd"]), 6),
+            **_cache_counts(entry),
         })
     catalog = model_catalog.current_catalog_keys() if by_via else {}
     labels = service_account_labels(session, [via for via in by_via if via])
@@ -599,6 +609,7 @@ def get_owned_apps_summary(session: Session, owner_id: int) -> list[dict]:
             "input_tokens": int(entry["input_tokens"]),
             "output_tokens": int(entry["output_tokens"]),
             "cost_usd": round(float(entry["cost_usd"]), 6),
+            **_cache_counts(entry),
         })
     catalog = model_catalog.current_catalog_keys() if rows_by_id else {}
     # What each sent for its users (X-On-Behalf-Of): on those users' bills,
@@ -661,6 +672,7 @@ def get_model_breakdown(
             "input_tokens": int(entry["input_tokens"]),
             "output_tokens": int(entry["output_tokens"]),
             "cost_usd": round(float(entry["cost_usd"]), 6),
+            **_cache_counts(entry),
         }
         for (model, model_type, backend, overflow), entry in groups.items()
     ]

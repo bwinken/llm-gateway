@@ -358,6 +358,13 @@ class UsageLog(SQLModel, table=True):
     # reports); this only says which application it came through. No foreign
     # key, like ``user_id``: usage outlives a deleted account.
     via_user_id: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+    # Prompt-cache counts as the downstream reported them, both already part
+    # of ``input_tokens``: read from the cache (``cached_input_price_per_1m``)
+    # and written to it (``cache_write_input_price_per_1m``, Anthropic models
+    # on Bedrock). Recorded beside the cost so a report can say how much of
+    # the input the cache served; 0 where a backend reports none.
+    cached_tokens: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+    cache_write_tokens: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
     created_at: NaiveDatetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -400,6 +407,9 @@ class UsageDaily(SQLModel, table=True):
     output_tokens: int = Field(default=0, sa_column=sa.Column(sa.BigInteger, nullable=False))
     cost_usd: Decimal = Field(default=Decimal("0"), sa_column=sa.Column(sa.Numeric(16, 6), nullable=False))
     empty_turns: int = Field(default=0, sa_column=sa.Column(sa.BigInteger, nullable=False))
+    # Sums of usage_logs.cached_tokens / cache_write_tokens (part of input_tokens).
+    cached_tokens: int = Field(default=0, sa_column=sa.Column(sa.BigInteger, nullable=False, server_default="0"))
+    cache_write_tokens: int = Field(default=0, sa_column=sa.Column(sa.BigInteger, nullable=False, server_default="0"))
 
 
 class UsageRollupState(SQLModel, table=True):
@@ -829,3 +839,4 @@ class AuditLog(SQLModel, table=True):
     status: int = Field(default=0)       # response status; 500 if the handler raised
     client: str = Field(default="")      # request.client.host
     detail: str = Field(default="{}")
+

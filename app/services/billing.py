@@ -126,6 +126,15 @@ def _calc_cost(
     )["total"]
 
 
+def _count(value: Any) -> int:
+    """A token count a downstream reported, as a non-negative int (0 for
+    anything else): it is stored, and a bad value must not lose the row."""
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _log_usage_sync(
     user_id: int,
     username: str,
@@ -138,6 +147,8 @@ def _log_usage_sync(
     backend: str = "vllm",
     overflow: bool = False,
     via_user_id: int = 0,
+    cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> None:
     """Synchronous DB write — meant to run in a thread via run_in_executor."""
     try:
@@ -153,6 +164,8 @@ def _log_usage_sync(
                 backend=backend,
                 overflow=overflow,
                 via_user_id=via_user_id,
+                cached_tokens=_count(cached_tokens),
+                cache_write_tokens=_count(cache_write_tokens),
             )
             session.add(log)
             session.commit()
@@ -437,6 +450,7 @@ def overflow_from() -> str | None:
     return _overflow_from.get()
 
 
+
 def _submit_background(fn: Any, *args: Any) -> None:
     """Run ``fn(*args)`` off the event loop, fire-and-forget: the usage-log
     DB write and the Langfuse generation.
@@ -550,4 +564,7 @@ def _log_usage(
         # The service account that sent this for ``user`` (X-On-Behalf-Of),
         # 0 for a request with the account's own key. The row is ``user``'s.
         via_user_id(user),
+        # Kept beside the cost they priced, for the cache hit rate in reports.
+        cached_tokens,
+        cache_write_tokens,
     )

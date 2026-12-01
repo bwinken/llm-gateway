@@ -144,12 +144,15 @@ def _merge(
             entry = out[key] = {
                 "requests": 0, "input_tokens": 0, "output_tokens": 0,
                 "cost_usd": Decimal("0"), "empty_turns": 0,
+                "cached_tokens": 0, "cache_write_tokens": 0,
             }
         entry["requests"] += requests
         entry["input_tokens"] += int(row[n_dims + 1] or 0)
         entry["output_tokens"] += int(row[n_dims + 2] or 0)
         entry["cost_usd"] += _as_decimal(row[n_dims + 3])
         entry["empty_turns"] += int(row[n_dims + 4] or 0)
+        entry["cached_tokens"] += int(row[n_dims + 5] or 0)
+        entry["cache_write_tokens"] += int(row[n_dims + 6] or 0)
 
 
 def aggregate(
@@ -168,7 +171,9 @@ def aggregate(
     is 0 on a request an account sent with its own key).
 
     Returns ``{key: {"requests", "input_tokens", "output_tokens",
-    "cost_usd" (Decimal), "empty_turns"}}`` where ``key`` is the tuple of
+    "cost_usd" (Decimal), "empty_turns", "cached_tokens",
+    "cache_write_tokens"}}`` (the last two: prompt-cache reads and writes,
+    part of ``input_tokens``) where ``key`` is the tuple of
     ``dims`` values in the order given (``day`` as a ``date``, ``overflow``
     as a ``bool``); with no dims
     the single key is ``()``. Groups without requests are absent.
@@ -201,6 +206,8 @@ def aggregate(
                 func.sum(UsageDaily.output_tokens),
                 func.sum(UsageDaily.cost_usd),
                 func.sum(UsageDaily.empty_turns),
+                func.sum(UsageDaily.cached_tokens),
+                func.sum(UsageDaily.cache_write_tokens),
             )
             .where(UsageDaily.day >= start)
             .where(UsageDaily.day < split)
@@ -226,6 +233,8 @@ def aggregate(
                 func.sum(UsageLog.output_tokens),
                 func.sum(UsageLog.cost_usd),
                 func.sum(_empty_turn_case()),
+                func.sum(UsageLog.cached_tokens),
+                func.sum(UsageLog.cache_write_tokens),
             )
             .where(UsageLog.created_at >= local_day_start_utc_of(split))
             .where(UsageLog.created_at < local_day_start_utc_of(end))
@@ -274,6 +283,8 @@ def rollup_day(session: Session, day: date) -> int:
             func.coalesce(func.sum(UsageLog.output_tokens), 0),
             func.coalesce(func.sum(UsageLog.cost_usd), 0),
             func.coalesce(func.sum(_empty_turn_case()), 0),
+            func.coalesce(func.sum(UsageLog.cached_tokens), 0),
+            func.coalesce(func.sum(UsageLog.cache_write_tokens), 0),
         )
         .where(UsageLog.created_at >= local_day_start_utc_of(day))
         .where(UsageLog.created_at < local_day_start_utc_of(day + timedelta(days=1)))
@@ -282,7 +293,8 @@ def rollup_day(session: Session, day: date) -> int:
     result = session.execute(
         sa.insert(UsageDaily).from_select(
             ["day", *_GROUP_COLUMNS,
-             "requests", "input_tokens", "output_tokens", "cost_usd", "empty_turns"],
+             "requests", "input_tokens", "output_tokens", "cost_usd", "empty_turns",
+             "cached_tokens", "cache_write_tokens"],
             src,
         )
     )

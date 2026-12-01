@@ -649,11 +649,13 @@ class TestWhereItCameFrom:
             assert block["sources"] == [
                 {"source": "own_key", "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 2.0,
                  "models": [{"model": "test-llm", "backend": "onprem", "type": "llm", "overflow": False,
-                             "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 2.0}]},
+                             "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 2.0,
+                             "cached_input_tokens": 0, "cache_write_input_tokens": 0}]},
                 {"source": "service_account", "service_account": "chat-app",
                  "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 1.5,
                  "models": [{"model": "test-llm", "backend": "onprem", "type": "llm", "overflow": False,
-                             "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 1.5}]},
+                             "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 1.5,
+                             "cached_input_tokens": 0, "cache_write_input_tokens": 0}]},
             ]
             # They add up to the period's own totals.
             for key in ("requests", "input_tokens", "output_tokens", "cost_usd"):

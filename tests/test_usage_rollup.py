@@ -32,11 +32,11 @@ def _user(session, username: str, org: str = "", service: bool = False) -> User:
 
 def _log(session, user: User, when: datetime, *, cost: str = "0.010000", model: str = "m1",
          model_type: str = "llm", backend: str = "vllm", out: int = 10,
-         endpoint: str = "/v1/chat/completions") -> None:
+         endpoint: str = "/v1/chat/completions", cached: int = 0, cache_write: int = 0) -> None:
     session.add(UsageLog(
         user_id=user.id, model=model, model_type=model_type, input_tokens=100,
         output_tokens=out, cost_usd=Decimal(cost), endpoint=endpoint, backend=backend,
-        created_at=when,
+        cached_tokens=cached, cache_write_tokens=cache_write, created_at=when,
     ))
 
 
@@ -58,11 +58,12 @@ def history(db_session):
         day = today - timedelta(days=back)
         _log(db_session, alice, _at_local(day, 0, 0, 0), cost="0.100000")          # first instant of the day
         _log(db_session, alice, _at_local(day, 23, 59, 59), cost="0.200000",       # last second of the day
-             model="m2", backend="azure", endpoint="/v1/messages")
+             model="m2", backend="azure", endpoint="/v1/messages", cached=60)
         if back % 3 == 0:
             _log(db_session, bob, _at_local(day, 12), cost="1.000000", model_type="vlm", out=1)
         if back % 2 == 0:
-            _log(db_session, bot, _at_local(day, 9), cost="5.000000", backend="bedrock")
+            _log(db_session, bot, _at_local(day, 9), cost="5.000000", backend="bedrock",
+                 cached=30, cache_write=50)
         if back % 5 == 0:   # an account deleted since: delete_user keeps its usage
             db_session.add(UsageLog(user_id=9999, model="m1", model_type="llm", input_tokens=1,
                                     output_tokens=1, cost_usd=Decimal("3"), endpoint="/v1/messages",

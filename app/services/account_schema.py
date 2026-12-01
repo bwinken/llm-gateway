@@ -166,6 +166,12 @@ class ModelUsage(TypedDict):
     input_tokens: int
     output_tokens: int
     cost_usd: float
+    cached_input_tokens: Annotated[int, Field(
+        description="Of input_tokens, how many the backend's prompt cache served. Counted from 2026-12; 0 before, and where a backend reports none.",
+    )]
+    cache_write_input_tokens: Annotated[int, Field(
+        description="Of input_tokens, how many were written to the prompt cache (Anthropic models on AWS). Counted from 2026-12.",
+    )]
     overflow: NotRequired[Annotated[bool, Field(
         description="True: a cloud model served in place of a congested on-prem one. Only in the account's own usage.",
     )]]
@@ -195,6 +201,8 @@ class UsageToday(TypedDict):
     requests: int
     input_tokens: int
     output_tokens: int
+    cached_input_tokens: int
+    cache_write_input_tokens: int
     cost_usd: float
     models: list[ModelUsage]
     sources: list[UsageSource]
@@ -205,6 +213,8 @@ class UsageMonth(TypedDict):
     requests: int
     input_tokens: int
     output_tokens: int
+    cached_input_tokens: int
+    cache_write_input_tokens: int
     cost_usd: float
     models: list[ModelUsage]
     sources: list[UsageSource]

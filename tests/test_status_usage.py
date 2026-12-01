@@ -473,7 +473,8 @@ class TestApps:
             {"username": "app_batch10", "daily_limit_usd": 50.0, "legacy_key": True,
              "month": {"requests": 2, "input_tokens": 2000, "output_tokens": 1000, "cost_usd": 3.5, "models": [
                  {"model": "test-llm", "backend": "onprem", "type": "llm",
-                  "requests": 2, "input_tokens": 2000, "output_tokens": 1000, "cost_usd": 3.5},
+                  "requests": 2, "input_tokens": 2000, "output_tokens": 1000, "cost_usd": 3.5,
+                  "cached_input_tokens": 0, "cache_write_input_tokens": 0},
              ]},
              **nothing_for_users},
         ]

@@ -236,6 +236,10 @@ def _model_usage_row(row: dict) -> dict:
         "input_tokens": row["input_tokens"],
         "output_tokens": row["output_tokens"],
         "cost_usd": row["cost_usd"],
+        # Of input_tokens, how many the backend's prompt cache served, and
+        # how many were written to it (counted from 2026-12; 0 before).
+        "cached_input_tokens": int(row.get("cached_tokens", 0)),
+        "cache_write_input_tokens": int(row.get("cache_write_tokens", 0)),
     }
     if "overflow" in row:
         # The account's own usage (``/v1/usage``). True: it asked for an
@@ -280,6 +284,8 @@ def usage(user: User, days: int) -> dict:
             "requests": sum(r["requests"] for r in rows),
             "input_tokens": sum(r["input_tokens"] for r in rows),
             "output_tokens": sum(r["output_tokens"] for r in rows),
+            "cached_input_tokens": sum(r.get("cached_tokens", 0) for r in rows),
+            "cache_write_input_tokens": sum(r.get("cache_write_tokens", 0) for r in rows),
             "cost_usd": _usd(sum(r["cost_usd"] for r in rows)),
             "models": [_model_usage_row(r) for r in rows],
             "sources": [_usage_source(s) for s in sources],
