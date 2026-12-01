@@ -1,27 +1,27 @@
 # Relations: every edge between two concepts, whichever files the concepts are in.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/relations.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/relations.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: relations"@en , "LLM Gateway：關係"@zh-TW ;
     rdfs:comment "Relations: every edge between two concepts, whichever files the concepts are in."@en , "關係：概念之間的每一條邊，不論概念在哪個檔案。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:ownedBy a owl:ObjectProperty ;
-    rdfs:domain gw:ServiceAccount ; rdfs:range gw:Person ;
+    rdfs:domain gw:ServiceAccount ; rdfs:range gw:PersonalAccount ;
     rdfs:label "owned by"@en , "擁有者是"@zh-TW ;
     rdfs:comment "An admin assigns people as owners; an owner sees the account's key and usage on their dashboard while in its department."@en ,
                  "由管理員指定；擁有者在同一部門時，dashboard 上看得到它的 key 和用量。"@zh-TW ;
     gw:storedIn "app_owners" .
 
 gw:actsFor a owl:ObjectProperty ;
-    rdfs:domain gw:ServiceAccount ; rdfs:range gw:Person ;
+    rdfs:domain gw:ServiceAccount ; rdfs:range gw:PersonalAccount ;
     rdfs:label "acts for"@en , "代替…送請求"@zh-TW ;
     rdfs:comment "With acts_for_users on, every model request names a person in X-On-Behalf-Of and is billed to that person."@en ,
                  "打開 acts_for_users 後，每個模型請求都要在 X-On-Behalf-Of 寫明是誰，並算在那個人身上。"@zh-TW ;
@@ -40,17 +40,24 @@ gw:holds a owl:ObjectProperty ;
     gw:storedIn "users.api_key" .
 
 gw:signsInWith a owl:ObjectProperty ;
-    rdfs:domain gw:Person ; rdfs:range gw:SsoSignIn ;
+    rdfs:domain gw:PersonalAccount ; rdfs:range gw:SsoSignIn ;
     rdfs:label "signs in with"@en , "用…登入"@zh-TW .
 
 gw:carries a owl:ObjectProperty ;
     rdfs:domain gw:SsoSignIn ; rdfs:range gw:AdminScope ;
     rdfs:label "may carry"@en , "可能帶有"@zh-TW .
 
-gw:hasTier a owl:ObjectProperty ;
-    rdfs:domain gw:Account ; rdfs:range gw:Tier ;
-    rdfs:label "has tier"@en , "屬於層級"@zh-TW ;
+gw:hasCloudAccess a owl:ObjectProperty ;
+    rdfs:domain gw:Account ; rdfs:range gw:CloudAccess ;
+    rdfs:label "has cloud access"@en , "雲端權限是"@zh-TW ;
+    skos:altLabel "has tier"@en ;
     gw:storedIn "users.can_use_azure" , "users.can_use_bedrock" .
+
+gw:readsLayer a owl:ObjectProperty ;
+    rdfs:domain gw:CloudAccess ; rdfs:range gw:Tier ;
+    rdfs:label "reads the layer"@en , "取用層級"@zh-TW ;
+    rdfs:comment "A layer of a per-tier value an account with this access may take its value from; the most specific one that has a value wins (client_settings.pick). Generated in abox.ttl from that function."@en ,
+                 "有這種權限的帳號可以從哪幾層取值；有值的層裡最具體的那層優先（client_settings.pick）。abox.ttl 由這個函式產生。"@zh-TW .
 
 gw:accepts a owl:ObjectProperty ;
     rdfs:domain gw:Surface ; rdfs:range gw:Credential ;
@@ -67,7 +74,7 @@ gw:substitutes a owl:ObjectProperty ;
     rdfs:label "substitutes"@en , "取代"@zh-TW .
 
 gw:moves a owl:ObjectProperty ;
-    rdfs:domain gw:PeakOverflow ; rdfs:range gw:Person ;
+    rdfs:domain gw:PeakOverflow ; rdfs:range gw:PersonalAccount ;
     rdfs:label "moves"@en , "搬移"@zh-TW ;
     rdfs:comment "People only, and only with can_overflow_cloud on; never a service account."@en ,
                  "只搬人，而且要 can_overflow_cloud 打開；從不搬服務帳號。"@zh-TW ;
@@ -105,12 +112,18 @@ gw:servedBy a owl:ObjectProperty ;
     rdfs:label "served by"@en , "由…服務"@zh-TW ;
     gw:storedIn "usage_logs.backend" .
 
+gw:writes a owl:ObjectProperty ;
+    rdfs:domain gw:DailyRollup ; rdfs:range gw:DailyUsageRow ;
+    rdfs:label "writes"@en , "寫入"@zh-TW ;
+    rdfs:comment "The only writer of usage_daily: the request path never writes it."@en , "usage_daily 唯一的寫入者：請求路徑從不寫它。"@zh-TW ;
+    gw:storedIn "usage_daily" .
+
 gw:sums a owl:ObjectProperty ;
-    rdfs:domain gw:DailyRollup ; rdfs:range gw:UsageRow ;
+    rdfs:domain gw:DailyUsageRow ; rdfs:range gw:UsageRow ;
     rdfs:label "sums"@en , "加總"@zh-TW .
 
 gw:perDay a owl:ObjectProperty ;
-    rdfs:domain gw:DailyRollup ; rdfs:range gw:LocalDay ;
+    rdfs:domain gw:DailyUsageRow ; rdfs:range gw:LocalDay ;
     rdfs:label "per"@en , "以…為單位"@zh-TW ;
     gw:storedIn "usage_daily.day" .
 
@@ -139,6 +152,8 @@ gw:takesValueFrom a owl:ObjectProperty ;
 gw:announcedTo a owl:ObjectProperty ;
     rdfs:domain gw:ModelChange ; rdfs:range gw:Tier ;
     rdfs:label "announced to"@en , "公告給"@zh-TW ;
+    rdfs:comment "The layers its renames are written for: everyone, azure or aws (a model change has no both layer)."@en ,
+                 "改名寫在哪幾層：everyone、azure 或 aws（模型汰換沒有 both 這層）。"@zh-TW ;
     gw:storedIn "model_changes.renames" , "model_changes.renames_azure" , "model_changes.renames_aws" .
 
 gw:renames a owl:ObjectProperty ;
@@ -178,11 +193,11 @@ gw:about a owl:ObjectProperty ;
     gw:storedIn "anomaly_events.user_id" .
 
 gw:marks a owl:ObjectProperty ;
-    rdfs:domain gw:OffboardingMark ; rdfs:range gw:Person ;
+    rdfs:domain gw:OffboardingMark ; rdfs:range gw:PersonalAccount ;
     rdfs:label "marks"@en , "標記"@zh-TW .
 
 gw:readsUsageFrom a owl:ObjectProperty ;
-    rdfs:domain gw:WeeklyReport ; rdfs:range gw:DailyRollup ;
+    rdfs:domain gw:WeeklyReport ; rdfs:range gw:DailyUsageRow ;
     rdfs:label "reads usage from"@en , "用量取自"@zh-TW ;
     rdfs:comment "Tokens, requests and cost through usage_rollup.aggregate, never from Langfuse."@en ,
                  "token、請求數和費用經過 usage_rollup.aggregate，不取自 Langfuse。"@zh-TW .
@@ -193,8 +208,34 @@ gw:sentBy a owl:ObjectProperty ;
     gw:storedIn "report_schedules.last_period" .
 
 gw:actor a owl:ObjectProperty ;
-    rdfs:domain gw:AuditRow ; rdfs:range gw:Account ;
-    rdfs:label "actor"@en , "操作者"@zh-TW .
+    rdfs:domain gw:AuditRow ; rdfs:range gw:Actor ;
+    rdfs:label "actor"@en , "操作者"@zh-TW ;
+    rdfs:comment "An account or a scheduled job (audit.record_job writes job:<name>)."@en , "帳號或背景工作（audit.record_job 寫成 job:<name>）。"@zh-TW ;
+    gw:storedIn "audit_log.actor" .
+
+gw:readsMetricsFrom a owl:ObjectProperty ;
+    rdfs:domain gw:WeeklyReport ; rdfs:range gw:LangfuseGeneration ;
+    rdfs:label "reads latency and verdicts from"@en , "延遲和審查結果取自"@zh-TW ;
+    rdfs:comment "Latency, error rate and guardrail verdicts, which exist only in Langfuse (langfuse_reader)."@en ,
+                 "延遲、錯誤率和內容審查結果，這些只存在 Langfuse（langfuse_reader）。"@zh-TW .
+
+gw:sameRequestAs a owl:ObjectProperty ;
+    rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:UsageRow ;
+    rdfs:label "for the same request as"@en , "同一個請求的"@zh-TW ;
+    rdfs:comment "Both are emitted at billing._log_usage; a failed request has a generation (_log_error) and no usage row."@en ,
+                 "兩者都在 billing._log_usage 產生；失敗的請求只有 generation（_log_error），沒有用量紀錄。"@zh-TW .
+
+gw:recordsClient a owl:ObjectProperty ;
+    rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:Application ;
+    rdfs:label "records the application"@en , "記錄應用"@zh-TW ;
+    rdfs:comment "observability.classify_client's label, as the generation's version, the client score and the client: tag."@en ,
+                 "observability.classify_client 的標籤，記在 generation 的 version、client score 和 client: tag。"@zh-TW .
+
+gw:carriesVerdict a owl:ObjectProperty ;
+    rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:GuardrailVerdict ;
+    rdfs:label "carries the verdict"@en , "帶有審查結果"@zh-TW ;
+    rdfs:comment "As the guardrail scores and guardrail_* metadata; never the screened text."@en ,
+                 "記成 guardrail score 和 guardrail_* metadata；從不記錄被審查的文字。"@zh-TW .
 
 # ── Code structure ──
 

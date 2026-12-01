@@ -2,13 +2,13 @@
 # and where it is answered. The concepts themselves are declared once, in the area files.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/operations.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/views/operations.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: the view of the operations role"@en , "LLM Gateway：維運的觀點"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:role.operations a owl:NamedIndividual , gw:Role ;
     rdfs:label "Operations"@en , "維運"@zh-TW ;
@@ -82,6 +82,7 @@ gw:cq.operations.jobs a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.operations.probes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.operations ;
+    gw:exact true ;
     rdfs:label "Which routes answer without a key, for the load balancer and monitoring?"@en ,
         "哪些路由不需要 key，給負載平衡器和監控用？"@zh-TW ;
     gw:involves gw:Route , gw:HealthAndVersion ;
@@ -92,10 +93,11 @@ gw:cq.operations.probes a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.operations.leases a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.operations ;
+    gw:exact true ;
     rdfs:label "Which operations take a concurrency lease?"@en ,
         "哪些操作會拿併發租約？"@zh-TW ;
     gw:involves gw:Endpoint , gw:ConcurrencyLimit ;
     gw:sparql """
-        SELECT ?answer WHERE { ?endpoint a gw:Endpoint ; gw:concurrencyLimited "true" ; rdfs:label ?answer . }
+        SELECT ?answer WHERE { ?endpoint a gw:Endpoint ; gw:concurrencyLimited true ; rdfs:label ?answer . }
     """ ;
     gw:expects "POST chat/completions" , "POST responses" , "POST messages" .

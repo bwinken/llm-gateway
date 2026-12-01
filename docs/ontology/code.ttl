@@ -3,18 +3,18 @@
 # (gw:implementedIn, in abox.ttl); the concepts are not filed by folder.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/code.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/code.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: code"@en , "LLM Gateway：程式碼"@zh-TW ;
     rdfs:comment "Code: packages, modules and tables. Their individuals are generated from app/ into abox.ttl."@en ,
                  "程式碼：package、模組、table。它們的實例由 app/ 產生到 abox.ttl。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:Package a owl:Class ;
     rdfs:label "Package"@en , "Package（資料夾）"@zh-TW ;

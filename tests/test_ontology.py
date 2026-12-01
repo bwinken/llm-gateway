@@ -18,8 +18,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "docs" / "ontology"
-NS = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#"
-BASE = "https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/"
+NS = "https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#"
+BASE = "https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/"
 AREAS = {"identity", "applications", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops",
          "surfaces", "code", "core"}
 ROLES = {"user", "integrator", "admin", "operations", "governance", "auditor", "finance", "security", "developer"}
@@ -30,7 +30,7 @@ ALIGNED = {  # the standard vocabularies alignments.ttl may point at
 LANGS = {"en", "zh-TW"}
 
 rdflib = pytest.importorskip("rdflib")
-from rdflib import OWL, RDF, RDFS, SKOS, Literal, Namespace, URIRef  # noqa: E402
+from rdflib import OWL, RDF, RDFS, SKOS, BNode, Literal, Namespace, URIRef  # noqa: E402
 from rdflib.compare import isomorphic  # noqa: E402
 
 GW = Namespace(NS)
@@ -168,6 +168,45 @@ def _kinds(graph, individual) -> set[URIRef]:
     return out
 
 
+def _supers(graph, cls) -> set:
+    return {c for c in graph.transitive_objects(cls, RDFS.subClassOf) if not isinstance(c, BNode)}
+
+
+def test_a_restriction_fits_its_relation(graph):
+    # A restriction says what a relation does for one class (a usage row is
+    # billed to exactly one account): it must be on a class of the relation's
+    # domain and name a class of its range, or it says something the edge
+    # does not allow.
+    restrictions = list(graph.subjects(RDF.type, OWL.Restriction))
+    assert len(restrictions) >= 15
+    for r in restrictions:
+        prop = next(graph.objects(r, OWL.onProperty))
+        domain, rng = next(graph.objects(prop, RDFS.domain)), next(graph.objects(prop, RDFS.range))
+        owners = list(graph.subjects(RDFS.subClassOf, r))
+        assert len(owners) == 1, r
+        assert domain in _supers(graph, owners[0]), (owners[0], prop)
+        fillers = [o for p in (OWL.someValuesFrom, OWL.allValuesFrom, OWL.onClass) for o in graph.objects(r, p)]
+        assert len(fillers) == 1 and rng in _supers(graph, fillers[0]), (owners[0], prop, fillers)
+
+
+def test_an_account_is_a_personal_account_or_a_service_account(graph):
+    union = next(graph.objects(GW.Account, OWL.disjointUnionOf))
+    assert set(rdflib.collection.Collection(graph, union)) == {GW.PersonalAccount, GW.ServiceAccount}
+    # The account of a human is an account, not the human.
+    assert not {str(c) for c in _supers(graph, GW.PersonalAccount)} & {
+        "http://www.w3.org/ns/prov#Person", "https://schema.org/Person", "http://xmlns.com/foaf/0.1/Person"}
+
+
+def test_cloud_access_reads_the_layers_pick_reads():
+    from app.services import client_settings
+
+    g = rdflib.Graph().parse(DIR / "abox.ttl", format="turtle")
+    for name, azure, aws in client_settings.ACCOUNTS:
+        layers = {str(next(g.objects(t, RDFS.label))) for t in g.objects(GW["access." + name], GW.readsLayer)}
+        assert layers == {t for t in client_settings.TIERS if client_settings.pick({t: t}, azure, aws)}, name
+    assert {str(next(g.objects(t, RDFS.label))) for t in g.objects(GW["access.local"], GW.readsLayer)} == {"everyone"}
+
+
 def test_not_to_confuse_with_points_at_a_concept(graph):
     classes = _ours(graph, OWL.Class)
     pairs = list(graph.subject_objects(GW.notToConfuseWith))
@@ -270,6 +309,17 @@ def test_abox_is_what_the_code_says_now():
     assert (DIR / "abox.ttl").read_text(encoding="utf-8") == _script().build_abox()
 
 
+def test_the_readme_lists_every_competency_question():
+    # A question added, changed or removed in a view changes the table: run
+    # uv run python scripts/ontology.py questions, and commit README.md.
+    script = _script()
+    text = (DIR / "README.md").read_text(encoding="utf-8")
+    table = script.questions_table()
+    assert script.readme_with_questions(text, table) == text
+    ids = {str(q).removeprefix(NS) for q, *_ in script.competency_questions(script.merge())}
+    assert ids and all(f"`{i}`" in table for i in ids)
+
+
 def test_abox_has_what_the_code_fixes_and_no_account(graph):
     from app.services.client_checks import CHECKS
 
@@ -278,7 +328,7 @@ def test_abox_has_what_the_code_fixes_and_no_account(graph):
     assert {c.id for c in CHECKS} <= {label.split()[0] for label in labels}
     assert {"anomaly_scan", "cost_spike", "users", "GET /v1/me", "app/services/overflow.py"} <= labels
     # Nothing from a database: the only things typed as an account are none.
-    for cls in (GW.Account, GW.Person, GW.ServiceAccount, GW.ApiKey, GW.Department):
+    for cls in (GW.Account, GW.PersonalAccount, GW.ServiceAccount, GW.ApiKey, GW.Department, GW.Actor):
         assert list(graph.subjects(RDF.type, cls)) == [], cls
 
 
@@ -392,7 +442,10 @@ def test_an_endpoint_is_its_routes_under_every_prefix(graph):
     # The rule in CLAUDE.md: leases on chat completions, responses and messages only.
     limited = {str(o) for o in graph.objects(None, GW.concurrencyLimited)}
     assert limited == {"true", "false"}
-    taking = {str(next(graph.objects(e, RDFS.label))) for e in graph.subjects(GW.concurrencyLimited, Literal("true"))}
+    taking = {str(next(graph.objects(e, RDFS.label))) for e in graph.subjects(GW.concurrencyLimited, Literal(True))}
+    assert {str(o.datatype) for o in graph.objects(None, GW.concurrencyLimited)} == {"http://www.w3.org/2001/XMLSchema#boolean"}
+    # Served without a prefix is the empty string, not a made-up word.
+    assert Literal("") in set(graph.objects(URIRef(NS + "endpoint/POST/chat/completions"), GW.availableUnder))
     assert taking == {"POST chat/completions", "POST responses", "POST messages"}
 
 
@@ -407,6 +460,20 @@ def test_every_competency_question_is_answered_by_the_ontology():
         got = script.answer(merged, query)
         assert got, f"{q} answers nothing"
         assert set(expected) <= set(got), f"{q}: expected {sorted(set(expected) - set(got))}, got {got}"
+        if script.is_exact(merged, q):  # gw:exact: nothing more either
+            assert set(got) == set(expected), f"{q} must answer exactly its gw:expects; also got {sorted(set(got) - set(expected))}"
+
+
+def test_the_questions_about_access_and_what_a_client_sends_are_exact():
+    # A new route open without signing in, a surface taking another
+    # credential, or a value a client must send is a failing test, not an
+    # extra answer nobody reads.
+    script = _script()
+    merged = script.merge()
+    exact = {str(q).removeprefix(NS) for q, *_ in script.competency_questions(merged) if script.is_exact(merged, q)}
+    for role in ("security", "integrator"):
+        mine = {str(q).removeprefix(NS) for q, r, *_ in script.competency_questions(merged) if r == role}
+        assert mine <= exact, sorted(mine - exact)
 
 
 def test_alignments_point_our_concepts_at_standard_vocabularies(files, graph):

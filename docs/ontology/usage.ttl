@@ -1,19 +1,23 @@
 # Usage: the usage record and its daily rollup.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/usage.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/usage.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: usage"@en , "LLM Gateway：用量"@zh-TW ;
     rdfs:comment "Usage: the usage record and its daily rollup."@en , "用量：用量紀錄和每日彙總。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:UsageRow a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:billedTo ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Account ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:sentVia ;
+                      owl:maxQualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:ServiceAccount ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:servedBy ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Backend ] ;
     rdfs:label "Usage row"@en , "用量紀錄"@zh-TW ;
     skos:altLabel "usage log"@en ;
     rdfs:comment "One billed request: account, model, backend, tokens, cost, and the service account it came through. The bill and the audit record."@en ,
@@ -26,19 +30,36 @@ gw:UsageRow a owl:Class ;
     gw:caution "Written only by billing._log_usage. A report spanning more than today reads through usage_rollup.aggregate, never a new scan of this table."@en ,
                "只由 billing._log_usage 寫入。跨過今天的報表一律經過 usage_rollup.aggregate，不要另外掃這個表。"@zh-TW .
 
-gw:DailyRollup a owl:Class ;
-    rdfs:label "Daily rollup"@en , "每日彙總"@zh-TW ;
-    skos:altLabel "usage_daily"@en , "watermark"@en ;
-    rdfs:comment "Closed local days of usage rows summed per account, backend, model, endpoint, overflow and service account; the watermark says how far it has gone."@en ,
-                 "已結束的本地日，依帳號、後端、模型、端點、overflow、服務帳號加總；watermark 記錄彙總到哪一天。"@zh-TW ;
+gw:DailyUsageRow a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:perDay ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:LocalDay ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:sums ; owl:someValuesFrom gw:UsageRow ] ;
+    rdfs:label "Daily usage row"@en , "每日用量彙總列"@zh-TW ;
+    skos:altLabel "usage_daily"@en ;
+    rdfs:comment "One row of usage_daily: the usage rows of one closed local day summed per account, backend, model, model type, endpoint, overflow and service account."@en ,
+                 "usage_daily 的一列：某個已結束本地日的用量紀錄，依帳號、後端、模型、模型類型、端點、overflow、服務帳號加總。"@zh-TW ;
     gw:area "usage" ;
-    gw:storedIn "usage_daily" , "usage_rollup_state" ;
-    gw:setting "USAGE_ROLLUP_INTERVAL_S" ;
-    gw:code "app/services/usage_rollup.py" ;
+    gw:storedIn "usage_daily" , "usage_daily.via_user_id" ;
+    gw:code "app/services/usage_rollup.py" , "app/models/schema.py" ;
     gw:doc "docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy" ;
     gw:test "tests/test_usage_rollup.py" ;
-    gw:caution "Only the rollup writes it. Every report gives the same numbers whether it has run or not."@en ,
-               "只有彙總程序會寫它。不論有沒有彙總過，每份報表的數字都要一樣。"@zh-TW .
+    gw:caution "Only the rollup writes it, never the request path. Days after the watermark are read from usage_logs, so every report gives the same numbers whether the rollup has run or not."@en ,
+               "只有彙總程序會寫，請求路徑不會寫。watermark 之後的日子從 usage_logs 讀，所以不論有沒有彙總過，每份報表的數字都一樣。"@zh-TW ;
+    gw:notToConfuseWith gw:DailyRollup .
+
+gw:DailyRollup a owl:Class ;
+    rdfs:label "Daily rollup"@en , "每日彙總程序"@zh-TW ;
+    skos:altLabel "watermark"@en , "rollup_loop"@en ;
+    rdfs:comment "The loop every worker runs that sums closed local days of usage rows into daily usage rows, one day per transaction under an advisory lock; its watermark says how far it has gone."@en ,
+                 "每個 worker 都會跑的迴圈，把已結束本地日的用量紀錄加總成每日彙總列，每天一個 transaction、拿 advisory lock；watermark 記錄彙總到哪一天。"@zh-TW ;
+    gw:area "usage" ;
+    gw:storedIn "usage_rollup_state" ;
+    gw:setting "USAGE_ROLLUP_INTERVAL_S" ;
+    gw:code "app/services/usage_rollup.py" , "scripts/rollup_usage_daily.py" ;
+    gw:doc "docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy" ;
+    gw:test "tests/test_usage_rollup.py" ;
+    gw:caution "Not a scheduled job: the one periodic work with its own loop. Being off or behind costs speed, never correctness."@en ,
+               "不是排程工作：唯一自己跑迴圈的定期工作。關掉或落後只會變慢，數字不會錯。"@zh-TW ;
+    gw:notToConfuseWith gw:ScheduledJob .
 
 gw:LocalDay a owl:Class ;
     rdfs:label "Local day"@en , "本地日"@zh-TW ;

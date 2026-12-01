@@ -1,17 +1,17 @@
 # Surfaces: the groups of routes and the credential each takes.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/surfaces.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/surfaces.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: surfaces"@en , "LLM Gateway：入口"@zh-TW ;
     rdfs:comment "Surfaces: the groups of routes and the credential each takes."@en , "入口：各組路由，以及各自接受的憑證。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:Surface a owl:Class ;
     rdfs:label "Surface"@en , "入口"@zh-TW ;
@@ -22,10 +22,11 @@ gw:Surface a owl:Class ;
 
 gw:ModelApi a owl:Class ;
     rdfs:subClassOf gw:Surface ,
-        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiKey ] ;
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiKey ] ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:ApiKey ] ;
     rdfs:label "Model API"@en , "模型 API"@zh-TW ;
     skos:altLabel "/v1 inference"@en , "/azure/v1"@en , "/aws/v1"@en ;
-    rdfs:comment "The routes that call a model: billed, limited, routed to a backend. By API key only."@en ,
+    rdfs:comment "The routes that call a model: billed, limited, routed to a backend. By API key only (owl:allValuesFrom: an SSO token is a 401 here)."@en ,
                  "會呼叫模型的路由：計費、受限制、分派到後端。只收 API key。"@zh-TW ;
     gw:area "surfaces" ;
     gw:code "app/routers/v1_api.py" , "app/routers/azure_api.py" , "app/routers/aws_api.py" ;
@@ -52,7 +53,8 @@ gw:AccountEndpoints a owl:Class ;
 
 gw:Dashboard a owl:Class ;
     rdfs:subClassOf gw:Surface ,
-        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ;
     rdfs:label "Dashboard"@en , "使用者 dashboard"@zh-TW ;
     rdfs:comment "A person's page, and what an API key must never do: a key in full, regenerating one, the patch scripts. By SSO sign-in only."@en ,
                  "個人頁面，以及 API key 絕不能做的事：看完整 key、重新產生 key、下載 patch 腳本。只收 SSO 登入。"@zh-TW ;
@@ -64,7 +66,8 @@ gw:Dashboard a owl:Class ;
 
 gw:AdminPanel a owl:Class ;
     rdfs:subClassOf gw:Surface ,
-        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ;
     rdfs:label "Admin panel"@en , "管理後台"@zh-TW ;
     rdfs:comment "/admin, /admin/models and /admin/guide: by SSO sign-in with the admin scope."@en ,
                  "/admin、/admin/models、/admin/guide：SSO 登入且有管理員權限。"@zh-TW ;
@@ -76,7 +79,8 @@ gw:AdminPanel a owl:Class ;
 
 gw:KeyForToken a owl:Class ;
     rdfs:subClassOf gw:Surface ,
-        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ,
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ;
     rdfs:label "Key for a token"@en , "用 token 換 key"@zh-TW ;
     skos:altLabel "POST /auth/api-key"@en ;
     rdfs:comment "How a terminal tool signs in: it sends its SSO token once and receives the account's existing API key."@en ,
@@ -126,6 +130,8 @@ gw:ApiDocs a owl:Class ;
     gw:test "tests/test_account_schema.py" .
 
 gw:Route a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:handledBy ;
+                      owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Module ] ;
     rdfs:label "Route"@en , "路由"@zh-TW ;
     rdfs:comment "One method and path the gateway registers. Its individuals are generated from the app into abox.ttl, each with the module that serves it and its surface."@en ,
                  "gateway 註冊的一個 method + path。實例由 app 產生到 abox.ttl，各自標明服務它的模組和所屬入口。"@zh-TW ;

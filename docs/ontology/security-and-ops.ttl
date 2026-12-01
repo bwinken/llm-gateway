@@ -1,17 +1,17 @@
 # Security and operations: allowlist, audit, guardrail, anomalies, offboarding, jobs, reports.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/security-and-ops.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/security-and-ops.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: security-and-ops"@en , "LLM Gateway：安全與維運"@zh-TW ;
     rdfs:comment "Security and operations: allowlist, audit, guardrail, anomalies, offboarding, jobs, reports."@en , "安全與維運：白名單、稽核、內容審查、異常、離職、背景工作、週報。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:IpAllowRule a owl:Class ;
     rdfs:label "IP allow rule"@en , "IP 白名單規則"@zh-TW ;
@@ -27,6 +27,7 @@ gw:IpAllowRule a owl:Class ;
                "只管 API key：SSO 登入不檢查，網頁、後台和健康檢查也不檢查。"@zh-TW .
 
 gw:AuditRow a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:actor ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Actor ] ;
     rdfs:label "Audit row"@en , "稽核紀錄"@zh-TW ;
     rdfs:comment "One write under /admin or /dashboard, one key shown, one export, or one change a job made: who, what, outcome. Append-only."@en ,
                  "/admin 或 /dashboard 的一次寫入、一次顯示 key、一次匯出，或背景工作的一次變更：誰、做了什麼、結果。只能新增。"@zh-TW ;
@@ -38,6 +39,19 @@ gw:AuditRow a owl:Class ;
     gw:caution "Written by AuditMiddleware, never by handlers; stores usernames, never user ids."@en ,
                "由 AuditMiddleware 寫，不由各個 handler 寫；存使用者名稱，不存 user id。"@zh-TW .
 
+gw:Actor a owl:Class ;
+    owl:equivalentClass [ a owl:Class ; owl:unionOf ( gw:Account gw:ScheduledJob ) ] ;
+    rdfs:label "Actor"@en , "操作者"@zh-TW ;
+    rdfs:comment "Who an audit row says acted: an account (a person signed in, or an API key on the one audited account-endpoint write) or a scheduled job acting on its own (job:<name>)."@en ,
+                 "稽核紀錄裡的操作者：一個帳號（登入的人，或在唯一會被稽核的帳號端點寫入上用的 API key），或自己動手的背景工作（job:<name>）。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "audit_log.actor" ;
+    gw:code "app/services/audit.py" ;
+    gw:doc "docs/architecture.md#audit-log-appservicesauditpy" ;
+    gw:test "tests/test_audit_log.py" ;
+    gw:caution "Kept as a name, never a user id: it may name an account deleted since, and a job is job:<name>, not an account."@en ,
+               "存的是名稱不是 user id：可能是之後被刪掉的帳號；背景工作記成 job:<name>，不是帳號。"@zh-TW .
+
 gw:GuardrailVerdict a owl:Class ;
     rdfs:label "Guardrail verdict"@en , "內容審查結果"@zh-TW ;
     rdfs:comment "Qwen3Guard-Gen's judgement of the newest user turn of a local request: safe, controversial or unsafe, with categories. Kept in Langfuse only."@en ,
@@ -48,7 +62,22 @@ gw:GuardrailVerdict a owl:Class ;
     gw:test "tests/test_guardrail.py" ;
     gw:caution "Local traffic only, fails open, and never billed."@en , "只審地端流量；出錯時放行；不計費。"@zh-TW .
 
+gw:LangfuseGeneration a owl:Class ;
+    rdfs:label "Langfuse generation"@en , "Langfuse 紀錄"@zh-TW ;
+    skos:altLabel "trace"@en , "observability"@en ;
+    rdfs:comment "What Langfuse keeps of one request, when it is configured: tokens, cost, latency phases, the application that sent it (the generation's version), the guardrail verdict, the application's X-Gateway-Tags (tag_<key>), and the input and output only with I/O capture on."@en ,
+                 "設定了 Langfuse 時，它為一個請求保存的內容：token、費用、各階段延遲、送出請求的應用（generation 的 version）、內容審查結果、應用自帶的 X-Gateway-Tags（tag_<key>），以及只有在打開 I/O capture 時才有的輸入和輸出。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:setting "LANGFUSE_SAMPLE_RATE" , "LANGFUSE_CAPTURE_IO" ;
+    gw:code "app/services/observability.py" , "app/services/billing.py" , "app/services/langfuse_reader.py" ;
+    gw:doc "docs/architecture.md#observability-appservicesobservabilitypy" ;
+    gw:test "tests/test_observability.py" ;
+    gw:caution "Sampled and fire-and-forget: never the bill (that is the usage row). Named after the path the client called. Read back only by langfuse_reader, from jobs, the admin preview and scripts, never on the request path."@en ,
+               "有抽樣、送出後不保證：不是帳單（帳單是用量紀錄）。以 client 呼叫的路徑命名。只由 langfuse_reader 讀回，用在背景工作、後台預覽和腳本，從不在請求路徑上讀。"@zh-TW ;
+    gw:notToConfuseWith gw:UsageRow .
+
 gw:AnomalyFinding a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:ofRule ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:AnomalyRule ] ;
     rdfs:label "Anomaly finding"@en , "異常紀錄"@zh-TW ;
     rdfs:comment "What the hourly scan found about an account or the site, one row per scope × rule × local day, shown under Needs attention. Detection only."@en ,
                  "每小時掃描對某帳號或全站的發現，每個對象 × 規則 × 本地日一列，顯示在 Needs attention。只偵測，不阻擋。"@zh-TW ;

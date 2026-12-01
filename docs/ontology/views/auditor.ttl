@@ -2,13 +2,13 @@
 # and where it is answered. The concepts themselves are declared once, in the area files.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/auditor.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/views/auditor.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: the view of the auditor role"@en , "LLM Gateway：稽核的觀點"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:role.auditor a owl:NamedIndividual , gw:Role ;
     rdfs:label "Auditor"@en , "稽核"@zh-TW ;
@@ -19,7 +19,7 @@ gw:q.auditor.changes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Who changed which account or setting, and when?"@en ,
         "誰在什麼時候改了哪個帳號或設定？"@zh-TW ;
-    gw:involves gw:AuditRow , gw:Account , gw:AdminScope ;
+    gw:involves gw:AuditRow , gw:Actor , gw:Account , gw:AdminScope ;
     gw:answeredAt "GET /admin/api/audit-log" , "GET /admin/api/export/audit-log.csv" ;
     gw:caution "Append-only: the database refuses updates and deletes of these rows."@en ,
         "只能新增：資料庫會拒絕修改或刪除這些紀錄。"@zh-TW .
@@ -42,7 +42,7 @@ gw:q.auditor.job-changes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "What did a background job change on its own (a leaver disabled, a department updated)?"@en ,
         "背景工作自己改了什麼（停用離職者、更新部門）？"@zh-TW ;
-    gw:involves gw:AuditRow , gw:ScheduledJob , gw:OffboardingMark , gw:Department ;
+    gw:involves gw:AuditRow , gw:Actor , gw:ScheduledJob , gw:OffboardingMark , gw:Department ;
     gw:answeredAt "GET /admin/api/audit-log" .
 
 gw:q.auditor.mail a owl:NamedIndividual , gw:Concern ;
@@ -56,7 +56,7 @@ gw:q.auditor.record a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "How long is usage kept, and does it survive a deleted account?"@en ,
         "用量紀錄保留多久？帳號刪除後還在嗎？"@zh-TW ;
-    gw:involves gw:UsageRow , gw:DailyRollup ;
+    gw:involves gw:UsageRow , gw:DailyUsageRow ;
     gw:answeredBy "scripts/cleanup_usage_logs.py" , "docs/architecture.md" ;
     gw:caution "Usage is kept when an account is deleted; retention is off unless set on purpose, and never deletes past the rollup."@en ,
         "帳號刪除時用量會保留；保留期限預設關閉，就算開了也不會刪到還沒彙總的資料。"@zh-TW .
@@ -65,7 +65,7 @@ gw:q.auditor.recompute a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "Can a day's figures be recomputed and compared?"@en ,
         "某一天的數字能不能重算、對帳？"@zh-TW ;
-    gw:involves gw:DailyRollup , gw:UsageRow , gw:LocalDay ;
+    gw:involves gw:DailyRollup , gw:DailyUsageRow , gw:UsageRow , gw:LocalDay ;
     gw:answeredBy "scripts/rollup_usage_daily.py" .
 
 gw:cq.auditor.audit-table a owl:NamedIndividual , gw:CompetencyQuestion ;
@@ -87,3 +87,18 @@ gw:cq.auditor.usage-table a owl:NamedIndividual , gw:CompetencyQuestion ;
         SELECT ?answer WHERE { ?concept a owl:Class ; gw:inTable gw:table.usage_logs ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
     """ ;
     gw:expects "Usage row" , "Backend" , "Peak overflow" .
+
+gw:cq.auditor.actors a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.auditor ;
+    gw:exact true ;
+    rdfs:label "Who can an audit row name as the one who acted?"@en ,
+        "稽核紀錄的操作者可能是誰？"@zh-TW ;
+    gw:involves gw:AuditRow , gw:Actor ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            gw:AuditRow rdfs:subClassOf [ owl:onProperty gw:actor ; owl:onClass ?actor ] .
+            ?actor owl:equivalentClass/owl:unionOf/rdf:rest*/rdf:first ?kind .
+            ?kind rdfs:label ?answer . FILTER(lang(?answer) = "en")
+        }
+    """ ;
+    gw:expects "Account" , "Scheduled job" .
