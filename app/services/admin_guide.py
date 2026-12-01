@@ -403,6 +403,53 @@ SECTIONS: tuple[Section, ...] = (
                 ),
             ),
             Entry(
+                id="account-unused-key",
+                name="API keys nobody uses any more",
+                keys=("UNUSED_KEY_MODE (.env)", "UNUSED_KEY_DAYS (.env)", "users.api_key_replaced_at"),
+                default="off",
+                what=(
+                    "A job looks once a day for the API keys of people that have not been used for "
+                    "UNUSED_KEY_DAYS (90). In monitor mode they are listed under Needs attention (and under "
+                    "the Users table's filter \"Unused key, due to be replaced\"); nothing is changed. In "
+                    "enforce mode the gateway replaces the key itself: the old key stops working, the account "
+                    "is otherwise untouched, and the person finds the new key on their dashboard, or gets it "
+                    "when their terminal tool signs in again. Each replacement is in the audit log as "
+                    "job:unused_keys. The mode and the number of days are set in .env, not on a page, and "
+                    "need a restart."
+                ),
+                why=(
+                    "A key has no expiry, and a copy of it stays wherever it was once put: a settings file on "
+                    "a laptop that was handed on, a script, a shell history. A key nobody uses is all risk "
+                    "and no use; replacing it ends every copy at once."
+                ),
+                tradeoffs=(
+                    "The key is replaced, the account is not disabled: a person who comes back after months "
+                    "signs in and has a working key, with no admin involved. The price is that this does not "
+                    "stop a person who left; that is the leaver check's job.",
+                    "A person whose key was replaced meets a 401 from a client that still holds the old key. "
+                    "Their dashboard says what happened, and the My API Key window offers the script that "
+                    "puts the new key into Claude Code's settings.",
+                    "A service account's key is never replaced, only listed: a program that runs once a "
+                    "quarter would break, and nobody signs in as a service account to pick up a new key. "
+                    "Regenerate one from its drawer once its owner has agreed.",
+                    "Unused means the key's own last-use record. Because that record is written beside the "
+                    "request and can fail quietly, an account with requests of its own key in the usage "
+                    "record inside the period is never touched, and Needs attention says the two disagree.",
+                    "At most UNUSED_KEY_MAX_PER_RUN keys (20) are replaced a day, the longest unused first. "
+                    "Switching enforce on finds every key that was ever abandoned; the backlog is worked "
+                    "through over the following days instead of all at once.",
+                    "A key the gateway issued this way is not replaced again until someone has used it: "
+                    "there is no old copy of it anywhere.",
+                    "Fewer than 30 days is refused (the default is used): it would replace the keys of "
+                    "people on leave.",
+                ),
+                decided=(
+                    "Replace the key rather than disable the account, 90 days, and service accounts left out "
+                    "and only listed: the owner's choices. A forced expiry of every key was decided against "
+                    "earlier. (2026-12)"
+                ),
+            ),
+            Entry(
                 id="account-department-sync",
                 name="A person's department, kept current from Keycloak",
                 keys=("OFFBOARDING_KEYCLOAK_ORG_ATTR (.env)", "users.org_code"),

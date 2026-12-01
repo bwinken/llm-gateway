@@ -48,7 +48,7 @@ from app.routers.admin.users import (
     _table_state,
     _user_table,
 )
-from app.services import client_rules, client_settings, concurrency, guardrail, offboarding, overflow
+from app.services import client_rules, client_settings, concurrency, guardrail, offboarding, overflow, unused_keys
 from app.services.stats import (
     get_budget_pressure,
     owners_to_review,
@@ -203,6 +203,17 @@ def admin_page(
         entry["since_label"] = _local_label(entry["since"])
         entry["key_last_used_label"] = _local_label(entry["key_last_used_at"])
 
+    # API keys nobody has used for UNUSED_KEY_DAYS (the unused-key job).
+    try:
+        idle_keys = unused_keys.status(session)
+    except Exception as exc:  # before `alembic upgrade`
+        session.rollback()
+        logger.warning("Unused-key view failed | error={}: {}", type(exc).__name__, exc)
+        idle_keys = {**unused_keys.status_off(), "problem": ""}
+    idle_keys["checked_label"] = _local_label(idle_keys["checked_at"])
+    for entry in (*idle_keys["people"], *idle_keys["service_accounts"]):
+        entry["since_label"] = _local_label(entry["since"])[:10]
+
     return templates.TemplateResponse(
         request,
         "admin.html",
@@ -242,6 +253,10 @@ def admin_page(
             "owner_review": owners_to_review(session),
             "leavers": leavers,
             "leavers_url": _admin_url(_STATE_DEFAULTS, status="sso_disabled"),
+            "idle_keys": idle_keys,
+            "idle_keys_url": _admin_url(_STATE_DEFAULTS, status="key_due"),
+            # One filter for both tables: the Service accounts table shows theirs.
+            "idle_service_keys_url": _admin_url(_STATE_DEFAULTS, status="stale_key"),
             "cloud_budget_fallback": get_cloud_budget_fallback(),
             "today_totals": today_totals,
             "budget_pressure": budget_pressure,

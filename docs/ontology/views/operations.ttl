@@ -78,7 +78,7 @@ gw:cq.operations.jobs a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:sparql """
         SELECT ?answer WHERE { ?job a gw:ScheduledJob ; rdfs:label ?answer . }
     """ ;
-    gw:expects "anomaly_scan" , "client_rule_mail" , "cloud_overflow" , "offboarding" , "usage_log_retention" , "weekly_reports" .
+    gw:expects "anomaly_scan" , "client_rule_mail" , "cloud_overflow" , "offboarding" , "unused_keys" , "usage_log_retention" , "weekly_reports" .
 
 gw:cq.operations.probes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.operations ;

@@ -195,6 +195,12 @@ class User(SQLModel, table=True):
     # Naive UTC, like concurrency_leases (compared in SQL against naive values).
     api_key_created_at: NaiveDatetime | None = Field(default_factory=lambda: _naive_utcnow())
     api_key_last_used_at: NaiveDatetime | None = Field(default=None)
+    # When the unused-key job (app/services/unused_keys.py) replaced this
+    # account's key because nobody had used it; NULL otherwise, and again
+    # once the key is issued any other way (issue_api_key). While it is set
+    # and the new key has no use, the dashboard says what happened and the
+    # job leaves the key alone. People only.
+    api_key_replaced_at: NaiveDatetime | None = Field(default=None)
     # When the offboarding job first saw the identity provider report this
     # person's sign-in as disabled (app/services/offboarding.py); NULL while
     # it reports them enabled, does not know them, or was never asked. It is
@@ -276,6 +282,9 @@ def issue_api_key(user: User) -> str:
     user.api_key = _generate_api_key()
     user.api_key_created_at = _naive_utcnow()
     user.api_key_last_used_at = None
+    # The unused-key job sets this after calling here; any other issue
+    # (the person's or an admin's own regenerate) is not its replacement.
+    user.api_key_replaced_at = None
     return user.api_key
 
 

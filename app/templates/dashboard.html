@@ -58,6 +58,20 @@
     </div>
 </div>
 
+{# ── The gateway replaced this person's API key because it had gone unused (the unused-key job) ── #}
+{% if key_replaced_on %}
+<div id="keyReplacedNotice" class="gw-card p-4 mb-6 gw-anim gw-d1 text-sm"
+     style="background:rgba(245,166,35,0.06);border-color:rgba(245,166,35,0.3)">
+    <div class="text-t1 font-semibold mb-0.5">Your API key was replaced on {{ key_replaced_on }}</div>
+    <div class="text-t3">
+        The key you had was not used for {{ key_replaced_after_days }} days, so it was switched off: a key left in an old
+        settings file or script keeps working until someone ends it. Nothing else about your account changed.
+        Your new key is under <b>My API Key</b>; for Claude Code, the same window offers a script that puts it into its settings.
+        This note goes away once the new key is used.
+    </div>
+</div>
+{% endif %}
+
 {# ── Older-format API keys: nudge the holder to regenerate (nothing is forced) ── #}
 {% if legacy_key or legacy_app_keys %}
 {% set n_legacy = (1 if legacy_key else 0) + legacy_app_keys %}

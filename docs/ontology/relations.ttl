@@ -196,6 +196,11 @@ gw:marks a owl:ObjectProperty ;
     rdfs:domain gw:OffboardingMark ; rdfs:range gw:PersonalAccount ;
     rdfs:label "marks"@en , "標記"@zh-TW .
 
+gw:replacesKeyOf a owl:ObjectProperty ;
+    rdfs:domain gw:UnusedKeyReplacement ; rdfs:range gw:PersonalAccount ;
+    rdfs:label "replaces the key of"@en , "汰換其 key"@zh-TW ;
+    gw:storedIn "users.api_key_replaced_at" .
+
 gw:readsUsageFrom a owl:ObjectProperty ;
     rdfs:domain gw:WeeklyReport ; rdfs:range gw:DailyUsageRow ;
     rdfs:label "reads usage from"@en , "用量取自"@zh-TW ;

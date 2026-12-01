@@ -1138,6 +1138,9 @@ gw:Table gw:implementedIn gw:mod.app.models.schema .
 gw:Tier gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/settings> ;
     gw:implementedIn gw:mod.app.services.client_rules , gw:mod.app.services.client_settings , gw:mod.app.services.model_changes .
 
+gw:UnusedKeyReplacement gw:implementedIn gw:mod.app.services.unused_keys ;
+    gw:inTable gw:table.users .
+
 gw:UsageRow gw:implementedIn gw:mod.app.services.billing ;
     gw:inTable gw:table.usage_logs .
 
@@ -1277,6 +1280,10 @@ gw:job.cloud_overflow a gw:ScheduledJob , owl:NamedIndividual ;
 gw:job.offboarding a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/offboarding.py" ;
     rdfs:label "offboarding" .
+
+gw:job.unused_keys a gw:ScheduledJob , owl:NamedIndividual ;
+    gw:code "app/services/unused_keys.py" ;
+    rdfs:label "unused_keys" .
 
 gw:job.usage_log_retention a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/usage_retention.py" ;
@@ -1698,6 +1705,11 @@ gw:mod.app.services.stats a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/stats.py" ;
     rdfs:label "app/services/stats.py" .
 
+gw:mod.app.services.unused_keys a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/unused_keys.py" ;
+    rdfs:label "app/services/unused_keys.py" .
+
 gw:mod.app.services.usage_export a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/usage_export.py" ;
@@ -1785,6 +1797,8 @@ gw:pool.cloud a gw:ConcurrencyPool , owl:NamedIndividual ;
 
 gw:pool.local a gw:ConcurrencyPool , owl:NamedIndividual ;
     rdfs:label "local" .
+
+gw:replacesKeyOf gw:inTable gw:table.users .
 
 gw:reportedBy gw:inTable gw:table.client_events .
 

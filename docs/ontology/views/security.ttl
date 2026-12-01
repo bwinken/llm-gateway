@@ -41,6 +41,15 @@ gw:q.security.leavers a owl:NamedIndividual , gw:Concern ;
     gw:caution "Yes until the account is disabled: disabling the sign-in does not stop the key. The leaver check tells, or disables."@en ,
         "在帳號被停用前都還能用：停用 SSO 登入擋不住 key。離職檢查會通知管理員，或直接停用。"@zh-TW .
 
+gw:q.security.unused-keys a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "Do keys nobody uses any more still work?"@en ,
+        "很久沒人用的 key 還能用嗎？"@zh-TW ;
+    gw:involves gw:UnusedKeyReplacement , gw:ApiKey , gw:PersonalAccount , gw:ScheduledJob ;
+    gw:answeredAt "GET /admin" ;
+    gw:caution "Yes while the unused-key job is off or monitoring. In enforce a person's key unused for 90 days is replaced; a service account's is only listed."@en ,
+        "在閒置 key 工作關閉或只監看時，還能用。enforce 模式下，個人帳號的 key 超過 90 天沒用就會被換掉；service account 的只會列出。"@zh-TW .
+
 gw:q.security.anomalies a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Is any account using the gateway in an unusual way?"@en ,

@@ -38,7 +38,7 @@
 | GRD-4 | 間接 prompt injection 先靠 client 端（Claude Code 權限設定 + client rules）；gateway 端偵測往後放 |
 | GRD-8 | Guardrail 維持 fail-open，寫成風險接受 |
 | CMP-2 | API key 維持明文，寫成風險接受；下游金鑰（Azure / AWS）先做加密存放 |
-| CMP-3 | 先做「長期未用的 key 自動停用」，不做強制效期 |
+| CMP-3 | 先做「長期未用的 key 自動停用」，不做強制效期。做法（2026-12-01）：換掉 key、不停用帳號；90 天；service account 只列出、不換 |
 | CMP-6 | `usage_logs` 明細保存 1 年；`usage_daily` 彙總永久保存 |
 | BIL-1 | `org_code` → BU 用另外維護的對照表 |
 | 順序 | HA 整個主題等 server 集群到位才開始；在那之前先做不需要大改動的項目（文件、設定、小改動），依改動大小排序 |
@@ -73,7 +73,7 @@
 | 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | Prometheus 規則，不改 gateway |
 | 16 | CMP-9 | CI 加上映像掃描與 SAST | workflow |
 | 17 | AUD-2 | 存取審查報表 | 新的唯讀匯出 |
-| 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作 |
+| 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作；程式已完成（做法是換掉 key），待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
 | 19 | CMP-7 | 離職者帳號自動停用、調職者部門更新 | 一個排程工作，向 Keycloak 查詢；程式已完成，待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
 | 20 | GRD-3 | 供應商原生的內容過濾：在 Azure / AWS 端設定，gateway 記錄結果 | 雲端設定 + 小改動 |
 | 21 | AUD-1 | 稽核證據包：把現有的匯出打包 | 腳本 |
@@ -295,9 +295,12 @@
 - **缺口**：ISO 27001 8.24 的稽核常會問到；資料庫備份或 `config.toml` 外洩就等於所有 key 外洩。
 - **方向**：(a) API key 改存 hash，dashboard 只在發行當下顯示一次，安裝程式改用 `POST /auth/api-key` 的 SSO 登入流程取得 key；需要決定既有使用者的轉換方式。(b) 下游金鑰移到 secret manager 或以主機金鑰加密存放。(c) 至少先寫成風險接受（risk acceptance）放進 AUD-3。
 
-### CMP-3　API key 期限與輪替政策 — 階段 2 · 未開始
+### CMP-3　API key 期限與輪替政策 — 階段 2 · 進行中
 
 - **決定（2026-11-14）**：先做「長期未用自動停用」（例如 90 天；service account 另訂或排除），不做強制效期。天數由 AUD-2 的實際資料決定。
+- **決定（2026-12-01）**：「停用」的做法是**換掉 key**，不是停用帳號：舊 key 失效，帳號照常，本人登入 dashboard（或終端工具重新登入）就拿到新 key，不需要 admin。天數 90（`UNUSED_KEY_DAYS`，可在 `.env` 調整，低於 30 不接受）。service account 排除：只列給 admin 看，不會被換。
+- **已完成**：`app/services/unused_keys.py` 的排程工作（每天；`UNUSED_KEY_MODE=off|monitor|enforce`，預設 `off`）。`monitor` 時列在 admin 頁的 *Needs attention* 與 Users 表格的篩選「Unused key, due to be replaced」；`enforce` 時每次最多換 `UNUSED_KEY_MAX_PER_RUN`（20）把，最久沒用的先換，寫稽核紀錄（`job:unused_keys`，不含 key）。key 的「最後使用時間」寫入失敗時不會誤換：用量紀錄裡期間內有自己 key 的請求的帳號一律不動，並通知 admin。被換掉的人在 dashboard 看到說明，`GET /v1/me` 也有（`api_key.replaced_at`）。說明見 `docs/architecture.md` 的 *Unused API keys*。
+- **剩下的**：(1) 正式環境先開 `monitor`，看清單合不合理；(2) 再改 `enforce`；(3) 被換掉 key 的人目前沒有主動通知（信件），要等他的 client 收到 401 或自己打開 dashboard 才知道；(4) 強制效期仍然不做。
 - **現況**：key 沒有到期日；有發行與最後使用時間，舊格式 key 有 dashboard 提醒。
 - **方向**：可設定的最長效期（到期前 dashboard 與信件提醒）、長期未用 key 自動停用（例如 90 天，service account 另訂）、輪替紀錄進稽核。要遵守 CLAUDE.md「不得依格式拒絕舊 key」與「只透過 `schema.issue_api_key` 發行」兩條規則。
 

@@ -102,10 +102,25 @@ gw:OffboardingMark a owl:Class ;
     gw:caution "What the provider said, not a permission: whether an account works is users.is_disabled alone."@en ,
                "只是記錄 Keycloak 說了什麼，不是權限：帳號能不能用只看 users.is_disabled。"@zh-TW .
 
+gw:UnusedKeyReplacement a owl:Class ;
+    rdfs:label "Unused-key replacement"@en , "閒置 key 汰換"@zh-TW ;
+    skos:altLabel "api_key_replaced_at"@en ;
+    rdfs:comment "A person's API key went unused for UNUSED_KEY_DAYS, so the gateway issued a new one in its place. monitor only lists such keys; enforce replaces them. The account is not disabled."@en ,
+                 "某人的 API key 超過 UNUSED_KEY_DAYS 沒有使用，gateway 發一把新的取代它。monitor 模式只列出；enforce 模式才換。帳號不會被停用。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "users.api_key_replaced_at" ;
+    gw:setting "UNUSED_KEY_MODE" ;
+    gw:code "app/services/unused_keys.py" ;
+    gw:doc "docs/architecture.md#unused-api-keys-appservicesunused_keyspy" ;
+    gw:test "tests/test_unused_keys.py" ;
+    gw:caution "The key is replaced, never the account disabled, and never a service account's key. The person gets the new key by signing in."@en ,
+               "換的是 key，帳號不會被停用；service account 的 key 不會被換。本人登入就拿到新 key。"@zh-TW ;
+    gw:notToConfuseWith gw:OffboardingMark .
+
 gw:ScheduledJob a owl:Class ;
     rdfs:label "Scheduled job"@en , "背景工作"@zh-TW ;
-    rdfs:comment "Periodic work inside the gateway (anomaly scan, retention, client mail, weekly reports, offboarding, overflow), claimed per interval so one worker runs it."@en ,
-                 "在 gateway 裡定期執行的工作（異常掃描、保留期限、通知信、週報、離職檢查、尖峰溢出），每個週期只由一個 worker 搶到並執行。"@zh-TW ;
+    rdfs:comment "Periodic work inside the gateway (anomaly scan, retention, client mail, weekly reports, offboarding, unused keys, overflow), claimed per interval so one worker runs it."@en ,
+                 "在 gateway 裡定期執行的工作（異常掃描、保留期限、通知信、週報、離職檢查、閒置 key、尖峰溢出），每個週期只由一個 worker 搶到並執行。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "scheduled_jobs" ;
     gw:code "app/services/scheduler.py" ;

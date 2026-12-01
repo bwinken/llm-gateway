@@ -26,6 +26,7 @@ os.environ["CLIENT_RULE_MAIL_PAUSE_S"] = "0"
 # The offboarding job (who left, by Keycloak) stays off unless a test turns it
 # on: a developer's .env must not put it on the admin page of every test.
 os.environ["OFFBOARDING_MODE"] = ""
+os.environ["UNUSED_KEY_MODE"] = ""
 
 from datetime import datetime, timedelta, timezone
 

@@ -385,6 +385,22 @@ uv run python scripts/offboarding_check.py --everyone
 
 這個檢查適合當作[把 SSO 換成 Keycloak](#將-sso-換成-keycloak) 的第一步：它用自己的 client、完全不動登入，並且先證明 gateway 主機連得到 Keycloak、信任它的憑證。`scripts/offboarding_check.py --everyone` 還會列出 gateway 上**在 Keycloak 找不到同名使用者**的帳號。切換前要把這份名單清乾淨：切換之後，這些人登入會進到一個新的空帳號。登入用的是另一個 client（standard flow，client role `read` / `admin`）；這個 client 留著繼續做檢查。
 
+## 很久沒用的 API key
+
+key 沒有到期日，留在舊設定檔或舊腳本裡的那一份，只要帳號還在就一直能用。gateway 可以找出個人帳號裡超過 90 天沒用的 key 並換掉。預設關閉，在 `.env` 開啟（改完要重啟）：
+
+```bash
+UNUSED_KEY_MODE=monitor      # off（預設）| monitor | enforce
+# UNUSED_KEY_DAYS=90         # 最少 30
+# UNUSED_KEY_MAX_PER_RUN=20  # enforce：每天最多換這麼多把，最久沒用的先換
+```
+
+1. 先用 `monitor`。admin 頁的 *Needs attention* 會列出這些 key（*API keys unused for 90 days or more*），個人帳號和 service account 分開；Users 表格有篩選 *Unused key, due to be replaced*。這個模式不會改任何東西。
+2. 清單看起來合理後改成 `enforce`。gateway 每天換掉清單上個人帳號的 key：舊 key 失效，帳號本身不變，本人在 dashboard 看到新 key（頁面上會說明發生了什麼），或在終端工具重新登入時拿到。一開始累積的清單會以每天 20 把的速度消化。
+3. 每一次更換都會寫進稽核紀錄，執行者是 `job:unused_keys`。
+
+service account 的 key 不會被換，只會列出：和擁有者確認後，從它的 drawer 手動重新產生。如果某個帳號的 key「最後使用時間」很舊，但用量紀錄裡期間內有它自己 key 的請求，gateway 不會動它，並在 *Needs attention* 說明兩者不一致。
+
 ## 資料庫備份
 
 `deploy/backup-db.sh` 做線上備份：`pg_dump` 在一個快照裡讀完整個資料庫，備份內容一致，gateway 不用停。它只會擋住改表結構的動作，所以不要和 `alembic upgrade` / `setup.sh` 同時跑（偵測到 `alembic upgrade` 正在執行時，腳本會拒絕執行）。

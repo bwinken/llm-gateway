@@ -91,6 +91,13 @@ class Concurrency(TypedDict):
 class MaskedKey(TypedDict):
     masked: Annotated[str, Field(description="The key's start and last four characters. Never the key.")]
     created_at: NotRequired[Annotated[str, Field(description="When it was issued (ISO 8601).")]]
+    replaced_at: NotRequired[Annotated[str, Field(
+        description="When the gateway replaced the key before this one because it had not been used (ISO 8601). "
+                    "Only until this key is used.",
+    )]]
+    replaced_after_days: NotRequired[Annotated[int, Field(
+        description="How many days without a use had passed. Present with replaced_at.",
+    )]]
 
 
 class Site(TypedDict):

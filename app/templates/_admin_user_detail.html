@@ -244,7 +244,8 @@
             <dt>Issued</dt><dd>{{ d.key_issued or 'before tracking began' }}</dd>
             <dt>Last used</dt><dd class="{{ 'text-aa' if d.key_stale }}">{{ d.key_last_used or 'never' }} <span class="text-t4">({{ d.key_use }})</span></dd>
         </dl>
-        {% if d.key_stale %}<div class="text-[11px] text-aa mt-1">Unused for 90 days or more: a candidate for the access review.</div>{% endif %}
+        {% if d.key_replaced %}<div class="text-[11px] text-aa mt-1" data-ud-key-replaced>Replaced by the gateway on {{ d.key_replaced }}: the key before it had not been used for {{ d.key_stale_days }} days. Nobody has used the new one yet.</div>
+        {% elif d.key_stale %}<div class="text-[11px] text-aa mt-1">Unused for {{ d.key_stale_days }} days or more: a candidate for the access review.</div>{% endif %}
         {% if d.key_legacy %}<div class="text-[11px] text-aa mt-1">Older-format key: regenerating gives a 256-bit one.</div>{% endif %}
         {% if not is_apps and d.related %}
         <div class="text-xs text-t3 mt-2">Owns: <span class="font-mono text-t2">{{ d.related | join(', ') }}</span></div>
