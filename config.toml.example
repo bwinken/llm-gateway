@@ -220,6 +220,10 @@ api_key = "your-api-key"
 #                         # Anthropic /v1/messages endpoint: Anthropic requests (Claude Code)
 #                         # are forwarded as-is instead of translated via the OpenAI pivot.
 #                         # Auto-falls back to translation if the server answers 404/405.
+# Prompt-cache hits: start the vLLM server with --enable-prompt-tokens-details and it reports how
+# much of each prompt its prefix cache served; the gateway records it (GET /v1/usage, the weekly
+# report's "Cache hit" column). Without the flag nothing fails: the count is 0 and the report shows "-".
+# cached_input_price_per_1m = 0.05   # optional (with input_ / output_price_per_1m): bill those hits at this rate
 
 # ------------------------------------------
 # VLM (Vision Language Model)
