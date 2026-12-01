@@ -309,6 +309,17 @@ def test_abox_is_what_the_code_says_now():
     assert (DIR / "abox.ttl").read_text(encoding="utf-8") == _script().build_abox()
 
 
+def test_the_readme_lists_every_competency_question():
+    # A question added, changed or removed in a view changes the table: run
+    # uv run python scripts/ontology.py questions, and commit README.md.
+    script = _script()
+    text = (DIR / "README.md").read_text(encoding="utf-8")
+    table = script.questions_table()
+    assert script.readme_with_questions(text, table) == text
+    ids = {str(q).removeprefix(NS) for q, *_ in script.competency_questions(script.merge())}
+    assert ids and all(f"`{i}`" in table for i in ids)
+
+
 def test_abox_has_what_the_code_fixes_and_no_account(graph):
     from app.services.client_checks import CHECKS
 
