@@ -1,17 +1,17 @@
 # Models and routing: names, backends, tiers, the ways a request is served by another model.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/models-and-routing.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/models-and-routing.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: models-and-routing"@en , "LLM Gateway：模型與路由"@zh-TW ;
     rdfs:comment "Models and routing: names, backends, tiers, the ways a request is served by another model."@en , "模型與路由：模型名稱、後端、層級、換一個模型的幾種方式。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:ModelAlias a owl:Class ;
     rdfs:label "Model alias"@en , "模型名稱"@zh-TW ;
@@ -39,21 +39,35 @@ gw:Backend a owl:Class ;
     gw:test "tests/test_unified_dispatch.py" , "tests/test_service_layering.py" ;
     gw:caution "The URL prefix is /aws, everything else (config, flags, the backend tag) says bedrock; the stored value for on-prem is vllm, not local."@en ,
                "網址前綴是 /aws，其他地方（設定、欄位、backend 值）都叫 bedrock；地端存的值是 vllm，不是 local。"@zh-TW ;
-    gw:notToConfuseWith gw:Tier , gw:ConcurrencyPool .
+    gw:notToConfuseWith gw:CloudAccess , gw:ConcurrencyPool .
 
-gw:Tier a owl:Class ;
-    rdfs:label "Tier"@en , "層級（雲端權限）"@zh-TW ;
-    skos:altLabel "everyone / azure / aws / both"@en ;
-    rdfs:comment "An account's cloud access: may it pick Azure models, AWS models, both or neither. Patches, client settings and model changes are written per tier."@en ,
-                 "帳號的雲端權限：能不能選 Azure 模型、AWS 模型、兩者或都不行。patch、client 設定和模型汰換都依層級分開寫。"@zh-TW ;
+gw:CloudAccess a owl:Class ;
+    rdfs:label "Cloud access"@en , "雲端權限"@zh-TW ;
+    skos:altLabel "local / azure / aws / both"@en , "Tier (the account's)"@en ;
+    rdfs:comment "Which cloud models an account may pick: none (local), Azure, AWS or both, from can_use_azure and can_use_bedrock (client_settings.ACCOUNTS). Every account has exactly one."@en ,
+                 "帳號能選哪些雲端模型：都不行（local）、Azure、AWS 或兩者，由 can_use_azure 和 can_use_bedrock 決定（client_settings.ACCOUNTS）。每個帳號剛好一種。"@zh-TW ;
     gw:area "models-and-routing" ;
     gw:storedIn "users.can_use_azure" , "users.can_use_bedrock" ;
-    gw:code "app/services/client_settings.py" , "app/services/client_rules.py" , "app/services/model_changes.py" ;
-    gw:route "GET /v1/settings" ;
+    gw:code "app/services/client_settings.py" , "app/core/deps.py" , "app/routers/admin/users.py" ;
+    gw:route "POST /admin/users/{user_id}/toggle-azure" , "POST /admin/users/{user_id}/toggle-bedrock" ;
     gw:doc "docs/architecture.md#settings-fields-v1settings" ;
     gw:test "tests/test_status_usage.py" ;
     gw:caution "Who may pick a cloud model, not who serves a request. A cloud alias asked for without access is served on-prem, silently."@en ,
                "代表「能不能選雲端模型」，不是「誰服務這個請求」。沒有權限卻指定雲端模型，會默默改由地端服務。"@zh-TW ;
+    gw:notToConfuseWith gw:Tier , gw:ConcurrencyPool .
+
+gw:Tier a owl:Class ;
+    rdfs:label "Tier"@en , "層級"@zh-TW ;
+    skos:altLabel "everyone / azure / aws / both"@en , "per-tier value"@en ;
+    rdfs:comment "A layer of a value written per tier (client settings, patches, model changes): everyone, azure, aws or both (client_settings.TIERS). An account reads the most specific layer its cloud access applies to (client_settings.pick: both, else aws, else azure, else everyone)."@en ,
+                 "依層級分開寫的值（client 設定、patch、模型汰換）的其中一層：everyone、azure、aws 或 both（client_settings.TIERS）。帳號取它的雲端權限適用的最具體那一層（client_settings.pick：both，否則 aws，否則 azure，否則 everyone）。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:code "app/services/client_settings.py" , "app/services/client_rules.py" , "app/services/model_changes.py" ;
+    gw:route "GET /v1/settings" ;
+    gw:doc "docs/architecture.md#settings-fields-v1settings" ;
+    gw:test "tests/test_status_usage.py" ;
+    gw:caution "A layer, not an account's access: every account reads everyone, and an account with both reads all four. Model changes use three layers (everyone, azure, aws)."@en ,
+               "是一層設定值，不是帳號的權限：每個帳號都會讀 everyone，兩者都有的帳號四層都讀。模型汰換只用三層（everyone、azure、aws）。"@zh-TW ;
     gw:notToConfuseWith gw:ConcurrencyPool .
 
 gw:ModelSubstitution a owl:Class ;
@@ -80,7 +94,8 @@ gw:StandIn a owl:Class ;
     gw:notToConfuseWith gw:PeakOverflow , gw:RateLimitFallback , gw:CloudBudgetFallback .
 
 gw:PeakOverflow a owl:Class ;
-    rdfs:subClassOf gw:ModelSubstitution ;
+    rdfs:subClassOf gw:ModelSubstitution ,
+        [ a owl:Restriction ; owl:onProperty gw:moves ; owl:allValuesFrom gw:PersonalAccount ] ;
     rdfs:label "Peak overflow"@en , "尖峰溢出"@zh-TW ;
     skos:altLabel "overflow"@en , "overflow_to"@en , "stay"@en ;
     rdfs:comment "While an on-prem server's queue stays long, a job moves whole accounts (people who allow it) onto the cloud model each on-prem model names in overflow_to, and back later. Per account and server, never per request."@en ,

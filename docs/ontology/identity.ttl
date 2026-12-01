@@ -1,22 +1,25 @@
 # Identity: accounts, credentials, departments, the admin right.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/identity.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/identity.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: identity"@en , "LLM Gateway：身分"@zh-TW ;
     rdfs:comment "Identity: accounts, credentials, departments, the admin right."@en , "身分：帳號、憑證、部門、管理員權限。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:Account a owl:Class ;
+    owl:disjointUnionOf ( gw:PersonalAccount gw:ServiceAccount ) ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:hasCloudAccess ;
+                      owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:CloudAccess ] ;
     rdfs:label "Account"@en , "帳號"@zh-TW ;
-    rdfs:comment "A row in users: whoever holds an API key and is billed. Either a person or a service account."@en ,
-                 "users 表的一列：持有 API key、被計費的對象。不是人就是服務帳號。"@zh-TW ;
+    rdfs:comment "A row in users: whoever holds an API key and is billed. Exactly one of a personal account or a service account (owl:disjointUnionOf)."@en ,
+                 "users 表的一列：持有 API key、被計費的對象。一定是個人帳號或服務帳號其中之一（owl:disjointUnionOf）。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users" , "users.is_disabled" ;
     gw:code "app/models/schema.py" , "app/core/deps.py" ;
@@ -25,12 +28,12 @@ gw:Account a owl:Class ;
     gw:caution "Deleting an account keeps its usage rows (usage_logs, usage_daily): code reading usage must tolerate user ids with no account."@en ,
                "刪除帳號會保留用量紀錄，讀用量的程式要能處理找不到帳號的 user id。"@zh-TW .
 
-gw:Person a owl:Class ;
+gw:PersonalAccount a owl:Class ;
     rdfs:subClassOf gw:Account ;
-    owl:disjointWith gw:ServiceAccount ;
-    rdfs:label "Person"@en , "使用者（人）"@zh-TW ;
-    rdfs:comment "An account of a human: created on the first SSO sign-in, by auth._sync_user and nowhere else."@en ,
-                 "人的帳號：第一次 SSO 登入時由 auth._sync_user 建立，沒有別的建立方式。"@zh-TW ;
+    rdfs:label "Personal account"@en , "個人帳號"@zh-TW ;
+    skos:altLabel "Person"@en , "使用者（人）"@zh-TW ;
+    rdfs:comment "The account of a human: created on the first SSO sign-in, by auth._sync_user and nowhere else. The account, not the human: the code and CLAUDE.md say person for it."@en ,
+                 "某個人的帳號：第一次 SSO 登入時由 auth._sync_user 建立，沒有別的建立方式。指的是帳號而不是那個人本身；程式碼和 CLAUDE.md 稱它 person。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users.is_service_account" , "users.display_name" ;
     gw:code "app/core/auth.py" ;
@@ -49,8 +52,10 @@ gw:ServiceAccount a owl:Class ;
     gw:route "GET /v1/service-accounts" ;
     gw:doc "docs/architecture.md#service-accounts" ;
     gw:test "tests/test_service_accounts.py" ;
-    gw:caution "One is a service account by users.is_service_account, never by its name: the app_ prefix decides nothing."@en ,
-               "是不是服務帳號只看 users.is_service_account，名稱開頭是不是 app_ 沒有任何意義。"@zh-TW .
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:ownedBy ; owl:allValuesFrom gw:PersonalAccount ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:actsFor ; owl:allValuesFrom gw:PersonalAccount ] ;
+    gw:caution "One is a service account by users.is_service_account, never by its name: the app_ prefix decides nothing. Its owners and the people it acts for are personal accounts, never another service account."@en ,
+               "是不是服務帳號只看 users.is_service_account，名稱開頭是不是 app_ 沒有任何意義。擁有者和它代為送請求的對象都是個人帳號，不會是另一個服務帳號。"@zh-TW .
 
 gw:Department a owl:Class ;
     rdfs:label "Department"@en , "部門"@zh-TW ;

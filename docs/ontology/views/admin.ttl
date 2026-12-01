@@ -2,13 +2,13 @@
 # and where it is answered. The concepts themselves are declared once, in the area files.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/admin.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/views/admin.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: the view of the admin role"@en , "LLM Gateway：管理員的觀點"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:role.admin a owl:NamedIndividual , gw:Role ;
     rdfs:label "Admin"@en , "管理員"@zh-TW ;
@@ -19,7 +19,7 @@ gw:q.admin.accounts a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.admin ;
     rdfs:label "How do I create an account or a service account, give it cloud access and set its limits?"@en ,
         "怎麼建立帳號或服務帳號、給雲端權限、設定額度？"@zh-TW ;
-    gw:involves gw:Account , gw:Person , gw:ServiceAccount , gw:Tier , gw:DailyLimit , gw:CloudCap , gw:Department ;
+    gw:involves gw:Account , gw:PersonalAccount , gw:ServiceAccount , gw:CloudAccess , gw:DailyLimit , gw:CloudCap , gw:Department ;
     gw:answeredAt "POST /admin/users/create" , "POST /admin/users/{user_id}/limit" , "POST /admin/users/{user_id}/cloud-limit" , "POST /admin/users/{user_id}/toggle-azure" , "POST /admin/users/{user_id}/department" ;
     gw:caution "A person's account is created by their first sign-in, not here; this creates service accounts."@en ,
         "人的帳號是第一次登入時建立的，不在這裡建；這裡建立的是服務帳號。"@zh-TW .

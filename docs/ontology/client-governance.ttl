@@ -1,17 +1,17 @@
 # Client governance: checks, notices, patches, model changes, client settings and events.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/client-governance.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/client-governance.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: client-governance"@en , "LLM Gateway：client 管理"@zh-TW ;
     rdfs:comment "Client governance: checks, notices, patches, model changes, client settings and events."@en , "client 管理：檢查、提醒、patch、模型汰換、client 設定和事件。"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:ClientCheck a owl:Class ;
     rdfs:label "Client check"@en , "client 檢查"@zh-TW ;
@@ -27,6 +27,8 @@ gw:ClientCheck a owl:Class ;
                "偵測什麼寫在程式裡，不是管理員設定。檢查退場分兩步：deprecated 再 retired，編號永不重用。"@zh-TW .
 
 gw:Violation a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:ofCheck ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:ClientCheck ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:byAccount ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Account ] ;
     rdfs:label "Violation"@en , "違規紀錄"@zh-TW ;
     rdfs:comment "An account seen failing a check: counted for 15 days after it was last seen, until the account says it applied the fix."@en ,
                  "某帳號被看到違反某項檢查：最後一次被看到後 15 天內有效，直到帳號表示已修正。"@zh-TW ;

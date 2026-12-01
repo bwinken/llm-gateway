@@ -2,13 +2,13 @@
 # and where it is answered. The concepts themselves are declared once, in the area files.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/finance.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/views/finance.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: the view of the finance role"@en , "LLM Gateway：財務的觀點"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:role.finance a owl:NamedIndividual , gw:Role ;
     rdfs:label "Finance"@en , "財務"@zh-TW ;
@@ -19,7 +19,7 @@ gw:q.finance.monthly-spend a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.finance ;
     rdfs:label "How much did each department and account spend this month, and how much of it on cloud models?"@en ,
         "這個月每個部門、每個帳號花了多少？其中多少是雲端？"@zh-TW ;
-    gw:involves gw:UsageRow , gw:DailyRollup , gw:Department , gw:Backend , gw:LocalDay ;
+    gw:involves gw:UsageRow , gw:DailyUsageRow , gw:Department , gw:Backend , gw:LocalDay ;
     gw:answeredAt "GET /admin/api/export/usage.xlsx" , "GET /admin/api/export/user-backend-costs.csv" , "GET /admin" ;
     gw:caution "Months are Asia/Taipei calendar months."@en ,
         "月份以台北時間的日曆月計算。"@zh-TW .
@@ -60,7 +60,7 @@ gw:q.finance.via-application a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.finance ;
     rdfs:label "Requests sent through a service account: whose spend are they?"@en ,
         "透過服務帳號送的請求，算在誰身上？"@zh-TW ;
-    gw:involves gw:ServiceAccount , gw:Person , gw:UsageRow ;
+    gw:involves gw:ServiceAccount , gw:PersonalAccount , gw:UsageRow ;
     gw:answeredAt "GET /v1/usage" , "GET /admin/users/{user_id}/detail" ;
     gw:caution "The person's, with the service account recorded beside it; never added to the service account's own month as well."@en ,
         "算在那個人身上，並記錄經由哪個服務帳號；不會同時算進服務帳號自己的月用量。"@zh-TW .
@@ -69,7 +69,7 @@ gw:q.finance.trend a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.finance ;
     rdfs:label "How is spending moving week by week?"@en ,
         "花費每週的趨勢如何？"@zh-TW ;
-    gw:involves gw:WeeklyReport , gw:DailyRollup ;
+    gw:involves gw:WeeklyReport , gw:DailyUsageRow ;
     gw:answeredAt "GET /admin/reports/{name}/preview" ;
     gw:answeredBy "scripts/weekly_report.py" .
 
@@ -83,12 +83,18 @@ gw:cq.finance.limits a owl:NamedIndividual , gw:CompetencyQuestion ;
     """ ;
     gw:expects "Daily limit" , "Cloud cap" , "Concurrency limit" .
 
-gw:cq.finance.backends a owl:NamedIndividual , gw:CompetencyQuestion ;
+gw:cq.finance.usage-row a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.finance ;
-    rdfs:label "Which backends is spending split by?"@en ,
-        "花費依哪些後端分開計算？"@zh-TW ;
-    gw:involves gw:Backend , gw:UsageRow ;
+    rdfs:label "A usage row: who is it billed to, what may it have come through, and what served it?"@en ,
+        "一筆用量紀錄：算在誰身上？可能經由什麼送來？由誰服務？"@zh-TW ;
+    gw:involves gw:UsageRow , gw:Account , gw:ServiceAccount , gw:Backend ;
     gw:sparql """
-        SELECT ?answer WHERE { ?backend a gw:Backend ; rdfs:label ?answer . }
+        SELECT ?answer WHERE {
+            gw:UsageRow rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:onClass ?c .
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly } OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            BIND(CONCAT(?pl, IF(BOUND(?exactly), " exactly one ", " at most one "), ?cl) AS ?answer)
+        }
     """ ;
-    gw:expects "vllm" , "azure" , "bedrock" .
+    gw:expects "billed to exactly one Account" , "sent via at most one Service account" , "served by exactly one Backend" .

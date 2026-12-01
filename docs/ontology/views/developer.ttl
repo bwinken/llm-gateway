@@ -2,13 +2,13 @@
 # and where it is answered. The concepts themselves are declared once, in the area files.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/views/developer.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/views/developer.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: the view of the developer role"@en , "LLM Gateway：開發維護者的觀點"@zh-TW ;
-    owl:imports <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> .
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:role.developer a owl:NamedIndividual , gw:Role ;
     rdfs:label "Developer"@en , "開發維護者"@zh-TW ;
@@ -43,7 +43,7 @@ gw:q.developer.which-app a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "How is the application behind a request recognized?"@en ,
         "怎麼辨認請求是哪個應用送的？"@zh-TW ;
-    gw:involves gw:Application ;
+    gw:involves gw:Application , gw:LangfuseGeneration ;
     gw:answeredBy "app/services/observability.py" .
 
 gw:q.developer.probes a owl:NamedIndividual , gw:Concern ;

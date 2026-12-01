@@ -1,14 +1,14 @@
 # Core: the annotation properties every other file uses.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
-@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/main/docs/ontology#> .
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-<https://github.com/bwinken/llm-gateway/tree/main/docs/ontology/core.ttl> a owl:Ontology ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: core"@en , "LLM Gateway：核心"@zh-TW ;
     rdfs:comment "Core: the annotation properties every other file uses."@en , "核心：其他檔案共用的 annotation property。"@zh-TW .
 
@@ -142,10 +142,11 @@ gw:answeredBy a owl:AnnotationProperty ;
 
 gw:concurrencyLimited a owl:AnnotationProperty ;
     rdfs:label "takes a concurrency lease"@en , "受併發限制"@zh-TW ;
-    rdfs:comment "Generated: whether the endpoint's routes take a concurrency lease (a limited_* dependency)."@en ,
-                 "自動產生：端點的路由是否會拿併發租約（有 limited_* dependency）。"@zh-TW .
+    rdfs:range xsd:boolean ;
+    rdfs:comment "Generated: whether the endpoint's routes take a concurrency lease (a limited_* dependency), as an xsd:boolean."@en ,
+                 "自動產生：端點的路由是否會拿併發租約（有 limited_* dependency），值是 xsd:boolean。"@zh-TW .
 
 gw:availableUnder a owl:AnnotationProperty ;
     rdfs:label "available under"@en , "可用前綴"@zh-TW ;
-    rdfs:comment "Generated: a prefix the endpoint is served under (/v1, none, /azure/v1, /aws/v1 ...)."@en ,
-                 "自動產生：端點可用的網址前綴（/v1、無前綴、/azure/v1、/aws/v1…）。"@zh-TW .
+    rdfs:comment "Generated: a prefix the endpoint is served under (/v1, /azure/v1, /aws/v1 ...); the empty string when it is served without one (/chat/completions)."@en ,
+                 "自動產生：端點可用的網址前綴（/v1、/azure/v1、/aws/v1…）；沒有前綴（/chat/completions）時是空字串。"@zh-TW .
