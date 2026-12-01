@@ -38,7 +38,7 @@
 | GRD-4 | 間接 prompt injection 先靠 client 端（Claude Code 權限設定 + client rules）；gateway 端偵測往後放 |
 | GRD-8 | Guardrail 維持 fail-open，寫成風險接受 |
 | CMP-2 | API key 維持明文，寫成風險接受；下游金鑰（Azure / AWS）先做加密存放 |
-| CMP-3 | 先做「長期未用的 key 自動停用」，不做強制效期 |
+| CMP-3 | 先做「長期未用的 key 自動停用」，不做強制效期。做法（2026-12-01）：換掉 key、不停用帳號；90 天；service account 只列出、不換 |
 | CMP-6 | `usage_logs` 明細保存 1 年；`usage_daily` 彙總永久保存 |
 | BIL-1 | `org_code` → BU 用另外維護的對照表 |
 | 順序 | HA 整個主題等 server 集群到位才開始；在那之前先做不需要大改動的項目（文件、設定、小改動），依改動大小排序 |
@@ -73,7 +73,7 @@
 | 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | Prometheus 規則，不改 gateway |
 | 16 | CMP-9 | CI 加上映像掃描與 SAST | workflow |
 | 17 | AUD-2 | 存取審查報表 | 新的唯讀匯出 |
-| 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作 |
+| 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作；程式已完成（做法是換掉 key），待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
 | 19 | CMP-7 | 離職者帳號自動停用、調職者部門更新 | 一個排程工作，向 Keycloak 查詢；程式已完成，待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
 | 20 | GRD-3 | 供應商原生的內容過濾：在 Azure / AWS 端設定，gateway 記錄結果 | 雲端設定 + 小改動 |
 | 21 | AUD-1 | 稽核證據包：把現有的匯出打包 | 腳本 |
@@ -98,6 +98,7 @@
 | 確定要 by BU 看費用 | BIL-1，接著 BIL-3 |
 | 確定要向其他部門收費 | BIL-2、BIL-4 ~ BIL-7 |
 | 有 GPU 與人力可用 | GRD-5、GRD-4、GRD-6 |
+| 離線工作開始互相搶資源（條件見 BAT-2） | BAT-2 |
 
 ---
 
@@ -294,9 +295,13 @@
 - **缺口**：ISO 27001 8.24 的稽核常會問到；資料庫備份或 `config.toml` 外洩就等於所有 key 外洩。
 - **方向**：(a) API key 改存 hash，dashboard 只在發行當下顯示一次，安裝程式改用 `POST /auth/api-key` 的 SSO 登入流程取得 key；需要決定既有使用者的轉換方式。(b) 下游金鑰移到 secret manager 或以主機金鑰加密存放。(c) 至少先寫成風險接受（risk acceptance）放進 AUD-3。
 
-### CMP-3　API key 期限與輪替政策 — 階段 2 · 未開始
+### CMP-3　API key 期限與輪替政策 — 階段 2 · 進行中
 
 - **決定（2026-11-14）**：先做「長期未用自動停用」（例如 90 天；service account 另訂或排除），不做強制效期。天數由 AUD-2 的實際資料決定。
+- **決定（2026-12-01）**：「停用」的做法是**換掉 key**，不是停用帳號：舊 key 失效，帳號照常，本人登入 dashboard（或終端工具重新登入）就拿到新 key，不需要 admin。天數 90（`UNUSED_KEY_DAYS`，可在 `.env` 調整，低於 30 不接受）。service account 排除：只列給 admin 看，不會被換。
+- **已完成**：`app/services/unused_keys.py` 的排程工作（每天；`UNUSED_KEY_MODE=off|monitor|enforce`，預設 `off`）。`monitor` 時列在 admin 頁的 *Needs attention* 與 Users 表格的篩選「Unused key, due to be replaced」；`enforce` 時每次最多換 `UNUSED_KEY_MAX_PER_RUN`（20）把，最久沒用的先換，寫稽核紀錄（`job:unused_keys`，不含 key）。key 的「最後使用時間」寫入失敗時不會誤換：用量紀錄裡期間內有自己 key 的請求的帳號一律不動，並通知 admin。被換掉的人在 dashboard 看到說明，`GET /v1/me` 也有（`api_key.replaced_at`）。說明見 `docs/architecture.md` 的 *Unused API keys*。
+- **決定（2026-12-01）**：換 key 和寄信都是可以設定的開關，預設都不開啟。寄信是另一個開關 `UNUSED_KEY_MAIL=on`：被換掉 key 的人會收到一封信（不含 key，說明發生了什麼、新 key 在哪裡），走既有寄信工作的批次，寫進 mail log（`key_replaced`）；超過 7 天的更換不補寄。
+- **剩下的**：(1) 正式環境先開 `monitor`，看清單合不合理；(2) 再改 `enforce`，要通知本人的話同時設 `UNUSED_KEY_MAIL=on`；(3) 強制效期仍然不做。
 - **現況**：key 沒有到期日；有發行與最後使用時間，舊格式 key 有 dashboard 提醒。
 - **方向**：可設定的最長效期（到期前 dashboard 與信件提醒）、長期未用 key 自動停用（例如 90 天，service account 另訂）、輪替紀錄進稽核。要遵守 CLAUDE.md「不得依格式拒絕舊 key」與「只透過 `schema.issue_api_key` 發行」兩條規則。
 
@@ -494,6 +499,37 @@
 - **決定（2026-11-14）**：維持 fail-open（方向 a），寫成風險接受放進 AUD-3，理由是可用性優先；以週報的「guard 沒在判定 ≥ 5%」監控。不改程式、不改規則。
 - **現況**：guardrail 在 `block` 模式也 fail open（逾時、錯誤、無法解析都放行），這是 CLAUDE.md 的規則（`test_block_mode_fails_open_on_timeout`）。Guard 模型目前也沒有 HA。
 - **方向**：(a) 維持 fail-open，寫進風險登錄表（AUD-3）作為風險接受，並監控 fail-open 的比例（週報已有「guard 沒在判定 ≥ 5%」的提醒）；(b) 或為特定類別 / 特定後端（例如雲端 + PII）提供 fail-closed 選項，需修改規則與測試。Guard 模型本身多台部署併入 HA 主題。
+
+---
+
+## 主題：離線與批次工作
+
+**目標**：大量、不趕時間的工作（文件批次處理、整批重算 embedding、模型評測、資料標註；未來的 data pipeline）用得到閒置的地端 GPU，而且不擠到白天的互動使用者。
+
+**已經具備的部分**：service account 建立時就不受併發上限限制（`users.concurrency_waived`）；離峰時段（`concurrency_offpeak_*`）會放寬地端的併發上限；vLLM 本來就把同時進來的請求合併處理，所以一個 pipeline 用 service account、自己排在晚上、開 20 ~ 30 個並行連線打 `/v1/chat/completions` 或 `/v1/embeddings`，今天就能跑，吞吐量和任何 batch API 相同。`GET /v1/status` 有每個模型的 `running` / `waiting`，pipeline 可以據此自己退讓。
+
+### BAT-1　背景優先權 — 不做（2026-12-01）
+
+- **決定（2026-12-01）**：不做。pipeline 用 service account、自己排在離峰時段跑就夠了。下面的內容留作日後參考。
+- **現況**：互動請求和 pipeline 的請求在 vLLM 裡先到先服務。pipeline 白天跑就會和人搶；只能靠它自己排在晚上。
+- **方向**：vLLM 有優先權排程：server 以 `--scheduling-policy priority` 啟動後，請求可以帶 `priority`（預設 0，數字小的先處理，同數字先到先處理）。admin 把某個 service account 標為「背景」，gateway 就在轉送它的地端請求時帶上較低的優先權（較大的數字），互動請求會排到它前面。不存 prompt、不加資料表、對 client 是普通的 API 呼叫。
+- **動工前要確認**：(1) 正式環境的 vLLM 版本支援，而且願意以該參數重啟；(2) server **沒有**以該參數啟動時，帶非 0 的 `priority` 會被拒絕而不是忽略（vLLM 文件的說法），所以這必須是每個模型在設定裡宣告的開關（放進 `_LOCAL_ROUTING_KEYS`），沒宣告的模型一律不帶；(3) 只對 chat / responses 有意義還是 embeddings 也適用，要對著實際版本試；(4) 優先權只影響排隊順序，已經在跑的請求不會被搶佔，長輸出的背景請求仍然佔著位置。
+- **要遵守的規則**：開關是 admin 的明確設定（`enabled=on|off`），只給 service account，算進 *Special access*（CLAUDE.md *IP allowlist* 最後一條）；不得依 client 送來的任何字串決定優先權。
+
+### BAT-2　Batch API（`/v1/files` + `/v1/batches`） — 等待 · 未開始
+
+- **決定（2026-12-01）**：先不做。只有一、兩個 pipeline 時，它比「service account + 晚上自己跑」多出來的只有：gateway 決定何時跑、多個 pipeline 之間的公平排隊、佇列的可見度；代價是一個新的子系統，而且 gateway 會第一次把 prompt 存進資料庫。
+- **觸發條件**（任一成立再做）：三個以上的團隊在跑離線工作並開始互相搶；單一工作大到要跑好幾天；client 無法長時間保持連線。
+- **vLLM 沒有線上的 batch 端點**：只有離線工具 `python -m vllm.entrypoints.openai.run_batch`（自己載入模型，不能放在 gateway 後面）。排隊、等離峰、存結果都要 gateway 自己做。
+- **已經想過的設計**（動工時從這裡開始，不是定案）：
+  - 介面：OpenAI 相容。`POST /v1/files` 上傳 JSONL（一行一個請求），`POST /v1/batches` 立刻回傳 id，之後輪詢，結果是一個 output file。需要 files 是因為輸入可能有幾萬行，而結果要幾小時後才有，連線不可能開著等。OpenAI SDK 與 LangChain 可直接使用，同一份 JSONL 也能餵給 `run_batch`。簡化版（請求放在 body 的陣列裡）少一張表與五個端點，但格式是自訂的。
+  - 範圍：只接受地端（vLLM）模型，`/v1/chat/completions` 與 `/v1/embeddings`；建立時就拒絕雲端模型、不存在的模型、`stream: true`。batch 以建立它的 key 的帳號執行，這些路由拒絕 `X-On-Behalf-Of`。
+  - 何時跑：`.env` 的模式 `off`（預設）/ `offpeak`（沿用併發上限的離峰時段）/ `always`；任何模式下，server 的 vLLM 等待佇列到門檻就不再送新的行，互動使用者優先。一個 `scheduler.Job` 認領並執行，全站並行數有上限。
+  - 計費：每一行照正常價格記在帳號上、計入每日上限，`usage_logs.endpoint` 記為 `/v1/batches` 以便報表區分（`billing` 以 contextvar 標記，比照 overflow 的標記）。每日上限用完時 batch 暫停，過了午夜（Asia/Taipei）繼續。chat 的行照地端流量經過 guardrail。
+  - 消化不完時：依**帳號**輪流取件（不是依 batch），一個人丟五萬筆不會擋住別人的一百筆；收件管制四層，都在建立時檢查：單一行（1 MB、embedding 每行 256 筆 input）、單一 batch（50,000 行、100 MB）、帳號（進行中 20 個 batch、待處理 100,000 行、存放 2 GB）、全站（待處理 500,000 行），超過回 429 / 413，寧可拒收也不要收下來放到過期；`completion_window` 預設 24 小時、最長 168 小時，期限內沒跑到的行標為 expired，client 只重送那些。admin 要有一張佇列卡片：待處理行數與帳號分布、昨晚消化量、照最近的吞吐量要幾個晚上清完。
+  - 回覆太大：chat 的輸出受模型上限限制；會變大的是 embedding（4096 維的向量寫成 JSON 約 80 KB），所以限制每行的 input 筆數並建議 `encoding_format: "base64"`，不做「回來太大就丟掉」（GPU 已經跑完、錢也算了）。結果檔以串流下載，每次從資料庫讀幾百行就放掉連線（CLAUDE.md：不在 stream 期間持有 DB 連線）。
+  - 保存：這是 gateway 第一次存 prompt，所以時間要最短：請求內容在該行跑完就清掉，輸入檔在 batch 結束時刪除，結果保存 7 天，batch 本身的紀錄（不含內容）90 天，用量照 `usage_logs`。使用者可以提早刪除；`delete_user` 要一併清掉；`backup-db.sh` 要排除 batch 內容的資料，否則 7 天的期限會被保存數月的備份架空（代價：還原後進行中的 batch 要重送）；搬遷演練的 bundle 同理。要寫進 CMP-6 的資料保存期限表。
+- **⚠ 牽動規則**：`/v1` 目前是兩個 router（模型 API、帳號端點），batch 的路由屬於模型 API；新表要進 `delete_user`、ontology 與 `docs/endpoints.md`；nginx 範例要為上傳加大 body 上限。
 
 ---
 

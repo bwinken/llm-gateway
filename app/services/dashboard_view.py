@@ -37,7 +37,7 @@ from app.models.schema import (
     has_legacy_service_name,
     is_legacy_api_key,
 )
-from app.services import client_patch, client_rules, model_changes
+from app.services import client_patch, client_rules, model_changes, unused_keys
 from app.services.model_catalog import (
     catalog_keys,
     fallback_target,
@@ -67,6 +67,13 @@ from app.services.stats import (
 
 # The Windows installer template the Setup page personalizes (``setup/``).
 SETUP_DIR = Path(__file__).resolve().parent.parent.parent / "setup"
+
+
+def _local_day(value: datetime | None) -> str:
+    """A naive UTC timestamp as its Asia/Taipei day, "" for None."""
+    if value is None:
+        return ""
+    return value.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).strftime("%Y-%m-%d")
 
 
 def installer_available() -> bool:
@@ -470,6 +477,10 @@ def page_context(session: Session, user: User) -> dict:
         service_month=local_month_start().strftime("%Y-%m"),
         legacy_key=is_legacy_api_key(user.api_key),
         legacy_app_keys=sum(1 for a in owned_apps if a.get("legacy_key")),
+        # The unused-key job replaced this person's key and the new one has
+        # not been used: the local day it happened, and after how many days.
+        key_replaced_on=_local_day(unused_keys.replaced_for(user)),
+        key_replaced_after_days=unused_keys.days(),
         client_notices=client_notices(session, user),
         client_combined=client_combined(session, user),
         model_changes=shown_model_changes(session, user),

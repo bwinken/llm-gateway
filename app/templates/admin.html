@@ -125,7 +125,7 @@
 
 {# ── Needs attention: anomalies, servers, budgets — what to act on first ── #}
 {% set n_crit = anomalies|selectattr('severity', 'equalto', 'critical')|list|length + system_status.down|length + budget_pressure|selectattr('percent', 'ge', 100)|list|length %}
-{% set n_attention = anomalies|length + system_status.down|length + system_status.queueing|length + budget_pressure|length + client_rule_attention|length + owner_review|length + leavers.pending|length + (1 if leavers.problem else 0) + leavers.notes|length %}
+{% set n_attention = anomalies|length + system_status.down|length + system_status.queueing|length + budget_pressure|length + client_rule_attention|length + owner_review|length + leavers.pending|length + (1 if leavers.problem else 0) + leavers.notes|length + (1 if idle_keys.people_count else 0) + (1 if idle_keys.service_count else 0) + (1 if idle_keys.problem else 0) + idle_keys.notes|length %}
 {# A one-line strip on every tab; it opens to the details. Open by default
    on Overview, folded on the other tabs (see the script below), so the tab
    bar and the tab's own content are on screen when the page opens. #}
@@ -153,6 +153,10 @@
             {% if leavers.pending %}<span class="gw-att-chip gw-att-warn">{{ leavers.pending|length }} sign-in{{ '' if leavers.pending|length == 1 else 's' }} disabled, account still active</span>{% endif %}
             {% if leavers.problem %}<span class="gw-att-chip gw-att-warn">leaver check not working</span>{% endif %}
             {% if leavers.notes %}<span class="gw-att-chip gw-att-warn">leaver check: {{ leavers.notes|length }} to read</span>{% endif %}
+            {% if idle_keys.people_count %}<span class="gw-att-chip gw-att-warn">{{ idle_keys.people_count }} unused API key{{ '' if idle_keys.people_count == 1 else 's' }}</span>{% endif %}
+            {% if idle_keys.service_count %}<span class="gw-att-chip gw-att-warn">{{ idle_keys.service_count }} unused service account key{{ '' if idle_keys.service_count == 1 else 's' }}</span>{% endif %}
+            {% if idle_keys.problem %}<span class="gw-att-chip gw-att-warn">unused-key check not working</span>{% endif %}
+            {% if idle_keys.notes %}<span class="gw-att-chip gw-att-warn">unused-key check: {{ idle_keys.notes|length }} to read</span>{% endif %}
         </span>
         <span class="ml-auto flex items-center gap-1.5 text-xs text-t4">
             <span class="group-open:hidden">Show</span><span class="hidden group-open:inline">Hide</span>
@@ -278,6 +282,45 @@
                     title="Key last used: {{ a.key_last_used_label or 'never' }}"><span class="font-mono">{{ a.username }}</span>{% if a.display_name and a.display_name != a.username %} {{ a.display_name }}{% endif %}{% if a.org_code %} ({{ a.org_code }}){% endif %} · since {{ a.since_label[:10] }}</button>
             {% endfor %}
         </div>
+    </div>
+    {% endif %}
+    {# API keys nobody has used for UNUSED_KEY_DAYS (the unused-key job): people's are replaced in enforce, service accounts' only listed #}
+    {% if idle_keys.people_count or idle_keys.service_count or idle_keys.problem or idle_keys.notes %}
+    <div id="idleKeysAttention" class="p-4" style="border-top:1px solid rgba(255,255,255,0.05)">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-t3 gw-tip gw-tip-wide"
+                  data-tip="What the daily check of the API keys found. A key that has not been used for {{ idle_keys.days }} days still works, wherever a copy of it was left. Replacing it ends the old key; the person gets the new one by signing in to the dashboard or to their terminal tool. A service account's key is never replaced for you: a program that runs rarely would break.">API keys unused for {{ idle_keys.days }} days or more</span>
+            <span class="text-[11px] text-t4">{% if idle_keys.mode == 'enforce' %}The gateway replaces people's keys itself, at most {{ idle_keys.max_per_run }} a day, {{ 'and tells each person by mail' if idle_keys.mail else 'without mailing them (UNUSED_KEY_MAIL is off)' }}{% else %}Monitoring only: no key is replaced until you do it or switch to enforce{% endif %}{% if idle_keys.checked_label %} · checked {{ idle_keys.checked_label }}{% endif %}</span>
+            <span class="ml-auto flex items-center gap-3 text-[11px] whitespace-nowrap">
+                {% if idle_keys.people_count %}<a href="{{ idle_keys_url }}" class="text-ab hover:underline" data-idle-keys-filter>Show in the Users table</a>{% endif %}
+                <a href="/admin/guide#account-unused-key" class="text-ab hover:underline">Why?</a>
+            </span>
+        </div>
+        {% if idle_keys.problem %}
+        <div class="text-xs text-aa mb-2" data-idle-keys-problem>The check is not working, so unused keys are not being found: {{ idle_keys.problem }}</div>
+        {% endif %}
+        {% for note in idle_keys.notes %}
+        <div class="text-xs text-aa mb-2" data-idle-keys-note>{{ note }}</div>
+        {% endfor %}
+        {% if idle_keys.people %}
+        <div class="flex flex-wrap gap-1.5" data-idle-keys-people>
+            {% for a in idle_keys.people %}
+            <button type="button" data-um-detail="{{ a.id }}"
+                    class="text-xs px-2 py-1 rounded hover:bg-[rgba(255,255,255,0.06)]" style="background:rgba(245,166,35,0.08);color:#f5a623"><span class="font-mono">{{ a.username }}</span>{% if a.org_code %} ({{ a.org_code }}){% endif %} · {{ 'never used' if a.never_used else 'last used ' ~ a.since_label }}</button>
+            {% endfor %}
+            {% if idle_keys.people_count > idle_keys.people|length %}<a href="{{ idle_keys_url }}" class="text-xs px-2 py-1 text-ab hover:underline">and {{ idle_keys.people_count - idle_keys.people|length }} more</a>{% endif %}
+        </div>
+        {% endif %}
+        {% if idle_keys.service_accounts %}
+        <div class="text-[11px] text-t4 mt-3 mb-1.5">Service accounts (listed only: regenerate one from its drawer once its owner has agreed)</div>
+        <div class="flex flex-wrap gap-1.5" data-idle-keys-services>
+            {% for a in idle_keys.service_accounts %}
+            <button type="button" data-um-detail="{{ a.id }}"
+                    class="text-xs px-2 py-1 rounded hover:bg-[rgba(255,255,255,0.06)]" style="background:rgba(245,166,35,0.08);color:#f5a623"><span class="font-mono">{{ a.username }}</span> · {{ 'never used' if a.never_used else 'last used ' ~ a.since_label }}</button>
+            {% endfor %}
+            {% if idle_keys.service_count > idle_keys.service_accounts|length %}<a href="{{ idle_service_keys_url }}" class="text-xs px-2 py-1 text-ab hover:underline">and {{ idle_keys.service_count - idle_keys.service_accounts|length }} more</a>{% endif %}
+        </div>
+        {% endif %}
     </div>
     {% endif %}
     {% endif %}

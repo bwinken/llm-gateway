@@ -27,7 +27,7 @@ from app.core.config import (
 from app.core.logger import logger
 from app.models.schema import User
 from app.routers.admin.common import router, templates
-from app.services import admin_guide, offboarding, overflow
+from app.services import admin_guide, offboarding, overflow, unused_keys
 
 
 def _usd(value: float | None) -> str:
@@ -98,6 +98,11 @@ def _other() -> dict[str, str]:
         "guardrail-action": f"{'on' if guard.get('enabled') else 'off'} · {guard.get('action', 'monitor')}",
         "client-monthly-mail": "on" if get_client_monthly_mail() else "off",
         "account-sso-disabled": offboarding.settings()["mode"],
+        "account-unused-key": (
+            "off" if unused_keys.settings()["mode"] == "off"
+            else f"{unused_keys.settings()['mode']} · {unused_keys.days()} days · "
+                 f"mail {'on' if unused_keys.settings()['mail'] else 'off'}"
+        ),
         "account-department-sync": (
             "off" if offboarding.settings()["mode"] == "off"
             else offboarding.settings()["org_attr"] or "not set"

@@ -62,7 +62,7 @@ from app.core.timeutil import (
     seconds_until_local_midnight,
 )
 from app.models.schema import User, is_legacy_api_key, mask_api_key
-from app.services import client_rules, concurrency, dashboard_view, model_catalog
+from app.services import client_rules, concurrency, dashboard_view, model_catalog, unused_keys
 from app.services.model_order import natural_key
 from app.services.stats import FLOW_TOP_USERS
 
@@ -176,7 +176,9 @@ def me_holder(user: User, api_base: str) -> dict:
 
     ``org_code`` (the department the person's sign-in gave, absent without
     one), ``api_key`` (``masked``, enough to recognise the key and not to
-    use it, and ``created_at``) and ``site``: its ``title``, the
+    use it, ``created_at``, and ``replaced_at`` / ``replaced_after_days``
+    while a key the gateway issued in place of an unused one has not been
+    used) and ``site``: its ``title``, the
     ``api_base`` to show in examples, the admin's ``links`` (only the ones
     that are set), whether the Setup page is on (``setup_page``) and
     whether the Windows installer can be downloaded (``installer``)."""
@@ -188,6 +190,12 @@ def me_holder(user: User, api_base: str) -> dict:
         key["created_at"] = (
             user.api_key_created_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).isoformat(timespec="seconds")
         )
+    replaced = unused_keys.replaced_for(user)
+    if replaced is not None:
+        # The gateway replaced the key before this one because it had gone
+        # unused (the unused-key job), and this one has not been used yet.
+        key["replaced_at"] = replaced.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).isoformat(timespec="seconds")
+        key["replaced_after_days"] = unused_keys.days()
     extra["api_key"] = key
     setup_page = setup_page_enabled()
     extra["site"] = {
@@ -236,6 +244,10 @@ def _model_usage_row(row: dict) -> dict:
         "input_tokens": row["input_tokens"],
         "output_tokens": row["output_tokens"],
         "cost_usd": row["cost_usd"],
+        # Of input_tokens, how many the backend's prompt cache served, and
+        # how many were written to it (counted from 2026-12; 0 before).
+        "cached_input_tokens": int(row.get("cached_tokens", 0)),
+        "cache_write_input_tokens": int(row.get("cache_write_tokens", 0)),
     }
     if "overflow" in row:
         # The account's own usage (``/v1/usage``). True: it asked for an
@@ -280,6 +292,8 @@ def usage(user: User, days: int) -> dict:
             "requests": sum(r["requests"] for r in rows),
             "input_tokens": sum(r["input_tokens"] for r in rows),
             "output_tokens": sum(r["output_tokens"] for r in rows),
+            "cached_input_tokens": sum(r.get("cached_tokens", 0) for r in rows),
+            "cache_write_input_tokens": sum(r.get("cache_write_tokens", 0) for r in rows),
             "cost_usd": _usd(sum(r["cost_usd"] for r in rows)),
             "models": [_model_usage_row(r) for r in rows],
             "sources": [_usage_source(s) for s in sources],

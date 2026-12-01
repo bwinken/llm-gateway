@@ -375,6 +375,24 @@ def _align_reasoning_in_response(data: dict) -> None:
             _align_reasoning_fields([message])
 
 
+def _cached_prompt_tokens(usage: Any) -> int:
+    """The prompt-cache reads in a downstream ``usage`` block
+    (``prompt_tokens_details.cached_tokens``; the Responses API spells the
+    block ``input_tokens_details``): the part of the input vLLM's prefix
+    cache served. 0 when the block is absent or malformed, never an error:
+    vLLM only reports it when started with ``--enable-prompt-tokens-details``,
+    and a server without the flag must be served exactly as before."""
+    if not isinstance(usage, dict):
+        return 0
+    details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
+    if not isinstance(details, dict):
+        return 0
+    try:
+        return max(0, int(details.get("cached_tokens") or 0))
+    except (TypeError, ValueError, OverflowError):  # OverflowError: JSON Infinity
+        return 0
+
+
 async def vllm_forward_chat_completions(
     request: Request,
     user: User,
@@ -453,7 +471,10 @@ async def _non_stream_chat(
     input_tk = usage.get("prompt_tokens", 0)
     output_tk = usage.get("completion_tokens", 0)
     obs_output = (data.get("choices") or [{}])[0].get("message") if capture_io_enabled() else None
-    _log_usage(user, model, model_type, input_tk, output_tk, "/v1/chat/completions", route=route, output_payload=obs_output)
+    _log_usage(
+        user, model, model_type, input_tk, output_tk, "/v1/chat/completions", route=route,
+        cached_tokens=_cached_prompt_tokens(usage), output_payload=obs_output,
+    )
     return JSONResponse(content=data, headers=extra_headers)
 
 
@@ -477,6 +498,7 @@ async def _stream_chat(
     async def event_generator():
         input_tokens = 0
         output_tokens = 0
+        cached_tokens = 0
         output_acc = StreamingChatOutput()  # Phase 2: assistant turn for Langfuse output
         # The pump owns the response lifecycle (aclose) and enforces the
         # max-idle ceiling so a dead downstream can't hold a pool connection
@@ -509,13 +531,17 @@ async def _stream_chat(
                     if usage:
                         input_tokens = usage.get("prompt_tokens", input_tokens)
                         output_tokens = usage.get("completion_tokens", output_tokens)
+                        cached_tokens = _cached_prompt_tokens(usage) or cached_tokens
                 except (json.JSONDecodeError, KeyError):
                     pass
 
         if input_tokens == 0 and output_tokens == 0:
             logger.warning("Stream for model={} ended with 0 tokens — downstream may not report usage", model)
         obs_output = output_acc.as_message() if _capture_io else None
-        _log_usage(user, model, model_type, input_tokens, output_tokens, "/v1/chat/completions", route=route, output_payload=obs_output)
+        _log_usage(
+            user, model, model_type, input_tokens, output_tokens, "/v1/chat/completions", route=route,
+            cached_tokens=cached_tokens, output_payload=obs_output,
+        )
 
     resp_headers = {"X-Accel-Buffering": "no", "Cache-Control": "no-cache"}
     if extra_headers:
@@ -920,7 +946,12 @@ async def _non_stream_messages(
     if diag:
         logger.warning(diag)
 
-    _log_usage(user, model_alias, model_type, input_tk, output_tk, "/v1/messages", route=route, output_payload=obs_output)
+    # The prompt-cache reads are recorded and priced from vLLM's own usage
+    # block; the Anthropic answer the client gets is unchanged.
+    _log_usage(
+        user, model_alias, model_type, input_tk, output_tk, "/v1/messages", route=route,
+        cached_tokens=_cached_prompt_tokens(openai_data.get("usage")), output_payload=obs_output,
+    )
 
     return JSONResponse(content=anthropic_data, headers=extra_headers)
 
@@ -949,6 +980,7 @@ async def _stream_messages(
 
     async def event_generator():
         translator = AnthropicStreamTranslator(model_alias)
+        cached_tokens = 0
         output_acc = StreamingChatOutput()  # Phase 2: assistant turn for Langfuse output
         try:
             for event in translator.start():
@@ -975,6 +1007,7 @@ async def _stream_messages(
                     continue
                 if _capture_io:
                     output_acc.add_delta((chunk.get("choices") or [{}])[0].get("delta") or {})
+                cached_tokens = _cached_prompt_tokens(chunk.get("usage")) or cached_tokens
                 for event in translator.handle_chunk(chunk):
                     yield event
 
@@ -1015,7 +1048,10 @@ async def _stream_messages(
             openai_message_to_anthropic(output_acc.as_message(), model_alias)
             if _capture_io else None
         )
-        _log_usage(user, model_alias, model_type, input_tokens, output_tokens, "/v1/messages", route=route, output_payload=obs_output)
+        _log_usage(
+            user, model_alias, model_type, input_tokens, output_tokens, "/v1/messages", route=route,
+            cached_tokens=cached_tokens, output_payload=obs_output,
+        )
 
     resp_headers = {"X-Accel-Buffering": "no", "Cache-Control": "no-cache"}
     if extra_headers:

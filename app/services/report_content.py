@@ -141,6 +141,15 @@ def _pct(share: float | None, digits: int = 1) -> str:
     return "–" if share is None else f"{share * 100:.{digits}f}%"
 
 
+def _cache_hit(row: dict) -> float | None:
+    """The share of a row's input the prompt cache served; None (shown as
+    –) when the backend reported no cache reads, which is not a 0 % hit."""
+    cached = int(row.get("cached_tokens", 0) or 0)
+    if cached <= 0 or not row.get("input_tokens"):
+        return None
+    return min(1.0, cached / int(row["input_tokens"]))
+
+
 def _ms(value: float | None) -> str:
     if value is None:
         return "–"
@@ -352,6 +361,7 @@ def usage_figures(session: Session, period: Period) -> dict[str, Any]:
             "backend": backend, "model": model, "type": model_type, "requests": int(row["requests"]),
             "input_tokens": int(row["input_tokens"]), "output_tokens": int(row["output_tokens"]),
             "tokens": tokens(row), "cost": float(row["cost_usd"]),
+            "cached_tokens": int(row.get("cached_tokens", 0)),
         }
         for (backend, model, model_type), row in by_model.items()
     ]
@@ -563,13 +573,17 @@ def render_usage(period: Period, usage: dict[str, Any], observed: dict[str, Any]
             lambda: report_charts.stacked_columns(labels, series),
         ))
         ordered = model_catalog.sort_usage_rows(usage["models"])
-        parts.append(_note("Tokens per model (input + output), in the order the model lists use."))
+        parts.append(_note(
+            "Tokens per model (input + output), in the order the model lists use. Cache hit: the part of the "
+            "input the backend's prompt cache served (– where the backend reported none)."
+        ))
         parts.append(_table(
-            [("Model", "left"), ("Backend", "left"), ("Requests", "right"), ("Input", "right"), ("Output", "right"),
-             ("Total", "right"), ("Share", "right"), ("Est. cost", "right")],
+            [("Model", "left"), ("Backend", "left"), ("Requests", "right"), ("Input", "right"),
+             ("Cache hit", "right"), ("Output", "right"), ("Total", "right"), ("Share", "right"),
+             ("Est. cost", "right")],
             [
                 [_esc(m["model"]), _esc(BACKEND_LABELS.get(m["backend"], m["backend"])), _int(m["requests"]),
-                 _int(m["input_tokens"]), _int(m["output_tokens"]), _int(m["tokens"]),
+                 _int(m["input_tokens"]), _pct(_cache_hit(m)), _int(m["output_tokens"]), _int(m["tokens"]),
                  _pct(_share(m["tokens"], all_tokens)), _usd(m["cost"])]
                 for m in ordered[: TABLE_MODELS * 2]
             ],

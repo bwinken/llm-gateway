@@ -45,7 +45,7 @@ from app.routers.admin.common import (
     router,
     templates,
 )
-from app.services import audit, concurrency, offboarding, overflow
+from app.services import audit, concurrency, offboarding, overflow, unused_keys
 from app.services.stats import get_monthly_all_users_usage, get_on_behalf_month, owners_to_review
 
 
@@ -95,12 +95,13 @@ USER_TABLE_STATUSES: dict[str, str] = {
     # Not a permission: tracks how many keys still predate the current format
     # (schema.is_legacy_api_key). Deliberately not in SPECIAL_ACCESS_KEYS.
     "legacy_key": "Older-format API key",
-    # Access review: keys that have not authenticated in STALE_KEY_DAYS.
-    "stale_key": "Key unused 90+ days",
+    # Access review: keys that have not authenticated in UNUSED_KEY_DAYS
+    # (``unused_keys.idle_clause``, the unused-key job's own test).
+    "stale_key": f"Key unused {unused_keys.days()}+ days",
+    # Not a permission: the people whose key the unused-key job would
+    # replace (``unused_keys.due_clause``).
+    "key_due": "Unused key, due to be replaced",
 }
-
-
-STALE_KEY_DAYS = 90
 
 
 # The "Special access" overview above the tables: one count per permission,
@@ -112,21 +113,13 @@ SPECIAL_ACCESS_KEYS: tuple[str, ...] = (
 
 
 def _stale_key_clause():
-    """Keys unused for STALE_KEY_DAYS: last use before the cutoff, or never
-    used and issued before it (a key issued yesterday is not stale)."""
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=STALE_KEY_DAYS)
-    used = User.api_key_last_used_at
-    issued = User.api_key_created_at
-    return (used < cutoff) | (  # type: ignore[operator]
-        used.is_(None) & (issued.is_(None) | (issued < cutoff))  # type: ignore[union-attr,operator]
-    )
+    """Keys unused for ``UNUSED_KEY_DAYS``: the unused-key job's own test,
+    so the filter and the job cannot disagree on what "unused" is."""
+    return unused_keys.idle_clause()
 
 
 def _is_stale(u: User, now: datetime) -> bool:
-    cutoff = now - timedelta(days=STALE_KEY_DAYS)
-    if u.api_key_last_used_at is not None:
-        return u.api_key_last_used_at < cutoff
-    return u.api_key_created_at is None or u.api_key_created_at < cutoff
+    return unused_keys.is_idle(u, now)
 
 
 def _key_use_label(last_used: datetime | None, now: datetime) -> str:
@@ -181,6 +174,7 @@ def _status_clause(status: str, is_apps: bool):
         "sso_disabled": sa_false() if is_apps else offboarding.pending_clause(),
         "legacy_key": legacy_api_key_clause(),
         "stale_key": _stale_key_clause(),
+        "key_due": sa_false() if is_apps else unused_keys.due_clause(),
     }
     if status == "special":
         return clauses["cloud"] | clauses["cloud_cap"] | waived_differs | no_overflow | on_behalf
@@ -489,6 +483,9 @@ def _account_detail(session: Session, target: User) -> dict:
         ],
         "key_use": _key_use_label(target.api_key_last_used_at, now_naive),
         "key_stale": _is_stale(target, now_naive),
+        "key_stale_days": unused_keys.days(),
+        # The unused-key job replaced this key and nobody has used the new one yet.
+        "key_replaced": _local_label(unused_keys.replaced_for(target)),
         "key_legacy": is_legacy_api_key(target.api_key),
         "key_issued": _local_label(target.api_key_created_at),
         "key_last_used": _local_label(target.api_key_last_used_at),

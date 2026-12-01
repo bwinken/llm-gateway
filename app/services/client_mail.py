@@ -46,7 +46,7 @@ from app.models.schema import (
     service_account_clause,
     service_account_names,
 )
-from app.services import mailer, model_changes
+from app.services import mailer, model_changes, unused_keys
 from app.services.client_patch import env_snippet
 from app.services.client_rules import (
     audience_flags,
@@ -293,6 +293,88 @@ def render_model_changes(
     references = ", ".join(html.escape(model_changes.ref(change.id)) for change in changes)
     parts.append(_footer(public_url, "sent to the accounts this model change is for", references))
     return subject, "".join(parts)
+
+
+# The mail log's reference for a mail about a replaced key.
+KEY_REPLACED_REF = "unused-key"
+
+
+def render_key_replaced(username: str, replaced_at: datetime, days: int) -> tuple[str, str]:
+    """``(subject, html)`` of the mail that tells a person the gateway
+    replaced their API key because it had not been used for ``days`` days
+    (``unused_keys``). It says what happened, that nothing else about the
+    account changed, and where the new key is, as numbered steps. The key
+    itself is never in a mail: the person gets it by signing in."""
+    public_url = mailer.settings()["public_url"]
+    day = replaced_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).strftime("%Y-%m-%d")
+    subject = f"[{APP_TITLE}] Your API key was replaced"
+    heading = 'style="font-size:16px;font-weight:600;margin:18px 0 4px"'
+    code = 'style="font-family:Consolas,monospace;background:#f4f4f4;padding:1px 4px;border-radius:3px"'
+    if public_url:
+        dashboard = html.escape(f"{public_url}/dashboard", quote=True)
+        where = f'Open <a href="{dashboard}">your dashboard</a> (you may be asked to sign in) and press <i>My API Key</i>.'
+    else:
+        where = "Open your gateway dashboard and press <i>My API Key</i>."
+    steps = [
+        f"<b>Get the new key</b>. {where} The new key is there.",
+        "<b>Claude Code</b>: the same window offers a script (Windows <i>.bat</i> / Linux and macOS <i>.sh</i>) that "
+        f"puts the new key into <span {code}>~/.claude/settings.json</span>. Run it, then restart Claude Code.",
+        "<b>Anything else that used the old key</b> (a script, an editor extension, another tool): paste the new key "
+        "where the old one was. A tool that signs you in by itself gets the new key the next time you sign in.",
+    ]
+    parts = [
+        '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222;line-height:1.6">',
+        f"<p>Hi {html.escape(username)},</p>",
+        f"<p>Your API key for {html.escape(APP_TITLE)} had not been used for {int(days)} days, so on {day} it was "
+        "switched off and replaced with a new one. A key that is no longer used keeps working wherever a copy of it "
+        "was left (an old settings file, a script), so unused keys are ended.</p>",
+        "<p><b>Nothing else about your account changed</b>: your budget, your access and your usage history are as "
+        "they were. If you no longer use the gateway, you do not need to do anything.</p>",
+        f"<p {heading}>If you want to use the gateway again</p>",
+        '<ol style="margin:4px 0 8px 0;padding-left:22px">'
+        + "".join(f'<li style="margin-bottom:6px">{step}</li>' for step in steps)
+        + "</ol>",
+        "<p>A client that still holds the old key is refused (401) until it has the new one.</p>",
+        _footer(public_url, "sent because the key of your account was replaced", KEY_REPLACED_REF),
+    ]
+    return subject, "".join(parts)
+
+
+def _send_key_replacements(
+    session: Session, people: list[User], now: datetime | None = None, pause_s: float = 0.0,
+    pause_first: bool = False,
+) -> tuple[int, int]:
+    """Mail each of ``people`` (``unused_keys.mail_due``) once about their
+    replaced key, ``pause_s`` apart, stamp the outcome on the account and
+    write it to the mail log. ``pause_first``: mail went out just before
+    this call, so the first one here waits too. Returns (sent, failed)."""
+    days = unused_keys.days()
+    # Read now: the commit below expires these rows, and the claim must
+    # compare with the attempt as it was when this mail was prepared.
+    jobs = [
+        (int(person.id), person.username, person.api_key_replaced_mail_attempted_at,
+         *render_key_replaced(person.username, person.api_key_replaced_at, days))
+        for person in people if person.api_key_replaced_at is not None
+    ]
+    session.commit()                # nothing is held open while mail is being sent
+    sent = failed = 0
+    for position, (user_id, username, attempted_before, subject, body) in enumerate(jobs):
+        stamp = now if now is not None else utcnow()
+        if not unused_keys.claim_mail(session, user_id, attempted_before, stamp):
+            continue
+        if (position or pause_first) and pause_s > 0:
+            time.sleep(pause_s)
+        address = mailer.address_for(username)
+        ok, error = mailer.send(address, subject, body)
+        stamp = now if now is not None else utcnow()
+        unused_keys.stamp_mail(session, user_id, stamp, ok)
+        sent += ok
+        failed += not ok
+        record_mail(
+            session, username=username, address=address, subject=subject, rule_ids=[KEY_REPLACED_REF],
+            kind="key_replaced", ok=ok, error=error, now=stamp,
+        )
+    return sent, failed
 
 
 def render_mail(rule: Any, username: str, env: dict[str, str | None]) -> tuple[str, str]:
@@ -676,17 +758,25 @@ def send_due(session: Session, now: datetime | None = None) -> dict[str, int]:
     """Send one batch: the first ``mail_pace()["batch"]`` accounts that are
     waiting, a pause apart: those due a mail about their notices first, then,
     in what is left of the batch, those waiting for a mail about a model
-    change. ``waiting`` is what is left for the next run."""
+    change, then those whose unused key the gateway replaced. ``waiting`` is
+    what is left for the next run."""
     pace = mail_pace()
     due = due_list(session, now)
     batch = due[:pace["batch"]]
     sent, failed = _send_digests(session, [username for username, _ in batch], now, pace["pause_s"], dict(batch))
+    left = pace["batch"] - len(batch)
     changes_due = model_changes.due_mail(session, now, MAIL_RETRY_S)
-    changes_batch = changes_due[:pace["batch"] - len(batch)]
+    changes_batch = changes_due[:left]
     more_sent, more_failed = _send_model_changes(session, changes_batch, now, pace["pause_s"], pause_first=bool(batch))
+    left -= len(changes_batch)
+    keys_due = unused_keys.mail_due(session, now, MAIL_RETRY_S)
+    keys_batch = keys_due[:left]
+    key_sent, key_failed = _send_key_replacements(
+        session, keys_batch, now, pace["pause_s"], pause_first=bool(batch or changes_batch),
+    )
     return {
-        "sent": sent + more_sent, "failed": failed + more_failed,
-        "waiting": len(due) - len(batch) + len(changes_due) - len(changes_batch),
+        "sent": sent + more_sent + key_sent, "failed": failed + more_failed + key_failed,
+        "waiting": len(due) - len(batch) + len(changes_due) - len(changes_batch) + len(keys_due) - len(keys_batch),
     }
 
 
@@ -723,13 +813,17 @@ def send_rule_mail(rule_id: str, only_unmailed: bool = True, bind=None) -> dict[
 def run_auto_mail(session: Session, now: datetime | None = None) -> str:
     """The ``client_rule_mail`` job: one batch per run of what is waiting.
 
-    The job sends nothing by its own decision. It delivers, at the mail
-    pace, what was asked for: the accounts an admin queued with a mail
-    button (client rules or a model change) and, only while the monthly
-    reminder is switched on, those ``queue_monthly`` queues on the 1st.
-    With the reminder off and no click, every run sends nothing. An account
-    gets one mail about everything it has open. Deprecated checks mail
-    nobody."""
+    About client rules and model changes the job sends nothing by its own
+    decision. It delivers, at the mail pace, what was asked for: the
+    accounts an admin queued with a mail button (client rules or a model
+    change) and, only while the monthly reminder is switched on, those
+    ``queue_monthly`` queues on the 1st. With the reminder off and no click,
+    every run sends nothing of those. An account gets one mail about
+    everything it has open. Deprecated checks mail nobody.
+
+    The one mail nobody asks for is about something the gateway did itself:
+    a person whose unused API key it replaced is told so, once
+    (``unused_keys.mail_due``; the owner's decision)."""
     if not mailer.is_enabled():
         return "mail not configured"
     monthly = queue_monthly(session, now)

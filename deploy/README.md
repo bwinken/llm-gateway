@@ -410,6 +410,24 @@ uv run python scripts/offboarding_check.py --everyone
 
 This check is a safe first step toward [signing in through Keycloak](#switching-sso-to-keycloak): it uses a client of its own, changes nothing about sign-in, and proves that the gateway host reaches Keycloak and trusts its certificate. `scripts/offboarding_check.py --everyone` also lists the accounts here that have **no Keycloak user of the same name**. Clear that list before the switch: after it, each of those people would sign in to a new, empty account. The client for sign-in is a different one (standard flow, client roles `read` / `admin`); this one stays for the check.
 
+## API keys nobody uses any more
+
+A key has no expiry, so a copy left in an old settings file or script works for as long as the account does. The gateway can look for the keys of people that have not been used for 90 days and replace them. It is off until you turn it on in `.env` (restart afterwards):
+
+```bash
+UNUSED_KEY_MODE=monitor      # off (default) | monitor | enforce
+# UNUSED_KEY_DAYS=90         # at least 30
+# UNUSED_KEY_MAX_PER_RUN=20  # enforce: at most this many keys a day, the longest unused first
+# UNUSED_KEY_MAIL=on         # also tell the person by mail (off by default; needs the EXCHANGE_* settings)
+```
+
+1. Start with `monitor`. The admin page's *Needs attention* lists the keys (*API keys unused for 90 days or more*), people and service accounts apart, and the Users table has the filter *Unused key, due to be replaced*. Nothing is changed.
+2. When the list looks right, switch to `enforce`. Once a day the gateway replaces the keys of the people on it: the old key stops working, the account itself is untouched, and the person finds the new key on their dashboard (which says what happened) or gets it when their terminal tool signs in again. The first days work through the backlog, 20 keys a day.
+3. Every replacement is in the audit log as `job:unused_keys`.
+4. To have each person told by mail as well, set `UNUSED_KEY_MAIL=on`. It is a switch of its own and off by default: replacing keys does not mail anyone unless you turn it on. The mail never contains the key; it says what happened and where the new key is, goes out in the mail job's batches, and is in the *Mail log* as `key_replaced`. Turned on later, it mails only the replacements of the last 7 days.
+
+A service account's key is never replaced, only listed: regenerate one from its drawer once its owner has agreed. An account whose own key has requests in the usage record is never touched even if its key's last-use date says otherwise; *Needs attention* then says the two disagree.
+
 ## Database Backup
 
 `deploy/backup-db.sh` takes an online backup: `pg_dump` reads the whole database in one snapshot, so the dump is consistent and the gateway keeps serving. It only blocks schema changes, so never run it alongside `alembic upgrade` / `setup.sh` (the script refuses while an `alembic upgrade` is running).

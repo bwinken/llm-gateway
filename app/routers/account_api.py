@@ -115,6 +115,7 @@ async def account_info(request: Request, user: User = Depends(get_account_user))
     | `legacy_key` | bool | The API key is of the older, weaker format: regenerate it on the dashboard |
     | `api_key.masked` | string | The key's start and last four characters: enough to recognise it, not to use it |
     | `api_key.created_at` | datetime | When the key was issued. Absent for a key older than this record |
+    | `api_key.replaced_at`, `replaced_after_days` | datetime, integer | The gateway replaced the key before this one because it had not been used for that many days. Only until this key is used; absent otherwise |
     | `daily.limit_usd`, `used_usd`, `remaining_usd` | number | Today's budget over every backend |
     | `daily.requests`, `input_tokens`, `output_tokens` | integer | Today's totals |
     | `daily.enforced` | bool | `false`: the gateway only logs an overage instead of answering 429 |
@@ -209,8 +210,10 @@ def usage_history(
     |---|---|---|
     | `object`, `timezone` | string | `usage`, `Asia/Taipei` |
     | `days` | array | Oldest first, today last. `date`, `requests`, `input_tokens`, `output_tokens`, `cost_usd` |
-    | `today`, `month` | object | `date` / `month`, the period's `requests`, `input_tokens`, `output_tokens`, `cost_usd`, then `models` and `sources` |
-    | `models[]` | object | `model`, `backend`, `type`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `overflow` |
+    | `today`, `month` | object | `date` / `month`, the period's `requests`, `input_tokens`, `output_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `cost_usd`, then `models` and `sources` |
+    | `models[]` | object | `model`, `backend`, `type`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `cached_input_tokens`, `cache_write_input_tokens`, `overflow` |
+    | `models[].cached_input_tokens` | integer | Of `input_tokens`, how many the backend's prompt cache served (billed at the model's cached price) |
+    | `models[].cache_write_input_tokens` | integer | Of `input_tokens`, how many were written to the prompt cache (Anthropic models on AWS) |
     | `models[].overflow` | bool | `true`: a cloud model the gateway served in place of a congested on-prem one. It is on the bill |
     | `sources[]` | object | The same usage by the way it came in: `source`, its totals and its own `models` |
     | `sources[].source` | string | `own_key`, or `service_account` (an application that sent requests for this account) |
@@ -224,6 +227,8 @@ def usage_history(
     - `today` and `month` leave out a cloud backend the account no longer has access to, as the dashboard
       does (`overflow` rows excepted); `days` counts everything, as the daily budget does.
     - Skip a `source` value you do not know: others may be added.
+    - The prompt-cache counts start in 2026-12: usage from before then has them as 0, and so does a
+      backend that reports none.
     - Answers when the budget is spent, and is never billed.
 
     **Errors**
