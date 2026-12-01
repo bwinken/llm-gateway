@@ -102,16 +102,18 @@ gw:q.integrator.errors a owl:NamedIndividual , gw:Concern ;
 
 gw:cq.integrator.account-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.integrator ;
+    gw:exact true ;
     rdfs:label "Which routes make up the account endpoints?"@en ,
         "帳號端點包含哪些路由？"@zh-TW ;
     gw:involves gw:AccountEndpoints , gw:Route ;
     gw:sparql """
         SELECT ?answer WHERE { ?route a gw:Route ; gw:onSurface gw:AccountEndpoints ; rdfs:label ?answer . }
     """ ;
-    gw:expects "GET /v1/me" , "GET /v1/status" , "GET /v1/usage" , "GET /v1/service-accounts" , "GET /v1/notices" , "POST /v1/notices/resolved" , "GET /v1/settings" , "POST /v1/events" .
+    gw:expects "GET /me" , "GET /v1/me" , "GET /v1/notices" , "GET /v1/service-accounts" , "GET /v1/settings" , "GET /v1/status" , "GET /v1/usage" , "POST /v1/events" , "POST /v1/notices/resolved" .
 
 gw:cq.integrator.stable a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.integrator ;
+    gw:exact true ;
     rdfs:label "Which API version is stable?"@en ,
         "哪個 API 版本是 stable？"@zh-TW ;
     gw:involves gw:ApiVersion ;
@@ -122,6 +124,7 @@ gw:cq.integrator.stable a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.integrator.event-vocabulary a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.integrator ;
+    gw:exact true ;
     rdfs:label "Which values does POST /v1/events accept for event, kind and os?"@en ,
         "POST /v1/events 的 event、kind、os 接受哪些值？"@zh-TW ;
     gw:involves gw:ClientEventType , gw:ComponentKind , gw:OsFamily ;
@@ -132,6 +135,7 @@ gw:cq.integrator.event-vocabulary a owl:NamedIndividual , gw:CompetencyQuestion 
 
 gw:cq.integrator.layers a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.integrator ;
+    gw:exact true ;
     rdfs:label "An account with both Azure and AWS: which layers of a per-tier value does it read?"@en ,
         "同時有 Azure 和 AWS 權限的帳號，會讀依層級分開寫的值的哪幾層？"@zh-TW ;
     gw:involves gw:CloudAccess , gw:Tier ;
@@ -141,3 +145,26 @@ gw:cq.integrator.layers a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:expects "both" , "aws" , "azure" , "everyone" ;
     gw:caution "The most specific layer that has a value wins (client_settings.pick); GET /v1/settings has already picked it for the caller."@en ,
         "有值的層裡最具體的那層優先（client_settings.pick）；GET /v1/settings 已經替呼叫者選好了。"@zh-TW .
+
+gw:cq.integrator.one-event a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    gw:exact true ;
+    rdfs:label "What does one event sent to POST /v1/events record?"@en ,
+        "送到 POST /v1/events 的一個事件記錄了什麼？"@zh-TW ;
+    gw:involves gw:ClientEvent , gw:ClientEventType , gw:ComponentKind , gw:Machine , gw:Account ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            gw:ClientEvent rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
+        }
+    """ ;
+    gw:expects "reported by exactly 1 Account" , "event type exactly 1 Client event type" , "component kind exactly 1 Component kind" , "on machine exactly 1 Machine" ;
+    gw:caution "One event is one thing done to one component on one machine: send one per component, not a list."@en ,
+        "一個事件是對一台機器上的一個元件做的一件事：每個元件各送一個事件，不要送清單。"@zh-TW .

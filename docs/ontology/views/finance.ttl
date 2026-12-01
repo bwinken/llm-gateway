@@ -75,6 +75,7 @@ gw:q.finance.trend a owl:NamedIndividual , gw:Concern ;
 
 gw:cq.finance.limits a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.finance ;
+    gw:exact true ;
     rdfs:label "What bounds an account's spending?"@en ,
         "什麼東西限制了帳號的花費？"@zh-TW ;
     gw:involves gw:AccountLimit ;
@@ -85,16 +86,21 @@ gw:cq.finance.limits a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.finance.usage-row a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.finance ;
+    gw:exact true ;
     rdfs:label "A usage row: who is it billed to, what may it have come through, and what served it?"@en ,
         "一筆用量紀錄：算在誰身上？可能經由什麼送來？由誰服務？"@zh-TW ;
     gw:involves gw:UsageRow , gw:Account , gw:ServiceAccount , gw:Backend ;
     gw:sparql """
         SELECT ?answer WHERE {
             gw:UsageRow rdfs:subClassOf ?r .
-            ?r owl:onProperty ?p ; owl:onClass ?c .
-            OPTIONAL { ?r owl:qualifiedCardinality ?exactly } OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
             ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
-            BIND(CONCAT(?pl, IF(BOUND(?exactly), " exactly one ", " at most one "), ?cl) AS ?answer)
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
         }
     """ ;
-    gw:expects "billed to exactly one Account" , "sent via at most one Service account" , "served by exactly one Backend" .
+    gw:expects "billed to exactly 1 Account" , "sent via at most 1 Service account" , "served by exactly 1 Backend" .

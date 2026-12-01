@@ -109,3 +109,26 @@ gw:cq.user.model-types a owl:NamedIndividual , gw:CompetencyQuestion ;
         SELECT ?answer WHERE { ?type a gw:ModelType ; rdfs:label ?answer . }
     """ ;
     gw:expects "llm" , "vlm" , "embedding" , "reranker" .
+
+gw:cq.user.my-account a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.user ;
+    gw:exact true ;
+    rdfs:label "How many keys, cloud accesses and departments does my account have?"@en ,
+        "我的帳號有幾把 key、幾種雲端權限、幾個部門？"@zh-TW ;
+    gw:involves gw:Account , gw:ApiKey , gw:CloudAccess , gw:Department ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            gw:Account rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
+        }
+    """ ;
+    gw:expects "holds exactly 1 API key" , "has cloud access exactly 1 Cloud access" , "in department at most 1 Department" ;
+    gw:caution "One key: regenerating it replaces it on every machine, so run the key patch on each."@en ,
+        "只有一把 key：重新產生後每台機器上的都會失效，所以每台都要重新套用 key patch。"@zh-TW .

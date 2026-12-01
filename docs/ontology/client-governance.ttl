@@ -93,6 +93,10 @@ gw:ClientSetting a owl:Class ;
                "不讀檢查也不讀 patch：patch 可以從這裡取值，反過來不行。"@zh-TW .
 
 gw:ClientEvent a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:reportedBy ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Account ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:hasEventType ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:ClientEventType ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:ofComponentKind ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:ComponentKind ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:onMachine ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Machine ] ;
     rdfs:label "Client event"@en , "client 事件"@zh-TW ;
     rdfs:comment "What a setup tool says it did on a machine: installed, updated, uninstalled or configured which component, in which version."@en ,
                  "安裝工具回報它在某台機器做了什麼：安裝、更新、移除或設定了哪個元件、哪個版本。"@zh-TW ;
@@ -106,6 +110,7 @@ gw:ClientEvent a owl:Class ;
                "是 client 自己說的，只是遙測：不會據此路由、限制、拒絕或寄信。"@zh-TW .
 
 gw:Machine a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:onOs ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:OsFamily ] ;
     rdfs:label "Machine"@en , "機器"@zh-TW ;
     rdfs:comment "An account × the host name its tool reports × the OS. Without a name, an account's machines of one OS count as one."@en ,
                  "帳號 × 工具回報的主機名稱 × 作業系統。沒有主機名稱時，同一作業系統的機器算成一台。"@zh-TW ;

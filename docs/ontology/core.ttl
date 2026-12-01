@@ -126,6 +126,12 @@ gw:expects a owl:AnnotationProperty ;
     rdfs:comment "An answer a competency question must give: the test fails when the query no longer returns it."@en ,
                  "competency question 必須給出的答案：查詢不再回傳它時，測試就會失敗。"@zh-TW .
 
+gw:exact a owl:AnnotationProperty ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "exact"@en , "答案完全相符"@zh-TW ;
+    rdfs:comment "true: a competency question must give exactly the answers in gw:expects, none more and none fewer (a new open route or a new value a client must send is then a failing test, not a silent extra). Without it the expected answers need only be among them."@en ,
+                 "true：competency question 的答案必須和 gw:expects 完全相同，不能多也不能少（多一條公開路由、多一個 client 必須送的值，測試就會失敗，而不是默默多出來）。沒有它時，只要求 gw:expects 的答案都出現。"@zh-TW .
+
 gw:involves a owl:AnnotationProperty ;
     rdfs:label "involves"@en , "牽涉"@zh-TW ;
     rdfs:comment "A question to a concept it is about. What a role is interested in is the concepts its questions involve."@en ,

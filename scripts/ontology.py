@@ -483,7 +483,7 @@ def questions_table(graph=None) -> str:
         labels = {o.language: str(o) for o in graph.objects(term, rdflib.RDFS.label)}
         return labels.get(lang) or labels.get(None) or str(term).removeprefix(NS)
 
-    rows = ["| Role | Question | 問題 | Involves | Must answer |", "|---|---|---|---|---|"]
+    rows = ["| Role | Question | 問題 | Involves | Answers |", "|---|---|---|---|---|"]
     questions = competency_questions(graph)
     order = {role: i for i, role in enumerate(ROLE_ORDER)}
     for q, role, labels, _, expected in sorted(questions, key=lambda t: (order.get(t[1], 99), str(t[0]))):
@@ -494,7 +494,7 @@ def questions_table(graph=None) -> str:
             f"| {_cell(labels.get('en', ''))}<br>`{qid}` "
             f"| {_cell(labels.get('zh-TW', ''))} "
             f"| {_cell(involves)} "
-            f"| {_cell(', '.join(f'`{e}`' for e in expected))} |"
+            f"| {'**exactly**' if is_exact(graph, q) else 'at least'}: {_cell(', '.join(f'`{e}`' for e in expected))} |"
         )
     return "\n".join(rows)
 
@@ -505,6 +505,13 @@ def readme_with_questions(text: str, table: str) -> str:
     if start < 0 or end < start:
         raise SystemExit("docs/ontology/README.md: the competency-questions markers are missing")
     return text[: start + len(QUESTIONS_START)] + "\n\n" + table + "\n\n" + text[end:]
+
+
+def is_exact(graph, question) -> bool:
+    """Whether a competency question must give exactly its gw:expects (gw:exact true)."""
+    import rdflib
+
+    return any(o.toPython() is True for o in graph.objects(question, rdflib.URIRef(NS + "exact")))
 
 
 def main() -> int:

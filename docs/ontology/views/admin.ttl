@@ -115,12 +115,25 @@ gw:cq.admin.checks a owl:NamedIndividual , gw:CompetencyQuestion ;
     """ ;
     gw:expects "CC001" , "CC002" , "CC003" , "CC004" , "CC005" .
 
-gw:cq.admin.kinds a owl:NamedIndividual , gw:CompetencyQuestion ;
+gw:cq.admin.service-account-links a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.admin ;
-    rdfs:label "What kinds of thing can a setup tool install?"@en ,
-        "安裝工具可以裝哪幾種東西？"@zh-TW ;
-    gw:involves gw:ComponentKind , gw:ClientEvent ;
+    gw:exact true ;
+    rdfs:label "Who may own a service account, and whom may it send requests for?"@en ,
+        "誰可以當服務帳號的擁有者？它可以代替誰送請求？"@zh-TW ;
+    gw:involves gw:ServiceAccount , gw:PersonalAccount ;
     gw:sparql """
-        SELECT ?answer WHERE { ?kind a gw:ComponentKind ; rdfs:label ?answer . }
+        SELECT ?answer WHERE {
+            gw:ServiceAccount rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
+        }
     """ ;
-    gw:expects "app" , "skill" , "mcp" , "plugin" .
+    gw:expects "owned by only Personal account" , "acts for only Personal account" ;
+    gw:caution "A personal account only, never another service account: an owner sees the key on their dashboard, and the person named in X-On-Behalf-Of is the one billed."@en ,
+        "只能是個人帳號，不會是另一個服務帳號：擁有者會在 dashboard 看到 key，X-On-Behalf-Of 指定的人就是被計費的人。"@zh-TW .

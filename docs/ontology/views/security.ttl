@@ -83,6 +83,7 @@ gw:q.security.open-routes a owl:NamedIndividual , gw:Concern ;
 
 gw:cq.security.key-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
+    gw:exact true ;
     rdfs:label "Which surfaces accept an API key?"@en ,
         "哪些入口接受 API key？"@zh-TW ;
     gw:involves gw:Surface , gw:ApiKey ;
@@ -93,6 +94,7 @@ gw:cq.security.key-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.security.sign-in-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
+    gw:exact true ;
     rdfs:label "Which surfaces accept an SSO sign-in?"@en ,
         "哪些入口接受 SSO 登入？"@zh-TW ;
     gw:involves gw:Surface , gw:SsoSignIn ;
@@ -103,16 +105,18 @@ gw:cq.security.sign-in-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.security.open-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
+    gw:exact true ;
     rdfs:label "Which routes answer without signing in?"@en ,
         "哪些路由不需要登入就會回應？"@zh-TW ;
     gw:involves gw:Route , gw:HealthAndVersion , gw:ApiDocs ;
     gw:sparql """
         SELECT ?answer WHERE { ?route a gw:Route ; gw:onSurface ?surface ; rdfs:label ?answer . FILTER(?surface IN (gw:HealthAndVersion, gw:ApiDocs)) }
     """ ;
-    gw:expects "GET /readyz" , "GET /v1/version" , "GET /docs" .
+    gw:expects "GET /docs" , "GET /healthz" , "GET /metrics" , "GET /openapi.json" , "GET /readyz" , "GET /v1/version" .
 
 gw:cq.security.only-one-credential a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
+    gw:exact true ;
     rdfs:label "Which surfaces take one kind of credential only, and which?"@en ,
         "哪些入口只收一種憑證？收哪一種？"@zh-TW ;
     gw:involves gw:Surface , gw:Credential ;

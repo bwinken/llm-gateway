@@ -16,7 +16,11 @@
 gw:Account a owl:Class ;
     owl:disjointUnionOf ( gw:PersonalAccount gw:ServiceAccount ) ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:hasCloudAccess ;
-                      owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:CloudAccess ] ;
+                      owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:CloudAccess ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:holds ;
+                      owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:ApiKey ] ,
+                    [ a owl:Restriction ; owl:onProperty gw:inDepartment ;
+                      owl:maxQualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Department ] ;
     rdfs:label "Account"@en , "帳號"@zh-TW ;
     rdfs:comment "A row in users: whoever holds an API key and is billed. Exactly one of a personal account or a service account (owl:disjointUnionOf)."@en ,
                  "users 表的一列：持有 API key、被計費的對象。一定是個人帳號或服務帳號其中之一（owl:disjointUnionOf）。"@zh-TW ;

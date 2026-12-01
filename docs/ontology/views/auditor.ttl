@@ -90,6 +90,7 @@ gw:cq.auditor.usage-table a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.auditor.actors a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.auditor ;
+    gw:exact true ;
     rdfs:label "Who can an audit row name as the one who acted?"@en ,
         "稽核紀錄的操作者可能是誰？"@zh-TW ;
     gw:involves gw:AuditRow , gw:Actor ;

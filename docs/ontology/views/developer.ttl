@@ -82,3 +82,15 @@ gw:cq.developer.users-table a owl:NamedIndividual , gw:CompetencyQuestion ;
         SELECT ?answer WHERE { ?concept a owl:Class ; gw:inTable gw:table.users ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
     """ ;
     gw:expects "Account" , "Service account" , "API key" , "Department" .
+
+gw:cq.developer.rules a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.developer ;
+    rdfs:label "Which concepts does the ontology give rules for (restrictions on the class)?"@en ,
+        "ontology 為哪些概念寫了規則（類別上的限制）？"@zh-TW ;
+    gw:involves gw:Account , gw:UsageRow , gw:ServiceAccount , gw:Surface ;
+    gw:sparql """
+        SELECT DISTINCT ?answer WHERE { ?c rdfs:subClassOf ?r . ?r a owl:Restriction . ?c rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Account" , "Usage row" , "Service account" , "Peak overflow" , "Model API" , "Client event" ;
+    gw:caution "A new rule worth asking about goes here as a restriction in the class's area file; tests/test_ontology.py checks it fits its relation."@en ,
+        "值得問的新規則，寫成類別所在區塊檔案裡的限制；tests/test_ontology.py 會檢查它符合關係的 domain 和 range。"@zh-TW .

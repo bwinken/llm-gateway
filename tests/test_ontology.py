@@ -460,6 +460,20 @@ def test_every_competency_question_is_answered_by_the_ontology():
         got = script.answer(merged, query)
         assert got, f"{q} answers nothing"
         assert set(expected) <= set(got), f"{q}: expected {sorted(set(expected) - set(got))}, got {got}"
+        if script.is_exact(merged, q):  # gw:exact: nothing more either
+            assert set(got) == set(expected), f"{q} must answer exactly its gw:expects; also got {sorted(set(got) - set(expected))}"
+
+
+def test_the_questions_about_access_and_what_a_client_sends_are_exact():
+    # A new route open without signing in, a surface taking another
+    # credential, or a value a client must send is a failing test, not an
+    # extra answer nobody reads.
+    script = _script()
+    merged = script.merge()
+    exact = {str(q).removeprefix(NS) for q, *_ in script.competency_questions(merged) if script.is_exact(merged, q)}
+    for role in ("security", "integrator"):
+        mine = {str(q).removeprefix(NS) for q, r, *_ in script.competency_questions(merged) if r == role}
+        assert mine <= exact, sorted(mine - exact)
 
 
 def test_alignments_point_our_concepts_at_standard_vocabularies(files, graph):

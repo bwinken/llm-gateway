@@ -65,6 +65,7 @@ gw:q.governance.safe-clients a owl:NamedIndividual , gw:Concern ;
 
 gw:cq.governance.substitutions a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.governance ;
+    gw:exact true ;
     rdfs:label "In which ways can a request be served by another model than it named?"@en ,
         "請求在哪些情況下會由不是它指定的模型服務？"@zh-TW ;
     gw:involves gw:ModelSubstitution ;
@@ -75,6 +76,7 @@ gw:cq.governance.substitutions a owl:NamedIndividual , gw:CompetencyQuestion ;
 
 gw:cq.governance.overflow-moves a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.governance ;
+    gw:exact true ;
     rdfs:label "Which accounts may peak overflow move to the cloud, and which never?"@en ,
         "尖峰溢出可以把哪種帳號搬到雲端？哪種永遠不會？"@zh-TW ;
     gw:involves gw:PeakOverflow , gw:PersonalAccount , gw:ServiceAccount ;
