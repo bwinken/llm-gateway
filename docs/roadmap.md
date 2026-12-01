@@ -300,7 +300,8 @@
 - **決定（2026-11-14）**：先做「長期未用自動停用」（例如 90 天；service account 另訂或排除），不做強制效期。天數由 AUD-2 的實際資料決定。
 - **決定（2026-12-01）**：「停用」的做法是**換掉 key**，不是停用帳號：舊 key 失效，帳號照常，本人登入 dashboard（或終端工具重新登入）就拿到新 key，不需要 admin。天數 90（`UNUSED_KEY_DAYS`，可在 `.env` 調整，低於 30 不接受）。service account 排除：只列給 admin 看，不會被換。
 - **已完成**：`app/services/unused_keys.py` 的排程工作（每天；`UNUSED_KEY_MODE=off|monitor|enforce`，預設 `off`）。`monitor` 時列在 admin 頁的 *Needs attention* 與 Users 表格的篩選「Unused key, due to be replaced」；`enforce` 時每次最多換 `UNUSED_KEY_MAX_PER_RUN`（20）把，最久沒用的先換，寫稽核紀錄（`job:unused_keys`，不含 key）。key 的「最後使用時間」寫入失敗時不會誤換：用量紀錄裡期間內有自己 key 的請求的帳號一律不動，並通知 admin。被換掉的人在 dashboard 看到說明，`GET /v1/me` 也有（`api_key.replaced_at`）。說明見 `docs/architecture.md` 的 *Unused API keys*。
-- **剩下的**：(1) 正式環境先開 `monitor`，看清單合不合理；(2) 再改 `enforce`；(3) 被換掉 key 的人目前沒有主動通知（信件），要等他的 client 收到 401 或自己打開 dashboard 才知道；(4) 強制效期仍然不做。
+- **決定（2026-12-01）**：換 key 和寄信都是可以設定的開關，預設都不開啟。寄信是另一個開關 `UNUSED_KEY_MAIL=on`：被換掉 key 的人會收到一封信（不含 key，說明發生了什麼、新 key 在哪裡），走既有寄信工作的批次，寫進 mail log（`key_replaced`）；超過 7 天的更換不補寄。
+- **剩下的**：(1) 正式環境先開 `monitor`，看清單合不合理；(2) 再改 `enforce`，要通知本人的話同時設 `UNUSED_KEY_MAIL=on`；(3) 強制效期仍然不做。
 - **現況**：key 沒有到期日；有發行與最後使用時間，舊格式 key 有 dashboard 提醒。
 - **方向**：可設定的最長效期（到期前 dashboard 與信件提醒）、長期未用 key 自動停用（例如 90 天，service account 另訂）、輪替紀錄進稽核。要遵守 CLAUDE.md「不得依格式拒絕舊 key」與「只透過 `schema.issue_api_key` 發行」兩條規則。
 

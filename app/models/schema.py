@@ -201,6 +201,12 @@ class User(SQLModel, table=True):
     # and the new key has no use, the dashboard says what happened and the
     # job leaves the key alone. People only.
     api_key_replaced_at: NaiveDatetime | None = Field(default=None)
+    # The mail that tells the person about that replacement
+    # (client_mail._send_key_replacements): when it was last attempted (the
+    # claim that stops two senders mailing one person, and what a retry
+    # waits from) and when it went out. Both cleared with the mark above.
+    api_key_replaced_mail_attempted_at: NaiveDatetime | None = Field(default=None)
+    api_key_replaced_mailed_at: NaiveDatetime | None = Field(default=None)
     # When the offboarding job first saw the identity provider report this
     # person's sign-in as disabled (app/services/offboarding.py); NULL while
     # it reports them enabled, does not know them, or was never asked. It is
@@ -285,6 +291,8 @@ def issue_api_key(user: User) -> str:
     # The unused-key job sets this after calling here; any other issue
     # (the person's or an admin's own regenerate) is not its replacement.
     user.api_key_replaced_at = None
+    user.api_key_replaced_mail_attempted_at = None
+    user.api_key_replaced_mailed_at = None
     return user.api_key
 
 

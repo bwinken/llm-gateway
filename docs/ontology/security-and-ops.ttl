@@ -105,11 +105,11 @@ gw:OffboardingMark a owl:Class ;
 gw:UnusedKeyReplacement a owl:Class ;
     rdfs:label "Unused-key replacement"@en , "閒置 key 汰換"@zh-TW ;
     skos:altLabel "api_key_replaced_at"@en ;
-    rdfs:comment "A person's API key went unused for UNUSED_KEY_DAYS, so the gateway issued a new one in its place. monitor only lists such keys; enforce replaces them. The account is not disabled."@en ,
-                 "某人的 API key 超過 UNUSED_KEY_DAYS 沒有使用，gateway 發一把新的取代它。monitor 模式只列出；enforce 模式才換。帳號不會被停用。"@zh-TW ;
+    rdfs:comment "A person's API key went unused for UNUSED_KEY_DAYS, so the gateway issued a new one in its place. monitor only lists such keys; enforce replaces them. The account is not disabled. With UNUSED_KEY_MAIL on, the person is told by mail."@en ,
+                 "某人的 API key 超過 UNUSED_KEY_DAYS 沒有使用，gateway 發一把新的取代它。monitor 模式只列出；enforce 模式才換。帳號不會被停用。UNUSED_KEY_MAIL 開啟時會寄信通知本人。"@zh-TW ;
     gw:area "security-and-ops" ;
-    gw:storedIn "users.api_key_replaced_at" ;
-    gw:setting "UNUSED_KEY_MODE" ;
+    gw:storedIn "users.api_key_replaced_at" , "users.api_key_replaced_mail_attempted_at" , "users.api_key_replaced_mailed_at" ;
+    gw:setting "UNUSED_KEY_MODE" , "UNUSED_KEY_MAIL" ;
     gw:code "app/services/unused_keys.py" ;
     gw:doc "docs/architecture.md#unused-api-keys-appservicesunused_keyspy" ;
     gw:test "tests/test_unused_keys.py" ;

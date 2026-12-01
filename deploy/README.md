@@ -418,11 +418,13 @@ A key has no expiry, so a copy left in an old settings file or script works for 
 UNUSED_KEY_MODE=monitor      # off (default) | monitor | enforce
 # UNUSED_KEY_DAYS=90         # at least 30
 # UNUSED_KEY_MAX_PER_RUN=20  # enforce: at most this many keys a day, the longest unused first
+# UNUSED_KEY_MAIL=on         # also tell the person by mail (off by default; needs the EXCHANGE_* settings)
 ```
 
 1. Start with `monitor`. The admin page's *Needs attention* lists the keys (*API keys unused for 90 days or more*), people and service accounts apart, and the Users table has the filter *Unused key, due to be replaced*. Nothing is changed.
 2. When the list looks right, switch to `enforce`. Once a day the gateway replaces the keys of the people on it: the old key stops working, the account itself is untouched, and the person finds the new key on their dashboard (which says what happened) or gets it when their terminal tool signs in again. The first days work through the backlog, 20 keys a day.
 3. Every replacement is in the audit log as `job:unused_keys`.
+4. To have each person told by mail as well, set `UNUSED_KEY_MAIL=on`. It is a switch of its own and off by default: replacing keys does not mail anyone unless you turn it on. The mail never contains the key; it says what happened and where the new key is, goes out in the mail job's batches, and is in the *Mail log* as `key_replaced`. Turned on later, it mails only the replacements of the last 7 days.
 
 A service account's key is never replaced, only listed: regenerate one from its drawer once its owner has agreed. An account whose own key has requests in the usage record is never touched even if its key's last-use date says otherwise; *Needs attention* then says the two disagree.
 

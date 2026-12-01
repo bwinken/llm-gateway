@@ -100,7 +100,8 @@ def _other() -> dict[str, str]:
         "account-sso-disabled": offboarding.settings()["mode"],
         "account-unused-key": (
             "off" if unused_keys.settings()["mode"] == "off"
-            else f"{unused_keys.settings()['mode']} · {unused_keys.days()} days"
+            else f"{unused_keys.settings()['mode']} · {unused_keys.days()} days · "
+                 f"mail {'on' if unused_keys.settings()['mail'] else 'off'}"
         ),
         "account-department-sync": (
             "off" if offboarding.settings()["mode"] == "off"

@@ -405,7 +405,8 @@ SECTIONS: tuple[Section, ...] = (
             Entry(
                 id="account-unused-key",
                 name="API keys nobody uses any more",
-                keys=("UNUSED_KEY_MODE (.env)", "UNUSED_KEY_DAYS (.env)", "users.api_key_replaced_at"),
+                keys=("UNUSED_KEY_MODE (.env)", "UNUSED_KEY_DAYS (.env)", "UNUSED_KEY_MAIL (.env)",
+                      "users.api_key_replaced_at"),
                 default="off",
                 what=(
                     "A job looks once a day for the API keys of people that have not been used for "
@@ -414,8 +415,10 @@ SECTIONS: tuple[Section, ...] = (
                     "enforce mode the gateway replaces the key itself: the old key stops working, the account "
                     "is otherwise untouched, and the person finds the new key on their dashboard, or gets it "
                     "when their terminal tool signs in again. Each replacement is in the audit log as "
-                    "job:unused_keys. The mode and the number of days are set in .env, not on a page, and "
-                    "need a restart."
+                    "job:unused_keys. With UNUSED_KEY_MAIL=on the person is also told by mail, once, without "
+                    "the key: what happened and where the new key is. The mode, the number of days and the "
+                    "mail switch are set in .env, not on a page, and need a restart. Both the job and its mail "
+                    "are off until switched on."
                 ),
                 why=(
                     "A key has no expiry, and a copy of it stays wherever it was once put: a settings file on "
@@ -428,7 +431,13 @@ SECTIONS: tuple[Section, ...] = (
                     "stop a person who left; that is the leaver check's job.",
                     "A person whose key was replaced meets a 401 from a client that still holds the old key. "
                     "Their dashboard says what happened, and the My API Key window offers the script that "
-                    "puts the new key into Claude Code's settings.",
+                    "puts the new key into Claude Code's settings. Without the mail that is the only way they "
+                    "find out.",
+                    "The mail is the one mail the gateway sends without an admin pressing a button: it is "
+                    "about something the gateway did, so the switch is your word for all of them. It goes "
+                    "through the mail job's batches like every other mail, is in the mail log as "
+                    "key_replaced, needs mail to be configured, and is not sent for a replacement more than "
+                    "7 days old (switching it on later does not mail old news).",
                     "A service account's key is never replaced, only listed: a program that runs once a "
                     "quarter would break, and nobody signs in as a service account to pick up a new key. "
                     "Regenerate one from its drawer once its owner has agreed.",
@@ -444,9 +453,9 @@ SECTIONS: tuple[Section, ...] = (
                     "people on leave.",
                 ),
                 decided=(
-                    "Replace the key rather than disable the account, 90 days, and service accounts left out "
-                    "and only listed: the owner's choices. A forced expiry of every key was decided against "
-                    "earlier. (2026-12)"
+                    "Replace the key rather than disable the account, 90 days, service accounts left out and "
+                    "only listed, and both the job and its mail off until switched on: the owner's choices. "
+                    "A forced expiry of every key was decided against earlier. (2026-12)"
                 ),
             ),
             Entry(

@@ -31,7 +31,8 @@ def _ago(days: float) -> datetime:
 
 @pytest.fixture()
 def env(monkeypatch):
-    for name in ("UNUSED_KEY_MODE", "UNUSED_KEY_DAYS", "UNUSED_KEY_MAX_PER_RUN", "UNUSED_KEY_INTERVAL_S"):
+    for name in ("UNUSED_KEY_MODE", "UNUSED_KEY_DAYS", "UNUSED_KEY_MAX_PER_RUN", "UNUSED_KEY_INTERVAL_S",
+                 "UNUSED_KEY_MAIL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("UNUSED_KEY_MODE", "monitor")
     return monkeypatch
@@ -77,7 +78,7 @@ def _request(db_session, user: User, days_ago: float, via: int = 0) -> None:
 class TestSettings:
     def test_off_unless_asked_for(self, env):
         env.delenv("UNUSED_KEY_MODE")
-        assert unused_keys.settings() == {"mode": "off", "days": 90, "max_per_run": 20}
+        assert unused_keys.settings() == {"mode": "off", "days": 90, "max_per_run": 20, "mail": False}
         assert unused_keys.JOB.interval() == 0.0
 
     @pytest.mark.parametrize("raw", ["on", "true", "enforced", "block", "1"])
@@ -89,7 +90,7 @@ class TestSettings:
         env.setenv("UNUSED_KEY_MODE", " Enforce ")
         env.setenv("UNUSED_KEY_DAYS", "180")
         env.setenv("UNUSED_KEY_MAX_PER_RUN", "5")
-        assert unused_keys.settings() == {"mode": "enforce", "days": 180, "max_per_run": 5}
+        assert unused_keys.settings() == {"mode": "enforce", "days": 180, "max_per_run": 5, "mail": False}
         assert unused_keys.JOB.interval() == 86400.0
 
     @pytest.mark.parametrize("raw", ["9", "0", "-90", "ninety", "29", "90.5"])
@@ -99,6 +100,12 @@ class TestSettings:
         env.setenv("UNUSED_KEY_DAYS", raw)
         assert unused_keys.settings()["days"] == 90
         assert unused_keys.MIN_DAYS == 30
+
+    @pytest.mark.parametrize("raw,expected", [("on", True), (" True ", True), ("1", True), ("yes", True),
+                                              ("", False), ("off", False), ("0", False), ("enabled", False)])
+    def test_the_mail_is_off_unless_clearly_switched_on(self, env, raw, expected):
+        env.setenv("UNUSED_KEY_MAIL", raw)
+        assert unused_keys.settings()["mail"] is expected
 
     def test_a_cap_that_is_no_number_is_the_default(self, env):
         env.setenv("UNUSED_KEY_MAX_PER_RUN", "many")
@@ -408,3 +415,217 @@ class TestWhatThePersonIsTold:
         key = client.get("/v1/me", headers=self._bob()).json()["api_key"]
         assert key["replaced_after_days"] == 90 and key["replaced_at"].endswith("+08:00")
         assert key["masked"] != before["masked"] and _reload(db_session, bob).api_key not in json.dumps(key)
+
+
+# ── The mail about a replacement ──
+
+@pytest.fixture()
+def mail_on(monkeypatch):
+    from unittest.mock import patch
+
+    from app.services import mailer
+
+    for name, value in (
+        ("EXCHANGE_SERVER", "mail.example.test"), ("EXCHANGE_USER", "EX\\svc"), ("EXCHANGE_PASSWORD", "pw"),
+        ("EXCHANGE_EMAIL", "noreply@example.test"), ("COMPANY_EMAIL_DOMAIN", "example.test"),
+        ("PUBLIC_BASE_URL", "https://gw.example.test/"),
+    ):
+        monkeypatch.setenv(name, value)
+    sent: list[tuple[str, str, str]] = []
+    with patch.object(mailer, "_send_sync", side_effect=lambda to, subject, body: sent.append((to, subject, body))):
+        yield sent
+
+
+@pytest.fixture()
+def key_mail(enforce, mail_on):
+    """Mail is configured and the mail about a replaced key is switched on."""
+    enforce.setenv("UNUSED_KEY_MAIL", "on")
+    return mail_on
+
+
+class TestTheMailIsASwitchOfItsOwn:
+    """Off by default, like the job (the owner's decision): replacing keys
+    and mailing about it are each switched on in ``.env``."""
+
+    def test_replacing_keys_does_not_mail_by_itself(self, db_session, enforce, mail_on):
+        from app.services import client_mail
+
+        bob = _add(db_session, "bob", used=200)
+        assert unused_keys.run(db_session) == "enforce | replaced: bob"
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and mail_on == []
+        assert unused_keys.mail_due(db_session) == []
+        # The dashboard's note is there either way.
+        assert unused_keys.replaced_for(_reload(db_session, bob)) is not None
+
+    def test_switched_on_later_it_tells_those_replaced_in_the_last_days(self, db_session, enforce, mail_on):
+        from app.services import client_mail
+
+        _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        enforce.setenv("UNUSED_KEY_MAIL", "on")
+        assert client_mail.run_auto_mail(db_session) == "sent=1 failed=0 waiting=0"
+        assert [to for to, _, _ in mail_on] == ["bob@example.test"]
+
+    def test_the_mail_switch_alone_replaces_nothing(self, db_session, env, mail_on):
+        from app.services import client_mail
+
+        env.setenv("UNUSED_KEY_MODE", "off")
+        env.setenv("UNUSED_KEY_MAIL", "on")
+        bob = _add(db_session, "bob", used=200)
+        assert unused_keys.run(db_session) == "off"
+        assert _reload(db_session, bob).api_key == "sk-bob"
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and mail_on == []
+
+
+class TestThePersonIsMailed:
+    """With ``UNUSED_KEY_MAIL=on`` a person whose key the gateway replaced
+    is told by mail, once, through the mail job's batches. It is the one
+    mail nobody presses a button for, because the gateway did something
+    itself; the switch is the admin's word for all of them."""
+
+    def _log(self, db_session):
+        from app.models.schema import ClientMailLog
+
+        return db_session.exec(select(ClientMailLog).order_by(ClientMailLog.id)).all()
+
+    def test_one_mail_without_the_key_and_it_is_in_the_mail_log(self, db_session, key_mail):
+        from app.services import client_mail
+
+        bob = _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        assert key_mail == []                                   # the job replaces; the mail job mails
+        assert client_mail.run_auto_mail(db_session) == "sent=1 failed=0 waiting=0"
+        [(to, subject, body)] = key_mail
+        assert to == "bob@example.test" and "Your API key was replaced" in subject
+        assert "not been used for 90 days" in body and "Nothing else about your account changed" in body
+        assert 'href="https://gw.example.test/dashboard"' in body and "My API Key" in body
+        # A key is never in a mail: not the old one, not the new one.
+        assert "sk-bob" not in body and _reload(db_session, bob).api_key not in body
+        [row] = self._log(db_session)
+        assert (row.username, row.address, row.kind, row.ok, row.rule_ids) == (
+            "bob", "bob@example.test", "key_replaced", True, "unused-key")
+        # Once: the next runs send nothing more.
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0"
+        assert len(key_mail) == 1 and _reload(db_session, bob).api_key_replaced_mailed_at is not None
+
+    def test_monitoring_mails_nobody(self, db_session, env, mail_on):
+        from app.services import client_mail
+
+        env.setenv("UNUSED_KEY_MAIL", "on")
+        _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and mail_on == []
+
+    def test_no_mail_once_the_new_key_is_in_use_or_was_regenerated(self, client, db_session, key_mail):
+        from app.services import client_mail
+
+        bob, carol = _add(db_session, "bob", used=200), _add(db_session, "carol", used=200)
+        unused_keys.run(db_session)
+        used = _reload(db_session, bob)
+        used.api_key_last_used_at = _now()                     # found it on the dashboard already
+        db_session.add(used)
+        db_session.commit()
+        client.post("/dashboard/refresh-key", headers={**web_auth_header(sub="carol", scopes=["read"]),
+                                                       "Accept": "application/json"})
+        assert _reload(db_session, carol).api_key_replaced_at is None
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and key_mail == []
+
+    def test_a_disabled_account_is_not_mailed(self, db_session, key_mail):
+        from app.services import client_mail
+
+        bob = _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        gone = _reload(db_session, bob)
+        gone.is_disabled = True
+        db_session.add(gone)
+        db_session.commit()
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and key_mail == []
+
+    def test_a_failed_send_is_logged_and_tried_again_later(self, db_session, key_mail):
+        from unittest.mock import patch
+
+        from app.services import client_mail, mailer
+
+        _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        start = _now()
+        with patch.object(mailer, "_send_sync", side_effect=RuntimeError("mailbox server down")):
+            assert client_mail.run_auto_mail(db_session, start) == "sent=0 failed=1 waiting=0"
+        [failed] = self._log(db_session)
+        assert failed.ok is False and failed.kind == "key_replaced" and failed.error
+        # Not straight away ...
+        assert client_mail.run_auto_mail(db_session, start + timedelta(minutes=10)) == "sent=0 failed=0 waiting=0"
+        # ... but once the retry time has passed.
+        later = start + timedelta(seconds=client_mail.MAIL_RETRY_S + 60)
+        assert client_mail.run_auto_mail(db_session, later) == "sent=1 failed=0 waiting=0"
+        assert [to for to, _, _ in key_mail] == ["bob@example.test"]
+        assert [row.ok for row in self._log(db_session)] == [False, True]
+
+    def test_old_news_is_not_mailed(self, db_session, key_mail):
+        """Mail was not configured when the key was replaced. Weeks later
+        the dashboard's note is what tells the person, not a mail."""
+        from app.services import client_mail
+
+        bob = _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        old = _reload(db_session, bob)
+        old.api_key_replaced_at = _ago(unused_keys.MAIL_WINDOW_DAYS + 1)
+        db_session.add(old)
+        db_session.commit()
+        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and key_mail == []
+        assert unused_keys.replaced_for(_reload(db_session, bob)) is not None   # the dashboard still says so
+
+    def test_without_mail_configured_nothing_is_sent_and_the_key_is_still_replaced(self, db_session, enforce):
+        from app.services import client_mail
+
+        bob = _add(db_session, "bob", used=200)
+        assert unused_keys.run(db_session) == "enforce | replaced: bob"
+        assert client_mail.run_auto_mail(db_session) == "mail not configured"
+        assert _reload(db_session, bob).api_key_replaced_mailed_at is None
+
+    def test_it_goes_out_at_the_mail_pace_not_as_a_burst(self, db_session, key_mail, monkeypatch):
+        from app.services import client_mail
+
+        monkeypatch.setenv("CLIENT_RULE_MAIL_BATCH", "2")
+        for name in ("u1", "u2", "u3"):
+            _add(db_session, name, used=200)
+        unused_keys.run(db_session)
+        assert client_mail.run_auto_mail(db_session) == "sent=2 failed=0 waiting=1"
+        assert client_mail.run_auto_mail(db_session) == "sent=1 failed=0 waiting=0"
+        assert sorted(to for to, _, _ in key_mail) == ["u1@example.test", "u2@example.test", "u3@example.test"]
+
+    def test_two_senders_mail_one_person_once(self, db_session, key_mail):
+        bob = _add(db_session, "bob", used=200)
+        unused_keys.run(db_session)
+        [waiting] = unused_keys.mail_due(db_session)
+        before = waiting.api_key_replaced_mail_attempted_at
+        assert unused_keys.claim_mail(db_session, bob.id, before, _now()) is True
+        assert unused_keys.claim_mail(db_session, bob.id, before, _now()) is False
+
+    def test_what_a_person_typed_as_their_name_is_escaped(self):
+        from app.services import client_mail
+
+        _, body = client_mail.render_key_replaced("<b>bob</b>", _now(), 90)
+        assert "<b>bob</b>" not in body and "&lt;b&gt;bob&lt;/b&gt;" in body
+
+    def test_the_sending_is_the_mail_modules(self):
+        """Every send path is ``client_mail.send_due``: the job says who is
+        waiting and never sends, so the mail pace holds for this mail too."""
+        import ast
+        from pathlib import Path
+
+        services = Path(unused_keys.__file__).parent
+
+        def imports(name: str) -> set[str]:
+            tree = ast.parse((services / f"{name}.py").read_text(encoding="utf-8"))
+            return {
+                alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module
+                and node.module.startswith("app.services") for alias in node.names
+            } | {
+                node.module.rsplit(".", 1)[-1] for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("app.services.")
+            }
+
+        assert "audit" in imports("unused_keys")                    # the walk does find imports
+        assert not imports("unused_keys") & {"client_mail", "mailer", "client_rules"}
+        assert "unused_keys" in imports("client_mail")

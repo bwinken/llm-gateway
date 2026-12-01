@@ -34,6 +34,14 @@ What keeps it from replacing a key that is in use:
 - A key the job issued and nobody has used yet is not replaced again
   (``users.api_key_replaced_at``): there is no old copy of it anywhere.
 
+With ``UNUSED_KEY_MAIL=on`` (off by default, like the job itself: the
+owner's decision) the person is also told by mail: one mail per replacement,
+without the key, saying what happened and where the new key is. This module
+only says who is waiting for it (``mail_due``) and keeps the claim; the mail
+is written and sent by ``client_mail.send_due``, inside the mail job's
+batches like every other mail to an account, so it never imports
+``client_mail`` or ``mailer``.
+
 Settings come from ``.env`` only. Nothing here is on the request path.
 """
 
@@ -43,6 +51,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from app.core.logger import logger
@@ -53,6 +62,7 @@ from app.services.scheduler import Job, env_seconds
 from app.services.usage_rollup import aggregate
 
 MODES = ("off", "monitor", "enforce")
+_ON = ("on", "true", "1", "yes")
 JOB_NAME = "unused_keys"
 DEFAULT_DAYS = 90
 # Below this a typo (9 for 90) would replace the keys of people on holiday.
@@ -61,6 +71,11 @@ DEFAULT_MAX_PER_RUN = 20
 DEFAULT_INTERVAL_S = 86400.0
 # How many accounts the admin page names; it counts all of them.
 LIST_LIMIT = 12
+
+# A replacement is mailed about for this long. One that could not be mailed
+# in that time (mail was not configured, or kept failing) is left to the
+# dashboard's note: a mail weeks later would describe old news.
+MAIL_WINDOW_DAYS = 7
 
 # What an admin should read comes first in the summary
 # (``scheduled_jobs.last_detail`` is cut at 500 characters).
@@ -98,6 +113,9 @@ def settings() -> dict[str, Any]:
         "mode": mode,
         "days": _env_int("UNUSED_KEY_DAYS", DEFAULT_DAYS, MIN_DAYS),
         "max_per_run": _env_int("UNUSED_KEY_MAX_PER_RUN", DEFAULT_MAX_PER_RUN, 0),
+        # Whether a person whose key was replaced is told by mail. Off
+        # unless switched on: anything but a clear yes is off.
+        "mail": os.getenv("UNUSED_KEY_MAIL", "").strip().lower() in _ON,
     }
 
 
@@ -285,6 +303,61 @@ def replaced_for(user: User) -> datetime | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# The mail about a replacement (sent by client_mail.send_due)
+# ---------------------------------------------------------------------------
+
+def mail_due(session: Session, now: datetime | None = None, retry_s: float = 0.0) -> list[User]:
+    """The people waiting for the mail about their replaced key, the
+    earliest replacement first: the key is the job's and still unused
+    (``replaced_for``), it was replaced within ``MAIL_WINDOW_DAYS``, no mail
+    about it went out, and a failed attempt is at least ``retry_s`` old.
+    Never a disabled account, and nobody while ``UNUSED_KEY_MAIL`` is off."""
+    if not settings()["mail"]:
+        return []
+    now = now or _utcnow()
+    attempted = User.api_key_replaced_mail_attempted_at
+    stmt = (
+        select(User)
+        .where(User.api_key_replaced_at.is_not(None))  # type: ignore[union-attr]
+        .where(User.api_key_replaced_at >= now - timedelta(days=MAIL_WINDOW_DAYS))  # type: ignore[operator]
+        .where(User.api_key_last_used_at.is_(None))  # type: ignore[union-attr]
+        .where(User.api_key_replaced_mailed_at.is_(None))  # type: ignore[union-attr]
+        .where(attempted.is_(None) | (attempted <= now - timedelta(seconds=retry_s)))  # type: ignore[union-attr,operator]
+        .where(User.is_disabled == False)  # noqa: E712
+        .where(~service_account_clause())
+        .order_by(User.api_key_replaced_at, User.username)
+    )
+    return list(session.exec(stmt).all())
+
+
+def claim_mail(session: Session, user_id: int, attempted_before: datetime | None, stamp: datetime) -> bool:
+    """Claim one person's mail before it is sent: a compare-and-set on the
+    attempt as it was when the mail was prepared, so the job and an admin's
+    click (or two workers) never both mail them. Commits."""
+    attempted = User.api_key_replaced_mail_attempted_at
+    unchanged = attempted.is_(None) if attempted_before is None else attempted == attempted_before  # type: ignore[union-attr]
+    claimed = session.execute(
+        update(User)
+        .where(User.id == user_id, unchanged, User.api_key_replaced_mailed_at.is_(None))  # type: ignore[union-attr]
+        .values(api_key_replaced_mail_attempted_at=stamp)
+    ).rowcount == 1
+    session.commit()
+    return claimed
+
+
+def stamp_mail(session: Session, user_id: int, stamp: datetime, ok: bool) -> None:
+    """Record how the send went. Only on the key the mail was about: one
+    regenerated meanwhile has no replacement to mail about. Commits."""
+    values: dict[str, Any] = {"api_key_replaced_mail_attempted_at": stamp}
+    if ok:
+        values["api_key_replaced_mailed_at"] = stamp
+    session.execute(
+        update(User).where(User.id == user_id, User.api_key_replaced_at.is_not(None)).values(**values)  # type: ignore[union-attr]
+    )
+    session.commit()
+
+
 def _entry(user: User) -> dict[str, Any]:
     return {
         "id": user.id, "username": user.username, "display_name": user.display_name or "",
@@ -298,7 +371,7 @@ def status_off() -> dict[str, Any]:
     return {
         "mode": "off", "days": DEFAULT_DAYS, "max_per_run": 0,
         "people": [], "people_count": 0, "service_accounts": [], "service_count": 0,
-        "problem": "", "notes": [], "checked_at": None,
+        "problem": "", "notes": [], "checked_at": None, "mail": False,
     }
 
 
@@ -309,7 +382,7 @@ def status(session: Session) -> dict[str, Any]:
     replaced), and what the last run asked an admin to read. The lists are
     the first ``LIST_LIMIT``; the counts are of all."""
     s = settings()
-    out = {**status_off(), "mode": s["mode"], "days": s["days"], "max_per_run": s["max_per_run"]}
+    out = {**status_off(), "mode": s["mode"], "days": s["days"], "max_per_run": s["max_per_run"], "mail": s["mail"]}
     if s["mode"] == "off":
         return out
     now = _utcnow()
