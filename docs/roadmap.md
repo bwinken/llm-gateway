@@ -98,6 +98,7 @@
 | 確定要 by BU 看費用 | BIL-1，接著 BIL-3 |
 | 確定要向其他部門收費 | BIL-2、BIL-4 ~ BIL-7 |
 | 有 GPU 與人力可用 | GRD-5、GRD-4、GRD-6 |
+| 離線工作開始互相搶資源（條件見 BAT-2） | BAT-2 |
 
 ---
 
@@ -494,6 +495,36 @@
 - **決定（2026-11-14）**：維持 fail-open（方向 a），寫成風險接受放進 AUD-3，理由是可用性優先；以週報的「guard 沒在判定 ≥ 5%」監控。不改程式、不改規則。
 - **現況**：guardrail 在 `block` 模式也 fail open（逾時、錯誤、無法解析都放行），這是 CLAUDE.md 的規則（`test_block_mode_fails_open_on_timeout`）。Guard 模型目前也沒有 HA。
 - **方向**：(a) 維持 fail-open，寫進風險登錄表（AUD-3）作為風險接受，並監控 fail-open 的比例（週報已有「guard 沒在判定 ≥ 5%」的提醒）；(b) 或為特定類別 / 特定後端（例如雲端 + PII）提供 fail-closed 選項，需修改規則與測試。Guard 模型本身多台部署併入 HA 主題。
+
+---
+
+## 主題：離線與批次工作
+
+**目標**：大量、不趕時間的工作（文件批次處理、整批重算 embedding、模型評測、資料標註；未來的 data pipeline）用得到閒置的地端 GPU，而且不擠到白天的互動使用者。
+
+**已經具備的部分**：service account 建立時就不受併發上限限制（`users.concurrency_waived`）；離峰時段（`concurrency_offpeak_*`）會放寬地端的併發上限；vLLM 本來就把同時進來的請求合併處理，所以一個 pipeline 用 service account、自己排在晚上、開 20 ~ 30 個並行連線打 `/v1/chat/completions` 或 `/v1/embeddings`，今天就能跑，吞吐量和任何 batch API 相同。`GET /v1/status` 有每個模型的 `running` / `waiting`，pipeline 可以據此自己退讓。
+
+### BAT-1　背景優先權 — 階段 2 · 評估中
+
+- **現況**：互動請求和 pipeline 的請求在 vLLM 裡先到先服務。pipeline 白天跑就會和人搶；只能靠它自己排在晚上。
+- **方向**：vLLM 有優先權排程：server 以 `--scheduling-policy priority` 啟動後，請求可以帶 `priority`（預設 0，數字小的先處理，同數字先到先處理）。admin 把某個 service account 標為「背景」，gateway 就在轉送它的地端請求時帶上較低的優先權（較大的數字），互動請求會排到它前面。不存 prompt、不加資料表、對 client 是普通的 API 呼叫。
+- **動工前要確認**：(1) 正式環境的 vLLM 版本支援，而且願意以該參數重啟；(2) server **沒有**以該參數啟動時，帶非 0 的 `priority` 會被拒絕而不是忽略（vLLM 文件的說法），所以這必須是每個模型在設定裡宣告的開關（放進 `_LOCAL_ROUTING_KEYS`），沒宣告的模型一律不帶；(3) 只對 chat / responses 有意義還是 embeddings 也適用，要對著實際版本試；(4) 優先權只影響排隊順序，已經在跑的請求不會被搶佔，長輸出的背景請求仍然佔著位置。
+- **要遵守的規則**：開關是 admin 的明確設定（`enabled=on|off`），只給 service account，算進 *Special access*（CLAUDE.md *IP allowlist* 最後一條）；不得依 client 送來的任何字串決定優先權。
+
+### BAT-2　Batch API（`/v1/files` + `/v1/batches`） — 等待 · 未開始
+
+- **決定（2026-12-01）**：先不做。只有一、兩個 pipeline 時，它比「service account + 晚上自己跑」多出來的只有：gateway 決定何時跑、多個 pipeline 之間的公平排隊、佇列的可見度；代價是一個新的子系統，而且 gateway 會第一次把 prompt 存進資料庫。
+- **觸發條件**（任一成立再做）：三個以上的團隊在跑離線工作並開始互相搶；單一工作大到要跑好幾天；client 無法長時間保持連線。
+- **vLLM 沒有線上的 batch 端點**：只有離線工具 `python -m vllm.entrypoints.openai.run_batch`（自己載入模型，不能放在 gateway 後面）。排隊、等離峰、存結果都要 gateway 自己做。
+- **已經想過的設計**（動工時從這裡開始，不是定案）：
+  - 介面：OpenAI 相容。`POST /v1/files` 上傳 JSONL（一行一個請求），`POST /v1/batches` 立刻回傳 id，之後輪詢，結果是一個 output file。需要 files 是因為輸入可能有幾萬行，而結果要幾小時後才有，連線不可能開著等。OpenAI SDK 與 LangChain 可直接使用，同一份 JSONL 也能餵給 `run_batch`。簡化版（請求放在 body 的陣列裡）少一張表與五個端點，但格式是自訂的。
+  - 範圍：只接受地端（vLLM）模型，`/v1/chat/completions` 與 `/v1/embeddings`；建立時就拒絕雲端模型、不存在的模型、`stream: true`。batch 以建立它的 key 的帳號執行，這些路由拒絕 `X-On-Behalf-Of`。
+  - 何時跑：`.env` 的模式 `off`（預設）/ `offpeak`（沿用併發上限的離峰時段）/ `always`；任何模式下，server 的 vLLM 等待佇列到門檻就不再送新的行，互動使用者優先。一個 `scheduler.Job` 認領並執行，全站並行數有上限。
+  - 計費：每一行照正常價格記在帳號上、計入每日上限，`usage_logs.endpoint` 記為 `/v1/batches` 以便報表區分（`billing` 以 contextvar 標記，比照 overflow 的標記）。每日上限用完時 batch 暫停，過了午夜（Asia/Taipei）繼續。chat 的行照地端流量經過 guardrail。
+  - 消化不完時：依**帳號**輪流取件（不是依 batch），一個人丟五萬筆不會擋住別人的一百筆；收件管制四層，都在建立時檢查：單一行（1 MB、embedding 每行 256 筆 input）、單一 batch（50,000 行、100 MB）、帳號（進行中 20 個 batch、待處理 100,000 行、存放 2 GB）、全站（待處理 500,000 行），超過回 429 / 413，寧可拒收也不要收下來放到過期；`completion_window` 預設 24 小時、最長 168 小時，期限內沒跑到的行標為 expired，client 只重送那些。admin 要有一張佇列卡片：待處理行數與帳號分布、昨晚消化量、照最近的吞吐量要幾個晚上清完。
+  - 回覆太大：chat 的輸出受模型上限限制；會變大的是 embedding（4096 維的向量寫成 JSON 約 80 KB），所以限制每行的 input 筆數並建議 `encoding_format: "base64"`，不做「回來太大就丟掉」（GPU 已經跑完、錢也算了）。結果檔以串流下載，每次從資料庫讀幾百行就放掉連線（CLAUDE.md：不在 stream 期間持有 DB 連線）。
+  - 保存：這是 gateway 第一次存 prompt，所以時間要最短：請求內容在該行跑完就清掉，輸入檔在 batch 結束時刪除，結果保存 7 天，batch 本身的紀錄（不含內容）90 天，用量照 `usage_logs`。使用者可以提早刪除；`delete_user` 要一併清掉；`backup-db.sh` 要排除 batch 內容的資料，否則 7 天的期限會被保存數月的備份架空（代價：還原後進行中的 batch 要重送）；搬遷演練的 bundle 同理。要寫進 CMP-6 的資料保存期限表。
+- **⚠ 牽動規則**：`/v1` 目前是兩個 router（模型 API、帳號端點），batch 的路由屬於模型 API；新表要進 `delete_user`、ontology 與 `docs/endpoints.md`；nginx 範例要為上傳加大 body 上限。
 
 ---
 
