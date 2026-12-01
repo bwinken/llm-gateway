@@ -504,8 +504,9 @@
 
 **已經具備的部分**：service account 建立時就不受併發上限限制（`users.concurrency_waived`）；離峰時段（`concurrency_offpeak_*`）會放寬地端的併發上限；vLLM 本來就把同時進來的請求合併處理，所以一個 pipeline 用 service account、自己排在晚上、開 20 ~ 30 個並行連線打 `/v1/chat/completions` 或 `/v1/embeddings`，今天就能跑，吞吐量和任何 batch API 相同。`GET /v1/status` 有每個模型的 `running` / `waiting`，pipeline 可以據此自己退讓。
 
-### BAT-1　背景優先權 — 階段 2 · 評估中
+### BAT-1　背景優先權 — 不做（2026-12-01）
 
+- **決定（2026-12-01）**：不做。pipeline 用 service account、自己排在離峰時段跑就夠了。下面的內容留作日後參考。
 - **現況**：互動請求和 pipeline 的請求在 vLLM 裡先到先服務。pipeline 白天跑就會和人搶；只能靠它自己排在晚上。
 - **方向**：vLLM 有優先權排程：server 以 `--scheduling-policy priority` 啟動後，請求可以帶 `priority`（預設 0，數字小的先處理，同數字先到先處理）。admin 把某個 service account 標為「背景」，gateway 就在轉送它的地端請求時帶上較低的優先權（較大的數字），互動請求會排到它前面。不存 prompt、不加資料表、對 client 是普通的 API 呼叫。
 - **動工前要確認**：(1) 正式環境的 vLLM 版本支援，而且願意以該參數重啟；(2) server **沒有**以該參數啟動時，帶非 0 的 `priority` 會被拒絕而不是忽略（vLLM 文件的說法），所以這必須是每個模型在設定裡宣告的開關（放進 `_LOCAL_ROUTING_KEYS`），沒宣告的模型一律不帶；(3) 只對 chat / responses 有意義還是 embeddings 也適用，要對著實際版本試；(4) 優先權只影響排隊順序，已經在跑的請求不會被搶佔，長輸出的背景請求仍然佔著位置。
