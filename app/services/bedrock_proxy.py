@@ -109,6 +109,7 @@ from app.services.downstream import (
     _error_response,
     _next_queued,
     _relay_native_anthropic_sse,
+    anthropic_usage_tokens as _native_usage_tokens,
     _release_stream,
 )
 
@@ -1057,26 +1058,6 @@ def _native_downstream_headers(
     if stream:
         headers["Accept"] = "text/event-stream"
     return headers
-
-
-def _native_usage_tokens(usage: dict[str, Any]) -> tuple[int, int, int]:
-    """``(input_tokens, cached_tokens, cache_write_tokens)`` for billing,
-    from an Anthropic usage.
-
-    Anthropic's ``input_tokens`` counts only the uncached input after the
-    last cache breakpoint; cache reads and cache writes are reported beside
-    it. The gateway bills ``input_tokens`` as the whole prompt with cached
-    and cache-write tokens subsets of it, so all three are added up. Cache
-    writes are billed at the entry's ``cache_write_input_price_per_1m``
-    when set, else at the normal input rate.
-    """
-    def _n(key: str) -> int:
-        value = usage.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-    cached = _n("cache_read_input_tokens")
-    written = _n("cache_creation_input_tokens")
-    return _n("input_tokens") + cached + written, cached, written
 
 
 _ANTHROPIC_ERROR_TYPES: dict[int, str] = {

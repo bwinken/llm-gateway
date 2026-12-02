@@ -410,7 +410,7 @@ def _account_detail(session: Session, target: User) -> dict:
     from app.core.timeutil import local_today
     from app.routers.admin.security import _audit_rows
     from app.services import client_rules
-    from app.services.stats import get_daily_trends, get_user_daily_summary
+    from app.services.stats import cache_shares, get_daily_trends, get_user_daily_summary
     from app.services.usage_rollup import aggregate
 
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -423,7 +423,8 @@ def _account_detail(session: Session, target: User) -> dict:
     models = sorted(
         (
             {"backend": backend, "model": model, "requests": e["requests"],
-             "tokens": e["input_tokens"] + e["output_tokens"], "cost": float(e["cost_usd"])}
+             "tokens": e["input_tokens"] + e["output_tokens"], "cost": float(e["cost_usd"]),
+             **cache_shares(e["input_tokens"], e["cached_tokens"], e["cache_write_tokens"])}
             for (backend, model), e in by_model.items()
         ),
         key=lambda m: -m["cost"],

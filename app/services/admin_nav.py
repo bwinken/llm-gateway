@@ -52,6 +52,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("overview", "ov-trends", "Spend and active users", "chart 30 days estimated spend daily active users dau 趨勢 圖表", fold=False),
     NavSection("overview", "ov-leaderboards", "Leaderboards", "top users service accounts ranking 排行", fold=False),
     NavSection("overview", "ov-departments", "Department usage", "org code department bu 部門", fold=False),
+    NavSection("overview", "ov-cache", "Prompt cache by model", "cache hit rate read write prefix cache kv 快取 命中率", fold=False),
     NavSection("overview", "ov-export", "Export usage report", "xlsx csv download backend costs billing 匯出 報表", fold=False),
     # Users
     NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),

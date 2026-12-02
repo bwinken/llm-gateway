@@ -201,3 +201,126 @@ class TestLocalChatAndMessages:
             self._ask(client, "/v1/chat/completions", _CHAT, _WITH_FLAG, False)
         row = self._row(db_session)
         assert (row.cost_usd, row.cached_tokens) == (Decimal("0.010000"), 800)
+
+
+class TestCacheShares:
+    """The share of an input the prompt cache served and the share written
+    to it, as the dashboards show them (stats.cache_shares)."""
+
+    def test_percent_of_the_input_weighted_by_tokens(self):
+        from app.services.stats import cache_shares
+
+        assert cache_shares(1000, 613, 40) == {"cache_hit": 61.3, "cache_write": 4.0}
+
+    @pytest.mark.parametrize("args", [(0, 0, 0), (1000, 0, 0), (0, 50, 5)])
+    def test_nothing_reported_is_no_figure_not_zero_percent(self, args):
+        from app.services.stats import cache_shares
+
+        assert cache_shares(*args) == {}
+
+    def test_never_above_one_hundred(self):
+        from app.services.stats import cache_shares
+
+        assert cache_shares(100, 250) == {"cache_hit": 100.0}
+
+
+class TestDashboards:
+    def test_the_users_card_and_its_api_say_the_hit_rate(self, client, db_session, test_user):
+        today = local_today()
+        _log(db_session, test_user, _at_local(today, 0, 5), model="test-llm", cached=40)
+        _log(db_session, test_user, _at_local(today, 0, 6), model="test-llm", cached=20, cache_write=10)
+        db_session.commit()
+        from app.services import dashboard_view
+
+        for period in ("month", "day"):
+            groups, _ = dashboard_view.model_breakdown(db_session, test_user, period=period)
+            (row,) = groups[0]["rows"]
+            assert (row["cache_hit"], row["cache_write"]) == (30.0, 5.0)
+
+    def test_a_model_without_cache_counts_has_no_figure(self, db_session, test_user):
+        _log(db_session, test_user, _at_local(local_today(), 0, 5), model="test-llm")
+        db_session.commit()
+        from app.services import dashboard_view
+
+        groups, _ = dashboard_view.model_breakdown(db_session, test_user)
+        (row,) = groups[0]["rows"]
+        assert "cache_hit" not in row and "cache_write" not in row
+
+    def test_the_users_own_totals(self, db_session, test_user):
+        from app.services.stats import get_user_daily_summary, get_user_monthly_summary
+
+        _log(db_session, test_user, _at_local(local_today(), 0, 5), cached=40, cache_write=10)
+        db_session.commit()
+        for summary in (get_user_daily_summary(db_session, test_user.id),
+                        get_user_monthly_summary(db_session, test_user.id)):
+            assert (summary["cached_tokens"], summary["cache_write_tokens"]) == (40, 10)
+
+    def test_the_admin_card_lists_every_model_and_the_total(self, db_session):
+        from app.services.stats import get_cache_by_model
+
+        alice, bob = _user(db_session, "alice"), _user(db_session, "bob")
+        now = _at_local(local_today(), 0, 5)
+        _log(db_session, alice, now, model="m1", cached=80)
+        _log(db_session, bob, now, model="m1", cached=20)
+        _log(db_session, bob, now, model="m2")
+        db_session.commit()
+        views = get_cache_by_model(db_session)
+        for period in ("month", "day"):
+            view = views[period]
+            by_model = {r["model"]: r for r in view["rows"]}
+            assert by_model["m1"]["cache_hit"] == 50.0
+            assert "cache_hit" not in by_model["m2"]
+            # Weighted by tokens over all of it: 100 of 300.
+            assert view["total"]["cache_hit"] == 33.3
+
+    def test_an_earlier_day_of_the_month_is_in_the_month_only(self, db_session):
+        from app.services.stats import get_cache_by_model
+
+        today = local_today()
+        if today.day == 1:
+            pytest.skip("the month has no earlier day")
+        alice = _user(db_session, "alice")
+        _log(db_session, alice, _at_local(today - timedelta(days=1), 9), cached=60)
+        _log(db_session, alice, _at_local(today, 0, 5), cached=20)
+        db_session.commit()
+        views = get_cache_by_model(db_session)
+        assert views["month"]["total"]["cache_hit"] == 40.0
+        assert views["day"]["total"]["cache_hit"] == 20.0
+
+    def test_the_leaderboard_rows_and_departments_carry_it(self, db_session):
+        from app.services.stats import get_monthly_overview
+
+        alice = _user(db_session, "alice")
+        _log(db_session, alice, _at_local(local_today(), 0, 5), cached=25)
+        db_session.commit()
+        overview = get_monthly_overview(db_session)
+        (row,) = [r for r in overview["user_leaderboard"] if r["username"] == "alice"]
+        assert row["cache_hit"] == 25.0
+        assert overview["departments"][0]["cache_hit"] == 25.0
+
+
+class TestOnThePages:
+    """The rendered pages say it (a dash where nothing was reported)."""
+
+    def test_the_dashboard_page(self, client, db_session, test_user):
+        from tests.conftest import web_auth_header
+
+        today = local_today()
+        _log(db_session, test_user, _at_local(today, 0, 5), model="test-llm", cached=40, cache_write=10)
+        _log(db_session, test_user, _at_local(today, 0, 6), model="test-vlm", model_type="vlm")
+        db_session.commit()
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        assert "Cache hit" in body and "Prompt cache" in body
+        assert "40.0%" in body and "w 10.0%" in body     # test-llm's row
+        assert "20.0%" in body                            # the card: 40 of 200
+
+    def test_the_admin_page(self, client, db_session, admin_user, test_user):
+        from tests.conftest import web_auth_header
+
+        _log(db_session, test_user, _at_local(local_today(), 0, 5), model="test-llm", cached=40)
+        db_session.commit()
+        body = client.get(
+            "/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"]),
+        ).text
+        assert 'id="ov-cache"' in body and "Prompt Cache by Model" in body
+        assert "40.0%" in body

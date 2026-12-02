@@ -54,6 +54,7 @@ from app.services.downstream import (
     _error_response,
     _pump_sse_lines,
     _relay_native_anthropic_sse,
+    anthropic_usage_tokens,
 )
 from app.services.observability import (
     StreamingChatOutput,
@@ -744,9 +745,10 @@ async def _forward_messages_native(
         data = resp.json()
         data["model"] = model_alias
         usage = data.get("usage") or {}
-        input_tk = usage.get("input_tokens", 0) or 0
+        # Anthropic shape: input_tokens is the uncached part only. Billed
+        # and recorded as the whole prompt (anthropic_usage_tokens).
+        input_tk, cached_tk, write_tk = anthropic_usage_tokens(usage)
         output_tk = usage.get("output_tokens", 0) or 0
-        cached_tk = usage.get("cache_read_input_tokens", 0) or 0
         obs_output = (
             {"role": "assistant", "content": data.get("content", [])}
             if _capture_io else None
@@ -761,6 +763,7 @@ async def _forward_messages_native(
         _log_usage(
             user, model_alias, model_type, input_tk, output_tk, "/v1/messages",
             route=route, cached_tokens=cached_tk, output_payload=obs_output,
+            cache_write_tokens=write_tk,
         )
         return JSONResponse(content=data, headers=extra_headers)
 
@@ -802,11 +805,12 @@ async def _forward_messages_native(
         return resp
 
     def _bill(usage: dict[str, int], obs_output: Any) -> None:
+        input_tk, cached_tk, write_tk = anthropic_usage_tokens(usage)
         _log_usage(
             user, model_alias, model_type,
-            usage.get("input_tokens", 0), usage.get("output_tokens", 0), "/v1/messages",
-            route=route, cached_tokens=usage.get("cache_read_input_tokens", 0),
-            output_payload=obs_output,
+            input_tk, usage.get("output_tokens", 0), "/v1/messages",
+            route=route, cached_tokens=cached_tk,
+            output_payload=obs_output, cache_write_tokens=write_tk,
         )
 
     resp_headers = {"X-Accel-Buffering": "no", "Cache-Control": "no-cache"}

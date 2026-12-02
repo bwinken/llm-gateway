@@ -629,3 +629,113 @@ class TestSanitizeNativeBody:
         assert "output_config" not in sent
         assert "thinking" not in sent
         assert sent["model"] == "real-llm-v1"
+
+
+class TestNativeUsageIsTheWholePrompt:
+    """vLLM's native /v1/messages answers in Anthropic's shape:
+    ``input_tokens`` is the uncached part only, the cache reads (and writes)
+    stand beside it. What is recorded and billed is the whole prompt, with
+    or without a cache price on the model."""
+
+    _USAGE = {"input_tokens": 25_000, "output_tokens": 5_000,
+              "cache_read_input_tokens": 60_000, "cache_creation_input_tokens": 15_000}
+
+    def _row(self, db_session):
+        from sqlmodel import select
+
+        from app.models.schema import UsageLog
+        return db_session.exec(select(UsageLog)).one()
+
+    def _post(self, client, stream=False):
+        return client.post(
+            "/v1/messages",
+            json={"model": "test-llm", "max_tokens": 100, "stream": stream,
+                  "messages": [{"role": "user", "content": "hi"}]},
+            headers=auth_header(),
+        )
+
+    def _non_stream(self, client):
+        downstream = make_httpx_response(200, {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "real-llm-v1",
+            "content": [{"type": "text", "text": "Hello"}], "stop_reason": "end_turn",
+            "usage": dict(self._USAGE),
+        })
+        post, _ = make_post_router({"/messages": downstream})
+        client.__httpx_mock__.post = post
+        return self._post(client)
+
+    def test_non_stream_records_the_whole_prompt(self, client, db_session, test_user, native_llm):
+        resp = self._non_stream(client)
+        assert resp.status_code == 200
+        # The client still gets Anthropic's own counters.
+        assert resp.json()["usage"] == self._USAGE
+        row = self._row(db_session)
+        assert (row.input_tokens, row.output_tokens) == (100_000, 5_000)
+        assert (row.cached_tokens, row.cache_write_tokens) == (60_000, 15_000)
+
+    def test_without_a_cache_price_every_input_token_is_billed_in_full(
+        self, client, db_session, test_user, native_llm,
+    ):
+        from decimal import Decimal
+
+        self._non_stream(client)
+        # llm: 0.50 in / 1.50 out per 1M, no cached price.
+        expected = (Decimal(100_000) * Decimal("0.5") + Decimal(5_000) * Decimal("1.5")) / 1_000_000
+        assert Decimal(str(self._row(db_session).cost_usd)) == expected
+
+    def test_a_cache_price_discounts_the_read_part_only(self, client, db_session, test_user, native_llm):
+        from decimal import Decimal
+
+        route = TEST_MODEL_ROUTING["test-llm"]
+        route.update(input_price_per_1m=1.0, output_price_per_1m=2.0, cached_input_price_per_1m=0.1)
+        try:
+            self._non_stream(client)
+        finally:
+            for key in ("input_price_per_1m", "output_price_per_1m", "cached_input_price_per_1m"):
+                route.pop(key, None)
+        # 40K at full rate (25K uncached + 15K written, no write price), 60K cached.
+        expected = (Decimal(40_000) * 1 + Decimal(60_000) * Decimal("0.1") + Decimal(5_000) * 2) / 1_000_000
+        assert Decimal(str(self._row(db_session).cost_usd)) == expected
+
+    def test_stream_records_the_whole_prompt(self, client, db_session, test_user, native_llm):
+        lines = [
+            "event: message_start",
+            'data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"real-llm-v1","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}',
+            "",
+            "event: content_block_start",
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+            "",
+            "event: content_block_delta",
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}',
+            "",
+            "event: content_block_stop",
+            'data: {"type":"content_block_stop","index":0}',
+            "",
+            "event: message_delta",
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":'
+            + json.dumps(self._USAGE) + "}",
+            "",
+            "event: message_stop",
+            'data: {"type":"message_stop"}',
+            "",
+        ]
+        mock = client.__httpx_mock__
+        mock.build_request.return_value = httpx.Request("POST", "http://mock-llm:8000/v1/messages")
+        mock.send.return_value = FakeStreamResponse(lines)
+        resp = self._post(client, stream=True)
+        assert resp.status_code == 200 and "event: message_stop" in resp.text
+        row = self._row(db_session)
+        assert (row.input_tokens, row.output_tokens) == (100_000, 5_000)
+        assert (row.cached_tokens, row.cache_write_tokens) == (60_000, 15_000)
+
+    def test_a_server_without_the_flag_is_recorded_as_before(self, client, db_session, test_user, native_llm):
+        downstream = make_httpx_response(200, {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "real-llm-v1",
+            "content": [{"type": "text", "text": "Hello"}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 100, "output_tokens": 5},
+        })
+        post, _ = make_post_router({"/messages": downstream})
+        client.__httpx_mock__.post = post
+        self._post(client)
+        row = self._row(db_session)
+        assert (row.input_tokens, row.cached_tokens, row.cache_write_tokens) == (100, 0, 0)

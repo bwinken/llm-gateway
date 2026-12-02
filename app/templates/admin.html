@@ -449,7 +449,7 @@ function anomalyAction(id, action) {
             <table class="gw-table">
                 <thead><tr>
                     <th>#</th><th>Service account</th><th style="text-align:right">Cost</th>
-                    <th style="text-align:right">Input</th><th style="text-align:right">Output</th><th style="text-align:right">Reqs</th>
+                    <th style="text-align:right">Input</th><th style="text-align:right" class="gw-tip gw-tip-wide" data-tip="Share of the input tokens a prompt cache served, weighted by tokens. A dash: no cache counts reported (recorded from 2026-12-01).">Cache hit</th><th style="text-align:right">Output</th><th style="text-align:right">Reqs</th>
                 </tr></thead>
                 <tbody>
                     {% for u in app_leaderboard %}
@@ -471,12 +471,13 @@ function anomalyAction(id, action) {
                             {% endif %}
                         </td>
                         <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_input) }}</td>
+                        <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if u.cache_hit is defined %}{{ u.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_output) }}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ u.monthly_reqs }}</td>
                     </tr>
                     {% endfor %}
                     {% if not app_leaderboard %}
-                    <tr><td colspan="6" class="text-center py-6 text-sm text-t4">No service accounts found.</td></tr>
+                    <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No service accounts found.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -493,7 +494,7 @@ function anomalyAction(id, action) {
             <table class="gw-table">
                 <thead><tr>
                     <th>#</th><th>User</th><th style="text-align:right">Cost</th>
-                    <th style="text-align:right">Input</th><th style="text-align:right">Output</th><th style="text-align:right">Reqs</th>
+                    <th style="text-align:right">Input</th><th style="text-align:right" class="gw-tip gw-tip-wide" data-tip="Share of the input tokens a prompt cache served, weighted by tokens. A dash: no cache counts reported (recorded from 2026-12-01).">Cache hit</th><th style="text-align:right">Output</th><th style="text-align:right">Reqs</th>
                 </tr></thead>
                 <tbody>
                     {% for u in user_leaderboard %}
@@ -514,12 +515,13 @@ function anomalyAction(id, action) {
                         </td>
                         <td class="text-right text-sm font-mono font-medium text-t1">{{ money(u.monthly_cost) }}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_input) }}</td>
+                        <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if u.cache_hit is defined %}{{ u.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_output) }}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ u.monthly_reqs }}</td>
                     </tr>
                     {% endfor %}
                     {% if not user_leaderboard %}
-                    <tr><td colspan="6" class="text-center py-6 text-sm text-t4">No user accounts found.</td></tr>
+                    <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No user accounts found.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -538,7 +540,7 @@ function anomalyAction(id, action) {
             <table class="gw-table">
                 <thead><tr>
                     <th>Department</th><th style="text-align:right">Users</th><th style="text-align:right">Cost</th>
-                    <th style="text-align:right">Input</th><th style="text-align:right">Output</th><th style="text-align:right">Reqs</th>
+                    <th style="text-align:right">Input</th><th style="text-align:right" class="gw-tip gw-tip-wide" data-tip="Share of the input tokens a prompt cache served, weighted by tokens. A dash: no cache counts reported (recorded from 2026-12-01).">Cache hit</th><th style="text-align:right">Output</th><th style="text-align:right">Reqs</th>
                 </tr></thead>
                 <tbody>
                     {% for d in dept_usage %}
@@ -549,12 +551,13 @@ function anomalyAction(id, action) {
                         <td class="text-right text-sm font-mono text-t3">{{ d.user_count }}</td>
                         <td class="text-right text-sm font-mono font-medium text-t1">{{ money(d.cost) }}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ format_token(d.input_tokens) }}</td>
+                        <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if d.cache_hit is defined %}{{ d.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ format_token(d.output_tokens) }}</td>
                         <td class="text-right text-sm font-mono text-t3">{{ d.requests }}</td>
                     </tr>
                     {% endfor %}
                     {% if not dept_usage %}
-                    <tr><td colspan="6" class="text-center py-6 text-sm text-t4">No usage data this month.</td></tr>
+                    <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage data this month.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -592,6 +595,74 @@ function anomalyAction(id, action) {
             </script>
             {% endif %}
         </div>
+    </div>
+</div>
+
+{# ── Prompt cache by model: how much of the input each model's cache served ── #}
+<div id="ov-cache" data-section class="mb-8 gw-anim gw-d4">
+    <div class="gw-card overflow-hidden">
+        <div class="px-5 py-3 flex flex-wrap items-center gap-2" style="border-bottom:1px solid rgba(255,255,255,0.04)">
+            <h3 class="text-xs font-bold text-t3 uppercase tracking-wider">Prompt Cache by Model</h3>
+            <span class="text-[11px] text-t4 gw-tip gw-tip-wide" data-tip="Read: the share of a model's input tokens its prompt cache served. Write: the share written to the cache, where the backend reports it. Both are weighted by tokens and are part of Input. The on-prem rows are the gateway's count of what vLLM's own prefix-cache counters measure (gpu_prefix_cache_hits / gpu_prefix_cache_queries). A dash: no cache counts reported; they are recorded from 2026-12-01, so a month that began earlier reads low.">all accounts · what is this?</span>
+            <div class="ml-auto bg-n1 p-1 rounded-lg inline-flex items-center gap-0.5">
+                <button type="button" class="gw-chtab gw-chtab-on" data-cache-tab="month">This Month</button>
+                <button type="button" class="gw-chtab" data-cache-tab="day">Today</button>
+            </div>
+        </div>
+        {% for period in ('month', 'day') %}
+        {% set cb = cache_by_model[period] %}
+        <div class="overflow-x-auto" data-cache-panel="{{ period }}"{% if period != 'month' %} style="display:none"{% endif %}>
+            <table class="gw-table">
+                <thead><tr>
+                    <th>Model</th><th>Backend</th><th style="text-align:right">Reqs</th>
+                    <th style="text-align:right">Input</th><th style="text-align:right">Cache read</th>
+                    <th style="text-align:right">Read %</th><th style="text-align:right">Cache write</th>
+                    <th style="text-align:right">Write %</th>
+                </tr></thead>
+                <tbody>
+                    {% for m in cb.rows %}
+                    <tr>
+                        <td class="whitespace-nowrap"><code class="text-sm font-mono font-medium text-t1">{{ m.model }}</code>{% if m.type %}<span class="text-[10px] text-t4 ml-1.5">{{ m.type }}</span>{% endif %}</td>
+                        <td class="text-xs text-t3">{{ {'vllm': 'On-Prem', 'azure': 'Azure', 'bedrock': 'AWS Bedrock'}.get(m.backend, m.backend) }}</td>
+                        <td class="text-right text-sm font-mono text-t3">{{ m.requests }}</td>
+                        <td class="text-right text-sm font-mono text-t3">{{ format_token(m.input_tokens) }}</td>
+                        <td class="text-right text-sm font-mono text-t3">{% if m.cached_tokens %}{{ format_token(m.cached_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm font-mono font-medium text-t1">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm font-mono text-t3">{% if m.cache_write_tokens %}{{ format_token(m.cache_write_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm font-mono text-t2">{% if m.cache_write is defined %}{{ m.cache_write }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                    {% if cb.rows %}
+                    <tr style="background:rgba(255,255,255,0.015)">
+                        <td colspan="2" class="text-[11px] font-bold text-t4 uppercase tracking-wider">All models</td>
+                        <td class="text-right text-sm font-mono text-t3">{{ cb.total.requests }}</td>
+                        <td class="text-right text-sm font-mono text-t3">{{ format_token(cb.total.input_tokens) }}</td>
+                        <td class="text-right text-sm font-mono text-t3">{% if cb.total.cached_tokens %}{{ format_token(cb.total.cached_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm font-mono font-medium text-t1">{% if cb.total.cache_hit is defined %}{{ cb.total.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm font-mono text-t3">{% if cb.total.cache_write_tokens %}{{ format_token(cb.total.cache_write_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm font-mono text-t2">{% if cb.total.cache_write is defined %}{{ cb.total.cache_write }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="8" class="text-center py-6 text-sm text-t4">No usage {{ 'this month' if period == 'month' else 'today' }}.</td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+        {% endfor %}
+        <script>
+        (function () {
+            var tabs = document.querySelectorAll('[data-cache-tab]');
+            tabs.forEach(function (tab) {
+                tab.addEventListener('click', function () {
+                    var period = tab.getAttribute('data-cache-tab');
+                    tabs.forEach(function (t) { t.classList.toggle('gw-chtab-on', t === tab); });
+                    document.querySelectorAll('[data-cache-panel]').forEach(function (panel) {
+                        panel.style.display = panel.getAttribute('data-cache-panel') === period ? '' : 'none';
+                    });
+                });
+            });
+        })();
+        </script>
     </div>
 </div>
 
