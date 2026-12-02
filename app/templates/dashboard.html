@@ -207,6 +207,14 @@
                 <div class="mt-1 font-mono text-t1 text-base">{{ format_token(my_output) }}</div>
                 <div class="text-t4 font-mono text-[11px]">today {{ format_token(today_output) }}</div>
             </div>
+            {# Prompt cache: the part of the input a cache served, and the part written to one. #}
+            {% if month_cache or today_cache %}
+            <div class="col-span-2 rounded-lg p-3 bg-n1 gw-tip gw-tip-wide" data-tip="Share of your input tokens that a prompt cache served (read) and that were written to one, weighted by tokens. Recorded from 2026-12-01; a backend that reports no cache counts is counted as no hit.">
+                <div class="text-t4">Prompt cache · of tokens in</div>
+                <div class="mt-1 font-mono text-t1 text-base">{% if month_cache.cache_hit is defined %}{{ month_cache.cache_hit }}%{% else %}–{% endif %} <span class="text-xs text-t3">read</span>{% if month_cache.cache_write is defined %} <span class="text-sm text-t3">· {{ month_cache.cache_write }}% write</span>{% endif %}</div>
+                <div class="text-t4 font-mono text-[11px]">today {% if today_cache.cache_hit is defined %}{{ today_cache.cache_hit }}%{% else %}–{% endif %} read{% if today_cache.cache_write is defined %} · {{ today_cache.cache_write }}% write{% endif %}</div>
+            </div>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -954,6 +962,7 @@
                 <th style="text-align:right">Requests</th>
                 <th style="text-align:right">Input</th>
                 <th style="text-align:right">Output</th>
+                <th style="text-align:right" class="gw-tip gw-tip-wide" data-tip="Share of this model's input tokens that the prompt cache served (read), weighted by tokens. 'w' is the share written to the cache, where the backend reports it. A dash: the backend reported no cache counts (they are recorded from 2026-12-01).">Cache hit</th>
                 <th style="text-align:right">Cost</th>
                 <th class="text-left gw-tip" data-tip="Share of this month's total cost" style="min-width:120px">Share</th>
             </tr></thead>
@@ -961,7 +970,7 @@
                 {% for g in model_breakdown_groups %}
                 {% set bcolor = backend_colors.get(g.backend, '#9aa1b3') %}
                 <tr style="background:rgba(255,255,255,0.015)">
-                    <td colspan="4" class="py-1.5">
+                    <td colspan="5" class="py-1.5">
                         <span class="inline-flex items-center gap-1.5">
                             <span class="w-2 h-2 rounded-full flex-shrink-0" style="background:{{ bcolor }}"></span>
                             <span class="text-[11px] font-bold text-t4 uppercase tracking-wider">{{ g.label }}</span>
@@ -981,6 +990,7 @@
                     <td class="text-right text-sm font-mono text-t3">{{ m.requests }}</td>
                     <td class="text-right text-sm font-mono text-t3">{{ format_token(m.input_tokens) }}</td>
                     <td class="text-right text-sm font-mono text-t3">{{ format_token(m.output_tokens) }}</td>
+                    <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}{% if m.cache_write is defined %}<span class="text-[10px] text-t4 ml-1">w {{ m.cache_write }}%</span>{% endif %}</td>
                     <td class="text-right text-sm font-mono text-t2">{{ money(m.cost_usd) }}</td>
                     <td>
                         <div class="flex items-center gap-2">
@@ -994,7 +1004,7 @@
                 {% endfor %}
                 {% endfor %}
                 {% if not model_breakdown_groups %}
-                <tr><td colspan="6" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>
+                <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>
                 {% endif %}
             </tbody>
         </table>
@@ -1140,7 +1150,7 @@
         mbGroups.forEach(function (g) {
             var dot = MB_DOT[g.backend] || '#9aa1b3';
             html += '<tr style="background:rgba(255,255,255,0.015)">'
-                + '<td colspan="4" class="py-1.5"><span class="inline-flex items-center gap-1.5">'
+                + '<td colspan="5" class="py-1.5"><span class="inline-flex items-center gap-1.5">'
                 + '<span class="w-2 h-2 rounded-full flex-shrink-0" style="background:' + dot + '"></span>'
                 + '<span class="text-[11px] font-bold text-t4 uppercase tracking-wider">' + mbEsc(g.label) + '</span>'
                 + '</span></td>'
@@ -1157,6 +1167,10 @@
                     + '<td class="text-right text-sm font-mono text-t3">' + m.requests + '</td>'
                     + '<td class="text-right text-sm font-mono text-t3">' + mbFmtTok(m.input_tokens) + '</td>'
                     + '<td class="text-right text-sm font-mono text-t3">' + mbFmtTok(m.output_tokens) + '</td>'
+                    + '<td class="text-right text-sm font-mono text-t3 whitespace-nowrap">'
+                    + (m.cache_hit != null ? m.cache_hit + '%' : '<span class="text-t4">–</span>')
+                    + (m.cache_write != null ? '<span class="text-[10px] text-t4 ml-1">w ' + m.cache_write + '%</span>' : '')
+                    + '</td>'
                     + '<td class="text-right text-sm font-mono text-t2">' + gwMoney(m.cost_usd) + '</td>'
                     + '<td><div class="flex items-center gap-2">'
                     + '<div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">'
@@ -1166,7 +1180,7 @@
             });
         });
         if (!mbGroups.length) {
-            html = '<tr><td colspan="6" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>';
+            html = '<tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>';
         }
         document.getElementById('mbBody').innerHTML = html;
     }

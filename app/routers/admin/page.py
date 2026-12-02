@@ -52,6 +52,7 @@ from app.services import client_rules, client_settings, concurrency, guardrail, 
 from app.services.stats import (
     get_budget_pressure,
     owners_to_review,
+    get_cache_by_model,
     get_today_totals,
     summarize_server_status,
     get_dau_trends,
@@ -135,6 +136,7 @@ def admin_page(
     # "Needs attention": what an admin should act on first, computed here so
     # the page can lead with it instead of burying it under the analytics.
     today_totals = get_today_totals(session)
+    cache_by_model = get_cache_by_model(session)
     budget_pressure = get_budget_pressure(session)
     try:
         client_rules_view = _client_rules_view(session, admin_user)
@@ -259,6 +261,7 @@ def admin_page(
             "idle_service_keys_url": _admin_url(_STATE_DEFAULTS, status="stale_key"),
             "cloud_budget_fallback": get_cloud_budget_fallback(),
             "today_totals": today_totals,
+            "cache_by_model": cache_by_model,
             "budget_pressure": budget_pressure,
             "client_rules": client_rules_view,
             "model_changes": model_changes_view,

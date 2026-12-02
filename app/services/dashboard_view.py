@@ -54,6 +54,7 @@ from app.services.model_order import (
 from app.services.stats import (
     FLOW_TOP_USERS,
     get_daily_trends,
+    cache_shares,
     get_model_breakdown,
     get_on_behalf_users,
     get_owned_apps_summary,
@@ -454,6 +455,14 @@ def page_context(session: Session, user: User) -> dict:
         today_cost=round(today_cost, 4),
         today_input=today["total_input_tokens"],
         today_output=today["total_output_tokens"],
+        # Prompt cache: {"cache_hit": %, "cache_write": %} of the input, a
+        # key left out where nothing was reported (stats.cache_shares).
+        month_cache=cache_shares(
+            summary["total_input_tokens"], summary["cached_tokens"], summary["cache_write_tokens"],
+        ),
+        today_cache=cache_shares(
+            today["total_input_tokens"], today["cached_tokens"], today["cache_write_tokens"],
+        ),
         usage_percent=round(usage_percent(today_cost, user.daily_limit_usd), 1),
         budget_state=budget_state(user.daily_limit_usd, today_cost),
         budget_remaining=round(max(user.daily_limit_usd - today_cost, 0.0), 4),

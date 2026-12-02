@@ -191,13 +191,14 @@
 
         {% if d.models %}
         <table class="ud-table mt-3">
-            <thead><tr><th>Model</th><th class="text-right">Reqs</th><th class="text-right">Cost</th><th style="width:30%">Share</th></tr></thead>
+            <thead><tr><th>Model</th><th class="text-right">Reqs</th><th class="text-right" title="Share of the input tokens the prompt cache served (weighted by tokens); w: share written to the cache. Recorded from 2026-12-01.">Cache hit</th><th class="text-right">Cost</th><th style="width:30%">Share</th></tr></thead>
             <tbody>
             {% for m in d.models %}
             {% set b = BACKEND.get(m.backend, (m.backend, '#9aa1b3')) %}
             <tr>
                 <td class="truncate" style="max-width:11rem"><span class="inline-block w-2 h-2 rounded-full mr-1.5" style="background:{{ b[1] }}" title="{{ b[0] }}"></span><code class="text-t1">{{ m.model }}</code></td>
                 <td class="text-right font-mono text-t3">{{ m.requests }}</td>
+                <td class="text-right font-mono text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}–{% endif %}{% if m.cache_write is defined %} <span class="text-t4">w {{ m.cache_write }}%</span>{% endif %}</td>
                 <td class="text-right font-mono text-t2">{{ money(m.cost) }}</td>
                 <td><div class="ud-bar ud-bar-thin"><div style="width:{{ m.share }}%;background:{{ b[1] }}"></div></div></td>
             </tr>

@@ -42,7 +42,30 @@ def _totals(entry: dict | None) -> dict:
         "input_tokens": int(entry.get("input_tokens", 0)),
         "output_tokens": int(entry.get("output_tokens", 0)),
         "requests": int(entry.get("requests", 0)),
+        "cached_tokens": int(entry.get("cached_tokens", 0) or 0),
+        "cache_write_tokens": int(entry.get("cache_write_tokens", 0) or 0),
     }
+
+
+def cache_shares(input_tokens: int, cached_tokens: int, cache_write_tokens: int = 0) -> dict:
+    """How much of an input the prompt cache served and how much was written
+    to it, as percentages of ``input_tokens`` (which holds both), weighted by
+    tokens: ``{"cache_hit": 61.3, "cache_write": 4.0}``.
+
+    A key is left out when there is nothing to say: no input, or a count of
+    0. A backend that reports no cache counts (and every row from before
+    they were recorded) holds 0, which is "not known", not a 0 % hit, so the
+    pages show a dash there. Never above 100.
+    """
+    out: dict = {}
+    total = int(input_tokens or 0)
+    if total <= 0:
+        return out
+    for key, count in (("cache_hit", cached_tokens), ("cache_write", cache_write_tokens)):
+        count = int(count or 0)
+        if count > 0:
+            out[key] = round(min(1.0, count / total) * 100, 1)
+    return out
 
 
 def _cache_counts(entry: dict) -> dict:
@@ -75,6 +98,8 @@ def get_user_daily_summary(session: Session, user_id: int) -> dict:
             func.coalesce(func.sum(azure_case), 0).label("azure_cost"),
             func.coalesce(func.sum(bedrock_case), 0).label("bedrock_cost"),
             func.coalesce(func.sum(overflow_case), 0).label("overflow_cost"),
+            func.coalesce(func.sum(UsageLog.cached_tokens), 0).label("cached"),
+            func.coalesce(func.sum(UsageLog.cache_write_tokens), 0).label("cache_write"),
         )
         .where(UsageLog.user_id == user_id)
         .where(UsageLog.created_at >= today_start)
@@ -94,6 +119,9 @@ def get_user_daily_summary(session: Session, user_id: int) -> dict:
         # The part of the cloud cost that is peak overflow: requests for an
         # on-prem model the gateway served from the cloud.
         "overflow_cost_usd": float(row[6]) if row else 0.0,
+        # Prompt-cache reads and writes, both part of the input tokens.
+        "cached_tokens": int(row[7] or 0) if row else 0,
+        "cache_write_tokens": int(row[8] or 0) if row else 0,
     }
 
 
@@ -107,6 +135,8 @@ def get_user_monthly_summary(session: Session, user_id: int) -> dict:
         "total_output_tokens": t["output_tokens"],
         "total_cost_usd": t["cost"],
         "total_requests": t["requests"],
+        "cached_tokens": t["cached_tokens"],
+        "cache_write_tokens": t["cache_write_tokens"],
     }
 
 
@@ -395,6 +425,8 @@ def get_monthly_overview(session: Session, leaderboard_size: int = 10) -> dict:
             "monthly_input": u["input_tokens"],
             "monthly_output": u["output_tokens"],
             "monthly_reqs": u["requests"],
+            # cache_hit / cache_write, in percent of the input (cache_shares).
+            **cache_shares(u["input_tokens"], u["cached_tokens"], u["cache_write_tokens"]),
         }
         if is_service:
             sent = for_users.get(uid, {})
@@ -406,8 +438,11 @@ def get_monthly_overview(session: Session, leaderboard_size: int = 10) -> dict:
         dept = departments.setdefault(org_code or "Unknown", {
             "department": org_code or "Unknown", "user_count": 0, "cost": 0.0,
             "input_tokens": 0, "output_tokens": 0, "requests": 0,
+            "cached_tokens": 0, "cache_write_tokens": 0,
         })
         dept["user_count"] += 1
+        dept["cached_tokens"] += u["cached_tokens"]
+        dept["cache_write_tokens"] += u["cache_write_tokens"]
         dept["cost"] += u["cost"]
         dept["input_tokens"] += u["input_tokens"]
         dept["output_tokens"] += u["output_tokens"]
@@ -434,6 +469,7 @@ def get_monthly_overview(session: Session, leaderboard_size: int = 10) -> dict:
     totals["cost"] = round(totals["cost"], 4)
     for dept in departments.values():
         dept["cost"] = round(dept["cost"], 6)
+        dept.update(cache_shares(dept["input_tokens"], dept["cached_tokens"], dept["cache_write_tokens"]))
     return {
         "totals": totals,
         "per_user": per_user,
@@ -673,11 +709,57 @@ def get_model_breakdown(
             "output_tokens": int(entry["output_tokens"]),
             "cost_usd": round(float(entry["cost_usd"]), 6),
             **_cache_counts(entry),
+            **cache_shares(entry["input_tokens"], entry.get("cached_tokens", 0), entry.get("cache_write_tokens", 0)),
         }
         for (model, model_type, backend, overflow), entry in groups.items()
     ]
     rows.sort(key=lambda r: r["cost_usd"], reverse=True)
     return rows
+
+
+def get_cache_by_model(session: Session) -> dict:
+    """Every account's prompt-cache use per backend and model, for the admin
+    page: how much of the input each model's cache served (``cache_hit``)
+    and how much was written to it (``cache_write``), in percent of the
+    input and weighted by tokens (``cache_shares``), with the same for all
+    of it under ``total``. Answers ``{"month": view, "day": view}``: the
+    local month and the local day, from one ``aggregate`` (closed days come
+    from ``usage_daily``; today is read once and counted in both).
+
+    Only models that took a prompt are listed (a row with input tokens),
+    largest input first. The vLLM rows are the gateway's view of what
+    vLLM's own prefix-cache counters say (``gpu_prefix_cache_hits`` /
+    ``gpu_prefix_cache_queries``), so the two can be held against each other.
+    """
+    today = local_today()
+    keys = ("requests", "input_tokens", "cached_tokens", "cache_write_tokens")
+    sums: dict[str, dict[tuple, dict]] = {"month": {}, "day": {}}
+    for (day, backend, model, model_type), entry in aggregate(
+        session, local_month_start(), _tomorrow(), ("day", "backend", "model", "model_type"),
+    ).items():
+        t = _totals(entry)
+        for period in ("month", "day") if day == today else ("month",):
+            row = sums[period].setdefault((backend or "vllm", model, model_type), dict.fromkeys(keys, 0))
+            for key in keys:
+                row[key] += t[key]
+
+    def _view(period: str) -> dict:
+        total = dict.fromkeys(keys, 0)
+        rows = []
+        for (backend, model, model_type), row in sums[period].items():
+            if row["input_tokens"] <= 0:
+                continue
+            for key in keys:
+                total[key] += row[key]
+            rows.append({
+                "backend": backend, "model": model, "type": model_type, **row,
+                **cache_shares(row["input_tokens"], row["cached_tokens"], row["cache_write_tokens"]),
+            })
+        rows.sort(key=lambda r: r["input_tokens"], reverse=True)
+        total.update(cache_shares(total["input_tokens"], total["cached_tokens"], total["cache_write_tokens"]))
+        return {"period": period, "rows": rows, "total": total}
+
+    return {"month": _view("month"), "day": _view("day")}
 
 
 def get_today_totals(session: Session) -> dict:
