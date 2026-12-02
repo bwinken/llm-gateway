@@ -288,6 +288,30 @@ def _merge_native_usage(merged: dict[str, int], usage: Any) -> None:
             merged[key] = value
 
 
+def anthropic_usage_tokens(usage: dict[str, Any] | None) -> tuple[int, int, int]:
+    """``(input_tokens, cached_tokens, cache_write_tokens)`` for billing,
+    from an Anthropic-shape usage (Bedrock's Anthropic models, and vLLM's
+    native ``/v1/messages``).
+
+    Anthropic's ``input_tokens`` counts only the uncached input; cache reads
+    and cache writes are reported beside it (vLLM builds its Anthropic usage
+    the same way: ``prompt_tokens`` minus both, when started with
+    ``--enable-prompt-tokens-details``). The gateway records ``input_tokens``
+    as the whole prompt, with cached and cache-write tokens subsets of it,
+    so all three are added up: what was consumed is recorded whether or not
+    a cache served it, and whether or not a cache price is set.
+    """
+    usage = usage if isinstance(usage, dict) else {}
+
+    def _n(key: str) -> int:
+        value = usage.get(key)
+        return max(0, value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    cached = _n("cache_read_input_tokens")
+    written = _n("cache_creation_input_tokens")
+    return _n("input_tokens") + cached + written, cached, written
+
+
 async def _relay_native_anthropic_sse(
     send_coro,
     model_alias: str,
