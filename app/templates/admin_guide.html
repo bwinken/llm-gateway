@@ -3,46 +3,39 @@
 {# Admin Guide: every setting with its reason and its trade-offs
    (app/services/admin_guide.py), and the value in force now. Read-only. #}
 
+{% set page_themes = "light dark" %}
 {% block content %}
 <style>
-    .ag-toc a { display: block; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: #9aa1b3; }
-    .ag-toc a:hover { color: #eef0f4; background: rgba(255,255,255,0.03); }
-    .ag-entry { border-top: 1px solid rgba(255,255,255,0.05); padding: 16px 0; scroll-margin-top: 90px; }
+    .ag-entry { border-top: 1px solid rgb(var(--gw-n4)); padding: 16px 0; scroll-margin-top: 80px; }
     .ag-entry:first-of-type { border-top: 0; }
-    .ag-section { scroll-margin-top: 90px; }
-    .ag-entry:target, .ag-section:target > .ag-head { background: rgba(99,152,255,0.06); border-radius: 8px; }
-    .ag-label { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #7b8296; }
-    .ag-key { font-family: "Roboto Mono", monospace; font-size: 11px; color: #9aa1b3; }
-    .ag-now { font-family: "Roboto Mono", monospace; font-size: 11px; padding: 1px 7px; border-radius: 999px;
-              background: rgba(99,152,255,0.12); border: 1px solid rgba(99,152,255,0.3); color: #dfe7ff; }
+    .ag-section { scroll-margin-top: 80px; }
+    .ag-entry:target, .ag-section:target > .ag-head { background: rgb(var(--gw-ab) / 0.07); border-radius: 8px; }
+    .ag-label { font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: rgb(var(--gw-t3)); }
+    .ag-key { font-family: "Roboto Mono", monospace; font-size: 11px; color: rgb(var(--gw-t3)); }
+    .ag-now { font-family: "Roboto Mono", monospace; font-size: 11px; padding: 1px 8px; border-radius: 999px;
+              background: rgb(var(--gw-ab) / 0.12); color: rgb(var(--gw-ab)); }
 </style>
 
+{% set on_admin_page = false %}
+{% set admin_section = 'guide' %}
+<div class="gw-shell">
+{% include '_admin_tabs.html' %}
+<div class="gw-shell-main">
+
 <div class="mb-6 gw-anim">
-    <h1 class="text-2xl font-bold text-t1">Admin Guide</h1>
+    <h1 class="text-[28px] leading-9 font-normal text-t1">Admin Guide</h1>
     <p class="mt-1 text-sm text-t3 max-w-3xl">
         What each setting does, why it exists, and what was traded for what. Nothing is changed here: every section links to
         the place that changes it. <span class="ag-now">now</span> is the value in force.
     </p>
 </div>
 
-{% set on_admin_page = false %}
-{% set admin_section = 'guide' %}
-{% include '_admin_tabs.html' %}
-
-<div class="flex flex-col lg:flex-row gap-6 gw-anim">
-    <nav class="ag-toc lg:w-56 flex-shrink-0" aria-label="Sections">
-        <div class="lg:sticky" style="top:90px">
-            {% for section in sections %}
-            <a href="#{{ section.id }}">{{ section.title }}</a>
-            {% endfor %}
-        </div>
-    </nav>
-
+<div class="gw-anim">
     <div class="flex-1 min-w-0">
         {% for section in sections %}
-        <section id="{{ section.id }}" class="ag-section gw-card p-5 mb-6">
+        <section id="{{ section.id }}" class="ag-section gw-card p-6 mb-6" data-spy>
             <div class="ag-head flex flex-wrap items-baseline justify-between gap-3">
-                <h2 class="text-base font-bold text-t1">{{ section.title }}</h2>
+                <h2 class="text-base font-medium text-t1">{{ section.title }}</h2>
                 <a href="{{ section.href }}" class="text-xs text-ab hover:underline">{{ section.where }} &rarr;</a>
             </div>
             {% if section.intro %}<p class="mt-2 text-sm text-t3 max-w-3xl">{{ section.intro }}</p>{% endif %}
@@ -51,7 +44,7 @@
                 {% for e in section.entries %}
                 <div id="{{ e.id }}" class="ag-entry">
                     <div class="flex flex-wrap items-center gap-2">
-                        <h3 class="text-sm font-bold text-t1">{{ e.name }}</h3>
+                        <h3 class="text-sm font-medium text-t1">{{ e.name }}</h3>
                         {% if now.get(e.id) is not none %}<span class="ag-now">now: {{ now[e.id] }}</span>{% endif %}
                         {% if e.default %}<span class="text-[11px] text-t4">default: {{ e.default }}</span>{% endif %}
                     </div>
@@ -87,4 +80,7 @@
         {% endfor %}
     </div>
 </div>
+
+</div>{# gw-shell-main #}
+</div>{# gw-shell #}
 {% endblock %}

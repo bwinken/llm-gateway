@@ -69,7 +69,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 **檔案**：`admin.html` ← `admin/page.py`
 **權限**：JWT scope 含 `admin`
 
-分頁列上方只有 **Needs attention** 摘要列：一個 `<details>`，收合時是一行統計（在 Overview 預設展開、其他分頁預設收合，跟著 `gw:tab` 事件切換），所以頁面一打開就看得到分頁列。下方是共用的 `_admin_tabs.html` 分頁列：**Overview / Users / Clients / Security / Limits / Settings**（透過 `gwTabs('adminTabs', 'adminTab')` 在頁內切換），以及 **Models**（連到獨立的 `/admin/models` 頁面）。分頁標籤：Users 顯示「N blocked」/「N near limit」（否則顯示帳號總數）；並行上限開啟時 Limits 顯示「limit: monitor|enforce」。
+淺色、深色兩種主題都支援。左邊是共用的 `_admin_tabs.html` 側邊導覽：**Overview / Users / Clients / Security / Limits / Settings**（透過 `gwSideNav('adminTabs', 'adminTab', 'adminPanels', …)` 在頁內切換，目前分頁的各區塊列在它下面，點了就跳過去），以及 **Models** / **Guide**（連到獨立頁面）；可收成只剩圖示的窄版。各區塊上方只有 **Needs attention** 摘要列：一個 `<details>`，收合時是一行統計（在 Overview 預設展開、其他分頁預設收合，跟著 `gw:tab` 事件切換），所以頁面一打開就看得到目前的區塊。分頁標籤：Users 顯示「N blocked」/「N near limit」（否則顯示帳號總數）；並行上限開啟時 Limits 顯示「limit: monitor|enforce」。
 
 ### 頁面區塊
 
@@ -130,7 +130,7 @@ Actions 欄的每個按鈕都會先要求確認。原地更新的切換按鈕（
 **檔案**：`admin_models.html` ← `admin/model_config.py`
 **權限**：JWT scope 含 `admin`
 
-建構在 `GET` / `PUT /admin/api/config` 之上的主從式（master–detail）編輯器，上方使用同一個 `_admin_tabs.html` 分頁列（Overview / Users / Clients / Security / Limits / Settings 連回 `/admin#<tab>`；Models 為作用中）。刻意做成獨立頁面：它的 URL hash 就是目前選取的項目，而且未儲存變更的離頁警告必須在換頁時觸發。
+建構在 `GET` / `PUT /admin/api/config` 之上的主從式（master–detail）編輯器，左邊使用同一個 `_admin_tabs.html` 側邊導覽（Overview / Users / Clients / Security / Limits / Settings 連回 `/admin#<tab>`；Models 為作用中）。刻意做成獨立頁面：它的 URL hash 就是目前選取的項目，而且未儲存變更的離頁警告必須在換頁時觸發。
 
 ### 頁面區塊
 
@@ -199,9 +199,9 @@ Admin 在 auth 階段免檢查停用旗標，因此這頁永遠不會擋到 admi
 - **Tooltip** — 任何帶 `gw-tip` + `data-tip` 的元素（長文字加 `gw-tip-wide`）
 - **前端檔案** — Tailwind CSS、Chart.js、Roboto + Roboto Mono 字型，都在 `app/static/`，用 `static_url(...)` 引用，不再從 CDN 載入。模板加了新的 class 之後，執行 `bash scripts/build_css.sh` 並 commit 樣式表（[docs/frontend-build.md](../../docs/frontend-build.md)）
 
-### `_admin_tabs.html` — 管理分頁列
+### `_admin_tabs.html` — 管理側邊導覽
 
-由 `admin.html`（`on_admin_page = true`：Overview / Users / Clients / Security / Limits / Settings 為 `data-tab` 按鈕）與 `admin_models.html`（`on_admin_page = false`：改為連到 `/admin#<tab>` 的連結）引入。其後是兩個連到獨立頁面的連結：**Models**（`/admin/models`）與 **Guide**（`/admin/guide`，該頁設定 `admin_section = 'guide'`，讓自己的分頁顯示為作用中）。
+依序是快速搜尋、各分頁、Models 與 Guide，以及 *My dashboard*；可收成只剩圖示（`gwSideNav`，記在 `localStorage` 的 `gw-side`）。由 `admin.html`（`on_admin_page = true`：Overview / Users / Clients / Security / Limits / Settings 為 `data-tab` 按鈕）與 `admin_models.html`（`on_admin_page = false`：改為連到 `/admin#<tab>` 的連結）引入。其後是兩個連到獨立頁面的連結：**Models**（`/admin/models`）與 **Guide**（`/admin/guide`，該頁設定 `admin_section = 'guide'`，讓自己的分頁顯示為作用中）。
 
 ### 片段模板（Partials）
 

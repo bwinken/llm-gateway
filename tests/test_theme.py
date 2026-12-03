@@ -22,7 +22,7 @@ def _page(client, path, **claims):
 class TestWhichPagesOfferBothThemes:
     def test_a_page_not_converted_yet_stays_dark_and_offers_no_switch(self, client, admin_user):
         for path, claims in (
-            ("/admin", {"sub": "admin", "scopes": ["read", "admin"]}),
+            ("/setup", {"sub": "testuser", "scopes": ["read"]}),
         ):
             html = _page(client, path, **claims)
             assert '<html lang="en" data-theme="dark" data-themes="dark">' in html, path
@@ -34,12 +34,20 @@ class TestWhichPagesOfferBothThemes:
         for choice in ("light", "dark", "system"):
             assert f'data-theme-choice="{choice}"' in html
 
-    def test_the_dashboard_has_no_fixed_colour(self):
-        """Every colour on the dashboard is a theme variable: no hex value and
-        no rgba() literal in the page or its partials (its charts read theirs
-        with gwColor)."""
+    def test_the_admin_pages_are_drawn_for_both(self, client, admin_user):
+        for path in ("/admin", "/admin/models", "/admin/guide"):
+            html = _page(client, path, sub="admin", scopes=["read", "admin"])
+            assert 'data-themes="light dark"' in html, path
+            assert 'data-theme-choice="system"' in html, path
+
+    def test_the_converted_pages_have_no_fixed_colour(self):
+        """Every colour on a page drawn for both themes is a theme variable: no
+        hex value and no rgba() literal in the page or its partials (its charts
+        read theirs with gwColor)."""
         import re
-        for name in ("dashboard.html", "_client_notices.html", "_model_changes.html"):
+        for name in ("dashboard.html", "_client_notices.html", "_model_changes.html",
+                     "admin.html", "admin_models.html", "admin_guide.html", "_admin_tabs.html",
+                     "_admin_user_table.html", "_admin_user_detail.html", "_admin_macros.html"):
             text = (TEMPLATES / name).read_text()
             assert not re.search(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![\w-])", re.sub(r"\{#.*?#\}", "", text, flags=re.S).replace("href=\"#", "")), name
             assert "rgba(" not in text.replace("'rgba(' +", ""), name
@@ -79,7 +87,7 @@ class TestWhichPagesOfferBothThemes:
         the change that turns its last colour into a variable."""
         both = sorted(p.name for p in TEMPLATES.glob("*.html")
                       if p.name != "base.html" and '{% set page_themes = "light dark" %}' in p.read_text())
-        assert both == ["dashboard.html", "disabled.html"]
+        assert both == ["admin.html", "admin_guide.html", "admin_models.html", "dashboard.html", "disabled.html"]
 
 
 class TestTheThemeIsSetBeforeAnythingIsDrawn:

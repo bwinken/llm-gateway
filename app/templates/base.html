@@ -52,6 +52,16 @@
             var v = getComputedStyle(root).getPropertyValue('--gw-' + name).trim().split(/\s+/).join(', ');
             return alpha == null ? 'rgb(' + v + ')' : 'rgba(' + v + ', ' + alpha + ')';
         };
+        /* Chart.js tooltips in the page's own look: dark on the light theme and
+           light on the dark one. Read it again on 'gw:theme'. */
+        window.gwChartTip = function () {
+            return {
+                backgroundColor: gwColor('t1'), titleColor: gwColor('n2'), bodyColor: gwColor('n2', 0.85),
+                footerColor: gwColor('n2'), borderWidth: 0, padding: 12, cornerRadius: 8, boxPadding: 4,
+                bodyFont: { family: 'Roboto Mono', size: 12 }, footerFont: { family: 'Roboto Mono', size: 12 },
+                titleFont: { family: 'Roboto', size: 13, weight: '500' }
+            };
+        };
         if (media && media.addEventListener) media.addEventListener('change', apply);
         window.addEventListener('storage', function (e) { if (e.key === 'gw-theme') apply(); });
         apply();
@@ -116,8 +126,12 @@
        scrolling, the part in view is marked (aria-current; the parts are [data-spy]). Switching
        sections scrolls back to startId when the page is below it. [data-side-toggle] folds it to
        its icons and back; the choice is kept per browser (localStorage gw-side), for every page
-       with one, and set before the page is drawn by the script at the top of .gw-shell. */
-    window.gwSideNav = function (navId, storageKey, startId) {
+       with one, and set before the page is drawn by the script at the top of .gw-shell.
+       opts.reveal(id) replaces the plain jump (the admin page's gwAdminReveal unfolds a card
+       first); opts.spy names the parts to watch ([data-spy] by default). A menu without
+       data-tab items (links to other pages) has no tabs to switch. */
+    window.gwSideNav = function (navId, storageKey, startId, opts) {
+        opts = opts || {};
         var nav = document.getElementById(navId);
         if (!nav) return;
         var shell = nav.closest('.gw-shell');
@@ -132,7 +146,7 @@
             });
             mark(null);
         });
-        gwTabs(navId, storageKey);
+        if (nav.querySelector('[data-tab]')) gwTabs(navId, storageKey);
         nav.querySelectorAll('[data-tab]').forEach(function (b) {
             b.addEventListener('click', function () {
                 if (start && start.getBoundingClientRect().top < 0) start.scrollIntoView({ behavior: 'auto', block: 'start' });
@@ -143,11 +157,12 @@
             if (!sub) return;
             var target = document.getElementById(sub.dataset.jump);
             if (!target) return;
+            mark(sub.dataset.jump);
+            if (opts.reveal) return void opts.reveal(sub.dataset.jump);
             var panel = target.closest('[data-panel]');
             var tab = panel && nav.querySelector('[data-tab="' + panel.dataset.panel + '"]');
             if (tab && current !== panel.dataset.panel) tab.click();
             target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
-            mark(sub.dataset.jump);
         });
         function mark(id) {
             nav.querySelectorAll('[data-jump]').forEach(function (b) {
@@ -157,7 +172,7 @@
         }
         // The part in view: the last one whose top has passed the upper third of the window.
         if ('IntersectionObserver' in window) {
-            var spies = Array.prototype.slice.call(document.querySelectorAll('[data-spy]'));
+            var spies = Array.prototype.slice.call(document.querySelectorAll(opts.spy || '[data-spy]'));
             var pick = function () {
                 var best = null, line = window.innerHeight / 3;
                 spies.forEach(function (el) {

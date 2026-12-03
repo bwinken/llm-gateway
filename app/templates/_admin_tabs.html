@@ -1,139 +1,169 @@
-{# Admin section tabs, shared by /admin, /admin/models and /admin/guide.
+{# The admin panel's side navigation, shared by /admin, /admin/models and /admin/guide
+   (base.html's gwSideNav and its .gw-shell / .gw-side-* styles). The page puts it first
+   inside <div class="gw-shell">, and its own content in <div class="gw-shell-main">.
 
-   On /admin (on_admin_page = true) Overview / Users / Clients / Security /
-   Limits / Settings are in-page tabs driven by gwTabs() (data-tab buttons), and
-   "Models" is a link to the separate Model Config page. On /admin/models
-   the same bar is rendered with links back to /admin#<tab>, so they read as one set of tabs while
-   Model Config keeps its own page: its URL-hash routing, unsaved-changes
-   bar and leave-page guard stay untouched.
+   On /admin (on_admin_page = true) Overview / Users / Clients / Security / Limits /
+   Settings are in-page tabs (data-tab buttons; admin.html calls gwSideNav once its
+   panels are on the page), and under the open one its sections are listed
+   (admin_nav.SECTIONS, data-jump: gwAdminReveal). On /admin/models and /admin/guide the
+   same items are links back to /admin#<tab>, so they read as one menu while Model
+   Config keeps its own page: its URL-hash routing, unsaved-changes bar and leave-page
+   guard stay untouched. On the Guide its sections are listed under Guide.
 
    Badges render only where their data exists (the /admin context).
 
-   Two ways to find a setting are built here, from one list
-   (app/services/admin_nav.py, the admin_nav_index global):
-   - the quick search (the button at the end of the bar, Ctrl+K), on all
-     three pages: sections, accounts, models, Guide entries;
-   - on /admin, the section bar under the tabs: the open tab's sections,
-     each a jump, and the fold buttons on its cards (kept in localStorage).
-   gwAdminReveal(id) is the one way to jump to an element of /admin: it
-   switches tab, unfolds the card, opens a <details> and scrolls. #}
+   The quick search (the Search item, Ctrl+K) is on all three pages: sections,
+   accounts, models, Guide entries, from one list (app/services/admin_nav.py, the
+   admin_nav_index global). gwAdminReveal(id) is the one way to jump to an element of
+   /admin: it switches tab, unfolds the card, opens a <details> and scrolls. #}
 {# admin_section: 'guide' on /admin/guide; otherwise a page that is not /admin is Models. #}
 {% set guide_active = admin_section is defined and admin_section == 'guide' %}
 {% set models_active = not on_admin_page and not guide_active %}
-<div id="adminTabs" class="gw-tabs {{ 'gw-tabs-static' if not on_admin_page }} gw-anim gw-d2" role="tablist">
-    {% for name, label in [('overview', 'Overview'), ('users', 'Users'), ('clients', 'Clients'), ('security', 'Security'), ('limits', 'Limits'), ('settings', 'Settings')] %}
-    {% if on_admin_page %}
-    <button type="button" class="gw-tab" data-tab="{{ name }}" role="tab">
-    {% else %}
-    <a class="gw-tab" href="/admin#{{ name }}" role="tab" aria-selected="false">
-    {% endif %}
-        {{ label }}
-        {% if name == 'users' and budget_pressure is defined %}
-            {% set n_blocked = budget_pressure|selectattr('percent', 'ge', 100)|list|length %}
-            {% if n_blocked %}<span class="gw-tab-count gw-tab-count-crit gw-tip" data-tip="Accounts that hit their daily limit today">{{ n_blocked }} blocked</span>
-            {% elif budget_pressure %}<span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Accounts above 90% of their daily limit">{{ budget_pressure|length }} near limit</span>
-            {% else %}<span class="gw-tab-count">{{ user_total + app_total }}</span>{% endif %}
-        {% elif name == 'clients' and client_rule_attention is defined and client_rule_attention %}
-            <span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Client rules with accounts violating them in the last {{ client_rule_days }} days">{{ client_rule_attention|length }} violated</span>
-        {% elif name == 'security' and ip_allowlist is defined and ip_allowlist and ip_allowlist.mode != 'off' %}
-            <span class="gw-tab-count gw-tip" data-tip="IP allowlist mode">allowlist: {{ ip_allowlist.mode }}</span>
-        {% elif name == 'limits' and concurrency_mode is defined and concurrency_mode != 'off' %}
-            <span class="gw-tab-count gw-tip" data-tip="Concurrency limit mode">limit: {{ concurrency_mode }}</span>
-        {% endif %}
-    {% if on_admin_page %}</button>{% else %}</a>{% endif %}
-    {% endfor %}
-    <a class="gw-tab {{ 'gw-tab-on' if models_active }}" href="/admin/models" role="tab"
-       aria-selected="{{ 'true' if models_active else 'false' }}">
-        Models
-        {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="Opens the model configuration editor (routing, pricing, fallbacks)">config</span>{% endif %}
-    </a>
-    <a class="gw-tab {{ 'gw-tab-on' if guide_active }}" href="/admin/guide" role="tab"
-       aria-selected="{{ 'true' if guide_active else 'false' }}">
-        Guide
-        {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="What every setting does, why it exists and what was traded for what">why</span>{% endif %}
-    </a>
-    <button type="button" id="adminSearchBtn" class="gw-pal-open" aria-haspopup="dialog"
-            title="Find a setting, an account or a model (Ctrl+K)">
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-        Search <kbd class="gw-pal-kbd">Ctrl K</kbd>
+{% set nav_index = admin_nav_index() %}
+{# Folded to its icons before the page is drawn, when that is what this browser chose. #}
+<script>try { if (localStorage.getItem('gw-side') === 'rail') document.currentScript.parentNode.classList.add('gw-shell-rail'); } catch (e) {}</script>
+{% set tab_icons = {
+    'overview': '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+    'users': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
+    'clients': '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9l2.5 2L7 13M12 13h4"/>',
+    'security': '<path d="M12 3l8 3v5.5c0 4.7-3.4 8.4-8 9.5-4.6-1.1-8-4.8-8-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
+    'limits': '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><path d="M4 18h2M18 18h2M12 10V8"/>',
+    'settings': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+} %}
+{% macro icon(paths) -%}
+<svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">{{ paths | safe }}</svg>
+{%- endmacro %}
+<aside class="gw-side" aria-label="Admin sections">
+    <button type="button" class="gw-side-toggle" data-side-toggle aria-expanded="true" aria-label="Collapse the menu to icons">
+        {{ icon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/>') }}
+        <span class="gw-side-label">Collapse</span>
     </button>
-</div>
-{% if on_admin_page %}
-{# The open tab's sections; filled by the script below on every tab switch. #}
-<nav id="adminSections" class="gw-sec" aria-label="Sections of this tab"></nav>
-{% endif %}
+    <button type="button" id="adminSearchBtn" class="gw-side-link gw-side-search" aria-haspopup="dialog"
+            aria-label="Search: a setting, an account or a model (Ctrl+K)">
+        {{ icon('<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>') }}
+        <span class="gw-side-label">Search</span>
+        <kbd class="gw-pal-kbd">Ctrl K</kbd>
+    </button>
+    <nav id="adminTabs" class="gw-side-nav mt-2" role="tablist" aria-orientation="vertical">
+        {% for name, label in [('overview', 'Overview'), ('users', 'Users'), ('clients', 'Clients'), ('security', 'Security'), ('limits', 'Limits'), ('settings', 'Settings')] %}
+        <div class="gw-side-group" data-side-group="{{ name }}">
+            {% if on_admin_page %}
+            <button type="button" class="gw-side-tab" data-tab="{{ name }}" role="tab">
+            {% else %}
+            <a class="gw-side-tab" href="/admin#{{ name }}" role="tab" aria-selected="false">
+            {% endif %}
+                {{ icon(tab_icons[name]) }}
+                <span class="gw-side-label">{{ label }}</span>
+                {% if name == 'users' and budget_pressure is defined %}
+                    {% set n_blocked = budget_pressure|selectattr('percent', 'ge', 100)|list|length %}
+                    {% if n_blocked %}<span class="gw-tab-count gw-tab-count-crit gw-tip" data-tip="Accounts that hit their daily limit today">{{ n_blocked }} blocked</span>
+                    {% elif budget_pressure %}<span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Accounts above 90% of their daily limit">{{ budget_pressure|length }} near limit</span>
+                    {% else %}<span class="gw-tab-count">{{ user_total + app_total }}</span>{% endif %}
+                {% elif name == 'clients' and client_rule_attention is defined and client_rule_attention %}
+                    <span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Client rules with accounts violating them in the last {{ client_rule_days }} days">{{ client_rule_attention|length }} violated</span>
+                {% elif name == 'security' and ip_allowlist is defined and ip_allowlist and ip_allowlist.mode != 'off' %}
+                    <span class="gw-tab-count gw-tip" data-tip="IP allowlist mode">allowlist: {{ ip_allowlist.mode }}</span>
+                {% elif name == 'limits' and concurrency_mode is defined and concurrency_mode != 'off' %}
+                    <span class="gw-tab-count gw-tip" data-tip="Concurrency limit mode">limit: {{ concurrency_mode }}</span>
+                {% endif %}
+            {% if on_admin_page %}</button>{% else %}</a>{% endif %}
+            {% if on_admin_page %}
+            <div class="gw-side-subs">
+                {% for s in nav_index.sections if s.tab == name %}
+                <button type="button" class="gw-side-sub" data-jump="{{ s.id }}">{{ s.title }}</button>
+                {% endfor %}
+                {% if nav_index.sections | selectattr('tab', 'equalto', name) | selectattr('fold') | list %}
+                <button type="button" class="gw-side-sub gw-side-foldall" data-fold-all="{{ name }}">Fold all</button>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+        {% endfor %}
+        <div class="gw-side-rule" role="presentation"></div>
+        <div class="gw-side-group">
+            <a class="gw-side-tab {{ 'gw-tab-on' if models_active }}" href="/admin/models" role="tab"
+               aria-selected="{{ 'true' if models_active else 'false' }}">
+                {{ icon('<path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z"/><path d="M3.5 7.25L12 12l8.5-4.75M12 12v9.5"/>') }}
+                <span class="gw-side-label">Models</span>
+                {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="Opens the model configuration editor (routing, pricing, fallbacks)">config</span>{% endif %}
+            </a>
+        </div>
+        <div class="gw-side-group {{ 'gw-side-open' if guide_active }}">
+            <a class="gw-side-tab {{ 'gw-tab-on' if guide_active }}" href="/admin/guide" role="tab"
+               aria-selected="{{ 'true' if guide_active else 'false' }}">
+                {{ icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>') }}
+                <span class="gw-side-label">Guide</span>
+                {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="What every setting does, why it exists and what was traded for what">why</span>{% endif %}
+            </a>
+            {% if guide_active and sections is defined %}
+            <div class="gw-side-subs">
+                {% for section in sections %}<button type="button" class="gw-side-sub" data-jump="{{ section.id }}">{{ section.title }}</button>{% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </nav>
+    <div class="gw-side-links">
+        <a href="/dashboard" class="gw-side-link">
+            {{ icon('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>') }}
+            <span class="gw-side-label">My dashboard</span>
+        </a>
+    </div>
+</aside>
 
 <style>
+    /* ── The admin menu's own parts ── */
+    .gw-side-rule { height: 1px; margin: 8px 12px; background: rgb(var(--gw-n4)); }
+    .gw-side-search .gw-pal-kbd { margin-left: auto; }
+    .gw-side-sub.is-folded { font-style: italic; opacity: 0.7; }
+    .gw-side-foldall { font-size: 12px; color: rgb(var(--gw-t4)); }
+    @media (min-width: 1024px) { .gw-shell-rail .gw-side-search .gw-pal-kbd { display: none; } }
+    @media (max-width: 1023.98px) { .gw-side-search, .gw-side-rule { display: none; } }
+
     /* ── Quick search (Ctrl+K) ── */
-    .gw-pal-open {
-        margin-left: auto; flex-shrink: 0; align-self: center;
-        display: inline-flex; align-items: center; gap: 6px;
-        padding: 5px 10px; margin-right: 2px; font-size: 12px; font-weight: 600;
-        color: #9aa1b3; background: rgba(255,255,255,0.04);
-        border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; cursor: pointer;
-    }
-    .gw-pal-open:hover { color: #eef0f4; border-color: rgba(99,152,255,0.5); }
     .gw-pal-kbd {
-        font-family: ui-monospace, monospace; font-size: 10px; line-height: 1; padding: 2px 5px;
-        color: #9aa1b3; background: rgba(255,255,255,0.06); border-radius: 4px;
+        font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 10px; line-height: 1; padding: 3px 6px;
+        color: rgb(var(--gw-t3)); background: rgb(var(--gw-n1)); border: 1px solid rgb(var(--gw-n4)); border-radius: 4px;
     }
     .gw-pal { position: fixed; inset: 0; z-index: 9000; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; }
     .gw-pal-box {
         position: relative; width: 100%; max-width: 620px; max-height: 70vh; display: flex; flex-direction: column;
-        background: #16171f; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px;
-        box-shadow: 0 24px 64px rgba(0,0,0,0.6); overflow: hidden;
+        background: rgb(var(--gw-n2)); border: 1px solid var(--gw-card-line); border-radius: 14px;
+        box-shadow: var(--gw-shadow-lg); overflow: hidden;
     }
     .gw-pal-input {
-        width: 100%; padding: 14px 16px; font-size: 15px; color: #eef0f4; background: transparent;
-        border: 0; border-bottom: 1px solid rgba(255,255,255,0.07); outline: none;
+        width: 100%; padding: 14px 16px; font-size: 15px; color: rgb(var(--gw-t1)); background: transparent;
+        border: 0; border-bottom: 1px solid rgb(var(--gw-n4)); outline: none;
     }
     .gw-pal-list { overflow-y: auto; padding: 6px; margin: 0; list-style: none; }
-    .gw-pal-group { padding: 8px 10px 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa1b3; }
+    .gw-pal-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: rgb(var(--gw-t3)); }
     .gw-pal-item {
         display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: 8px;
-        font-size: 13px; color: #c4c9d4; cursor: pointer;
+        font-size: 13px; color: rgb(var(--gw-t2)); cursor: pointer;
     }
-    .gw-pal-item.is-on { background: rgba(99,152,255,0.14); color: #eef0f4; }
-    .gw-pal-where { font-size: 11px; color: #9aa1b3; white-space: nowrap; }
-    .gw-pal-hint { margin-left: auto; font-size: 11px; color: #9aa1b3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .gw-pal-empty { padding: 18px 12px; font-size: 13px; color: #9aa1b3; text-align: center; }
-    .gw-pal-foot { padding: 8px 14px; font-size: 11px; color: #9aa1b3; border-top: 1px solid rgba(255,255,255,0.06); }
+    .gw-pal-item.is-on { background: rgb(var(--gw-ab) / 0.12); color: rgb(var(--gw-t1)); }
+    .gw-pal-where { font-size: 11px; color: rgb(var(--gw-t3)); white-space: nowrap; }
+    .gw-pal-hint { margin-left: auto; font-size: 11px; color: rgb(var(--gw-t3)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gw-pal-empty { padding: 18px 12px; font-size: 13px; color: rgb(var(--gw-t3)); text-align: center; }
+    .gw-pal-foot { padding: 8px 14px; font-size: 11px; color: rgb(var(--gw-t3)); border-top: 1px solid rgb(var(--gw-n4)); }
 
-    /* ── Section bar and foldable cards (/admin) ── */
-    .gw-tabs-sec { margin-bottom: 0; }
-    .gw-sec {
-        position: sticky; top: 101px; z-index: 29;
-        display: flex; align-items: center; gap: 6px; overflow-x: auto;
-        margin: 0 0 24px; padding: 8px 2px; background: #0c0d12;
-        border-bottom: 1px solid rgba(255,255,255,0.05);
-    }
-    .gw-sec-chip {
-        flex-shrink: 0; padding: 4px 10px; font-size: 12px; font-weight: 500; line-height: 1.3;
-        color: #9aa1b3; background: rgba(255,255,255,0.03);
-        border: 1px solid rgba(255,255,255,0.06); border-radius: 999px; cursor: pointer;
-    }
-    .gw-sec-chip:hover { color: #eef0f4; border-color: rgba(255,255,255,0.18); }
-    .gw-sec-chip.is-on { color: #eef0f4; background: rgba(99,152,255,0.14); border-color: rgba(99,152,255,0.45); }
-    .gw-sec-chip.is-folded { font-style: italic; opacity: 0.75; }
-    .gw-sec-all { margin-left: auto; flex-shrink: 0; padding: 4px 8px; font-size: 11px; color: #9aa1b3; background: none; border: 0; cursor: pointer; }
-    .gw-sec-all:hover { color: #eef0f4; }
-    [data-section] { scroll-margin-top: 160px; }
+    /* ── Foldable cards (/admin) ── */
+    [data-section] { scroll-margin-top: 80px; }
     .gw-fold-btn {
-        margin-left: 8px; padding: 0 5px; font-size: 11px; font-weight: 500; line-height: 1.6; vertical-align: middle;
-        color: #9aa1b3; background: rgba(255,255,255,0.04); border: 0; border-radius: 5px; cursor: pointer;
+        margin-left: 8px; padding: 0 6px; font-size: 11px; font-weight: 500; line-height: 1.6; vertical-align: middle;
+        color: rgb(var(--gw-t3)); background: rgb(var(--gw-t1) / 0.05); border: 0; border-radius: 5px; cursor: pointer;
         text-transform: none; letter-spacing: 0;
     }
-    .gw-fold-btn:hover { color: #eef0f4; background: rgba(255,255,255,0.09); }
+    .gw-fold-btn:hover { color: rgb(var(--gw-t1)); background: rgb(var(--gw-t1) / 0.09); }
     .gw-fold-bar { display: none; }
     .gw-folded > * { display: none !important; }
     .gw-folded > .gw-fold-bar {
         display: flex !important; width: 100%; align-items: center; gap: 10px; text-align: left;
-        font-size: 14px; font-weight: 700; color: #c4c9d4; background: none; border: 0; cursor: pointer;
+        font-size: 14px; font-weight: 500; color: rgb(var(--gw-t2)); background: none; border: 0; cursor: pointer;
     }
-    .gw-fold-bar:hover { color: #eef0f4; }
-    .gw-fold-more { margin-left: auto; font-size: 11px; font-weight: 500; color: #9aa1b3; }
+    .gw-fold-bar:hover { color: rgb(var(--gw-t1)); }
+    .gw-fold-more { margin-left: auto; font-size: 12px; font-weight: 500; color: rgb(var(--gw-ab)); }
     .gw-sec-flash { animation: gwSecFlash 1.2s ease-out; }
-    @keyframes gwSecFlash { 0% { box-shadow: 0 0 0 2px rgba(99,152,255,0.7); } 100% { box-shadow: 0 0 0 2px rgba(99,152,255,0); } }
+    @keyframes gwSecFlash { 0% { box-shadow: 0 0 0 2px rgb(var(--gw-ab) / 0.7); } 100% { box-shadow: 0 0 0 2px rgb(var(--gw-ab) / 0); } }
 </style>
 
 <script type="application/json" id="adminNavIndex">{{ admin_nav_index() | tojson }}</script>
@@ -183,7 +213,7 @@
         }
         setFolded(el.closest('[data-section]'), false);
         for (var d = el; d; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
-        el.style.scrollMarginTop = '160px';
+        el.style.scrollMarginTop = '80px';
         requestAnimationFrame(function () {
             el.scrollIntoView({ block: (opts && opts.block) || 'start', behavior: 'smooth' });
             el.classList.add('gw-sec-flash');
@@ -192,75 +222,31 @@
         return true;
     };
 
-    var secBar = document.getElementById('adminSections'), currentTab = null;
-    function tabSections(tab) { return INDEX.sections.filter(function (s) { return s.tab === tab; }); }
+    // The sub-items of the menu (data-jump) show which cards are folded.
     function paintChips() {
-        if (!secBar) return;
-        Array.prototype.forEach.call(secBar.querySelectorAll('[data-goto]'), function (chip) {
-            var card = document.getElementById(chip.dataset.goto);
-            chip.classList.toggle('is-folded', !!card && card.classList.contains('gw-folded'));
+        Array.prototype.forEach.call(bar.querySelectorAll('[data-jump]'), function (sub) {
+            var card = document.getElementById(sub.dataset.jump);
+            sub.classList.toggle('is-folded', !!card && card.classList.contains('gw-folded'));
         });
-        var all = secBar.querySelector('.gw-sec-all');
-        if (all) {
-            var open = tabSections(currentTab).some(function (s) {
+        Array.prototype.forEach.call(bar.querySelectorAll('[data-fold-all]'), function (all) {
+            var open = tabSections(all.dataset.foldAll).some(function (s) {
                 var card = document.getElementById(s.id);
                 return s.fold && card && !card.classList.contains('gw-folded');
             });
             all.textContent = open ? 'Fold all' : 'Unfold all';
             all.dataset.fold = open ? '1' : '';
-        }
-    }
-    function renderSections(tab) {
-        if (!secBar) return;
-        currentTab = tab;
-        secBar.textContent = '';
-        var list = tabSections(tab).filter(function (s) { return document.getElementById(s.id); });
-        list.forEach(function (s) {
-            var chip = document.createElement('button');
-            chip.type = 'button'; chip.className = 'gw-sec-chip'; chip.dataset.goto = s.id; chip.textContent = s.title;
-            secBar.appendChild(chip);
-        });
-        if (list.some(function (s) { return s.fold; })) {
-            var all = document.createElement('button');
-            all.type = 'button'; all.className = 'gw-sec-all';
-            secBar.appendChild(all);
-        }
-        paintChips();
-        spy();
-    }
-    // Which section is on screen: the last one whose top has passed the bars.
-    var spyQueued = false;
-    function spy() {
-        spyQueued = false;
-        if (!secBar) return;
-        var line = secBar.getBoundingClientRect().bottom + 24, on = null;
-        tabSections(currentTab).forEach(function (s) {
-            var el = document.getElementById(s.id);
-            if (el && el.getBoundingClientRect().top <= line) on = s.id;
-        });
-        Array.prototype.forEach.call(secBar.querySelectorAll('[data-goto]'), function (chip, i) {
-            chip.classList.toggle('is-on', on ? chip.dataset.goto === on : i === 0);
         });
     }
+    function tabSections(tab) { return INDEX.sections.filter(function (s) { return s.tab === tab; }); }
 
     if (ON_ADMIN) {
-        bar.classList.add('gw-tabs-sec');
-        window.addEventListener('gw:tab', function (e) {
-            if (e.detail.bar === 'adminTabs') renderSections(e.detail.tab);
-        });
-        window.addEventListener('scroll', function () {
-            if (!spyQueued) { spyQueued = true; requestAnimationFrame(spy); }
-        }, { passive: true });
-        secBar.addEventListener('click', function (e) {
-            var chip = e.target.closest('[data-goto]');
-            if (chip) return void window.gwAdminReveal(chip.dataset.goto);
-            var all = e.target.closest('.gw-sec-all');
+        bar.addEventListener('click', function (e) {
+            var all = e.target.closest('[data-fold-all]');
             if (!all) return;
             var fold = all.dataset.fold === '1';
-            tabSections(currentTab).forEach(function (s) { if (s.fold) setFolded(document.getElementById(s.id), fold); });
+            tabSections(all.dataset.foldAll).forEach(function (s) { if (s.fold) setFolded(document.getElementById(s.id), fold); });
         });
         document.addEventListener('DOMContentLoaded', function () {
-            secBar.style.top = (56 + bar.offsetHeight) + 'px';
             var stored = foldedIds();
             INDEX.sections.forEach(function (s) {
                 var card = document.getElementById(s.id), h = card && card.querySelector('h2');
@@ -286,6 +272,10 @@
             if (account && window.gwOpenAccount) window.gwOpenAccount(account, null);
             paintChips();
         });
+    } else {
+        // Models and Guide: the menu's items are links; only the fold toggle and, on the
+        // Guide, its sections (plain jumps) are the script's.
+        gwSideNav('adminTabs', null, null);
     }
 
     /* ── Quick search ── */

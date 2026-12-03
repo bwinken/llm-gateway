@@ -20,13 +20,13 @@
             title="{{ title_on if granted else title_off }}">{{ label }}</button>
 </form>
 {% endmacro %}
-{% set BACKEND = {'vllm': ('On-prem', '#3dd68c'), 'azure': ('Azure', '#a78bfa'), 'bedrock': ('AWS', '#ff9933')} %}
+{% set BACKEND = {'vllm': ('On-prem', 'rgb(var(--gw-ag))'), 'azure': ('Azure', 'rgb(var(--gw-av))'), 'bedrock': ('AWS', 'rgb(var(--gw-ao))')} %}
 <div class="ud" data-ud-user="{{ u.id }}" data-uid="{{ u.id }}" data-username="{{ u.username }}"
      data-um-kind="{{ 'apps' if is_apps else 'users' }}"
      data-azure="{{ 'true' if u.can_use_azure else 'false' }}" data-bedrock="{{ 'true' if u.can_use_bedrock else 'false' }}">
     <header class="ud-head">
         <div class="flex items-start gap-3 min-w-0">
-            <div class="h-10 w-10 rounded-lg flex-shrink-0 flex items-center justify-center font-bold {{ 'bg-[rgba(99,152,255,0.1)] text-ab' if u.is_service_account else 'bg-[rgba(167,139,250,0.1)] text-av' }}">
+            <div class="h-10 w-10 rounded-lg flex-shrink-0 flex items-center justify-center font-bold {{ 'bg-[rgb(var(--gw-ab) / 0.1)] text-ab' if u.is_service_account else 'bg-[rgb(var(--gw-av) / 0.1)] text-av' }}">
                 {{ u.username[:1]|upper }}
             </div>
             <div class="min-w-0">
@@ -157,7 +157,7 @@
             <span class="text-xs text-t4">of ${{ '%g'|format(u.daily_limit_usd) }} daily limit · {{ d.today.total_requests }} requests</span>
         </div>
         {% set pct = d.limit_share if d.limit_share is not none else 100 %}
-        <div class="ud-bar mt-2"><div style="width:{{ [pct, 100]|min }}%;background:{{ '#ff5c5c' if pct >= 100 else '#f5a623' if pct >= 80 else '#3dd68c' }}"></div></div>
+        <div class="ud-bar mt-2"><div style="width:{{ [pct, 100]|min }}%;background:{{ 'rgb(var(--gw-ar))' if pct >= 100 else 'rgb(var(--gw-aa))' if pct >= 80 else 'rgb(var(--gw-ag))' }}"></div></div>
         <div class="text-[11px] text-t4 mt-1">
             {% if d.limit_share is none %}$0 budget: every request is refused.
             {% elif pct >= 100 %}<span class="text-ar">Limit reached: requests get 429 until local midnight.</span>
@@ -184,7 +184,7 @@
             {% set h = (day.cost / peak * 60) if peak else 0 %}
             <rect x="{{ loop.index0 * 10 + 1 }}" y="{{ 64 - ([h, 1.5 if day.reqs else 0]|max) }}" width="8"
                   height="{{ [h, 1.5 if day.reqs else 0]|max }}" rx="1.5"
-                  fill="{{ '#3dd68c' if loop.last else 'rgba(61,214,140,0.45)' }}"><title>{{ day.date }}: {{ money(day.cost) }} · {{ day.reqs }} requests</title></rect>
+                  fill="{{ 'rgb(var(--gw-ag))' if loop.last else 'rgb(var(--gw-ag) / 0.45)' }}"><title>{{ day.date }}: {{ money(day.cost) }} · {{ day.reqs }} requests</title></rect>
             {% endfor %}
         </svg>
         <div class="flex justify-between text-[10px] font-mono text-t4"><span>{{ d.trend[0].date[5:] }}</span><span>today</span></div>
@@ -194,7 +194,7 @@
             <thead><tr><th>Model</th><th class="text-right">Reqs</th><th class="text-right" title="Share of the input tokens the prompt cache served (weighted by tokens); w: share written to the cache. Recorded from 2026-12-01.">Cache hit</th><th class="text-right">Cost</th><th style="width:30%">Share</th></tr></thead>
             <tbody>
             {% for m in d.models %}
-            {% set b = BACKEND.get(m.backend, (m.backend, '#9aa1b3')) %}
+            {% set b = BACKEND.get(m.backend, (m.backend, 'rgb(var(--gw-t3))')) %}
             <tr>
                 <td class="truncate" style="max-width:11rem"><span class="inline-block w-2 h-2 rounded-full mr-1.5" style="background:{{ b[1] }}" title="{{ b[0] }}"></span><code class="text-t1">{{ m.model }}</code></td>
                 <td class="text-right font-mono text-t3">{{ m.requests }}</td>
@@ -215,7 +215,7 @@
         <h3 class="ud-h">Client notices <span class="text-t4 font-normal normal-case">last 15 days</span></h3>
         {% for v in d.violations %}
         <div class="flex items-center gap-2 text-xs py-1">
-            <code class="text-[10px] px-1 rounded {{ 'text-t4 bg-n3' if v.resolved else 'text-aa' }}" style="{{ '' if v.resolved else 'background:rgba(245,166,35,0.1)' }}">{{ v.rule_id }}</code>
+            <code class="text-[10px] px-1 rounded {{ 'text-t4 bg-n3' if v.resolved else 'text-aa' }}" style="{{ '' if v.resolved else 'background:rgb(var(--gw-aa) / 0.1)' }}">{{ v.rule_id }}</code>
             <span class="{{ 'text-t4' if v.resolved else 'text-t2' }} flex-1 truncate">{{ v.name }}</span>
             <span class="text-t4 font-mono whitespace-nowrap">{{ d.local_label(v.last_seen_at)[5:16] }}</span>
             <span class="whitespace-nowrap {{ 'text-ag' if v.resolved else 'text-aa' }}">{{ 'fixed' if v.resolved else 'open' }}</span>

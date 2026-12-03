@@ -69,7 +69,7 @@ The page is drawn for both themes, light and dark (`page_themes`; every colour i
 **File**: `admin.html` ← `admin/page.py`
 **Permission**: JWT scope includes `admin`
 
-Above the tab bar: only the **Needs attention** strip, a `<details>` that is one line of counts when folded (open on Overview, folded on the other tabs; it follows the `gw:tab` event), so the tab bar is on screen when the page opens. Below it, the shared `_admin_tabs.html` bar with **Overview / Users / Clients / Security / Limits / Settings** (in-page tabs via `gwTabs('adminTabs', 'adminTab')`) and **Models**, a link to the separate `/admin/models` page. Tab badges: Users shows "N blocked" / "N near limit" (else the account count); Limits shows "limit: monitor|enforce" while the concurrency limit is on.
+Drawn for both themes. On the left, the shared `_admin_tabs.html` side navigation with **Overview / Users / Clients / Security / Limits / Settings** (in-page tabs via `gwSideNav('adminTabs', 'adminTab', 'adminPanels', …)`, the open tab's sections listed under it as jumps) and **Models** / **Guide**, links to pages of their own; it folds to its icons. Above the sections: only the **Needs attention** strip, a `<details>` that is one line of counts when folded (open on Overview, folded on the other tabs; it follows the `gw:tab` event), so the open section is on screen when the page opens. Tab badges: Users shows "N blocked" / "N near limit" (else the account count); Limits shows "limit: monitor|enforce" while the concurrency limit is on.
 
 ### Page Sections
 
@@ -130,7 +130,7 @@ The same router also serves JSON endpoints that the page does not use: `GET` / `
 **File**: `admin_models.html` ← `admin/model_config.py`
 **Permission**: JWT scope includes `admin`
 
-Master–detail editor over `GET` / `PUT /admin/api/config`, rendered under the same `_admin_tabs.html` bar (Overview / Users / Clients / Security / Limits / Settings link back to `/admin#<tab>`; Models is active). It is a separate page on purpose: its URL hash is the selection, and its unsaved-changes guard must fire on navigation.
+Master–detail editor over `GET` / `PUT /admin/api/config`, rendered beside the same `_admin_tabs.html` side navigation (Overview / Users / Clients / Security / Limits / Settings link back to `/admin#<tab>`; Models is active). It is a separate page on purpose: its URL hash is the selection, and its unsaved-changes guard must fire on navigation.
 
 ### Page Sections
 
@@ -199,9 +199,9 @@ Shared framework for all pages:
 - **Tooltips** — any element with `gw-tip` + `data-tip` (`gw-tip-wide` for long text)
 - **Assets** — Tailwind CSS, Chart.js, Roboto + Roboto Mono fonts, all under `app/static/` and linked with `static_url(...)`. Nothing loads from a CDN. After adding a class to a template run `bash scripts/build_css.sh` and commit the stylesheet ([docs/frontend-build.md](../../docs/frontend-build.md))
 
-### `_admin_tabs.html` — Admin Tab Bar
+### `_admin_tabs.html` — Admin Side Navigation
 
-Included by `admin.html` (`on_admin_page = true`: Overview / Users / Clients / Security / Limits / Settings are `data-tab` buttons) and `admin_models.html` (`on_admin_page = false`: they are links to `/admin#<tab>`). After them come two links to pages of their own: **Models** (`/admin/models`) and **Guide** (`/admin/guide`, which sets `admin_section = 'guide'` so its own tab is the active one).
+The quick search, then the tabs, Models and Guide, and *My dashboard*; it folds to its icons (`gwSideNav`, `localStorage` `gw-side`). Included by `admin.html` (`on_admin_page = true`: Overview / Users / Clients / Security / Limits / Settings are `data-tab` buttons) and `admin_models.html` (`on_admin_page = false`: they are links to `/admin#<tab>`). After them come two links to pages of their own: **Models** (`/admin/models`) and **Guide** (`/admin/guide`, which sets `admin_section = 'guide'` so its own tab is the active one).
 
 ### Partials
 

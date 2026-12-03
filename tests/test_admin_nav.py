@@ -27,7 +27,7 @@ def _panels(body: str) -> dict[str, str]:
     names = [tab for tab, _ in admin_nav.TABS]
     starts = [body.index(f'data-panel="{name}"') for name in names]
     assert starts == sorted(starts)
-    ends = [*starts[1:], body.index("gwTabs('adminTabs'")]
+    ends = [*starts[1:], body.index("gwSideNav('adminTabs', 'adminTab'")]
     return {name: body[start:end] for name, start, end in zip(names, starts, ends)}
 
 
@@ -81,10 +81,12 @@ class TestTheIndex:
             assert 'id="adminSearchBtn"' in body, path
             index = _index(body)
             assert {s["id"] for s in index["sections"]} >= {"cloud-overflow", "client-rules", "user-management"}
-        # Only /admin has the sections themselves, so only it has their bar.
-        assert 'id="adminSections"' in client.get("/admin", headers=_admin()).text
-        assert 'id="adminSections"' not in client.get("/admin/guide", headers=_admin()).text
-        assert 'id="adminSections"' not in client.get("/admin/models", headers=_admin()).text
+        # Only /admin has the sections themselves, so only its side navigation
+        # lists them under their tabs (jumps through gwAdminReveal).
+        admin = client.get("/admin", headers=_admin()).text
+        assert 'data-jump="cloud-overflow"' in admin and 'data-jump="user-management"' in admin
+        for path in ("/admin/guide", "/admin/models"):
+            assert 'data-jump="cloud-overflow"' not in client.get(path, headers=_admin()).text, path
 
     def test_guide_entries_and_models_are_in_it(self, client, admin_user):
         from app.services import admin_guide
@@ -111,7 +113,7 @@ class TestTheIndex:
         body = client.get("/admin", headers=_admin()).text
         assert "window.gwAdminReveal" in body
         # scrollIntoView on a card that may be folded, or on another tab, shows nothing.
-        page = body[body.index('data-panel="overview"'):body.index("gwTabs('adminTabs'")]
+        page = body[body.index('data-panel="overview"'):body.index("gwSideNav('adminTabs', 'adminTab'")]
         assert "scrollIntoView" not in page
 
 

@@ -167,16 +167,16 @@ class TestPages:
 
 
 def _attention_strip(body: str) -> str:
-    """The admin page from the attention strip's own tag up to the tab bar."""
+    """The admin page from the attention strip's own tag up to the first section."""
     at = body.index('id="adminAttention"')
-    return body[body.rindex("<", 0, at):body.index('id="adminTabs"')]
+    return body[body.rindex("<", 0, at):body.index('data-panel="overview"')]
 
 
 class TestTabs:
-    """Both pages split their lower half into tabs. On /dashboard the budget
-    stays above the tab bar; on /admin the attention strip does (folded to
-    one line outside Overview), so the tab bar is on screen when the page
-    opens."""
+    """Both pages split their lower half into sections, chosen in a side
+    navigation. On /dashboard the budget stays above them; on /admin the
+    attention strip does (folded to one line outside Overview), so the
+    section is on screen when the page opens."""
 
     def test_admin_tabs_and_badges(self, client, db_session, admin_user, test_user):
         test_user.daily_limit_usd = 10
@@ -194,10 +194,10 @@ class TestTabs:
             assert body.count(f'data-panel="{name}"') == 1
         assert "1 blocked" in body
         assert "limit: monitor" in body
-        assert "gwTabs('adminTabs', 'adminTab')" in body
-        # The attention strip sits above the tab bar on every tab; the key
-        # numbers are Overview's first block.
-        assert body.index("Needs attention") < body.index('id="adminTabs"') < body.index("Spend today")
+        assert "gwSideNav('adminTabs', 'adminTab', 'adminPanels'" in body
+        # The side navigation comes first; the attention strip sits above the
+        # sections on every tab; the key numbers are Overview's first block.
+        assert body.index('id="adminTabs"') < body.index("Needs attention") < body.index('data-panel="overview"') < body.index("Spend today")
         assert body.index('data-panel="overview"') < body.index("Spend today") < body.index('data-panel="users"')
         # It is one line that opens, with what is wrong counted in that line.
         strip = _attention_strip(body)
@@ -210,7 +210,7 @@ class TestTabs:
         body = client.get("/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         starts = {name: body.index(f'data-panel="{name}"') for name in ("overview", "users", "clients", "security", "limits", "settings")}
         order = sorted(starts, key=starts.get)
-        end = body.index("gwTabs('adminTabs'")
+        end = body.index("gwSideNav('adminTabs', 'adminTab'")
 
         def panel_of(marker: str) -> str:
             at = body.index(marker)
@@ -328,28 +328,27 @@ class TestDailyTrends:
 
 
 class TestModelsTab:
-    """Model Config stays its own page but is reached as the admin panel's
-    fourth tab, with the same bar rendered on both pages."""
+    """Model Config stays its own page but is reached from the admin panel's
+    side navigation, the same one rendered on both pages."""
 
     def test_admin_bar_links_to_model_config(self, client, admin_user):
         body = client.get("/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         bar = body[body.index('id="adminTabs"'):]
-        bar = bar[:bar.index("</div>")]
+        bar = bar[:bar.index("</nav>")]
         assert 'data-tab="overview"' in bar and 'href="/admin/models"' in bar
-        assert "gw-tabs-static" not in bar  # sticky on /admin
 
     def test_model_config_page_shows_same_tabs(self, client, admin_user):
         body = client.get("/admin/models", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         bar_start = body.index('id="adminTabs"')
         bar = body[bar_start:]
-        bar = bar[:bar.index("</div>")]
+        bar = bar[:bar.index("</nav>")]
         for name in ("overview", "users", "clients", "security", "limits", "settings"):
             assert f'href="/admin#{name}"' in bar
-        assert 'class="gw-tab gw-tab-on" href="/admin/models"' in bar
-        # Not sticky here: the page has its own sticky sidebar at top: 80px.
-        assert "gw-tabs-static" in body[bar_start - 60:bar_start + 60]
-        # No in-page tab controller on this page (its hash is the model selection).
-        assert "gwTabs('adminTabs'" not in body
+        assert 'class="gw-side-tab gw-tab-on" href="/admin/models"' in bar
+        # No in-page tab controller on this page (its hash is the model selection):
+        # the links are plain links, and the navigation only folds.
+        assert 'data-tab=' not in bar
+        assert "gwSideNav('adminTabs', null, null)" in body
 
 
 class TestOneWayToWriteMoney:

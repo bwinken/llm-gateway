@@ -404,16 +404,6 @@
     .gw-copy:hover { color: rgb(var(--gw-ab)); border-color: rgb(var(--gw-ab) / 0.5); }
     .gw-copy:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 2px; }
 </style>
-<script>
-    // Chart.js tooltips: dark on the light theme and light on the dark one, like the page's own.
-    window.gwChartTip = function () {
-        return {
-            backgroundColor: gwColor('t1'), titleColor: gwColor('n2'), bodyColor: gwColor('n2', 0.85),
-            borderWidth: 0, padding: 12, cornerRadius: 8, boxPadding: 4,
-            bodyFont: { family: 'Roboto Mono', size: 12 }, titleFont: { family: 'Roboto', size: 13, weight: '500' }
-        };
-    };
-</script>
 <div data-panel="models">
 {# ── Models — On-Prem (vLLM) ── #}
 {% set type_labels = {
