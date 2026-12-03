@@ -6,7 +6,7 @@
     <script>
     /* The theme, set before anything is drawn. A page drawn for both themes
        says so with {% raw %}{% set page_themes = "light dark" %}{% endraw %} at its top; any other
-       page stays dark (its own colours are not all variables yet). The
+       page (one added without it) stays dark. The
        person's choice is light, dark or system (the default: what their
        operating system is set to), kept in this browser's localStorage.
        gwTheme.set(choice) changes it; a 'gw:theme' event on window tells a

@@ -366,41 +366,41 @@ function anomalyAction(id, action) {
 {# ── Key numbers: today first, then the month ── #}
 <div id="ov-numbers" data-section class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8 gw-anim gw-d2">
     <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-ag)),rgb(var(--gw-ac)))">
-        <dt class="text-[11px] font-bold text-t3 uppercase tracking-wider">Spend today</dt>
-        <dd class="mt-2 text-3xl font-bold text-t1 font-mono tabular-nums tracking-tight">{{ money(today_totals.cost) }}</dd>
+        <dt class="text-xs font-medium text-t3">Spend today</dt>
+        <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ money(today_totals.cost) }}</dd>
         <div class="mt-1 text-xs text-t4">all accounts</div>
     </div>
     <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-ab)),rgb(var(--gw-ac)))">
-        <dt class="text-[11px] font-bold text-t3 uppercase tracking-wider">Requests today</dt>
-        <dd class="mt-2 text-3xl font-bold text-t1 font-mono tabular-nums">{{ today_totals.requests }}</dd>
+        <dt class="text-xs font-medium text-t3">Requests today</dt>
+        <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ today_totals.requests }}</dd>
         <div class="mt-1 text-xs text-t4">all accounts</div>
     </div>
     <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-av)),rgb(var(--gw-ab)))">
-        <dt class="text-[11px] font-bold text-t3 uppercase tracking-wider gw-tip" data-tip="People (not service accounts) with at least one request today">Active users today</dt>
-        <dd class="mt-2 text-3xl font-bold text-t1 font-mono tabular-nums">{{ today_totals.active_users }}</dd>
+        <dt class="text-xs font-medium text-t3 gw-tip" data-tip="People (not service accounts) with at least one request today">Active users today</dt>
+        <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ today_totals.active_users }}</dd>
         <div class="mt-1 text-xs text-t4">{{ user_total }} accounts total</div>
     </div>
     {# In-flight requests are counted only while the concurrency limit runs;
        with it off, the tile shows today's cloud spend instead of a dash. #}
     {% if concurrency_mode != 'off' %}
     <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-ag)),rgb(var(--gw-ag)))">
-        <dt class="text-[11px] font-bold text-t3 uppercase tracking-wider gw-tip gw-tip-wide" data-tip="Chat / responses / messages requests running right now">In flight now</dt>
-        <dd class="mt-2 text-3xl font-bold text-t1 font-mono tabular-nums">{{ concurrency_in_flight.total if concurrency_in_flight is not none else '—' }}</dd>
+        <dt class="text-xs font-medium text-t3 gw-tip gw-tip-wide" data-tip="Chat / responses / messages requests running right now">In flight now</dt>
+        <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ concurrency_in_flight.total if concurrency_in_flight is not none else '—' }}</dd>
         <div class="mt-1 text-xs text-t4">
             {% if concurrency_in_flight is not none %}busiest account {{ concurrency_in_flight.peak_user }} / {{ concurrency_limit }} local · {{ concurrency_in_flight.peak_cloud_user }} / {{ concurrency_cloud_limit }} cloud{% else %}unavailable{% endif %}
         </div>
     </div>
     {% else %}
     <div class="gw-card gw-stat relative p-5" data-stat="cloud-today" style="--accent:linear-gradient(90deg,rgb(var(--gw-av)),rgb(var(--gw-ao)))">
-        <dt class="text-[11px] font-bold text-t3 uppercase tracking-wider gw-tip gw-tip-wide" data-tip="Azure + AWS Bedrock spend of all accounts today, estimated at the configured prices">Cloud spend today</dt>
-        <dd class="mt-2 text-3xl font-bold text-t1 font-mono tabular-nums tracking-tight">{{ money(today_totals.azure_cost + today_totals.bedrock_cost) }}</dd>
-        <div class="mt-1 text-xs text-t4 font-mono"><span style="color:rgb(var(--gw-av))">Azure</span> {{ money(today_totals.azure_cost) }} · <span style="color:rgb(var(--gw-ao))">AWS</span> {{ money(today_totals.bedrock_cost) }}</div>
+        <dt class="text-xs font-medium text-t3 gw-tip gw-tip-wide" data-tip="Azure + AWS Bedrock spend of all accounts today, estimated at the configured prices">Cloud spend today</dt>
+        <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ money(today_totals.azure_cost + today_totals.bedrock_cost) }}</dd>
+        <div class="mt-1 text-xs text-t4 tabular-nums"><span style="color:rgb(var(--gw-av))">Azure</span> {{ money(today_totals.azure_cost) }} · <span style="color:rgb(var(--gw-ao))">AWS</span> {{ money(today_totals.bedrock_cost) }}</div>
     </div>
     {% endif %}
     <div class="gw-card gw-stat relative p-5 col-span-2 lg:col-span-1" style="--accent:linear-gradient(90deg,rgb(var(--gw-aa)),rgb(var(--gw-ao)))">
-        <dt class="text-[11px] font-bold text-t3 uppercase tracking-wider">{{ month_label }}</dt>
-        <dd class="mt-2 text-3xl font-bold text-t1 font-mono tabular-nums tracking-tight">{{ money(monthly_total_cost) }}</dd>
-        <div class="mt-1 text-xs text-t4 font-mono">{{ monthly_total_reqs }} reqs · {{ format_token(monthly_total_input) }} in · {{ format_token(monthly_total_output) }} out</div>
+        <dt class="text-xs font-medium text-t3">{{ month_label }}</dt>
+        <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ money(monthly_total_cost) }}</dd>
+        <div class="mt-1 text-xs text-t4 tabular-nums">{{ monthly_total_reqs }} reqs · {{ format_token(monthly_total_input) }} in · {{ format_token(monthly_total_output) }} out</div>
     </div>
 </div>
 
