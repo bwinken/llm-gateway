@@ -197,7 +197,7 @@ class TestDashboardTab:
     def _card(self, page: str, name: str) -> str:
         start = page.index(f'data-service-account="{name}"')
         end = page.find("data-service-account=", start + 1)
-        return page[start:end if end > 0 else page.index("API examples", start)]
+        return page[start:end if end > 0 else page.index('data-panel="guide"', start)]
 
     def test_no_tab_without_one(self, client, db_session, test_user):
         _service(db_session, "someone-elses")

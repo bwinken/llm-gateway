@@ -14,6 +14,7 @@
            keep at least 4.5:1 against n2, the card, in both themes
            (tests/test_page_highlights.py::TestReadableHints reads them here)
    ab ac ag aa ar av   blue (the brand), cyan, green, amber, red, violet
+   ao      orange: AWS, wherever a backend has a colour (on-prem green, Azure violet)
    on-ab   text on a blue fill (a primary button) */
 
 :root,
@@ -38,6 +39,7 @@
     --gw-aa: 176 96 0;     /* #b06000 */
     --gw-ar: 217 48 37;    /* #d93025 */
     --gw-av: 132 48 206;   /* #8430ce */
+    --gw-ao: 197 90 17;    /* #c55a11 */
     --gw-shadow: 0 1px 2px rgba(60, 64, 67, 0.12), 0 1px 3px 1px rgba(60, 64, 67, 0.08);
     --gw-shadow-lg: 0 4px 8px 3px rgba(60, 64, 67, 0.15), 0 1px 3px rgba(60, 64, 67, 0.3);
     --gw-card-line: transparent;
@@ -65,6 +67,7 @@
     --gw-aa: 253 214 99;   /* #fdd663 */
     --gw-ar: 242 139 130;  /* #f28b82 */
     --gw-av: 197 138 249;  /* #c58af9 */
+    --gw-ao: 252 173 112;  /* #fcad70 */
     --gw-shadow: none;
     --gw-shadow-lg: 0 4px 8px 3px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.4);
     --gw-card-line: rgb(53 54 58);

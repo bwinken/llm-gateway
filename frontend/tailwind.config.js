@@ -23,7 +23,7 @@ module.exports = {
       // set in tailwind.input.css: the names say what a colour is for, the
       // theme says which colour it is. Change a value there, not here.
       colors: Object.fromEntries(
-        ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 't1', 't2', 't3', 't4', 'ab', 'ac', 'ag', 'aa', 'ar', 'av']
+        ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 't1', 't2', 't3', 't4', 'ab', 'ac', 'ag', 'aa', 'ar', 'av', 'ao']
           .map((name) => [name, `rgb(var(--gw-${name}) / <alpha-value>)`]),
       ),
     },

@@ -78,7 +78,7 @@ class TestDashboardModelSections:
         assert "test-llm" in body
         assert "test-embedding" in body
         # Health column present (mocked is_alive returns True in tests)
-        assert "ONLINE" in body or "DOWN" in body
+        assert 'aria-label="Online"' in body or 'aria-label="Down"' in body
 
     def test_type_subsections_rendered(self, client, db_session):
         """Every model type in TEST_MODEL_ROUTING gets its own subsection

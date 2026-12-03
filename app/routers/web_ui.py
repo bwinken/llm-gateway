@@ -1,5 +1,6 @@
 """
-The site's other pages (Jinja2 HTML): the welcome page and the Setup page.
+The site's other pages (Jinja2 HTML): `/`, which sends a person to the
+dashboard, and the Setup page.
 
 The user dashboard is a package of its own (``app/routers/dashboard``). It
 takes this module's template environment and base context for the one page
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Security
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.models.schema import User
@@ -60,41 +61,25 @@ def _common_ctx(request: Request, **extra) -> dict:
     }
 
 
-@router.get("/", response_class=HTMLResponse, summary="The welcome page", responses=api_docs.PAGE_200)
-def index(
-    request: Request,
-    user: User = Security(get_web_user, scopes=["read"]),
-):
-    """The welcome page: how to call the gateway, with the models there are and a first example.
+@router.get(
+    "/", response_class=RedirectResponse, status_code=302, summary="The site's front door: to the dashboard",
+    responses={302: {"description": "To `/dashboard`."}},
+)
+def index(user: User = Security(get_web_user, scopes=["read"])):
+    """The site's address: sends a signed-in person to their dashboard.
 
     **Sign-in.** SSO only: the session cookie, which the proxy in front turns into the access token. An API key is not accepted.
 
-    **Response.** The page, as HTML.
+    **Response.** `302 Found` to `/dashboard`.
 
     **Limits and things to know**
 
-    - A page for a browser, not an API. The models as data are `GET /v1/models` and `GET /v1/status`.
-    - It lists the on-prem models an admin has not hidden. The cloud models a person may use are on
-      their dashboard.
+    - There is no page here of its own any more: how to call the gateway, with the person's own models, is the
+      dashboard's *How to use* section. The models as data are `GET /v1/models` and `GET /v1/status`.
 
     **Errors.** Only the group's (401, 403).
     """
-    # Models by type (hidden ones skipped), each with the optional admin-set
-    # metadata for the capability badges and its context window.
-    models_by_type, first_model = dashboard_view.welcome_models()
-    return templates.TemplateResponse(
-        request,
-        "welcome.html",
-        _common_ctx(
-            request,
-            title="Welcome",
-            user=user,
-            display_name=user.display_name or user.username,
-            org_code=user.org_code,
-            models_by_type=models_by_type,
-            first_model=first_model or "your-model",
-        ),
-    )
+    return RedirectResponse("/dashboard", status_code=302)
 
 
 # ── Setup page (requires SSO login) ──

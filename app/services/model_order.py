@@ -1,6 +1,6 @@
 """One display order for models, shared by every page that lists them.
 
-The welcome page, the dashboard's model tables and its Cost by Model card
+The dashboard's model tables and its Cost by Model card
 all sort with these keys, so a model sits in the same place everywhere:
 
 1. by type, in ``TYPE_ORDER`` (unknown types after, by name);

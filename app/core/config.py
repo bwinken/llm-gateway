@@ -133,7 +133,7 @@ def listed_in_api(entry: dict[str, Any]) -> bool:
         return explicit
     return not entry.get("hidden")
 
-# [display_order]: the order models are listed in on the welcome page, the
+# [display_order]: the order models are listed in on the
 # dashboard's model tables and its Cost by Model card, and in Admin → Model
 # Config. One list of aliases per backend; models left out come after the
 # listed ones of their type (app/services/model_order.py). Display only:
@@ -957,7 +957,7 @@ def setup_page_enabled() -> bool:
     Both are for Windows users (the installer is a ``.bat``). On a site whose
     users work on Linux, ``SETUP_PAGE_ENABLED=false`` takes them out: the two
     routes answer 404 and every link to the page is left off (navbar,
-    welcome page, dashboard). Default on. Read at call time, like
+    dashboard). Default on. Read at call time, like
     ``ENFORCE_DAILY_LIMIT``.
     """
     return os.getenv("SETUP_PAGE_ENABLED", "true").strip().lower() not in ("false", "0", "no", "off")

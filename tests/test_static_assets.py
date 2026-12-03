@@ -112,7 +112,6 @@ _PAGE_PARTS = {
     "admin_guide.html": ["_admin_tabs.html"],
     "dashboard.html": ["_client_notices.html", "_model_changes.html"],
     "setup.html": [],
-    "welcome.html": [],
     "disabled.html": [],
 }
 # The prefixes of the classes the pages define themselves.

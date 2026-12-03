@@ -45,6 +45,13 @@
             },
             refresh: apply
         };
+        /* A theme colour for a script (a chart, an SVG): gwColor('ab') is
+           'rgb(26, 115, 232)' in the light theme, gwColor('ab', 0.4) the same
+           at 40 %. Read it again on 'gw:theme'. */
+        window.gwColor = function (name, alpha) {
+            var v = getComputedStyle(root).getPropertyValue('--gw-' + name).trim().split(/\s+/).join(', ');
+            return alpha == null ? 'rgb(' + v + ')' : 'rgba(' + v + ', ' + alpha + ')';
+        };
         if (media && media.addEventListener) media.addEventListener('change', apply);
         window.addEventListener('storage', function (e) { if (e.key === 'gw-theme') apply(); });
         apply();
@@ -357,6 +364,14 @@
         }
         /* Here, not in a page's own styles: the admin tables and the dashboard's overflow mark both use it. */
         .gw-badge-muted { background: rgb(var(--gw-n3)); color: rgb(var(--gw-t3)); border-color: transparent; }
+        /* An accent on its own soft tint: a badge, a chip, an id. Readable in both themes. */
+        .gw-tint-ab { background: rgb(var(--gw-ab) / 0.12); color: rgb(var(--gw-ab)); }
+        .gw-tint-ac { background: rgb(var(--gw-ac) / 0.12); color: rgb(var(--gw-ac)); }
+        .gw-tint-ag { background: rgb(var(--gw-ag) / 0.12); color: rgb(var(--gw-ag)); }
+        .gw-tint-aa { background: rgb(var(--gw-aa) / 0.14); color: rgb(var(--gw-aa)); }
+        .gw-tint-ar { background: rgb(var(--gw-ar) / 0.12); color: rgb(var(--gw-ar)); }
+        .gw-tint-av { background: rgb(var(--gw-av) / 0.12); color: rgb(var(--gw-av)); }
+        .gw-tint-ao { background: rgb(var(--gw-ao) / 0.14); color: rgb(var(--gw-ao)); }
 
         /* ── Table ── */
         .gw-table { width: 100%; border-collapse: collapse; }

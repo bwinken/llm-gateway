@@ -243,12 +243,39 @@ class TestTabs:
     def test_dashboard_tabs(self, client, test_user):
         with patch("app.services.dashboard_view.is_alive", side_effect=lambda url: url != "http://mock-vlm:8001/v1"):
             body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
-        assert 'data-tab="models"' in body and 'data-tab="usage"' in body
-        assert body.count('data-panel="models"') == 2  # model tables + folded API examples
-        assert 'data-panel="usage"' in body
+        for tab in ("models", "usage", "guide"):
+            assert f'data-tab="{tab}"' in body and body.count(f'data-panel="{tab}"') == 1, tab
+        assert 'data-tab="service"' not in body  # owners only
         assert "1 down" in body
-        assert body.index("Spent today") < body.index('id="dashTabs"') < body.index("On-Prem Models")
-        assert "<details" in body and "API examples" in body
+        # The side navigation comes first, then the hero, then the sections in its order.
+        assert body.index('id="dashTabs"') < body.index("Spent today") < body.index("On-Prem Models")
+        assert (body.index('data-panel="models"') < body.index('data-panel="usage"')
+                < body.index('data-panel="guide"'))
+
+    def test_each_part_in_the_side_navigation_is_on_the_page(self, client, test_user):
+        """A data-jump names an element of the page that the scroll spy watches."""
+        import re
+
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        jumps = re.findall(r'data-jump="([^"]+)"', body)
+        assert {"models-onprem", "usage-trend", "usageFlow", "usage-models", "usage-daily",
+                "guide-connect", "guide-protocols", "guide-endpoints", "guide-examples", "guide-limits"} <= set(jumps)
+        for target in jumps:
+            assert re.search(rf'id="{re.escape(target)}"[^>]*data-spy', body), target
+
+    def test_the_guide_names_the_accounts_own_models_and_never_its_key(self, client, test_user):
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        guide = body[body.index('data-panel="guide"'):body.index('id="apiKeyModal"')]
+        assert '"test-llm"' in guide and '"test-embedding"' in guide and '"test-reranker"' in guide
+        assert "GATEWAY_API_KEY" in guide
+        assert test_user.api_key not in guide
+        assert "http://testserver/v1" in guide and 'ANTHROPIC_BASE_URL": "http://testserver"' in guide
+        # Azure and AWS routes are listed only with that access (the test user has both).
+        assert "/azure/v1" in guide and "/aws/v1" in guide
+
+    def test_the_front_door_is_the_dashboard(self, client, test_user):
+        resp = client.get("/", headers=web_auth_header(sub=test_user.username), follow_redirects=False)
+        assert resp.status_code == 302 and resp.headers["location"] == "/dashboard"
 
 
 class TestDailyTrends:

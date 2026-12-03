@@ -7,7 +7,7 @@ All pages are protected by oauth2-proxy + nginx `auth_request` — users must co
 ## Page Overview
 
 ```
-/                    → Welcome page (requires read or admin scope)
+/                    → Redirects to /dashboard (requires read or admin scope)
 /dashboard           → User Dashboard (requires read or admin scope)
 /admin               → Admin Panel (requires admin scope)
 /admin/models        → Model Config (requires admin scope)
@@ -18,49 +18,34 @@ disabled.html        → Rendered by AccountDisabledError handler when a disable
 
 ---
 
-## `/` — Welcome Page
-
-**File**: `welcome.html` ← `web_ui.py`
-**Permission**: JWT scope includes `read` or `admin`
-
-### Page Sections
-
-| Section | Description |
-|---|---|
-| **Hero** | Title + subtitle + Go to Dashboard and First-Time Setup (`/setup`) buttons, plus an "Install Claude Code" link |
-| **Quick Start** | Three-step guide: Get Your API Key → Point Your SDK → Make Requests |
-| **Code Example** | Python Chat Completions example with user's API key and actual host |
-| **Available Endpoints** | 7-row API endpoint table: Chat Completions, Responses, Embeddings, Rerank, Score, System One (`POST /v1/systemone`), Models (`GET /v1/models`), each with the model types it serves |
-| **Available Models** | On-prem model list grouped by type, color-coded (from `MODEL_ROUTING`, `hidden` entries skipped); each card shows admin-set metadata badges (`display_name`, `context_window`, `reasoning`, `tools`, `vision`, `cache`, `max_output_tokens`) when present |
-| **Feature Cards** | Three cards: Health-Aware Routing, Usage Tracking, Drop-In Compatible |
-
----
-
 ## `/dashboard` — User Dashboard
 
 **File**: `dashboard.html` ← `dashboard/page.py` (data: `services/dashboard_view.py`; the same data as JSON: `/dashboard/api/*`)
 **Permission**: JWT scope includes `read` or `admin`
 
-The budget hero stays at the top; the lower half is split into two tabs (**Models**, the default, and **Usage**) by `gwTabs('dashTabs', 'dashTab')` (see [`base.html`](#basehtml--base-layout)). The Models tab shows a "N down" / "N queueing" count; the Usage tab shows this month's cost.
+The page is drawn for both themes, light and dark (`page_themes`; every colour is a theme variable, and the charts read theirs with `gwColor` and draw again on `gw:theme`). A side navigation on the left (a row of sections above the page below `lg`) holds the sections, shown one at a time by `gwTabs('dashTabs', 'dashTab')` (see [`base.html`](#basehtml--base-layout)): **Models** (the default; a "N down" / "N queueing" count), **Usage** (this month's cost), **Service accounts** (only for people who own one) and **How to use**. Under the open section it lists that section's parts (`data-jump`: opens the section and scrolls to the part; the part in view is marked while scrolling), and below the sections it links *My API key*, *Set up Claude Code* and the API reference (`/docs`). The page header, one *Needs your attention* card and the budget hero stay above the sections.
 
 ### Page Sections
 
 | Section | Tab | Description |
 |---|---|---|
 | **Header** | — | "Set up Claude Code" link (→ `/setup`) and **My API Key** button (opens the key modal) |
-| **Get started** | — | Shown while the account has no requests this month; links to `/setup` |
-| **Action needed** | — | Client-rule notices for this account (`_client_notices.html`), only while it has something open. Leads with **one** patch download (`.bat` / `.sh`) that fixes everything a script can fix, says which notices it does not cover, and offers *I've applied everything* with two or more notices. Each row explains one notice, shows its variables for doing it by hand and has *I've applied it*; no row has a download of its own |
-| **Please regenerate your API key** | — | Shown when the user's key, or a key of an app they own, predates the current 256-bit format (`schema.is_legacy_api_key`). Asks them to regenerate when they can update their clients; nothing is forced, the old key keeps working. Removed in place once the user regenerates their own key |
-| **Spent today (budget hero)** | — | Today's cost vs `daily_limit_usd`, Remaining, time until the reset (local midnight), and a color-banded progress bar (ok < 70 % · warn < 90 % · crit < 100 % · over). `daily_limit_usd = 0` shows "No daily budget on this account". When the user may use a cloud backend (an admin by the token's scope always), a split row shows **On-prem / Azure / AWS Bedrock** columns — only for the backends the user can use — plus a **Cloud (Azure + AWS)** row with today's combined cloud spend against the user's cloud cap (`deps.effective_cloud_limit`; hidden when there is no cap) |
+| **Needs your attention** | — | One card, one item each with a coloured edge, and no card when there is nothing: the key the gateway replaced, older-format keys, client-rule notices, model changes, and *Get started* (while the account has no requests this month; links to `/setup`). Client-rule notices for this account (`_client_notices.html`), only while it has something open. Leads with **one** patch download (`.bat` / `.sh`) that fixes everything a script can fix, says which notices it does not cover, and offers *I've applied everything* with two or more notices. Each row explains one notice, shows its variables for doing it by hand and has *I've applied it*; no row has a download of its own |
+| ↳ **Please regenerate your API key** | — | Shown when the user's key, or a key of an app they own, predates the current 256-bit format (`schema.is_legacy_api_key`). Asks them to regenerate when they can update their clients; nothing is forced, the old key keeps working. Removed in place once the user regenerates their own key |
+| **Spent today (budget hero)** | — | Today's cost vs `daily_limit_usd`, Remaining (coloured by state: ok < 70 % · warn < 90 % · crit < 100 % · over), time until the reset (local midnight), and one bar. `daily_limit_usd = 0` shows "No daily budget on this account". When the user may use a cloud backend (an admin by the token's scope always), the bar is split by backend (on-prem green, Azure violet, AWS orange) with a legend of each one's amount — only the backends the user can use — and a thin **Cloud (Azure + AWS)** line below gives today's combined cloud spend against the user's cloud cap (`deps.effective_cloud_limit`; hidden when there is no cap) |
 | **This month** | — | Monthly cost, requests, tokens in / out (with today's figures) |
 | **On-Prem Models** | Models | Every non-hidden vLLM model, grouped by type and sorted by price: ONLINE / DOWN, live load (running / queued from `/metrics`), Context, Max Out, billed In / Out $/1M (per-model → per-type → default, same as billing), capability badges (`reasoning`, `tools`, `vision`, `cache`). Header shows online / queueing / down counts and the base URL |
 | **Azure OpenAI Models** | Models | Only when `can_use_azure`, or for an admin by the token's scope. Non-hidden `[azure_models.*]` grouped by type, price-sorted (Context, In / Out $/1M, capabilities), base URL `/azure/v1`. If access is granted but nothing is configured, shows "Contact your administrator" |
 | **AWS Bedrock Models** | Models | Same as Azure, for `can_use_bedrock` (or an admin by the token's scope) and `[bedrock_models.*]`, base URL `/aws/v1` |
-| **API examples** | Models | Collapsed `<details>`: Chat Completions, Embeddings, Rerank, Score snippets with the user's key and host; System One (TypeSafe SDK) only when a `systemone` model is configured |
 | **Usage Trend** | Usage | Chart.js chart, 30-day trend, toggle between Requests / Cost (USD) |
 | **Cost by Model** | Usage | Per-model cost grouped by backend (On-Prem / Azure / AWS Bedrock) with a share bar and doughnut chart; This Month / Today toggle and a Refresh button, both fetching `GET /dashboard/api/model-breakdown?period=month\|day` and re-rendering in place. Backends the user has no access to are left out |
 | **Daily Breakdown** | Usage | Last 30 days with requests: requests, cost, input / output tokens |
-| **Service accounts** | Service accounts (a tab of its own, shown only to people who own one) | One card per owned service account: truncated API key with Copy and Regenerate, daily limit, this month's cost / requests / tokens, and a table of this month's usage per model (backend, requests, tokens, cost, share of the account's month) |
+| **Connect** | How to use | The two base URLs (OpenAI-compatible `/v1`, and the root for Claude Code and the Anthropic SDKs) with Copy, and how to send the key (`Authorization: Bearer` or `x-api-key`) |
+| **Protocols** | How to use | OpenAI-compatible, Anthropic Messages, rerank / score; `/azure/v1` and `/aws/v1` only with that access |
+| **Endpoints** | How to use | The model API's routes with the model types each serves, and the account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`) |
+| **Examples** | How to use | Python (OpenAI SDK), curl, the Anthropic SDK, Claude Code's `settings.json`, embeddings and rerank, with the account's own first chat / embedding / reranker model. The key is never in them: they read `GATEWAY_API_KEY` |
+| **Limits and errors** | How to use | The daily limit and its 429, the concurrency 429, fallback with `X-Model-Fallback`, 401 / 403 |
+| **Service accounts** | Service accounts (a section of its own, shown only to people who own one) | One card per owned service account: truncated API key with Copy and Regenerate, daily limit, this month's cost / requests / tokens, and a table of this month's usage per model (backend, requests, tokens, cost, share of the account's month) |
 
 ### Available Actions
 

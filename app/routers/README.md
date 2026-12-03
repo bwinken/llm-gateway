@@ -198,13 +198,13 @@ There is intentionally **no** `/aws/v1/embeddings` and **no** `/aws/v1/responses
 
 **Auth**: `auth.get_web_user` (JWT scope must include `read` or `admin`). Its POSTs are refused cross-site (403, `CrossSiteRequestGuard`) and recorded in `audit_log` (`AuditMiddleware`).
 
-The dashboard is a package of its own, `app/routers/dashboard/`, being separated into a frontend of its own, backend first. Its data is put together in `app/services/dashboard_view.py`; the modules authenticate and answer. `web_ui.py` keeps the welcome and Setup pages.
+The dashboard is a package of its own, `app/routers/dashboard/`, being separated into a frontend of its own, backend first. Its data is put together in `app/services/dashboard_view.py`; the modules authenticate and answer. `web_ui.py` keeps `/` (a redirect to the dashboard) and the Setup page.
 
 ### Pages (`dashboard/page.py`, `web_ui.py`)
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/` | Welcome page: API guide, available models, quick start (`web_ui.py`) |
+| `GET` | `/` | Redirects to `/dashboard`, whose *How to use* section is the API guide (`web_ui.py`) |
 | `GET` | `/dashboard` | Dashboard page: today's budget, usage stats, trend charts, cost by model, server status, and for owners the *Service accounts* tab. After *I've applied it* or *I've switched* its script loads the page again: no route serves a part of it |
 | `GET` | `/setup` | Claude Code installer page (Windows). 404, like the installer download, with `SETUP_PAGE_ENABLED=false` (`web_ui.py`) |
 

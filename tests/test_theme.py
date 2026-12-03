@@ -22,12 +22,27 @@ def _page(client, path, **claims):
 class TestWhichPagesOfferBothThemes:
     def test_a_page_not_converted_yet_stays_dark_and_offers_no_switch(self, client, admin_user):
         for path, claims in (
-            ("/dashboard", {"sub": "testuser", "scopes": ["read"]}),
             ("/admin", {"sub": "admin", "scopes": ["read", "admin"]}),
         ):
             html = _page(client, path, **claims)
             assert '<html lang="en" data-theme="dark" data-themes="dark">' in html, path
             assert 'data-theme-choice="' not in html, path
+
+    def test_the_dashboard_is_drawn_for_both_and_offers_the_switch(self, client):
+        html = _page(client, "/dashboard", sub="testuser", scopes=["read"])
+        assert 'data-themes="light dark"' in html
+        for choice in ("light", "dark", "system"):
+            assert f'data-theme-choice="{choice}"' in html
+
+    def test_the_dashboard_has_no_fixed_colour(self):
+        """Every colour on the dashboard is a theme variable: no hex value and
+        no rgba() literal in the page or its partials (its charts read theirs
+        with gwColor)."""
+        import re
+        for name in ("dashboard.html", "_client_notices.html", "_model_changes.html"):
+            text = (TEMPLATES / name).read_text()
+            assert not re.search(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![\w-])", re.sub(r"\{#.*?#\}", "", text, flags=re.S).replace("href=\"#", "")), name
+            assert "rgba(" not in text.replace("'rgba(' +", ""), name
 
     def test_the_disabled_page_is_drawn_for_both(self, client, db_session, test_user):
         test_user.is_disabled = True
@@ -64,7 +79,7 @@ class TestWhichPagesOfferBothThemes:
         the change that turns its last colour into a variable."""
         both = sorted(p.name for p in TEMPLATES.glob("*.html")
                       if p.name != "base.html" and '{% set page_themes = "light dark" %}' in p.read_text())
-        assert both == ["disabled.html"]
+        assert both == ["dashboard.html", "disabled.html"]
 
 
 class TestTheThemeIsSetBeforeAnythingIsDrawn:

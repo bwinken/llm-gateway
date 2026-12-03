@@ -96,8 +96,8 @@ gw:KeyForToken a owl:Class ;
 gw:WelcomePages a owl:Class ;
     rdfs:subClassOf gw:Surface ;
     rdfs:label "Welcome pages"@en , "歡迎頁"@zh-TW ;
-    rdfs:comment "/ and /setup: the welcome page and the Windows setup page, behind the proxy's sign-in."@en ,
-                 "/ 和 /setup：歡迎頁和 Windows 安裝頁，在 proxy 的登入後面。"@zh-TW ;
+    rdfs:comment "/ and /setup: the site's address, which sends a person to the dashboard (whose How to use section is the guide the welcome page was), and the Windows setup page, behind the proxy's sign-in."@en ,
+                 "/ 和 /setup：網站的首頁網址（轉到 dashboard；原本歡迎頁的使用說明在 dashboard 的 How to use 區段）和 Windows 安裝頁，在 proxy 的登入後面。"@zh-TW ;
     gw:area "surfaces" ;
     gw:setting "SETUP_PAGE_ENABLED" ;
     gw:code "app/routers/web_ui.py" ;
