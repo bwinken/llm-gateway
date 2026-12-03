@@ -592,27 +592,16 @@ class TestSystemOnePages:
         assert resp.status_code == 200
         return resp.text
 
-    def test_dashboard_shows_sdk_example_for_configured_alias(self, client, db_session):
+    def test_the_dashboards_guide_leaves_it_out(self, client, db_session):
+        """System One is left out of the dashboard's How to use section (the
+        owner's decision): no SDK example and no endpoint row. A configured
+        model is still listed among the models."""
         body = self._page(client, db_session, "/dashboard", "sdkcard")
-
-        assert "TypeSafeClient(" in body
-        assert "POST /v1/systemone" in body
-        # The SDK appends /v1/systemone itself: base_url is the gateway root.
-        assert '"http://testserver"' in body
-        assert '"http://testserver/v1"' not in body.split("TypeSafeClient(", 1)[1].split("</pre>", 1)[0]
-        assert '"test-systemone"' in body
-
-    def test_dashboard_hides_sdk_example_without_systemone_models(self, client, db_session):
-        with patch.dict(TEST_MODEL_ROUTING):
-            del TEST_MODEL_ROUTING["test-systemone"]
-            body = self._page(client, db_session, "/dashboard", "nocard")
+        guide = body[body.index('data-panel="guide"'):]
 
         assert "TypeSafeClient(" not in body
-
-    def test_welcome_lists_the_endpoint(self, client, db_session):
-        body = self._page(client, db_session, "/", "welcomer")
-
-        assert "/v1/systemone" in body
+        assert "/v1/systemone" not in guide
+        assert "test-systemone" in body[:body.index('data-panel="guide"')]
 
 
 # ---------------------------------------------------------------------------

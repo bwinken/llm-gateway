@@ -16,7 +16,7 @@ This directory holds the Claude Code installer template served by the gateway. `
 
 ## Turning it off
 
-The page and the installer are for Windows users. A site whose users work on Linux sets `SETUP_PAGE_ENABLED=false` in `.env`: `/setup` and the installer download answer 404, and every link to them disappears (navbar, welcome page, dashboard). The Install Guide URL an admin sets under Admin → Settings → Site Links is then linked in the navbar, so it can point at that site's own guide.
+The page and the installer are for Windows users. A site whose users work on Linux sets `SETUP_PAGE_ENABLED=false` in `.env`: `/setup` and the installer download answer 404, and every link to them disappears (navbar, dashboard). The Install Guide URL an admin sets under Admin → Settings → Site Links is then linked in the navbar, so it can point at that site's own guide.
 
 ## Notes
 

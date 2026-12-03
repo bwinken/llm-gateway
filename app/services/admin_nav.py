@@ -4,8 +4,8 @@ The panel has grown to six tabs and two pages, and an admin had to remember
 which tab a setting lives on. This list is what the two ways around that are
 built from, so they cannot disagree:
 
-- the **section bar** under the tab bar of ``/admin`` (the sections of the
-  tab that is open, each a jump, each card foldable), and
+- the **side navigation** of ``/admin`` (the sections of the tab that is
+  open, listed under it, each a jump, each card foldable), and
 - the **quick search** (Ctrl+K on ``/admin``, ``/admin/models`` and
   ``/admin/guide``): every section, every entry of the Guide, every model,
   and the accounts (``GET /admin/api/account-search``).
@@ -100,7 +100,7 @@ def _models() -> list[dict[str, Any]]:
 
 def index() -> dict[str, Any]:
     """What the quick search looks through, as data for the page: the
-    sections (also the section bar's), the pages, the Guide's entries and
+    sections (also the side navigation's), the pages, the Guide's entries and
     the models. Accounts are not in it: they are searched on the server."""
     tab_label = dict(TABS)
     return {

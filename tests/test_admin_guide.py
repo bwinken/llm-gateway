@@ -86,7 +86,7 @@ class TestPage:
             assert 'href="/admin/guide"' in body, path
         guide = client.get("/admin/guide", headers=_admin()).text
         bar = guide[guide.index('id="adminTabs"'):]
-        bar = bar[:bar.index("</div>")]
+        bar = bar[:bar.index("</nav>")]
         assert bar.count("gw-tab-on") == 1 and "Guide" in bar[bar.index("gw-tab-on"):]
 
 

@@ -159,7 +159,7 @@ endpoint.
 
 ### `test_systemone.py` — `/v1/systemone` (System One typed decisions)
 
-The decider-style decision endpoint. Covers verbatim forwarding to `{server root}/v1/systemone` for a `base_url` with or without `/v1`, the failover attempt included (only `model` rewritten, the response's `model` set to the alias), the bare `/systemone` alias, an absent `model` resolving to the systemone default without a fallback header (and to `[fallback].systemone` when set), unknown/wrong-type aliases staying on systemone servers and systemone aliases never reaching chat servers, billing (`input_tokens + cached_tokens`, the cached-price discount, malformed usage never failing an answered request), downstream 413/422 pass-through unbilled, 503 failover, 502/400/401 paths, Langfuse capture (`{state, questions}` → `answers`), the dashboard's TypeSafe SDK card and the welcome-page row, and `TestTypeSafeSdkContract` — what `typesafe-sdk` 0.7.1 requires: its request shape (default model `jev-latest`, Bearer auth), a string `model` + `usage` object on the response, and `/v1/models` staying llm/vlm-only with no TypeSafe `models` list (no discovery, by design). `TestSystemOneHealthProbe` pins the non-vLLM health check: decider's `/health` at the server root (`ok: false` and non-200 are DOWN, a 404 falls back to `/v1/models`), no `/metrics` scrape, and vLLM routes still on `{base_url}/models` + `/metrics`.
+The decider-style decision endpoint. Covers verbatim forwarding to `{server root}/v1/systemone` for a `base_url` with or without `/v1`, the failover attempt included (only `model` rewritten, the response's `model` set to the alias), the bare `/systemone` alias, an absent `model` resolving to the systemone default without a fallback header (and to `[fallback].systemone` when set), unknown/wrong-type aliases staying on systemone servers and systemone aliases never reaching chat servers, billing (`input_tokens + cached_tokens`, the cached-price discount, malformed usage never failing an answered request), downstream 413/422 pass-through unbilled, 503 failover, 502/400/401 paths, Langfuse capture (`{state, questions}` → `answers`), the dashboard's *How to use* section leaving it out, and `TestTypeSafeSdkContract` — what `typesafe-sdk` 0.7.1 requires: its request shape (default model `jev-latest`, Bearer auth), a string `model` + `usage` object on the response, and `/v1/models` staying llm/vlm-only with no TypeSafe `models` list (no discovery, by design). `TestSystemOneHealthProbe` pins the non-vLLM health check: decider's `/health` at the server root (`ok: false` and non-200 are DOWN, a 404 falls back to `/v1/models`), no `/metrics` scrape, and vLLM routes still on `{base_url}/models` + `/metrics`.
 
 ### `test_tokenize.py` — `/v1/tokenize` (vLLM-native pass-through)
 
@@ -776,7 +776,10 @@ by the token's scope sees every backend).
 Budget meter bands and duration formatting, the on-prem status rollup, today's
 totals (people, not apps) and budget pressure; the dashboard leading with the
 budget (including a $0 limit) and status chips, the admin "Needs attention"
-panel (or all-clear); the `gwTabs` tab bars on both pages; daily trends with
+panel (or all-clear); the `gwTabs` tab bars on both pages (the dashboard's is its side navigation:
+every part it jumps to is on the page, and the *How to use* section names
+the account's own models and never its key); `/` sending a person to the
+dashboard; daily trends with
 quiet days as zero rows; and the Models tab linking to `/admin/models`, which
 renders the same bar.
 
@@ -823,8 +826,8 @@ set, and the admin panel shows the current values.
 Renders the Claude Code section with no CA-certificate tab, requires login, and
 the old `/setup/files/...` route is gone (404).
 `TestSetupPageSwitch`: `SETUP_PAGE_ENABLED=false` makes the page and the
-installer 404 and takes every link to them off the welcome page, the
-dashboard and the admin page, while the key patch stays; the admin's install
+installer 404 and takes every link to them off the dashboard and the
+admin page, while the key patch stays; the admin's install
 guide then shows in the top bar; every template environment registers the
 switch.
 

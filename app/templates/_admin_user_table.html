@@ -18,7 +18,7 @@
     </td>
     <td class="whitespace-nowrap um-dim">
         <div class="flex items-center gap-2">
-            <div class="h-7 w-7 rounded-lg flex items-center justify-center font-bold text-xs {{ 'bg-[rgba(99,152,255,0.1)] text-ab' if is_apps else 'bg-[rgba(167,139,250,0.1)] text-av' }}">
+            <div class="h-7 w-7 rounded-lg flex items-center justify-center font-bold text-xs {{ 'bg-[rgb(var(--gw-ab) / 0.1)] text-ab' if is_apps else 'bg-[rgb(var(--gw-av) / 0.1)] text-av' }}">
                 {{ (u.username[4:5] if is_apps and u.username.startswith('app_') and u.username|length > 4 else u.username[:1])|upper }}
             </div>
             <div class="text-sm font-medium text-t1">
@@ -57,17 +57,17 @@
     </td>
     {% endif %}
     <td class="whitespace-nowrap um-dim">
-        <span class="text-sm text-t1 font-mono font-medium">{{ money(u.monthly_cost) }}</span>
-        <span class="ml-1 text-xs text-t4 font-mono">{{ format_token(u.monthly_tokens) }} tok · {{ u.monthly_reqs }} reqs</span>
+        <span class="text-sm text-t1 tabular-nums font-medium">{{ money(u.monthly_cost) }}</span>
+        <span class="ml-1 text-xs text-t4 tabular-nums">{{ format_token(u.monthly_tokens) }} tok · {{ u.monthly_reqs }} reqs</span>
         {# What a service account sent for its users (X-On-Behalf-Of): on their bills, not in the figure above. #}
         {% if is_apps and u.for_users_reqs %}
-        <div class="text-xs text-t3 font-mono gw-tip gw-tip-wide"
+        <div class="text-xs text-t3 tabular-nums gw-tip gw-tip-wide"
              data-tip="Sent for its users this month (X-On-Behalf-Of). Billed to those users and counted against their limits, so it is not part of this account's own figure above.">
             + {{ money(u.for_users_cost) }} for {{ u.for_users_count }} user{{ '' if u.for_users_count == 1 else 's' }} · {{ u.for_users_reqs }} reqs
         </div>
         {% endif %}
     </td>
-    <td class="whitespace-nowrap um-dim font-mono text-sm">
+    <td class="whitespace-nowrap um-dim tabular-nums text-sm">
         <span class="text-t1">${{ '%g'|format(u.daily_limit_usd) }}</span>
         {% if cloud %}
         <span class="ml-1 text-xs text-t4 gw-tip gw-tip-wide"
@@ -135,7 +135,7 @@
         </table>
     </div>
     {% if table.total > 0 %}
-    <div class="px-5 py-2 flex items-center justify-between text-xs text-t4" style="border-top:1px solid rgba(255,255,255,0.04)">
+    <div class="px-5 py-2 flex items-center justify-between text-xs text-t4" style="border-top:1px solid rgb(var(--gw-t1) / 0.04)">
         {% if table.prev_url %}
         <a href="{{ table.prev_url }}" data-um-nav="{{ table.kind }}" class="gw-btn gw-btn-ghost text-xs px-2 py-1">&larr; Prev</a>
         {% else %}<span class="gw-btn gw-btn-ghost text-xs px-2 py-1 opacity-30" aria-disabled="true">&larr; Prev</span>{% endif %}

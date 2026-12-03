@@ -733,7 +733,7 @@ class TestAdmin:
     def test_the_card_is_on_the_settings_tab(self, client, admin_user):
         body = client.get("/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         card = body.index('id="weekly-reports"')
-        assert body.index('data-panel="settings"') < card < body.index("gwTabs('adminTabs'")
+        assert body.index('data-panel="settings"') < card < body.index("gwSideNav('adminTabs', 'adminTab'")
         assert card > body.index('data-panel="security"')
         assert 'action="/admin/reports/usage"' in body and 'action="/admin/reports/guardrail"' in body
         assert "/admin/reports/guardrail/preview" in body

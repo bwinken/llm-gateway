@@ -287,7 +287,7 @@ class TestTwoLists:
         from tests.conftest import web_auth_header
 
         page = client.get("/dashboard", headers=web_auth_header(sub="testuser")).text
-        return page[page.index("On-Prem Models"):page.index("API examples")]
+        return page[page.index("On-Prem Models"):page.index('data-panel="usage"')]
 
     def test_both_are_on_unless_unticked(self, client, test_user):
         assert {"test-llm", "test-vlm", "azure-gpt-4", "bedrock-claude"} <= set(self._api(client))

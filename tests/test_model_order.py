@@ -1,5 +1,5 @@
 """One display order for models (app/services/model_order.py), used by the
-welcome page, the dashboard's model tables and its Cost by Model card."""
+dashboard's model tables and its Cost by Model card."""
 
 from __future__ import annotations
 
@@ -94,12 +94,6 @@ class TestDashboardTables:
         routing = {"emb": _route("embedding", host="e"), "chat": _route("llm", host="l")}
         body = self._dashboard(client, test_user, routing)
         assert body.index("LLM (Chat)") < body.index("Embedding")
-
-    def test_welcome_page_uses_the_same_order(self, client, test_user):
-        routing = {n: _route(host=n) for n in ("qwen3-32b", "qwen3-8b")}
-        with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
-            body = client.get("/", headers=web_auth_header(sub=test_user.username)).text
-        assert body.index("qwen3-8b") < body.index("qwen3-32b")
 
 
 class TestCostByModelFollowsTheTables:

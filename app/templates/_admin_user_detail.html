@@ -20,13 +20,13 @@
             title="{{ title_on if granted else title_off }}">{{ label }}</button>
 </form>
 {% endmacro %}
-{% set BACKEND = {'vllm': ('On-prem', '#3dd68c'), 'azure': ('Azure', '#a78bfa'), 'bedrock': ('AWS', '#ff9933')} %}
+{% set BACKEND = {'vllm': ('On-prem', 'rgb(var(--gw-ag))'), 'azure': ('Azure', 'rgb(var(--gw-av))'), 'bedrock': ('AWS', 'rgb(var(--gw-ao))')} %}
 <div class="ud" data-ud-user="{{ u.id }}" data-uid="{{ u.id }}" data-username="{{ u.username }}"
      data-um-kind="{{ 'apps' if is_apps else 'users' }}"
      data-azure="{{ 'true' if u.can_use_azure else 'false' }}" data-bedrock="{{ 'true' if u.can_use_bedrock else 'false' }}">
     <header class="ud-head">
         <div class="flex items-start gap-3 min-w-0">
-            <div class="h-10 w-10 rounded-lg flex-shrink-0 flex items-center justify-center font-bold {{ 'bg-[rgba(99,152,255,0.1)] text-ab' if u.is_service_account else 'bg-[rgba(167,139,250,0.1)] text-av' }}">
+            <div class="h-10 w-10 rounded-lg flex-shrink-0 flex items-center justify-center font-bold {{ 'bg-[rgb(var(--gw-ab) / 0.1)] text-ab' if u.is_service_account else 'bg-[rgb(var(--gw-av) / 0.1)] text-av' }}">
                 {{ u.username[:1]|upper }}
             </div>
             <div class="min-w-0">
@@ -57,7 +57,7 @@
                     <input id="udLimit" type="number" step="0.1" min="0" name="new_limit" value="{{ u.daily_limit_usd }}"
                            data-autosave data-saved="{{ u.daily_limit_usd }}"
                            title="Enter or leave the field to save; Esc to undo"
-                           class="gw-input w-28 text-sm font-mono py-1 px-2">
+                           class="gw-input w-28 text-sm tabular-nums py-1 px-2">
                 </div>
             </form>
             {# Always rendered, hidden without cloud access: granting Azure / AWS
@@ -73,7 +73,7 @@
                            data-autosave data-saved="{{ u.cloud_daily_limit_usd if u.cloud_daily_limit_usd is not none else '' }}"
                            placeholder="{{ ('%g'|format(cloud_daily_limit)) ~ ' (default)' if cloud_daily_limit is not none else 'no cap' }}"
                            title="Enter or leave the field to save; Esc to undo"
-                           class="gw-input w-36 text-sm font-mono py-1 px-2">
+                           class="gw-input w-36 text-sm tabular-nums py-1 px-2">
                 </div>
             </form>
         </div>
@@ -153,11 +153,11 @@
     <section class="ud-sec">
         <h3 class="ud-h">Today</h3>
         <div class="flex items-baseline justify-between">
-            <span class="text-2xl font-mono font-bold text-t1">{{ money(d.today.total_cost_usd) }}</span>
+            <span class="text-2xl tabular-nums font-bold text-t1">{{ money(d.today.total_cost_usd) }}</span>
             <span class="text-xs text-t4">of ${{ '%g'|format(u.daily_limit_usd) }} daily limit · {{ d.today.total_requests }} requests</span>
         </div>
         {% set pct = d.limit_share if d.limit_share is not none else 100 %}
-        <div class="ud-bar mt-2"><div style="width:{{ [pct, 100]|min }}%;background:{{ '#ff5c5c' if pct >= 100 else '#f5a623' if pct >= 80 else '#3dd68c' }}"></div></div>
+        <div class="ud-bar mt-2"><div style="width:{{ [pct, 100]|min }}%;background:{{ 'rgb(var(--gw-ar))' if pct >= 100 else 'rgb(var(--gw-aa))' if pct >= 80 else 'rgb(var(--gw-ag))' }}"></div></div>
         <div class="text-[11px] text-t4 mt-1">
             {% if d.limit_share is none %}$0 budget: every request is refused.
             {% elif pct >= 100 %}<span class="text-ar">Limit reached: requests get 429 until local midnight.</span>
@@ -165,9 +165,9 @@
         </div>
         {% if d.cloud %}
         <div class="text-xs text-t3 mt-2">
-            Cloud today <span class="font-mono text-t2">{{ money(d.cloud_spent) }}</span>
+            Cloud today <span class="tabular-nums text-t2">{{ money(d.cloud_spent) }}</span>
             {% if d.cloud_limit is none %}· no cloud cap
-            {% else %}of <span class="font-mono">${{ '%g'|format(d.cloud_limit) }}</span>{% if u.cloud_daily_limit_usd is none %} <span class="text-t4">(default)</span>{% endif %}{% endif %}
+            {% else %}of <span class="tabular-nums">${{ '%g'|format(d.cloud_limit) }}</span>{% if u.cloud_daily_limit_usd is none %} <span class="text-t4">(default)</span>{% endif %}{% endif %}
         </div>
         {% endif %}
     </section>
@@ -175,7 +175,7 @@
     <section class="ud-sec">
         <div class="flex items-baseline justify-between">
             <h3 class="ud-h">Last 30 days</h3>
-            <span class="text-xs text-t4"><span class="font-mono text-t2">{{ money(d.total_30d) }}</span> · {{ d.requests_30d }} requests · active {{ d.active_days }} d</span>
+            <span class="text-xs text-t4"><span class="tabular-nums text-t2">{{ money(d.total_30d) }}</span> · {{ d.requests_30d }} requests · active {{ d.active_days }} d</span>
         </div>
         {# Daily spend as bars, drawn here: no chart library for 30 rectangles. #}
         {% set peak = (d.trend | map(attribute='cost') | max) or 0 %}
@@ -184,22 +184,22 @@
             {% set h = (day.cost / peak * 60) if peak else 0 %}
             <rect x="{{ loop.index0 * 10 + 1 }}" y="{{ 64 - ([h, 1.5 if day.reqs else 0]|max) }}" width="8"
                   height="{{ [h, 1.5 if day.reqs else 0]|max }}" rx="1.5"
-                  fill="{{ '#3dd68c' if loop.last else 'rgba(61,214,140,0.45)' }}"><title>{{ day.date }}: {{ money(day.cost) }} · {{ day.reqs }} requests</title></rect>
+                  fill="{{ 'rgb(var(--gw-ag))' if loop.last else 'rgb(var(--gw-ag) / 0.45)' }}"><title>{{ day.date }}: {{ money(day.cost) }} · {{ day.reqs }} requests</title></rect>
             {% endfor %}
         </svg>
-        <div class="flex justify-between text-[10px] font-mono text-t4"><span>{{ d.trend[0].date[5:] }}</span><span>today</span></div>
+        <div class="flex justify-between text-[10px] tabular-nums text-t4"><span>{{ d.trend[0].date[5:] }}</span><span>today</span></div>
 
         {% if d.models %}
         <table class="ud-table mt-3">
             <thead><tr><th>Model</th><th class="text-right">Reqs</th><th class="text-right" title="Share of the input tokens the prompt cache served (weighted by tokens); w: share written to the cache. Recorded from 2026-12-01.">Cache hit</th><th class="text-right">Cost</th><th style="width:30%">Share</th></tr></thead>
             <tbody>
             {% for m in d.models %}
-            {% set b = BACKEND.get(m.backend, (m.backend, '#9aa1b3')) %}
+            {% set b = BACKEND.get(m.backend, (m.backend, 'rgb(var(--gw-t3))')) %}
             <tr>
                 <td class="truncate" style="max-width:11rem"><span class="inline-block w-2 h-2 rounded-full mr-1.5" style="background:{{ b[1] }}" title="{{ b[0] }}"></span><code class="text-t1">{{ m.model }}</code></td>
-                <td class="text-right font-mono text-t3">{{ m.requests }}</td>
-                <td class="text-right font-mono text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}–{% endif %}{% if m.cache_write is defined %} <span class="text-t4">w {{ m.cache_write }}%</span>{% endif %}</td>
-                <td class="text-right font-mono text-t2">{{ money(m.cost) }}</td>
+                <td class="text-right tabular-nums text-t3">{{ m.requests }}</td>
+                <td class="text-right tabular-nums text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}–{% endif %}{% if m.cache_write is defined %} <span class="text-t4">w {{ m.cache_write }}%</span>{% endif %}</td>
+                <td class="text-right tabular-nums text-t2">{{ money(m.cost) }}</td>
                 <td><div class="ud-bar ud-bar-thin"><div style="width:{{ m.share }}%;background:{{ b[1] }}"></div></div></td>
             </tr>
             {% endfor %}
@@ -215,9 +215,9 @@
         <h3 class="ud-h">Client notices <span class="text-t4 font-normal normal-case">last 15 days</span></h3>
         {% for v in d.violations %}
         <div class="flex items-center gap-2 text-xs py-1">
-            <code class="text-[10px] px-1 rounded {{ 'text-t4 bg-n3' if v.resolved else 'text-aa' }}" style="{{ '' if v.resolved else 'background:rgba(245,166,35,0.1)' }}">{{ v.rule_id }}</code>
+            <code class="text-[10px] px-1 rounded {{ 'text-t4 bg-n3' if v.resolved else 'text-aa' }}" style="{{ '' if v.resolved else 'background:rgb(var(--gw-aa) / 0.1)' }}">{{ v.rule_id }}</code>
             <span class="{{ 'text-t4' if v.resolved else 'text-t2' }} flex-1 truncate">{{ v.name }}</span>
-            <span class="text-t4 font-mono whitespace-nowrap">{{ d.local_label(v.last_seen_at)[5:16] }}</span>
+            <span class="text-t4 tabular-nums whitespace-nowrap">{{ d.local_label(v.last_seen_at)[5:16] }}</span>
             <span class="whitespace-nowrap {{ 'text-ag' if v.resolved else 'text-aa' }}">{{ 'fixed' if v.resolved else 'open' }}</span>
         </div>
         {% else %}
@@ -229,7 +229,7 @@
         <div class="flex items-center gap-2 text-xs py-1">
             <span class="{{ 'text-ar' if a.severity == 'critical' else 'text-aa' if a.severity == 'warning' else 'text-t3' }}">{{ a.severity }}</span>
             <span class="text-t2 flex-1">{{ a.rule | replace('_', ' ') }}</span>
-            <span class="text-t4 font-mono">{{ a.at[5:16] }}</span>
+            <span class="text-t4 tabular-nums">{{ a.at[5:16] }}</span>
             <span class="text-t4">{{ a.status }}</span>
         </div>
         {% endfor %}
@@ -257,13 +257,13 @@
         <h3 class="ud-h">Recent changes and activity</h3>
         {% for r in d.audit %}
         <div class="ud-audit">
-            <span class="text-t4 font-mono whitespace-nowrap">{{ r.at[5:16] }}</span>
+            <span class="text-t4 tabular-nums whitespace-nowrap">{{ r.at[5:16] }}</span>
             <span class="text-t2 truncate" title="{{ r.method }} {{ r.path }}{% if r.summary %} · {{ r.summary }}{% endif %}">
                 {{ r.route | replace('/admin/users/{user_id}/', '') | replace('/admin/users/{user_id}', 'account') }}
                 {% if r.summary %}<span class="text-t4"> · {{ r.summary }}</span>{% endif %}
             </span>
             <span class="text-t4 truncate">{{ r.actor or '—' }}</span>
-            <span class="font-mono {{ 'text-t4' if r.status < 400 else 'text-ar' }}">{{ r.status }}</span>
+            <span class="tabular-nums {{ 'text-t4' if r.status < 400 else 'text-ar' }}">{{ r.status }}</span>
         </div>
         {% else %}
         <div class="text-xs text-t4">Nothing recorded.</div>

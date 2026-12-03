@@ -136,7 +136,7 @@ OPENAPI_TAGS = [
     {"name": "health", "description": "Liveness, readiness and metrics, and the API versions the gateway serves "
      "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway)."},
     {"name": "web", "description": "The dashboard: its page, what only a signed-in person may do (a key in full, "
-     "regenerating one, the scripts), and the welcome and setup pages. SSO only. The dashboard's data as JSON is the "
+     "regenerating one, the scripts), `/` (a redirect to it) and the setup page. SSO only. The dashboard's data as JSON is the "
      "`account` group."},
     {"name": "admin", "description": "The admin pages and their API (SSO, admin scope)."},
 ]

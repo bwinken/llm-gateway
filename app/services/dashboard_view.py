@@ -297,41 +297,6 @@ def shown_model_changes(session: Session, user: User) -> list[dict]:
     return changes
 
 
-def welcome_models() -> tuple[dict[str, list[dict]], str]:
-    """The welcome page's model list: the on-prem models that are shown
-    (not ``hidden``), by type in catalog order, each with its capability
-    flags and billed prices; and the alias its examples use (the first
-    chat model, ``""`` when there is none)."""
-    pricing_map = get_pricing_snapshot()
-    order = _display_positions()["vllm"]
-    models_by_type: dict[str, list[dict]] = {}
-    for alias, route in get_model_routing_snapshot().items():
-        if route.get("hidden"):
-            continue
-        model_type = route["type"]
-        in_price, out_price = resolve_prices(route, model_type, pricing_map)
-        models_by_type.setdefault(model_type, []).append({
-            "alias": alias,
-            "display_name": route.get("display_name", ""),
-            "context_window": route.get("context_window"),
-            "max_output_tokens": route.get("max_output_tokens"),
-            "supports_tools": route.get("supports_tools", False),
-            "supports_vision": route.get("supports_vision", False),
-            "supports_prompt_caching": route.get("supports_prompt_caching", False),
-            "is_reasoning": route.get("is_reasoning", False),
-            "position": order.get(alias),
-            "input_price": in_price,
-            "output_price": out_price,
-        })
-    for models in models_by_type.values():
-        models.sort(key=_catalog_sort_key)
-    models_by_type = _by_type(models_by_type)
-    first_model = next(
-        (models[0]["alias"] for t in ("llm", "vlm") if (models := models_by_type.get(t))), "",
-    )
-    return models_by_type, first_model
-
-
 def _onprem_groups(pricing_map: dict, order: dict[str, dict[str, int]]) -> dict[str, list[dict]]:
     """The dashboard's on-prem model table, keyed by raw type (hidden models
     skipped). Each entry carries the optional metadata for the capability
@@ -477,7 +442,7 @@ def page_context(session: Session, user: User) -> dict:
         cloud_limit=cloud_limit,
         cloud_today_cost=round(cloud_today_cost, 4),
         cloud_usage_percent=round(cloud_usage_percent, 1),
-        trend_data=get_daily_trends(session, user.id),
+        trend_data=get_daily_trends(session, user.id, by_backend=True),
         model_breakdown_groups=model_breakdown_groups,
         today_str=datetime.now(LOCAL_TZ).strftime("%Y-%m-%d"),
         owned_apps=owned_apps,

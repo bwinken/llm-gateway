@@ -32,7 +32,7 @@ class TestSetupPageSwitch:
     """``SETUP_PAGE_ENABLED=false``: a site whose users are not on Windows
     takes the page, its installer and every link to it out."""
 
-    PAGES = ("/", "/dashboard")
+    PAGES = ("/dashboard",)
 
     def test_on_by_default(self, client, db_session, test_user):
         headers = web_auth_header(sub="testuser")

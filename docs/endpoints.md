@@ -203,6 +203,8 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 
 ### 其他頁面
 
+`GET /` 不再是頁面：它把登入的人轉到 `/dashboard`（302），原本歡迎頁的使用說明在 dashboard 的 *How to use* 區段。路由留著，書籤和舊連結照樣能用。
+
 | 端點 | Handler |
 |---|---|
 | `GET /` | `web_ui.index` |

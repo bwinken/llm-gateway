@@ -443,8 +443,8 @@ api_key = ""                        # decider's server checks no key
 # ==========================================
 # Display order (optional)
 # ==========================================
-# The order models are listed in on the welcome page, the dashboard (model
-# tables and Cost by Model) and Admin → Model Config. One list of aliases per
+# The order models are listed in on the dashboard (model tables and Cost by
+# Model) and in Admin → Model Config. One list of aliases per
 # backend; easiest to arrange by dragging in Model Config → Display order.
 # Models are always grouped by type (llm, vlm, embedding, ...); within a
 # type the listed ones come first in this order, then any model left out,

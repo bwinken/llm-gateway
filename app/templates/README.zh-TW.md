@@ -7,7 +7,7 @@
 ## 頁面一覽
 
 ```
-/                    → Welcome 首頁（需 read 或 admin scope）
+/                    → 轉到 /dashboard（需 read 或 admin scope）
 /dashboard           → 使用者 Dashboard（需 read 或 admin scope）
 /admin               → 管理面板（需 admin scope）
 /admin/models        → 模型設定（需 admin scope）
@@ -18,49 +18,35 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 
 ---
 
-## `/` — Welcome 首頁
-
-**檔案**：`welcome.html` ← `web_ui.py`
-**權限**：JWT scope 含 `read` 或 `admin`
-
-### 頁面區塊
-
-| 區塊 | 說明 |
-|---|---|
-| **Hero** | 標題 + 副標題 + Go to Dashboard 與 First-Time Setup（`/setup`）按鈕，以及「Install Claude Code」連結 |
-| **Quick Start** | 三步驟引導：Get Your API Key → Point Your SDK → Make Requests |
-| **Code Example** | Python Chat Completions 範例，含使用者的 API key 和實際 host |
-| **Available Endpoints** | 7 列 API 端點表格：Chat Completions、Responses、Embeddings、Rerank、Score、System One（`POST /v1/systemone`）、Models（`GET /v1/models`），每列標示可服務的模型類型 |
-| **Available Models** | 依類型分組、顏色標示的地端模型清單（來自 `MODEL_ROUTING`，略過 `hidden`）；每張卡片顯示管理員設定的 metadata badge（`display_name`、`context_window`、`reasoning`、`tools`、`vision`、`cache`、`max_output_tokens`） |
-| **Feature Cards** | 三張特色卡片：Health-Aware Routing、Usage Tracking、Drop-In Compatible |
-
----
-
 ## `/dashboard` — 使用者 Dashboard
 
 **檔案**：`dashboard.html` ← `dashboard/page.py`（資料：`services/dashboard_view.py`；同一份資料的 JSON：`/dashboard/api/*`）
 **權限**：JWT scope 含 `read` 或 `admin`
 
-預算主卡固定在上方；下半部由 `gwTabs('dashTabs', 'dashTab')` 切成兩個分頁（**Models** 為預設，另一個是 **Usage**，見 [`base.html`](#basehtml--base-layout)）。Models 分頁標籤顯示「N down」/「N queueing」，Usage 分頁標籤顯示本月費用。
+頁面有淺色與深色兩種主題（`page_themes`；所有顏色都是主題變數，圖表用 `gwColor` 讀顏色，並在 `gw:theme` 時重畫）。左側是側邊導覽（`lg` 以下變成頁面上方的一列區段），列出各區段，由 `gwTabs('dashTabs', 'dashTab')` 一次顯示一個（見 [`base.html`](#basehtml--base-layout)）：**Models**（預設；顯示「N down」/「N queueing」）、**Usage**（本月費用）、**Service accounts**（只有名下有服務帳號的人才有）和 **How to use**。展開中的區段下方列出它的各部分（`data-jump`：開啟該區段並捲到那一部分；捲動時標出目前看到的部分），區段下方另有 *My API key*、*Set up Claude Code* 與 API reference（`/docs`）的連結；最上面的按鈕可以把它收成只剩圖示（`base.html` 的 `gwSideNav`，每個瀏覽器各自記住）。頁首、一張 *Needs your attention* 卡片與預算主卡固定在各區段上方。
 
 ### 頁面區塊
 
 | 區塊 | 分頁 | 說明 |
 |---|---|---|
 | **Header** | — | 「Set up Claude Code」連結（→ `/setup`）與 **My API Key** 按鈕（開啟 key modal） |
-| **Get started** | — | 帳號本月尚無任何請求時才顯示，連到 `/setup` |
-| **Action needed** | — | 這個帳號的 client rule 通知（`_client_notices.html`），有未處理項目時才顯示。最上面只有**一組** patch 下載（`.bat` / `.sh`），修正所有腳本能修的項目，並標明哪些通知不在腳本範圍內；有兩則以上時另有 *I've applied everything*。每一列說明一則通知、列出手動設定用的變數，並有 *I've applied it*；各列沒有自己的下載 |
-| **Please regenerate your API key** | — | 使用者自己的 key，或他擁有的服務帳號的 key，早於目前的 256 bits 格式時顯示（`schema.is_legacy_api_key`）。請他在方便更新 client 設定時重新產生；不強制，舊 key 照常可用。使用者重新產生自己的 key 後當場移除 |
-| **Spent today（預算主卡）** | — | 今日費用對比 `daily_limit_usd`、Remaining、距重置（當地午夜）時間，以及依比例變色的進度條（ok < 70 % · warn < 90 % · crit < 100 % · over）。`daily_limit_usd = 0` 時顯示 "No daily budget on this account"。使用者可用任一雲端後端時（token 帶 admin scope 的人一律可用），下方多一列 **On-prem / Azure / AWS Bedrock** 分欄，只列出使用者有權使用的後端；另有 **Cloud (Azure + AWS)** 列，顯示今日雲端合計費用對比使用者的雲端上限（`deps.effective_cloud_limit`；無上限時不顯示） |
+| **Needs your attention** | — | 一張卡片，每件事一個項目、左側一條顏色，沒有事就沒有卡片：gateway 換掉的 key、舊格式的 key、client rule 通知、模型更換，以及 *Get started*（帳號本月尚無任何請求時，連到 `/setup`）。client rule 通知（`_client_notices.html`），有未處理項目時才顯示。最上面只有**一組** patch 下載（`.bat` / `.sh`），修正所有腳本能修的項目，並標明哪些通知不在腳本範圍內；有兩則以上時另有 *I've applied everything*。每一列說明一則通知、列出手動設定用的變數，並有 *I've applied it*；各列沒有自己的下載 |
+| ↳ **Please regenerate your API key** | — | 使用者自己的 key，或他擁有的服務帳號的 key，早於目前的 256 bits 格式時顯示（`schema.is_legacy_api_key`）。請他在方便更新 client 設定時重新產生；不強制，舊 key 照常可用。使用者重新產生自己的 key 後當場移除 |
+| **Spent today（預算主卡）** | — | 今日費用對比 `daily_limit_usd`、Remaining、距重置（當地午夜）時間，以及一條進度條（Remaining 依比例變色：ok < 70 % · warn < 90 % · crit < 100 % · over）。`daily_limit_usd = 0` 時顯示 "No daily budget on this account"。使用者可用任一雲端後端時（token 帶 admin scope 的人一律可用），進度條依後端分段（on-prem 綠、Azure 紫、AWS 橘），下方圖例列出各後端金額，只列使用者有權使用的後端；另有一條細的 **Cloud (Azure + AWS)** 線，顯示今日雲端合計費用對比使用者的雲端上限（`deps.effective_cloud_limit`；無上限時不顯示） |
 | **This month** | — | 本月費用、請求數、Tokens in / out（附今日數字） |
-| **On-Prem Models** | Models | 所有未隱藏的 vLLM 模型，依類型分組、依價格排序：ONLINE / DOWN、即時負載（來自 `/metrics` 的 running / queued）、Context、Max Out、實際計費的 In / Out $/1M（per-model → per-type → default，與計費一致）、能力 badge（`reasoning`、`tools`、`vision`、`cache`）。標題列顯示 online / queueing / down 數量與 base URL |
-| **Azure OpenAI Models** | Models | 僅當 `can_use_azure`，或 token 帶 admin scope 時顯示。未隱藏的 `[azure_models.*]` 依類型分組、依價格排序（Context、In / Out $/1M、能力 badge），base URL 為 `/azure/v1`。有權限但尚未設定任何模型時顯示 "Contact your administrator" |
-| **AWS Bedrock Models** | Models | 同 Azure，條件為 `can_use_bedrock`（或 token 帶 admin scope）、來源為 `[bedrock_models.*]`，base URL 為 `/aws/v1` |
-| **API examples** | Models | 預設收合的 `<details>`：Chat Completions、Embeddings、Rerank、Score 範例，含使用者的 API key 和 host；有設定 `systemone` 模型時才顯示 System One（TypeSafe SDK） |
-| **Usage Trend** | Usage | Chart.js 圖表，近 30 天趨勢，可切換 Requests / Cost (USD) |
+| **Base URL** | Models | 所有模型共用的唯一 base URL，不含 `/v1`（每個模型路由有沒有 `/v1` 前綴都能用；由模型名稱決定後端；不再列 `/azure/v1`、`/aws/v1`），附 Copy，以及卡片上能力字母的圖例（T tools、R reasoning、V vision、C prompt cache） |
+| **On-Prem Models** | Models | 每個未隱藏的 vLLM 模型一張卡片，依類型分組（各類型並排，一組的寬度等於它的卡片數），順序照唯一的顯示順序：名稱與複製鈕、顯示名稱、實際計費的 in / out 每 1M 價格（per-model → per-type → default，與計費一致）、context 與 max out（`128K · 32K out`）、狀態（available 與 running 數、queued、busy，或 down 與其請求改送的模型）、能力字母。down 或 busy 的卡片為紅色，排隊中為琥珀色。標題列顯示 online / queueing / down 數量 |
+| **Azure OpenAI Models** | Models | 僅當 `can_use_azure`，或 token 帶 admin scope 時顯示。未隱藏的 `[azure_models.*]` 以同樣的卡片呈現（價格、context、能力；沒有健康檢查，顯示 *Managed service*）。有權限但尚未設定任何模型時顯示 "Contact your administrator" |
+| **AWS Bedrock Models** | Models | 同 Azure，條件為 `can_use_bedrock`（或 token 帶 admin scope）、來源為 `[bedrock_models.*]` |
+| **Usage Trend** | Usage | Chart.js 長條圖，近 30 天，依後端（地端 / Azure / AWS）堆疊，可切換 Cost (USD) / Requests |
 | **Cost by Model** | Usage | 依後端（On-Prem / Azure / AWS Bedrock）分組的各模型費用，含占比條與甜甜圈圖；This Month / Today 切換與 Refresh 按鈕都會呼叫 `GET /dashboard/api/model-breakdown?period=month\|day` 並原地重繪。使用者無權使用的後端不列入 |
 | **Daily Breakdown** | Usage | 近 30 天有請求的日子：請求數、費用、input / output tokens |
-| **Service accounts** | Service accounts（獨立分頁，只有名下有服務帳號的人看得到） | 每個服務帳號一張卡片：截斷的 API key 與 Copy、Regenerate，每日上限，本月費用 / 請求數 / tokens，以及本月各模型的用量表（後端、請求數、tokens、費用、占該帳號當月的比例） |
+| **Connect** | How to use | 唯一的 base URL（根網址：每個模型路由有沒有 `/v1` 都能用，所以 OpenAI SDK、Claude Code、Anthropic SDK 都用它）附 Copy，以及 key 怎麼送（`Authorization: Bearer` 或 `x-api-key`） |
+| **Protocols** | How to use | OpenAI 相容、Anthropic Messages、rerank / score，全部用同一個位址：由模型名稱決定後端 |
+| **Endpoints** | How to use | 模型 API 的各路由與各自服務的模型類型，以及帳號端點（`/v1/me`、`/v1/status`、`/v1/usage`） |
+| **Examples** | How to use | Python（OpenAI SDK）、curl、Anthropic SDK、Claude Code 的 `settings.json`、embeddings 與 rerank，用的是這個帳號自己的第一個 chat / embedding / reranker 模型。範例裡從不放 key：讀 `GATEWAY_API_KEY` |
+| **Limits and errors** | How to use | 每日上限與它的 429、並行上限的 429、以 `X-Model-Fallback` 告知的備援、401 / 403 |
+| **Service accounts** | Service accounts（獨立區段，只有名下有服務帳號的人看得到） | 每個服務帳號一張卡片：截斷的 API key 與 Copy、Regenerate，每日上限，本月費用 / 請求數 / tokens，以及本月各模型的用量表（後端、請求數、tokens、費用、占該帳號當月的比例） |
 
 ### 可執行操作
 
@@ -84,7 +70,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 **檔案**：`admin.html` ← `admin/page.py`
 **權限**：JWT scope 含 `admin`
 
-分頁列上方只有 **Needs attention** 摘要列：一個 `<details>`，收合時是一行統計（在 Overview 預設展開、其他分頁預設收合，跟著 `gw:tab` 事件切換），所以頁面一打開就看得到分頁列。下方是共用的 `_admin_tabs.html` 分頁列：**Overview / Users / Clients / Security / Limits / Settings**（透過 `gwTabs('adminTabs', 'adminTab')` 在頁內切換），以及 **Models**（連到獨立的 `/admin/models` 頁面）。分頁標籤：Users 顯示「N blocked」/「N near limit」（否則顯示帳號總數）；並行上限開啟時 Limits 顯示「limit: monitor|enforce」。
+淺色、深色兩種主題都支援。左邊是共用的 `_admin_tabs.html` 側邊導覽：**Overview / Users / Clients / Security / Limits / Settings**（透過 `gwSideNav('adminTabs', 'adminTab', 'adminPanels', …)` 在頁內切換，目前分頁的各區塊列在它下面，點了就跳過去），以及 **Models** / **Guide**（連到獨立頁面）；可收成只剩圖示的窄版。各區塊上方只有 **Needs attention** 摘要列：一個 `<details>`，收合時是一行統計（在 Overview 預設展開、其他分頁預設收合，跟著 `gw:tab` 事件切換），所以頁面一打開就看得到目前的區塊。分頁標籤：Users 顯示「N blocked」/「N near limit」（否則顯示帳號總數）；並行上限開啟時 Limits 顯示「limit: monitor|enforce」。
 
 ### 頁面區塊
 
@@ -145,7 +131,7 @@ Actions 欄的每個按鈕都會先要求確認。原地更新的切換按鈕（
 **檔案**：`admin_models.html` ← `admin/model_config.py`
 **權限**：JWT scope 含 `admin`
 
-建構在 `GET` / `PUT /admin/api/config` 之上的主從式（master–detail）編輯器，上方使用同一個 `_admin_tabs.html` 分頁列（Overview / Users / Clients / Security / Limits / Settings 連回 `/admin#<tab>`；Models 為作用中）。刻意做成獨立頁面：它的 URL hash 就是目前選取的項目，而且未儲存變更的離頁警告必須在換頁時觸發。
+建構在 `GET` / `PUT /admin/api/config` 之上的主從式（master–detail）編輯器，左邊使用同一個 `_admin_tabs.html` 側邊導覽（Overview / Users / Clients / Security / Limits / Settings 連回 `/admin#<tab>`；Models 為作用中）。刻意做成獨立頁面：它的 URL hash 就是目前選取的項目，而且未儲存變更的離頁警告必須在換頁時觸發。
 
 ### 頁面區塊
 
@@ -212,11 +198,11 @@ Admin 在 auth 階段免檢查停用旗標，因此這頁永遠不會擋到 admi
 - **Support Bot 按鈕** — 右下角浮動連結，只在有設定 `support_bot_url`（Admin → Site Links）時顯示；透過 `get_site_links` 模板全域函式讀取
 - **`gwTabs(barId, storageKey)`** — 頁面分頁：分頁列中的按鈕帶 `data-tab="x"`，面板帶 `data-panel="x"`（多個面板可共用同一名稱）。目前分頁取自 URL hash，否則取 `sessionStorage[storageKey]`（表單 POST 會 redirect 到不帶 hash 的網址），再否則為第一個分頁。每次切換後觸發 `resize` 事件，讓隱藏分頁內的圖表正確計算尺寸
 - **Tooltip** — 任何帶 `gw-tip` + `data-tip` 的元素（長文字加 `gw-tip-wide`）
-- **前端檔案** — Tailwind CSS、Chart.js、Plus Jakarta Sans + JetBrains Mono 字型，都在 `app/static/`，用 `static_url(...)` 引用，不再從 CDN 載入。模板加了新的 class 之後，執行 `bash scripts/build_css.sh` 並 commit 樣式表（[docs/frontend-build.md](../../docs/frontend-build.md)）
+- **前端檔案** — Tailwind CSS、Chart.js、Roboto + Roboto Mono 字型，都在 `app/static/`，用 `static_url(...)` 引用，不再從 CDN 載入。模板加了新的 class 之後，執行 `bash scripts/build_css.sh` 並 commit 樣式表（[docs/frontend-build.md](../../docs/frontend-build.md)）
 
-### `_admin_tabs.html` — 管理分頁列
+### `_admin_tabs.html` — 管理側邊導覽
 
-由 `admin.html`（`on_admin_page = true`：Overview / Users / Clients / Security / Limits / Settings 為 `data-tab` 按鈕）與 `admin_models.html`（`on_admin_page = false`：改為連到 `/admin#<tab>` 的連結）引入。其後是兩個連到獨立頁面的連結：**Models**（`/admin/models`）與 **Guide**（`/admin/guide`，該頁設定 `admin_section = 'guide'`，讓自己的分頁顯示為作用中）。
+依序是快速搜尋、各分頁、Models 與 Guide，以及 *My dashboard*；可收成只剩圖示（`gwSideNav`，記在 `localStorage` 的 `gw-side`）。由 `admin.html`（`on_admin_page = true`：Overview / Users / Clients / Security / Limits / Settings 為 `data-tab` 按鈕）與 `admin_models.html`（`on_admin_page = false`：改為連到 `/admin#<tab>` 的連結）引入。其後是兩個連到獨立頁面的連結：**Models**（`/admin/models`）與 **Guide**（`/admin/guide`，該頁設定 `admin_section = 'guide'`，讓自己的分頁顯示為作用中）。
 
 ### 片段模板（Partials）
 

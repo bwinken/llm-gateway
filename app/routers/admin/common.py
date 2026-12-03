@@ -36,7 +36,7 @@ templates.env.globals["get_site_links"] = get_site_links
 templates.env.globals["setup_page_enabled"] = setup_page_enabled
 templates.env.globals["static_url"] = static_url
 # _admin_tabs.html (on /admin, /admin/models and /admin/guide) builds the
-# quick search and the section bar from this one list.
+# quick search and the side navigation's section links from this one list.
 templates.env.globals["admin_nav_index"] = admin_nav.index
 
 

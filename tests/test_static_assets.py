@@ -43,7 +43,7 @@ class TestNothingFromOutside:
     def test_the_fonts_stylesheet_names_files_that_exist(self, client):
         css = client.get("/static/fonts/fonts.css").text
         files = re.findall(r"url\(\./([^)]+\.woff2)\)", css)
-        assert len(files) >= 14
+        assert len(files) >= 10  # Roboto 400 / 500 / 700, Roboto Mono 400 / 500
         for name in files:
             assert client.get(f"/static/fonts/{name}").status_code == 200, name
 
@@ -112,7 +112,6 @@ _PAGE_PARTS = {
     "admin_guide.html": ["_admin_tabs.html"],
     "dashboard.html": ["_client_notices.html", "_model_changes.html"],
     "setup.html": [],
-    "welcome.html": [],
     "disabled.html": [],
 }
 # The prefixes of the classes the pages define themselves.

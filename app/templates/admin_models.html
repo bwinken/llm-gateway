@@ -1,55 +1,61 @@
 {% extends "base.html" %}
+{# Drawn for both themes: every colour on this page, its partials and its scripts is a
+   theme variable (--gw-*; gwColor in a chart). Keep it so before adding a colour. #}
+{% set page_themes = "light dark" %}
 
 {% block content %}
 <style>
     .mc-item { width: 100%; text-align: left; border-radius: 8px; padding: 7px 10px; transition: background 0.15s; border: 1px solid transparent; }
-    .mc-item:hover { background: rgba(255,255,255,0.03); }
-    .mc-item.active { background: rgba(99,152,255,0.10); border-color: rgba(99,152,255,0.22); }
-    .mc-section { border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; background: rgba(255,255,255,0.012); }
-    .mc-section > h3 { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #9aa1b3; }
-    .mc-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: #9aa1b3; }
-    .mc-hint { font-size: 11px; color: #7b8296; }
+    .mc-item:hover { background: rgb(var(--gw-t1) / 0.03); }
+    .mc-item.active { background: rgb(var(--gw-ab) / 0.10); border-color: rgb(var(--gw-ab) / 0.22); }
+    .mc-section { border: 1px solid rgb(var(--gw-t1) / 0.05); border-radius: 12px; background: rgb(var(--gw-t1) / 0.012); }
+    .mc-section > h3 { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: rgb(var(--gw-t3)); }
+    .mc-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: rgb(var(--gw-t3)); }
+    .mc-hint { font-size: 11px; color: rgb(var(--gw-t4)); }
     .mc-secret { -webkit-text-security: disc; }
-    .mc-req::after { content: " *"; color: #ff5c5c; }
-    .mc-bad { border-color: rgba(255,92,92,0.45) !important; }
+    .mc-req::after { content: " *"; color: rgb(var(--gw-ar)); }
+    .mc-bad { border-color: rgb(var(--gw-ar) / 0.45) !important; }
     .mc-pill { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border-radius: 5px; font-size: 10px; font-weight: 600; line-height: 16px; }
-    .mc-kbd { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1); color: #9aa1b3; }
+    .mc-kbd { font-family: "Roboto Mono", monospace; font-size: 10px; padding: 1px 5px; border-radius: 4px; border: 1px solid rgb(var(--gw-t1) / 0.1); color: rgb(var(--gw-t3)); }
     /* Left list: compact one-line rows under sticky, foldable group headers. */
     .mc-row { padding: 5px 8px; }
-    .mc-group-h { position: sticky; top: 0; z-index: 2; background: #15161d; display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; }
-    .mc-fold { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #9aa1b3; }
-    .mc-fold:hover, .mc-type:hover { color: #c4c9d4; }
-    .mc-type { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px 6px 2px; font-size: 10px; font-family: "JetBrains Mono", monospace; color: #7b8296; }
+    .mc-group-h { position: sticky; top: 0; z-index: 2; background: rgb(var(--gw-n2)); display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; }
+    .mc-fold { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: rgb(var(--gw-t3)); }
+    .mc-fold:hover { color: rgb(var(--gw-t2)); }
+    .mc-tchip { flex-shrink: 0; padding: 0 5px; border-radius: 4px; font-size: 10px; line-height: 16px; color: rgb(var(--gw-t3)); background: rgb(var(--gw-t1) / 0.06); }
     .mc-chev { width: 10px; height: 10px; transition: transform 0.15s; flex-shrink: 0; }
     .mc-chev.open { transform: rotate(90deg); }
-    .mc-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.07); color: #9aa1b3; }
-    .mc-chip span { color: #7b8296; margin-left: 2px; }
-    .mc-chip:hover { color: #c4c9d4; }
-    .mc-chip.on { background: rgba(99,152,255,0.12); border-color: rgba(99,152,255,0.3); color: #dfe7ff; }
-    .mc-chip.bad span { color: #ff8a8a; }
+    .mc-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgb(var(--gw-t1) / 0.07); color: rgb(var(--gw-t3)); }
+    .mc-chip span { color: rgb(var(--gw-t4)); margin-left: 2px; }
+    .mc-chip:hover { color: rgb(var(--gw-t2)); }
+    .mc-chip.on { background: rgb(var(--gw-ab) / 0.12); border-color: rgb(var(--gw-ab) / 0.3); color: rgb(var(--gw-ab)); }
+    .mc-chip.bad span { color: rgb(var(--gw-ar)); }
     /* Display order editor */
-    .mc-order-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); background: rgba(255,255,255,0.015); cursor: grab; }
-    .mc-order-row:hover { border-color: rgba(255,255,255,0.1); }
+    .mc-order-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgb(var(--gw-t1) / 0.05); background: rgb(var(--gw-t1) / 0.015); cursor: grab; }
+    .mc-order-row:hover { border-color: rgb(var(--gw-t1) / 0.1); }
     .mc-order-row.mc-dragging { opacity: 0.35; }
-    .mc-order-row.mc-drop-before { box-shadow: 0 -2px 0 #6398ff; }
-    .mc-order-row.mc-drop-after { box-shadow: 0 2px 0 #6398ff; }
-    .mc-arrow { width: 24px; height: 24px; border-radius: 6px; color: #9aa1b3; display: inline-flex; align-items: center; justify-content: center; }
-    .mc-arrow:hover:not(:disabled) { background: rgba(255,255,255,0.06); color: #eef0f4; }
+    .mc-order-row.mc-drop-before { box-shadow: 0 -2px 0 rgb(var(--gw-ab)); }
+    .mc-order-row.mc-drop-after { box-shadow: 0 2px 0 rgb(var(--gw-ab)); }
+    .mc-arrow { width: 24px; height: 24px; border-radius: 6px; color: rgb(var(--gw-t3)); display: inline-flex; align-items: center; justify-content: center; }
+    .mc-arrow:hover:not(:disabled) { background: rgb(var(--gw-t1) / 0.06); color: rgb(var(--gw-t1)); }
     .mc-arrow:disabled { opacity: 0.25; cursor: default; }
 </style>
 
+{# The admin menu on the left (_admin_tabs.html), the editor beside it. #}
+{% set on_admin_page = false %}
+<div class="gw-shell">
+{% include '_admin_tabs.html' %}
+<div class="gw-shell-main">
+
 <div class="mb-6 flex justify-between items-center gap-4 flex-wrap gw-anim">
     <div>
-        <h1 class="text-2xl font-bold text-t1">Model Configuration</h1>
+        <h1 class="text-[28px] leading-9 font-normal text-t1">Model Configuration</h1>
         <p class="mt-1 text-sm text-t3">Pick a model on the left to edit it. Changes stay local until you save — then they're written to config.toml and reloaded.</p>
     </div>
     <div class="flex items-center gap-3">
         <button onclick="saveAll()" id="saveBtn" class="gw-btn gw-btn-primary text-sm px-5 py-2 disabled:opacity-50">Save</button>
     </div>
 </div>
-
-{% set on_admin_page = false %}
-{% include '_admin_tabs.html' %}
 
 {# Status message #}
 <div id="statusMsg" class="hidden mb-4 px-4 py-3 rounded-lg text-sm font-medium"></div>
@@ -60,28 +66,31 @@
 </div>
 
 {# Main content: model list (left) + editor (right) #}
-<div id="mainContent" class="hidden gw-anim grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-5 items-start pb-24">
-    <aside class="gw-card p-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] flex flex-col">
+<div id="mainContent" class="hidden gw-anim grid grid-cols-1 xl:grid-cols-[272px_minmax(0,1fr)] gap-5 items-start pb-24">
+    <aside class="gw-card p-3 max-h-96 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] flex flex-col">
         <div class="relative mb-2">
             <input id="searchBox" type="search" oninput="onSearch(this.value)" placeholder="Search alias, model ID, name…" autocomplete="off"
                    class="gw-input w-full text-sm py-2 pl-8 pr-2">
             <svg class="w-4 h-4 text-t4 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
         </div>
         <div id="listFilters" class="flex flex-wrap gap-1 mb-2"></div>
-        <button onclick="openAddModal()" class="gw-btn gw-btn-primary text-xs px-3 py-2 justify-center mb-2">+ Add model</button>
+        <button onclick="openAddModal()" class="gw-btn gw-btn-tonal text-xs px-3 py-2 justify-center mb-2">+ Add model</button>
         <nav id="modelList" class="overflow-y-auto -mx-1 px-1 space-y-2 text-sm" aria-label="Models"></nav>
-        <p class="mc-hint mt-2 px-1 hidden lg:block"><span class="mc-kbd">/</span> search · <span class="mc-kbd">↑</span><span class="mc-kbd">↓</span> move through the list</p>
+        <p class="mc-hint mt-2 px-1 hidden xl:block"><span class="mc-kbd">/</span> search · <span class="mc-kbd">↑</span><span class="mc-kbd">↓</span> move through the list</p>
     </aside>
 
     <section id="editor" class="min-w-0"></section>
 </div>
+
+</div>{# gw-shell-main #}
+</div>{# gw-shell #}
 
 {# Unsaved-changes bar #}
 <div id="dirtyBar" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-40 gw-modal px-4 py-3 flex items-center gap-4 text-sm" style="border-radius:12px">
     <span class="inline-block w-2 h-2 rounded-full bg-aa"></span>
     <span id="dirtyText" class="text-t2">Unsaved changes</span>
     <button onclick="discardChanges()" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5">Discard</button>
-    <button onclick="saveAll()" class="gw-btn gw-btn-primary text-xs px-4 py-1.5">Save <span class="mc-kbd" style="color:#dfe7ff;border-color:rgba(255,255,255,0.3)">Ctrl S</span></button>
+    <button onclick="saveAll()" class="gw-btn gw-btn-primary text-xs px-4 py-1.5">Save <span class="mc-kbd" style="color:rgb(var(--gw-ab));border-color:rgb(var(--gw-t1) / 0.3)">Ctrl S</span></button>
 </div>
 
 {# Add / Duplicate / Rename dialog #}
@@ -522,17 +531,12 @@ function renderList() {
         if (!total) {
             html += `<p class="px-2 py-1 text-xs text-t4">None configured.</p>`;
         } else if (open) {
-            const groups = groupByType(kind, visible);
-            // A type header only when the backend has more than one type.
+            // One list per backend, its models in type order; where the backend has more
+            // than one type, each row says its type in a chip (a header per type was a
+            // line for every single model).
             const typed = new Set(Object.values(map).map(i => i.type || 'llm')).size > 1;
-            for (const [t, aliases] of groups) {
-                const key = kind + ':' + t;
-                const topen = filtering || !typed || !collapsed.has(key);
-                if (typed) {
-                    html += `<button type="button" class="mc-type" onclick="toggleGroup(${js(key)})" aria-expanded="${topen}">
-                        ${chevron(topen)}${escHtml(t)} <span>${aliases.length}</span></button>`;
-                }
-                if (topen) html += aliases.map(a => listItem(kind, a, map[a])).join('');
+            for (const [, aliases] of groupByType(kind, visible)) {
+                html += aliases.map(a => listItem(kind, a, map[a], typed)).join('');
             }
         }
         html += `</div>`;
@@ -555,15 +559,17 @@ function moveSelection(delta) {
     if (slash === -1) select(nav); else select(nav.slice(0, slash), decodeURIComponent(nav.slice(slash + 1)));
 }
 
-function listItem(kind, alias, info) {
+// The type as a row's chip: short, so the alias keeps its room.
+const TYPE_CHIP = { llm: 'LLM', vlm: 'VLM', embedding: 'embed', vision_embedding: 'v-embed', reranker: 'rerank', vision_reranker: 'v-rerank', systemone: 'S1' };
+function listItem(kind, alias, info, typed) {
     const active = sel && sel.kind === kind && sel.alias === alias;
     const bad = problems(kind, alias, info).length > 0;
     const badges = [];
-    if (info.is_reasoning) badges.push(pill('think', 'rgba(77,217,232,0.10)', '#4dd9e8', 'is_reasoning'));
-    if (info.rate_limit_fallback) badges.push(pill('429', 'rgba(245,166,35,0.10)', '#f5a623', 'On 429, retries on ' + info.rate_limit_fallback));
-    if (info.overflow_to) badges.push(pill('overflow', 'rgba(255,153,51,0.10)', '#ff9933', 'While congested, overflows to ' + info.overflow_to));
-    if (!listedInApi(info)) badges.push(pill('no API list', 'rgba(255,255,255,0.05)', '#9aa1b3', 'Not listed in GET /v1/models (still served by alias)'));
-    if (info.hidden) badges.push(pill('no dashboard', 'rgba(255,255,255,0.05)', '#9aa1b3', 'Not shown on the dashboard (still served by alias)'));
+    if (info.is_reasoning) badges.push(pill('think', 'rgb(var(--gw-ac) / 0.10)', 'rgb(var(--gw-ac))', 'is_reasoning'));
+    if (info.rate_limit_fallback) badges.push(pill('429', 'rgb(var(--gw-aa) / 0.10)', 'rgb(var(--gw-aa))', 'On 429, retries on ' + info.rate_limit_fallback));
+    if (info.overflow_to) badges.push(pill('overflow', 'rgb(var(--gw-ao) / 0.10)', 'rgb(var(--gw-ao))', 'While congested, overflows to ' + info.overflow_to));
+    if (!listedInApi(info)) badges.push(pill('no API list', 'rgb(var(--gw-t1) / 0.05)', 'rgb(var(--gw-t3))', 'Not listed in GET /v1/models (still served by alias)'));
+    if (info.hidden) badges.push(pill('no dashboard', 'rgb(var(--gw-t1) / 0.05)', 'rgb(var(--gw-t3))', 'Not shown on the dashboard (still served by alias)'));
     const marker = bad
         ? '<span class="w-1.5 h-1.5 rounded-full bg-ar shrink-0" title="Missing required fields"></span>'
         : isChanged(kind, alias)
@@ -576,6 +582,7 @@ function listItem(kind, alias, info) {
                 onclick="select(${js(kind)}, ${js(alias)})" ${hover ? `title="${escAttr(hover)}"` : ''}>
             <div class="flex items-center gap-1.5 min-w-0">
                 <span class="font-mono text-[13px] ${active ? 'text-t1' : 'text-t2'} truncate">${escHtml(alias)}</span>
+                ${typed ? `<span class="mc-tchip" title="${escAttr(info.type || 'llm')}">${escHtml(TYPE_CHIP[info.type || 'llm'] || info.type)}</span>` : ''}
                 ${marker}
                 ${badges.length ? `<span class="ml-auto flex gap-1 shrink-0">${badges.join('')}</span>` : ''}
             </div>
@@ -656,12 +663,12 @@ function renderOrderEditor() {
                 return `
                     <li class="mc-order-row" draggable="true" data-order-row="${key}" data-kind="${kind}" data-type="${escAttr(type)}" data-alias="${escAttr(a)}">
                         <svg class="w-4 h-4 text-t4 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
-                        <span class="w-5 text-right text-[11px] font-mono text-t4 shrink-0">${i + 1}</span>
+                        <span class="w-5 text-right text-[11px] tabular-nums text-t4 shrink-0">${i + 1}</span>
                         <span class="font-mono text-[13px] text-t1 truncate">${escHtml(a)}</span>
                         ${sub ? `<span class="text-[11px] text-t4 truncate hidden sm:inline">${escHtml(sub)}</span>` : ''}
                         <span class="ml-auto flex items-center gap-1 shrink-0">
-                            ${info.hidden ? pill('hidden', 'rgba(255,255,255,0.05)', '#9aa1b3', 'Hidden from the dashboard; still ordered for Cost by Model') : ''}
-                            ${arranged && !listed.has(a) ? pill('new', 'rgba(245,166,35,0.10)', '#f5a623', 'Not placed yet: listed after the arranged models') : ''}
+                            ${info.hidden ? pill('hidden', 'rgb(var(--gw-t1) / 0.05)', 'rgb(var(--gw-t3))', 'Hidden from the dashboard; still ordered for Cost by Model') : ''}
+                            ${arranged && !listed.has(a) ? pill('new', 'rgb(var(--gw-aa) / 0.10)', 'rgb(var(--gw-aa))', 'Not placed yet: listed after the arranged models') : ''}
                             <button type="button" class="mc-arrow" data-move="-1" ${i === 0 ? 'disabled' : ''} title="Move up" aria-label="Move ${escAttr(a)} up"
                                     onclick="moveModel(${js(kind)}, ${js(type)}, ${js(a)}, -1)">↑</button>
                             <button type="button" class="mc-arrow" data-move="1" ${i === aliases.length - 1 ? 'disabled' : ''} title="Move down" aria-label="Move ${escAttr(a)} down"
@@ -674,7 +681,7 @@ function renderOrderEditor() {
                     <div class="flex items-center gap-2 mb-1.5">
                         <span class="text-[11px] font-mono text-t3">${escHtml(type)}</span>
                         ${arranged
-                            ? `<span class="mc-pill" style="background:rgba(99,152,255,0.10);color:#6398ff">arranged</span>
+                            ? `<span class="mc-pill" style="background:rgb(var(--gw-ab) / 0.10);color:rgb(var(--gw-ab))">arranged</span>
                                <button type="button" class="ml-auto text-[11px] text-t4 hover:text-t2" onclick="resetTypeOrder(${js(kind)}, ${js(type)})"
                                        title="Forget this arrangement: cheapest first, then by name">Back to automatic</button>`
                             : `<span class="mc-hint">automatic · cheapest first, then by name — drag to arrange</span>`}
@@ -688,7 +695,7 @@ function renderOrderEditor() {
         <div class="gw-card p-5 space-y-5">
             <div>
                 <h2 class="text-xl font-bold text-t1">Display order</h2>
-                <p class="mc-hint mt-1">The order models are listed in on the welcome page, the dashboard (model tables and
+                <p class="mc-hint mt-1">The order models are listed in on the dashboard (model tables and
                     Cost by Model) and the list on the left. Drag a model or use its arrows. Models stay grouped by type;
                     a type nobody arranged is listed cheapest first, then by name. Display only: routing is unaffected.
                     Saved with the rest of this page, as <code class="font-mono">[display_order]</code> in config.toml.</p>
@@ -754,7 +761,7 @@ function renderModelEditor(kind, alias, info) {
                     <div class="flex items-center gap-2 flex-wrap">
                         <h2 class="text-xl font-bold font-mono text-t1 break-all">${escHtml(alias)}</h2>
                         <span class="gw-badge">${b.short}</span>
-                        <span class="gw-badge" style="background:rgba(255,255,255,0.04);color:#c4c9d4;border-color:rgba(255,255,255,0.08)">${escHtml(info.type || 'llm')}</span>
+                        <span class="gw-badge" style="background:rgb(var(--gw-t1) / 0.04);color:rgb(var(--gw-t2));border-color:rgb(var(--gw-t1) / 0.08)">${escHtml(info.type || 'llm')}</span>
                     </div>
                     <p class="mc-hint mt-1">Served at <code class="font-mono">${b.path}</code>${kind === 'vllm' ? ' · health-checked every 30s' : ' · managed service, not health-checked'}${refs.length ? ` · used as fallback by ${refs.map(r => `<span class="text-t3">${escHtml(r)}</span>`).join(', ')}` : ''}</p>
                 </div>
@@ -768,7 +775,7 @@ function renderModelEditor(kind, alias, info) {
                 </div>
             </div>
 
-            ${probs.length ? `<div class="px-3 py-2 rounded-lg text-xs text-ar" style="background:rgba(255,92,92,0.06);border:1px solid rgba(255,92,92,0.15)">${probs.map(escHtml).join('<br>')}</div>` : ''}
+            ${probs.length ? `<div class="px-3 py-2 rounded-lg text-xs text-ar" style="background:rgb(var(--gw-ar) / 0.06);border:1px solid rgb(var(--gw-ar) / 0.15)">${probs.map(escHtml).join('<br>')}</div>` : ''}
 
             ${section('Connection', renderConnection(kind, alias, info))}
             ${section('Routing & visibility', renderRouting(kind, alias, info))}
@@ -978,10 +985,10 @@ function renderOverflow(alias, info) {
                 ${current ? `
                 <span class="mc-label gw-tip gw-tip-wide" data-tip="${escAttr(thTip)}">move at ≥</span>
                 <input type="number" min="1" step="1" ${fieldAttrs('vllm', alias, 'overflow_waiting_high', 'int')} oninput="setField(this)"
-                       value="${info.overflow_waiting_high ?? ''}" placeholder="default" class="gw-input w-24 text-sm font-mono py-1.5 px-2">
+                       value="${info.overflow_waiting_high ?? ''}" placeholder="default" class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
                 <span class="mc-label">back at ≤</span>
                 <input type="number" min="0" step="1" ${fieldAttrs('vllm', alias, 'overflow_waiting_low', 'int')} oninput="setField(this)"
-                       value="${info.overflow_waiting_low ?? ''}" placeholder="default" class="gw-input w-24 text-sm font-mono py-1.5 px-2">` : ''}
+                       value="${info.overflow_waiting_low ?? ''}" placeholder="default" class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">` : ''}
             </div>
             ${groups ? '' : '<span class="mc-hint">Add an Azure or AWS llm/vlm model to overflow to.</span>'}
         </div>`;
@@ -1156,7 +1163,7 @@ function renderReasoningFields(kind, alias, info) {
         const active = (declared ? 'list' : 'any') === mode;
         return `<button type="button" onclick="setEffortMode(${js(kind)}, ${js(alias)}, '${mode}')"
             aria-pressed="${active}"
-            class="px-3 py-1 text-xs font-medium transition-colors ${active ? 'bg-[rgba(99,152,255,0.14)] text-ab' : 'text-t4 hover:text-t2'}"
+            class="px-3 py-1 text-xs font-medium transition-colors ${active ? 'bg-[rgb(var(--gw-ab) / 0.14)] text-ab' : 'text-t4 hover:text-t2'}"
             title="${escAttr(tip)}">${label}</button>`;
     };
 
@@ -1202,7 +1209,7 @@ function renderReasoningFields(kind, alias, info) {
             ${checkRow(kind, alias, 'is_reasoning', info.is_reasoning === true, 'is_reasoning — this is a thinking model', reasoningTip)}
             <div class="flex items-center gap-2 flex-wrap">
                 <span class="mc-label gw-tip gw-tip-wide" data-tip="${escAttr(modeTip)}">Accepted effort levels</span>
-                <span class="inline-flex rounded-lg overflow-hidden" style="border:1px solid rgba(255,255,255,0.08)">
+                <span class="inline-flex rounded-lg overflow-hidden" style="border:1px solid rgb(var(--gw-t1) / 0.08)">
                     ${modeBtn('any', 'Anything', 'Forward whatever the client sends (default).')}
                     ${modeBtn('list', 'Only selected', 'Rewrite anything this model does not accept.')}
                 </span>
@@ -1222,8 +1229,8 @@ function supportedChipsHtml(kind, alias, supported) {
             : EFFORT_TIPS[level];
         return `<button type="button" onclick="toggleEffortLevel(${js(kind)}, ${js(alias)}, ${js(level)})"
             aria-pressed="${on}"
-            class="px-2.5 py-1 rounded-full font-mono text-[11px] transition-colors gw-tip gw-tip-wide ${on ? 'bg-[rgba(61,214,140,0.12)] text-ag' : 'text-t4 hover:text-t2 line-through'}"
-            style="border:1px solid ${on ? 'rgba(61,214,140,0.3)' : 'rgba(255,255,255,0.08)'}"
+            class="px-2.5 py-1 rounded-full font-mono text-[11px] transition-colors gw-tip gw-tip-wide ${on ? 'bg-[rgb(var(--gw-ag) / 0.12)] text-ag' : 'text-t4 hover:text-t2 line-through'}"
+            style="border:1px solid ${on ? 'rgb(var(--gw-ag) / 0.3)' : 'rgb(var(--gw-t1) / 0.08)'}"
             data-tip="${escAttr((on ? 'Accepted — click to remove. ' : 'Not accepted — click to add. ') + (tip || ''))}">${escHtml(level)}</button>`;
     };
     return EFFORT_LEVELS.map(l => chip(l, supported.includes(l), false))
@@ -1320,7 +1327,7 @@ function renderSettings() {
 
     const pricingRow = (t, label) => {
         const p = config.pricing[t];
-        const cell = f => `<input type="number" min="0" step="0.01" value="${p[f]}" onchange="setTypePrice(${js(t)}, '${f}', this.value)" oninput="setTypePrice(${js(t)}, '${f}', this.value)" class="gw-input w-28 text-sm py-1 px-2 font-mono">`;
+        const cell = f => `<input type="number" min="0" step="0.01" value="${p[f]}" onchange="setTypePrice(${js(t)}, '${f}', this.value)" oninput="setTypePrice(${js(t)}, '${f}', this.value)" class="gw-input w-28 text-sm py-1 px-2 tabular-nums">`;
         return `<tr><td class="${t === '_default' ? 'font-medium text-t2' : 'font-mono text-t1'}">${label}</td><td>${cell('input_price_per_1m')}</td><td>${cell('output_price_per_1m')}</td></tr>`;
     };
     const pricing = `
@@ -1553,8 +1560,8 @@ function showStatus(msg, type) {
     const el = document.getElementById('statusMsg');
     el.textContent = msg;
     el.className = 'mb-4 px-4 py-3 rounded-lg text-sm font-medium ' + (
-        type === 'error' ? 'bg-[rgba(255,92,92,0.08)] text-ar border border-[rgba(255,92,92,0.15)]' :
-        'bg-[rgba(61,214,140,0.08)] text-ag border border-[rgba(61,214,140,0.15)]'
+        type === 'error' ? 'bg-[rgb(var(--gw-ar) / 0.08)] text-ar border border-[rgb(var(--gw-ar) / 0.15)]' :
+        'bg-[rgb(var(--gw-ag) / 0.08)] text-ag border border-[rgb(var(--gw-ag) / 0.15)]'
     );
     el.classList.remove('hidden');
     clearTimeout(showStatus._t);

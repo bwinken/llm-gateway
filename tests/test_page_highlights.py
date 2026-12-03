@@ -167,16 +167,16 @@ class TestPages:
 
 
 def _attention_strip(body: str) -> str:
-    """The admin page from the attention strip's own tag up to the tab bar."""
+    """The admin page from the attention strip's own tag up to the first section."""
     at = body.index('id="adminAttention"')
-    return body[body.rindex("<", 0, at):body.index('id="adminTabs"')]
+    return body[body.rindex("<", 0, at):body.index('data-panel="overview"')]
 
 
 class TestTabs:
-    """Both pages split their lower half into tabs. On /dashboard the budget
-    stays above the tab bar; on /admin the attention strip does (folded to
-    one line outside Overview), so the tab bar is on screen when the page
-    opens."""
+    """Both pages split their lower half into sections, chosen in a side
+    navigation. On /dashboard the budget stays above them; on /admin the
+    attention strip does (folded to one line outside Overview), so the
+    section is on screen when the page opens."""
 
     def test_admin_tabs_and_badges(self, client, db_session, admin_user, test_user):
         test_user.daily_limit_usd = 10
@@ -194,10 +194,10 @@ class TestTabs:
             assert body.count(f'data-panel="{name}"') == 1
         assert "1 blocked" in body
         assert "limit: monitor" in body
-        assert "gwTabs('adminTabs', 'adminTab')" in body
-        # The attention strip sits above the tab bar on every tab; the key
-        # numbers are Overview's first block.
-        assert body.index("Needs attention") < body.index('id="adminTabs"') < body.index("Spend today")
+        assert "gwSideNav('adminTabs', 'adminTab', 'adminPanels'" in body
+        # The side navigation comes first; the attention strip sits above the
+        # sections on every tab; the key numbers are Overview's first block.
+        assert body.index('id="adminTabs"') < body.index("Needs attention") < body.index('data-panel="overview"') < body.index("Spend today")
         assert body.index('data-panel="overview"') < body.index("Spend today") < body.index('data-panel="users"')
         # It is one line that opens, with what is wrong counted in that line.
         strip = _attention_strip(body)
@@ -210,7 +210,7 @@ class TestTabs:
         body = client.get("/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         starts = {name: body.index(f'data-panel="{name}"') for name in ("overview", "users", "clients", "security", "limits", "settings")}
         order = sorted(starts, key=starts.get)
-        end = body.index("gwTabs('adminTabs'")
+        end = body.index("gwSideNav('adminTabs', 'adminTab'")
 
         def panel_of(marker: str) -> str:
             at = body.index(marker)
@@ -243,12 +243,60 @@ class TestTabs:
     def test_dashboard_tabs(self, client, test_user):
         with patch("app.services.dashboard_view.is_alive", side_effect=lambda url: url != "http://mock-vlm:8001/v1"):
             body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
-        assert 'data-tab="models"' in body and 'data-tab="usage"' in body
-        assert body.count('data-panel="models"') == 2  # model tables + folded API examples
-        assert 'data-panel="usage"' in body
+        for tab in ("models", "usage", "guide"):
+            assert f'data-tab="{tab}"' in body and body.count(f'data-panel="{tab}"') == 1, tab
+        assert 'data-tab="service"' not in body  # owners only
         assert "1 down" in body
-        assert body.index("Spent today") < body.index('id="dashTabs"') < body.index("On-Prem Models")
-        assert "<details" in body and "API examples" in body
+        # The side navigation comes first, then the hero, then the sections in its order.
+        assert body.index('id="dashTabs"') < body.index("Spent today") < body.index("On-Prem Models")
+        assert (body.index('data-panel="models"') < body.index('data-panel="usage"')
+                < body.index('data-panel="guide"'))
+
+    def test_each_part_in_the_side_navigation_is_on_the_page(self, client, test_user):
+        """A data-jump names an element of the page that the scroll spy watches."""
+        import re
+
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        jumps = re.findall(r'data-jump="([^"]+)"', body)
+        assert {"models-onprem", "usage-trend", "usageFlow", "usage-models", "usage-daily",
+                "guide-connect", "guide-protocols", "guide-endpoints", "guide-examples", "guide-limits"} <= set(jumps)
+        for target in jumps:
+            assert re.search(rf'id="{re.escape(target)}"[^>]*data-spy', body), target
+
+    def test_the_guide_names_the_accounts_own_models_and_never_its_key(self, client, test_user):
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        guide = body[body.index('data-panel="guide"'):body.index('id="apiKeyModal"')]
+        assert '"test-llm"' in guide and '"test-embedding"' in guide and '"test-reranker"' in guide
+        assert "GATEWAY_API_KEY" in guide
+        assert test_user.api_key not in guide
+        # One base URL for every client: the root, which every model route answers on.
+        assert 'id="guideBase">http://testserver</code>' in guide
+        assert 'base_url="http://testserver"' in guide and 'ANTHROPIC_BASE_URL": "http://testserver"' in guide
+        assert "http://testserver/v1" not in guide
+        # One address for every model: the Azure and AWS routes are not offered.
+        assert "/azure/v1" not in guide and "/aws/v1" not in guide
+
+    def test_the_side_navigation_folds_to_its_icons(self, client, test_user):
+        """The shared side navigation (base.html's gwSideNav): a toggle folds it to
+        its icons, every item has a label to name it by when folded, and the
+        choice is kept per browser and applied before the page is drawn."""
+        import re
+        from pathlib import Path
+
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        shell = body[body.index('<div class="gw-shell">'):]
+        assert shell.index("localStorage.getItem('gw-side')") < shell.index('<aside class="gw-side"')
+        assert 'data-side-toggle' in shell and 'aria-expanded="true"' in shell
+        aside = shell[:shell.index("</aside>")]
+        for item in re.findall(r'<(?:button|a)[^>]*class="gw-side-(?:tab|link)"[^>]*>.*?</(?:button|a)>', aside, re.S):
+            assert 'class="gw-side-label"' in item, item[:80]
+        assert "gwSideNav('dashTabs', 'dashTab', 'dashPanels')" in body
+        base = Path("app/templates/base.html").read_text()
+        assert "window.gwSideNav" in base and ".gw-shell-rail" in base
+
+    def test_the_front_door_is_the_dashboard(self, client, test_user):
+        resp = client.get("/", headers=web_auth_header(sub=test_user.username), follow_redirects=False)
+        assert resp.status_code == 302 and resp.headers["location"] == "/dashboard"
 
 
 class TestDailyTrends:
@@ -270,12 +318,33 @@ class TestDailyTrends:
         assert [r["reqs"] for r in rows].count(0) == 28
         assert rows[-2] == {"date": dates[-2], "reqs": 0, "cost": 0.0, "input_tokens": 0, "output_tokens": 0}
 
+    def test_the_chart_splits_each_day_by_backend(self, db_session, test_user):
+        """The dashboard's chart stacks a day by the backend that served it: a split of
+        the day's own figures, every backend present, adding up to the row."""
+        from app.services.stats import get_daily_trends
+
+        _spend(db_session, test_user, 1.0)
+        db_session.add(UsageLog(
+            user_id=test_user.id, model="azure-gpt-4", model_type="llm", backend="azure",
+            input_tokens=10, output_tokens=1, cost_usd=Decimal("2.5"), endpoint="/v1/messages",
+            created_at=earlier_today(),
+        ))
+        db_session.commit()
+        today = get_daily_trends(db_session, test_user.id, by_backend=True)[-1]
+        assert today["reqs"] == 2 and today["cost"] == 3.5
+        assert today["backends"] == {"vllm": {"cost": 1.0, "reqs": 1}, "azure": {"cost": 2.5, "reqs": 1},
+                                     "bedrock": {"cost": 0.0, "reqs": 0}}
+        # A quiet day has every backend at zero; without the flag there is no split.
+        rows = get_daily_trends(db_session, test_user.id, by_backend=True)
+        assert rows[0]["backends"]["bedrock"] == {"cost": 0.0, "reqs": 0}
+        assert "backends" not in get_daily_trends(db_session, test_user.id)[-1]
+
     def test_daily_table_lists_only_active_days(self, client, db_session, test_user):
         _spend(db_session, test_user, 1.0)
         body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
         table = body[body.index("Daily Breakdown"):]
         assert "No usage data yet." not in table
-        assert table.count('text-right text-sm font-mono text-t2">1</td>') == 1  # just today's row
+        assert table.count('text-right text-sm tabular-nums text-t2">1</td>') == 1  # just today's row
 
     def test_daily_table_empty_state(self, client, test_user):
         body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
@@ -283,28 +352,27 @@ class TestDailyTrends:
 
 
 class TestModelsTab:
-    """Model Config stays its own page but is reached as the admin panel's
-    fourth tab, with the same bar rendered on both pages."""
+    """Model Config stays its own page but is reached from the admin panel's
+    side navigation, the same one rendered on both pages."""
 
     def test_admin_bar_links_to_model_config(self, client, admin_user):
         body = client.get("/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         bar = body[body.index('id="adminTabs"'):]
-        bar = bar[:bar.index("</div>")]
+        bar = bar[:bar.index("</nav>")]
         assert 'data-tab="overview"' in bar and 'href="/admin/models"' in bar
-        assert "gw-tabs-static" not in bar  # sticky on /admin
 
     def test_model_config_page_shows_same_tabs(self, client, admin_user):
         body = client.get("/admin/models", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
         bar_start = body.index('id="adminTabs"')
         bar = body[bar_start:]
-        bar = bar[:bar.index("</div>")]
+        bar = bar[:bar.index("</nav>")]
         for name in ("overview", "users", "clients", "security", "limits", "settings"):
             assert f'href="/admin#{name}"' in bar
-        assert 'class="gw-tab gw-tab-on" href="/admin/models"' in bar
-        # Not sticky here: the page has its own sticky sidebar at top: 80px.
-        assert "gw-tabs-static" in body[bar_start - 60:bar_start + 60]
-        # No in-page tab controller on this page (its hash is the model selection).
-        assert "gwTabs('adminTabs'" not in body
+        assert 'class="gw-side-tab gw-tab-on" href="/admin/models"' in bar
+        # No in-page tab controller on this page (its hash is the model selection):
+        # the links are plain links, and the navigation only folds.
+        assert 'data-tab=' not in bar
+        assert "gwSideNav('adminTabs', null, null)" in body
 
 
 class TestOneWayToWriteMoney:
@@ -339,24 +407,43 @@ class TestOneWayToWriteMoney:
 class TestReadableHints:
     def test_the_dim_text_colours_keep_a_readable_contrast(self):
         """Explanations and labels are set in t3 / t4: they must stay
-        readable on a card (n2). t4 was 2.3:1 and hard to read."""
+        readable on a card (n2), in the light theme and in the dark one.
+        t4 was 2.3:1 and hard to read."""
+        import re
+        from pathlib import Path
+
+        css = Path("frontend/tailwind.input.css").read_text()
+
+        def palette(selector: str) -> dict[str, tuple[int, int, int]]:
+            start = css.index(selector)
+            block = css[css.index("{", start):css.index("}", start)]
+            return {name: tuple(int(c) for c in rgb) for name, *rgb in
+                    re.findall(r"--gw-([nt]\d):\s*(\d+)\s+(\d+)\s+(\d+);", block)}
+
+        def luminance(rgb: tuple[int, int, int]) -> float:
+            r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in rgb)]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        def contrast(a, b) -> float:
+            hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+            return (hi + 0.05) / (lo + 0.05)
+
+        for selector in ('[data-theme="light"]', '[data-theme="dark"]'):
+            colour = palette(selector)
+            assert {"n2", "t3", "t4"} <= colour.keys(), selector
+            assert contrast(colour["t4"], colour["n2"]) >= 4.5, selector
+            assert contrast(colour["t3"], colour["n2"]) > contrast(colour["t4"], colour["n2"]), selector
+
+    def test_the_colours_are_the_themes_variables(self):
+        """tailwind.config.js names the variables; the values are in
+        tailwind.input.css, once per theme. A hex value in the config
+        would be the same in both themes."""
         import re
         from pathlib import Path
 
         config = Path("frontend/tailwind.config.js").read_text()
-        colour = {name: value for name, value in re.findall(r"\b([nt]\d): '(#[0-9a-f]{6})'", config)}
-
-        def luminance(value: str) -> float:
-            channels = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-            r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-            return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-        def contrast(a: str, b: str) -> float:
-            hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
-            return (hi + 0.05) / (lo + 0.05)
-
-        assert contrast(colour["t4"], colour["n2"]) >= 4.5
-        assert contrast(colour["t3"], colour["n2"]) > contrast(colour["t4"], colour["n2"])
+        assert not re.search(r"'#[0-9a-fA-F]{3,8}'", config)
+        assert "rgb(var(--gw-" in config
 
     def test_an_example_in_an_empty_field_does_not_look_like_a_value(self):
         from pathlib import Path
