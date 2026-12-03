@@ -142,7 +142,7 @@
         <h2 class="text-sm font-bold" style="color:{{ 'rgb(var(--gw-ar))' if n_crit else 'rgb(var(--gw-aa))' if n_attention else 'rgb(var(--gw-ag))' }}">
             {{ 'Needs attention' if n_attention else 'All clear' }}</h2>
         <span class="text-xs text-t3">
-            {% if n_attention %}{{ n_attention }} item{{ '' if n_attention == 1 else 's' }}{% if n_crit %} · <span style="color:rgb(var(--gw-ar))">{{ n_crit }} urgent</span>{% endif %}
+            {% if n_attention %}<span data-att-count>{{ n_attention }} item{{ '' if n_attention == 1 else 's' }}</span>{% if n_crit %} · <span style="color:rgb(var(--gw-ar))">{{ n_crit }} urgent</span>{% endif %}
             {% else %}No open anomalies, every model is online and nobody is near their daily limit.{% endif %}
         </span>
         {% if n_attention %}
@@ -157,11 +157,12 @@
             {% if leavers.pending %}<span class="gw-att-chip gw-att-warn">{{ leavers.pending|length }} sign-in{{ '' if leavers.pending|length == 1 else 's' }} disabled, account still active</span>{% endif %}
             {% if leavers.problem %}<span class="gw-att-chip gw-att-warn">leaver check not working</span>{% endif %}
             {% if leavers.notes %}<span class="gw-att-chip gw-att-warn">leaver check: {{ leavers.notes|length }} to read</span>{% endif %}
-            {% if idle_keys.people_count %}<span class="gw-att-chip gw-att-warn">{{ idle_keys.people_count }} unused API key{{ '' if idle_keys.people_count == 1 else 's' }}</span>{% endif %}
-            {% if idle_keys.service_count %}<span class="gw-att-chip gw-att-warn">{{ idle_keys.service_count }} unused service account key{{ '' if idle_keys.service_count == 1 else 's' }}</span>{% endif %}
-            {% if idle_keys.problem %}<span class="gw-att-chip gw-att-warn">unused-key check not working</span>{% endif %}
-            {% if idle_keys.notes %}<span class="gw-att-chip gw-att-warn">unused-key check: {{ idle_keys.notes|length }} to read</span>{% endif %}
+            {% if idle_keys.people_count %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">{{ idle_keys.people_count }} unused API key{{ '' if idle_keys.people_count == 1 else 's' }}</span>{% endif %}
+            {% if idle_keys.service_count %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">{{ idle_keys.service_count }} unused service account key{{ '' if idle_keys.service_count == 1 else 's' }}</span>{% endif %}
+            {% if idle_keys.problem %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">unused-key check not working</span>{% endif %}
+            {% if idle_keys.notes %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">unused-key check: {{ idle_keys.notes|length }} to read</span>{% endif %}
         </span>
+        <button type="button" class="text-xs text-ab hover:underline" data-dismiss-restore hidden>Show what you dismissed</button>
         <span class="ml-auto flex items-center gap-1.5 text-xs text-t4">
             <span class="group-open:hidden">Show</span><span class="hidden group-open:inline">Hide</span>
             <svg class="w-4 h-4 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
@@ -290,7 +291,13 @@
     {% endif %}
     {# API keys nobody has used for UNUSED_KEY_DAYS (the unused-key job): people's are replaced in enforce, service accounts' only listed #}
     {% if idle_keys.people_count or idle_keys.service_count or idle_keys.problem or idle_keys.notes %}
-    <div id="idleKeysAttention" class="p-4" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
+    {% set idle_sig = [idle_keys.mode, idle_keys.people_count, idle_keys.service_count,
+                       idle_keys.people|map(attribute='username')|join(','),
+                       idle_keys.service_accounts|map(attribute='username')|join(','),
+                       idle_keys.notes|join('|'), idle_keys.problem]|join(';') %}
+    <div id="idleKeysAttention" class="p-4" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)"
+         data-dismiss="idle-keys" data-dismiss-sig="{{ idle_sig }}"
+         data-dismiss-weight="{{ (1 if idle_keys.people_count else 0) + (1 if idle_keys.service_count else 0) + (1 if idle_keys.problem else 0) + idle_keys.notes|length }}">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
             <span class="text-[11px] font-bold uppercase tracking-wider text-t3 gw-tip gw-tip-wide"
                   data-tip="What the daily check of the API keys found. A key that has not been used for {{ idle_keys.days }} days still works, wherever a copy of it was left. Replacing it ends the old key; the person gets the new one by signing in to the dashboard or to their terminal tool. A service account's key is never replaced for you: a program that runs rarely would break.">API keys unused for {{ idle_keys.days }} days or more</span>
@@ -298,6 +305,8 @@
             <span class="ml-auto flex items-center gap-3 text-[11px] whitespace-nowrap">
                 {% if idle_keys.people_count %}<a href="{{ idle_keys_url }}" class="text-ab hover:underline" data-idle-keys-filter>Show in the Users table</a>{% endif %}
                 <a href="/admin/guide#account-unused-key" class="text-ab hover:underline">Why?</a>
+                <button type="button" class="text-t3 hover:text-t1 hover:underline gw-tip gw-tip-wide" data-dismiss-btn
+                        data-tip="Hide this list in this browser until it changes: a new account on it, one off it, or a new note. Nothing is changed for the accounts, and other admins still see it.">Dismiss</button>
             </span>
         </div>
         {% if idle_keys.problem %}
@@ -345,6 +354,58 @@
         var c = choice();
         box.open = c ? c === 'open' : e.detail.tab === 'overview';
     });
+})();
+/* Dismiss: an admin hides a block of the strip in this browser until what
+   it lists changes. Kept in localStorage as a hash of what the block said
+   (no account name is stored), so a new account, or one leaving the list,
+   brings it back. Nothing is written on the server: what the admin is told
+   is still read from the accounts as they are. */
+(function() {
+    var box = document.getElementById('adminAttention');
+    if (!box) return;
+    var countEl = box.querySelector('[data-att-count]');
+    var restore = box.querySelector('[data-dismiss-restore]');
+    var total = countEl ? parseInt(countEl.textContent, 10) || 0 : 0;
+    function hash(text) {
+        var h = 5381;
+        for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+        return String(h >>> 0);
+    }
+    function stored(name) { try { return localStorage.getItem('gw-dismiss:' + name); } catch (e) { return null; } }
+    function store(name, value) {
+        try { if (value) localStorage.setItem('gw-dismiss:' + name, value); else localStorage.removeItem('gw-dismiss:' + name); } catch (e) {}
+    }
+    function paint() {
+        var hidden = 0, any = false;
+        box.querySelectorAll('[data-dismiss]').forEach(function(block) {
+            var name = block.dataset.dismiss;
+            var off = stored(name) === hash(block.dataset.dismissSig || '');
+            block.hidden = off;
+            box.querySelectorAll('[data-dismiss-chip="' + name + '"]').forEach(function(c) { c.hidden = off; });
+            if (off) { hidden += parseInt(block.dataset.dismissWeight, 10) || 0; any = true; }
+        });
+        if (restore) restore.hidden = !any;
+        if (!countEl) return;
+        var left = total - hidden;
+        countEl.textContent = left > 0
+            ? left + ' item' + (left === 1 ? '' : 's') + (any ? ' · some dismissed' : '')
+            : 'Nothing else open';
+    }
+    box.querySelectorAll('[data-dismiss-btn]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var block = btn.closest('[data-dismiss]');
+            store(block.dataset.dismiss, hash(block.dataset.dismissSig || ''));
+            paint();
+            gwToast('Dismissed in this browser until the list changes.');
+        });
+    });
+    if (restore) restore.addEventListener('click', function(e) {
+        e.preventDefault(); e.stopPropagation();   // it sits in the strip's summary line: do not fold the strip
+        box.querySelectorAll('[data-dismiss]').forEach(function(block) { store(block.dataset.dismiss, null); });
+        box.open = true;
+        paint();
+    });
+    paint();
 })();
 function anomalyAction(id, action) {
     fetch('/admin/api/anomalies/' + id + '/' + action, { method: 'POST' })

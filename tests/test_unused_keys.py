@@ -356,6 +356,28 @@ class TestAdminPage:
         unused_keys.run(db_session)
         assert 'id="idleKeysAttention"' not in client.get("/admin", headers=_admin()).text
 
+    def test_the_list_can_be_dismissed_until_it_changes(self, client, db_session, admin_user, env):
+        """An admin can hide the block in their browser (Dismiss); it is kept
+        as what the block said, so it comes back once the list changes.
+        Nothing is stored on the server for it."""
+        import re
+
+        def block_and_sig():
+            page = client.get("/admin", headers=_admin()).text
+            block = page[page.index('id="idleKeysAttention"'):]
+            return page, block[:block.index("</details>")], re.search(r'data-dismiss-sig="([^"]*)"', block).group(1)
+
+        _add(db_session, "bob", used=200)
+        page, block, first = block_and_sig()
+        assert 'data-dismiss="idle-keys"' in block and "data-dismiss-btn" in block and 'data-dismiss-weight="1"' in block
+        assert page.count('data-dismiss-chip="idle-keys"') == 1 and "data-dismiss-restore" in page
+        assert "bob" in first
+        _, _, again = block_and_sig()
+        assert again == first                      # the same list: still dismissed
+        _add(db_session, "carol", issued=300)
+        _, _, changed = block_and_sig()
+        assert changed != first and "carol" in changed
+
     def test_a_run_that_failed_is_said(self, client, db_session, admin_user, env):
         from unittest.mock import patch
 
@@ -507,6 +529,20 @@ class TestThePersonIsMailed:
         # Once: the next runs send nothing more.
         assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0"
         assert len(key_mail) == 1 and _reload(db_session, bob).api_key_replaced_mailed_at is not None
+
+    def test_once_replaced_and_mailed_the_person_is_off_the_admins_list(self, client, db_session, admin_user, key_mail):
+        """The admin is not asked to look at a key the gateway already
+        replaced: the person is off *Needs attention* until the new key has
+        been used and, one day, left unused again."""
+        from app.services import client_mail
+
+        bob = _add(db_session, "bob", used=200)
+        assert 'id="idleKeysAttention"' in client.get("/admin", headers=_admin()).text
+        unused_keys.run(db_session)
+        assert client_mail.run_auto_mail(db_session) == "sent=1 failed=0 waiting=0"
+        assert _reload(db_session, bob).api_key_replaced_mailed_at is not None
+        page = client.get("/admin", headers=_admin()).text
+        assert 'id="idleKeysAttention"' not in page and "unused API key" not in page
 
     def test_monitoring_mails_nobody(self, db_session, env, mail_on):
         from app.services import client_mail
