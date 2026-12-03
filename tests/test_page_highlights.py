@@ -270,8 +270,8 @@ class TestTabs:
         assert "GATEWAY_API_KEY" in guide
         assert test_user.api_key not in guide
         assert "http://testserver/v1" in guide and 'ANTHROPIC_BASE_URL": "http://testserver"' in guide
-        # Azure and AWS routes are listed only with that access (the test user has both).
-        assert "/azure/v1" in guide and "/aws/v1" in guide
+        # One address for every model: the Azure and AWS routes are not offered.
+        assert "/azure/v1" not in guide and "/aws/v1" not in guide
 
     def test_the_side_navigation_folds_to_its_icons(self, client, test_user):
         """The shared side navigation (base.html's gwSideNav): a toggle folds it to

@@ -1,5 +1,5 @@
 """
-Dashboard model-list rendering: table layout + per-backend sections gated
+Dashboard model-list rendering: a card per model, a section per backend, gated
 by the user's cloud-access flags. A user without can_use_azure /
 can_use_bedrock must not see those sections at all.
 """
@@ -27,7 +27,7 @@ class TestDashboardModelSections:
         assert resp.status_code == 200
         body = resp.text
         assert "On-Prem Models" in body
-        assert "gw-table" in body  # list layout, not cards
+        assert 'class="gw-mcard' in body  # a card per model
         assert "Azure OpenAI Models" not in body
         assert "AWS Bedrock Models" not in body
 
@@ -39,8 +39,9 @@ class TestDashboardModelSections:
         assert resp.status_code == 200
         body = resp.text
         assert "Azure OpenAI Models" in body
-        assert "/azure/v1" in body
         assert "AWS Bedrock Models" not in body
+        # One base URL for every model: the name decides the backend.
+        assert "/azure/v1" not in body
 
     def test_bedrock_user_sees_bedrock_section_only(self, client, db_session):
         db_session.add(User(username="bruser", can_use_bedrock=True))
@@ -50,8 +51,8 @@ class TestDashboardModelSections:
         assert resp.status_code == 200
         body = resp.text
         assert "AWS Bedrock Models" in body
-        assert "/aws/v1" in body
         assert "Azure OpenAI Models" not in body
+        assert "/aws/v1" not in body
 
     def test_admin_sees_all_sections(self, client, db_session, admin_user):
         # Admin status is synced from JWT scopes on every request
@@ -99,9 +100,22 @@ class TestDashboardModelSections:
 
         resp = _get_dashboard(client, "priceuser")
         body = resp.text
-        assert "In $/1M" in body
-        assert "Out $/1M" in body
+        assert "USD per 1M tokens" in body
         assert "by price, then name" in body
+
+    def test_one_base_url_for_every_model(self, client, db_session):
+        """Every model answers on the one base URL, so the list shows it once,
+        with a copy button, and each card copies its model's name."""
+        db_session.add(User(username="baseuser", can_use_azure=True, can_use_bedrock=True))
+        db_session.commit()
+
+        body = _get_dashboard(client, "baseuser").text
+        panel = body[body.index('data-panel="models"'):body.index('data-panel="usage"')]
+        assert panel.count("Base URL for every model") == 1
+        assert 'id="modelsBase">http://testserver/v1</code>' in panel
+        assert "/azure/v1" not in panel and "/aws/v1" not in panel
+        assert 'data-copy-text="test-llm"' in panel
+        assert 'data-copy-text="azure-gpt-4"' in panel and 'data-copy-text="bedrock-claude"' in panel
 
 
 class TestCostSplitAccessGating:

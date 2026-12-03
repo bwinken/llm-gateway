@@ -34,14 +34,15 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | ↳ **Please regenerate your API key** | — | 使用者自己的 key，或他擁有的服務帳號的 key，早於目前的 256 bits 格式時顯示（`schema.is_legacy_api_key`）。請他在方便更新 client 設定時重新產生；不強制，舊 key 照常可用。使用者重新產生自己的 key 後當場移除 |
 | **Spent today（預算主卡）** | — | 今日費用對比 `daily_limit_usd`、Remaining、距重置（當地午夜）時間，以及一條進度條（Remaining 依比例變色：ok < 70 % · warn < 90 % · crit < 100 % · over）。`daily_limit_usd = 0` 時顯示 "No daily budget on this account"。使用者可用任一雲端後端時（token 帶 admin scope 的人一律可用），進度條依後端分段（on-prem 綠、Azure 紫、AWS 橘），下方圖例列出各後端金額，只列使用者有權使用的後端；另有一條細的 **Cloud (Azure + AWS)** 線，顯示今日雲端合計費用對比使用者的雲端上限（`deps.effective_cloud_limit`；無上限時不顯示） |
 | **This month** | — | 本月費用、請求數、Tokens in / out（附今日數字） |
-| **On-Prem Models** | Models | 所有未隱藏的 vLLM 模型，依類型分組、依價格排序：ONLINE / DOWN、即時負載（來自 `/metrics` 的 running / queued）、Context、Max Out、實際計費的 In / Out $/1M（per-model → per-type → default，與計費一致）、能力 badge（`reasoning`、`tools`、`vision`、`cache`）。標題列顯示 online / queueing / down 數量與 base URL |
-| **Azure OpenAI Models** | Models | 僅當 `can_use_azure`，或 token 帶 admin scope 時顯示。未隱藏的 `[azure_models.*]` 依類型分組、依價格排序（Context、In / Out $/1M、能力 badge），base URL 為 `/azure/v1`。有權限但尚未設定任何模型時顯示 "Contact your administrator" |
-| **AWS Bedrock Models** | Models | 同 Azure，條件為 `can_use_bedrock`（或 token 帶 admin scope）、來源為 `[bedrock_models.*]`，base URL 為 `/aws/v1` |
+| **Base URL** | Models | 所有模型共用的唯一 base URL（由模型名稱決定後端；不再列 `/azure/v1`、`/aws/v1`），附 Copy，以及卡片上能力字母的圖例（T tools、R reasoning、V vision、C prompt cache） |
+| **On-Prem Models** | Models | 每個未隱藏的 vLLM 模型一張卡片，依類型分組（各類型並排，一組的寬度等於它的卡片數），順序照唯一的顯示順序：名稱與複製鈕、顯示名稱、實際計費的 in / out 每 1M 價格（per-model → per-type → default，與計費一致）、context 與 max out（`128K · 32K out`）、狀態（available 與 running 數、queued、busy，或 down 與其請求改送的模型）、能力字母。down 或 busy 的卡片為紅色，排隊中為琥珀色。標題列顯示 online / queueing / down 數量 |
+| **Azure OpenAI Models** | Models | 僅當 `can_use_azure`，或 token 帶 admin scope 時顯示。未隱藏的 `[azure_models.*]` 以同樣的卡片呈現（價格、context、能力；沒有健康檢查，顯示 *Managed service*）。有權限但尚未設定任何模型時顯示 "Contact your administrator" |
+| **AWS Bedrock Models** | Models | 同 Azure，條件為 `can_use_bedrock`（或 token 帶 admin scope）、來源為 `[bedrock_models.*]` |
 | **Usage Trend** | Usage | Chart.js 圖表，近 30 天趨勢，可切換 Requests / Cost (USD) |
 | **Cost by Model** | Usage | 依後端（On-Prem / Azure / AWS Bedrock）分組的各模型費用，含占比條與甜甜圈圖；This Month / Today 切換與 Refresh 按鈕都會呼叫 `GET /dashboard/api/model-breakdown?period=month\|day` 並原地重繪。使用者無權使用的後端不列入 |
 | **Daily Breakdown** | Usage | 近 30 天有請求的日子：請求數、費用、input / output tokens |
 | **Connect** | How to use | 兩個 base URL（OpenAI 相容的 `/v1`，以及給 Claude Code 和 Anthropic SDK 的根網址）附 Copy，以及 key 怎麼送（`Authorization: Bearer` 或 `x-api-key`） |
-| **Protocols** | How to use | OpenAI 相容、Anthropic Messages、rerank / score；有權限時才列 `/azure/v1` 和 `/aws/v1` |
+| **Protocols** | How to use | OpenAI 相容、Anthropic Messages、rerank / score，全部用同一個位址：由模型名稱決定後端 |
 | **Endpoints** | How to use | 模型 API 的各路由與各自服務的模型類型，以及帳號端點（`/v1/me`、`/v1/status`、`/v1/usage`） |
 | **Examples** | How to use | Python（OpenAI SDK）、curl、Anthropic SDK、Claude Code 的 `settings.json`、embeddings 與 rerank，用的是這個帳號自己的第一個 chat / embedding / reranker 模型。範例裡從不放 key：讀 `GATEWAY_API_KEY` |
 | **Limits and errors** | How to use | 每日上限與它的 429、並行上限的 429、以 `X-Model-Fallback` 告知的備援、401 / 403 |
