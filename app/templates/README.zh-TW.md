@@ -41,7 +41,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | **Usage Trend** | Usage | Chart.js 圖表，近 30 天趨勢，可切換 Requests / Cost (USD) |
 | **Cost by Model** | Usage | 依後端（On-Prem / Azure / AWS Bedrock）分組的各模型費用，含占比條與甜甜圈圖；This Month / Today 切換與 Refresh 按鈕都會呼叫 `GET /dashboard/api/model-breakdown?period=month\|day` 並原地重繪。使用者無權使用的後端不列入 |
 | **Daily Breakdown** | Usage | 近 30 天有請求的日子：請求數、費用、input / output tokens |
-| **Connect** | How to use | 兩個 base URL（OpenAI 相容的 `/v1`，以及給 Claude Code 和 Anthropic SDK 的根網址）附 Copy，以及 key 怎麼送（`Authorization: Bearer` 或 `x-api-key`） |
+| **Connect** | How to use | 唯一的 base URL（根網址：每個模型路由有沒有 `/v1` 都能用，所以 OpenAI SDK、Claude Code、Anthropic SDK 都用它）附 Copy，以及 key 怎麼送（`Authorization: Bearer` 或 `x-api-key`） |
 | **Protocols** | How to use | OpenAI 相容、Anthropic Messages、rerank / score，全部用同一個位址：由模型名稱決定後端 |
 | **Endpoints** | How to use | 模型 API 的各路由與各自服務的模型類型，以及帳號端點（`/v1/me`、`/v1/status`、`/v1/usage`） |
 | **Examples** | How to use | Python（OpenAI SDK）、curl、Anthropic SDK、Claude Code 的 `settings.json`、embeddings 與 rerank，用的是這個帳號自己的第一個 chat / embedding / reranker 模型。範例裡從不放 key：讀 `GATEWAY_API_KEY` |

@@ -41,8 +41,8 @@ The page is drawn for both themes, light and dark (`page_themes`; every colour i
 | **Usage Trend** | Usage | Chart.js chart, 30-day trend, toggle between Requests / Cost (USD) |
 | **Cost by Model** | Usage | Per-model cost grouped by backend (On-Prem / Azure / AWS Bedrock) with a share bar and doughnut chart; This Month / Today toggle and a Refresh button, both fetching `GET /dashboard/api/model-breakdown?period=month\|day` and re-rendering in place. Backends the user has no access to are left out |
 | **Daily Breakdown** | Usage | Last 30 days with requests: requests, cost, input / output tokens |
-| **Connect** | How to use | The two base URLs (OpenAI-compatible `/v1`, and the root for Claude Code and the Anthropic SDKs) with Copy, and how to send the key (`Authorization: Bearer` or `x-api-key`) |
-| **Protocols** | How to use | OpenAI-compatible, Anthropic Messages, rerank / score, all on the one address: the model's name decides the backend |
+| **Connect** | How to use | The one base URL (the root: every model route answers with and without `/v1`, so it is the same for the OpenAI SDKs, Claude Code and the Anthropic SDKs) with Copy, and how to send the key (`Authorization: Bearer` or `x-api-key`) |
+| **Protocols** | How to use | OpenAI-compatible, Anthropic Messages, rerank / score, all on the one base URL: the model's name decides the backend |
 | **Endpoints** | How to use | The model API's routes with the model types each serves, and the account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`) |
 | **Examples** | How to use | Python (OpenAI SDK), curl, the Anthropic SDK, Claude Code's `settings.json`, embeddings and rerank, with the account's own first chat / embedding / reranker model. The key is never in them: they read `GATEWAY_API_KEY` |
 | **Limits and errors** | How to use | The daily limit and its 429, the concurrency 429, fallback with `X-Model-Fallback`, 401 / 403 |

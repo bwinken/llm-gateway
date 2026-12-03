@@ -1585,11 +1585,11 @@
                 their model access and their bill.
             </p>
             <p class="font-semibold text-t2">1. Ask which models that user may use</p>
-            <pre class="gw-code p-3 text-xs font-mono overflow-x-auto">curl {{ gateway_base }}/models \
+            <pre class="gw-code p-3 text-xs font-mono overflow-x-auto">curl {{ gateway_root }}/models \
   -H "Authorization: Bearer $SERVICE_ACCOUNT_KEY" \
   -H "X-On-Behalf-Of: {{ user.username }}"</pre>
             <p class="font-semibold text-t2">2. Send a request for that user</p>
-            <pre class="gw-code p-3 text-xs font-mono overflow-x-auto">curl {{ gateway_base }}/chat/completions \
+            <pre class="gw-code p-3 text-xs font-mono overflow-x-auto">curl {{ gateway_root }}/chat/completions \
   -H "Authorization: Bearer $SERVICE_ACCOUNT_KEY" \
   -H "X-On-Behalf-Of: {{ user.username }}" \
   -H "Content-Type: application/json" \
@@ -1620,12 +1620,12 @@
             </p>
             {% else %}
             <p>Requests with this account's key are its own: billed to it and counted against its daily limit.</p>
-            <pre class="gw-code p-3 text-xs font-mono overflow-x-auto">curl {{ gateway_base }}/chat/completions \
+            <pre class="gw-code p-3 text-xs font-mono overflow-x-auto">curl {{ gateway_root }}/chat/completions \
   -H "Authorization: Bearer $SERVICE_ACCOUNT_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "MODEL", "messages": [{"role": "user", "content": "Hello"}]}'</pre>
             <p>
-                <span class="font-mono">GET {{ gateway_base }}/models</span> with the same key lists the models to put in
+                <span class="font-mono">GET {{ gateway_root }}/models</span> with the same key lists the models to put in
                 <span class="font-mono">MODEL</span>; the request then shows in this account's figures above.
             </p>
             <p>
@@ -1721,21 +1721,17 @@
         OpenAI's or Anthropic's API work unchanged once they have them.
     </p>
     <dl class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div class="gw-tile">
-            <dt class="gw-label">Base URL · OpenAI-compatible</dt>
+        <div class="gw-tile md:col-span-2">
+            <dt class="gw-label">Base URL</dt>
             <dd class="mt-2 flex items-center gap-2 flex-wrap">
-                <code class="gw-code-chip" id="guideBaseV1">{{ gateway_base }}</code>
-                <button type="button" class="gw-copy" data-copy="guideBaseV1" aria-label="Copy the base URL"><span data-copy-label>Copy</span></button>
+                <code class="gw-code-chip" id="guideBase">{{ gateway_root }}</code>
+                <button type="button" class="gw-copy" data-copy="guideBase" aria-label="Copy the base URL"><span data-copy-label>Copy</span></button>
             </dd>
-            <dd class="mt-2 text-xs text-t3">For the OpenAI SDKs and most tools: <code class="font-mono">base_url</code>, <code class="font-mono">OPENAI_BASE_URL</code>.</dd>
-        </div>
-        <div class="gw-tile">
-            <dt class="gw-label">Base URL · Anthropic</dt>
-            <dd class="mt-2 flex items-center gap-2 flex-wrap">
-                <code class="gw-code-chip" id="guideBaseRoot">{{ gateway_root }}</code>
-                <button type="button" class="gw-copy" data-copy="guideBaseRoot" aria-label="Copy the Anthropic base URL"><span data-copy-label>Copy</span></button>
+            <dd class="mt-2 text-xs text-t3">
+                One address for every client and every model: the OpenAI SDKs (<code class="font-mono">base_url</code>, <code class="font-mono">OPENAI_BASE_URL</code>),
+                Claude Code (<code class="font-mono">ANTHROPIC_BASE_URL</code>) and the Anthropic SDKs. Every model route answers with and without
+                <code class="font-mono">/v1</code>, so a tool that asks for an address ending in <code class="font-mono">/v1</code> works with that too.
             </dd>
-            <dd class="mt-2 text-xs text-t3">Without <code class="font-mono">/v1</code>: Claude Code (<code class="font-mono">ANTHROPIC_BASE_URL</code>) and the Anthropic SDKs add it themselves.</dd>
         </div>
         <div class="gw-tile md:col-span-2">
             <dt class="gw-label">API key</dt>
@@ -1759,23 +1755,20 @@
     </div>
     <div class="overflow-x-auto">
         <table class="gw-table">
-            <thead><tr><th>API</th><th>Base URL</th><th>For</th><th>Models</th></tr></thead>
+            <thead><tr><th>API</th><th>For</th><th>Models</th></tr></thead>
             <tbody>
                 <tr>
                     <td class="whitespace-nowrap"><span class="text-sm font-medium text-t1">OpenAI-compatible</span></td>
-                    <td class="whitespace-nowrap"><code class="font-mono text-xs text-t2">{{ gateway_base }}</code></td>
                     <td class="text-sm text-t3">Chat Completions, Responses, Embeddings, model list. The OpenAI SDKs, LangChain, LlamaIndex, Cline, Roo Code, Continue…</td>
                     <td class="text-sm text-t3">Every model you can use</td>
                 </tr>
                 <tr>
                     <td class="whitespace-nowrap"><span class="text-sm font-medium text-t1">Anthropic Messages</span></td>
-                    <td class="whitespace-nowrap"><code class="font-mono text-xs text-t2">{{ gateway_root }}</code></td>
                     <td class="text-sm text-t3"><code class="font-mono">/v1/messages</code>: Claude Code, the Anthropic SDKs, tools that speak Anthropic's API</td>
                     <td class="text-sm text-t3">Every chat model you can use, Claude or not</td>
                 </tr>
                 <tr>
                     <td class="whitespace-nowrap"><span class="text-sm font-medium text-t1">Rerank and score</span></td>
-                    <td class="whitespace-nowrap"><code class="font-mono text-xs text-t2">{{ gateway_base }}</code></td>
                     <td class="text-sm text-t3"><code class="font-mono">/rerank</code> (Cohere / Jina style) and <code class="font-mono">/score</code> (vLLM)</td>
                     <td class="text-sm text-t3">Rerankers</td>
                 </tr>
@@ -1784,7 +1777,7 @@
     </div>
     <p class="px-5 py-4 text-sm text-t3 border-t border-n4">
         The model you name decides where a request goes: an on-prem model to the on-prem servers{% if azure_access or bedrock_access %}, a cloud model to its cloud{% endif %}.
-        You do not need a different address for a different model.
+        All of them are on the one base URL above: you do not need a different address for a different API or model.
     </p>
 </section>
 
@@ -1855,7 +1848,7 @@ import os
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="{{ gateway_base }}",
+    base_url="{{ gateway_root }}",
     api_key=os.environ["GATEWAY_API_KEY"],
 )
 
@@ -1869,17 +1862,17 @@ print(resp.choices[0].message.content)
         <div data-example-panel="curl" hidden>
             <p class="text-sm text-t3 mb-3">Any HTTP client: the key in a header, the body as OpenAI defines it.</p>
             {% call code_block('exCurl', 'shell') -%}
-curl {{ gateway_base }}/chat/completions \
+curl {{ gateway_root }}/chat/completions \
   -H "Authorization: Bearer $GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "{{ chat_model }}", "messages": [{"role": "user", "content": "Hello!"}]}'
 
 # The models you can use:
-curl {{ gateway_base }}/models -H "Authorization: Bearer $GATEWAY_API_KEY"
+curl {{ gateway_root }}/models -H "Authorization: Bearer $GATEWAY_API_KEY"
 {%- endcall %}
         </div>
         <div data-example-panel="anthropic" hidden>
-            <p class="text-sm text-t3 mb-3">The Anthropic Python SDK (<code class="font-mono">pip install anthropic</code>). Its base URL is the one without <code class="font-mono">/v1</code>.</p>
+            <p class="text-sm text-t3 mb-3">The Anthropic Python SDK (<code class="font-mono">pip install anthropic</code>), on the same base URL.</p>
             {% call code_block('exAnthropic', 'python') -%}
 import os
 from anthropic import Anthropic
@@ -1920,13 +1913,13 @@ import os, requests
 from openai import OpenAI
 
 key = os.environ["GATEWAY_API_KEY"]
-client = OpenAI(base_url="{{ gateway_base }}", api_key=key)
+client = OpenAI(base_url="{{ gateway_root }}", api_key=key)
 
 emb = client.embeddings.create(model="{{ embed_model }}", input=["The quick brown fox"])
 print(len(emb.data[0].embedding))
 
 ranked = requests.post(
-    "{{ gateway_base }}/rerank",
+    "{{ gateway_root }}/rerank",
     headers={"Authorization": f"Bearer {key}"},
     json={
         "model": "{{ rerank_model }}",

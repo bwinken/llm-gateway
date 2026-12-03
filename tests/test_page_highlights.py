@@ -269,7 +269,10 @@ class TestTabs:
         assert '"test-llm"' in guide and '"test-embedding"' in guide and '"test-reranker"' in guide
         assert "GATEWAY_API_KEY" in guide
         assert test_user.api_key not in guide
-        assert "http://testserver/v1" in guide and 'ANTHROPIC_BASE_URL": "http://testserver"' in guide
+        # One base URL for every client: the root, which every model route answers on.
+        assert 'id="guideBase">http://testserver</code>' in guide
+        assert 'base_url="http://testserver"' in guide and 'ANTHROPIC_BASE_URL": "http://testserver"' in guide
+        assert "http://testserver/v1" not in guide
         # One address for every model: the Azure and AWS routes are not offered.
         assert "/azure/v1" not in guide and "/aws/v1" not in guide
 

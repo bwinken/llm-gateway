@@ -836,7 +836,8 @@ class TestOwnersDashboard:
         assert card.startswith('data-service-howto="for-users"')
         # A test the owner can run as it stands: on their own budget.
         assert '-H "X-On-Behalf-Of: testuser"' in card
-        assert "/v1/models" in card and "/v1/chat/completions" in card
+        # On the one base URL (the root), like every example on the page.
+        assert "curl http://testserver/models" in card and "curl http://testserver/chat/completions" in card
         assert "through chat-app" in card
         for status in ("400", "403", "429"):
             assert f">{status}<" in card, status
