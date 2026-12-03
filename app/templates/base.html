@@ -109,6 +109,95 @@
         }
         show(names.indexOf(initial) !== -1 ? initial : names[0], false);
     };
+
+    /* The side navigation (a page in .gw-shell; the dashboard, the admin pages). Its tabs are a
+       gwTabs bar: one section at a time, the active one in the URL hash. Under the open section
+       it lists the parts of it (data-jump: opens the section and scrolls to the part); while
+       scrolling, the part in view is marked (aria-current; the parts are [data-spy]). Switching
+       sections scrolls back to startId when the page is below it. [data-side-toggle] folds it to
+       its icons and back; the choice is kept per browser (localStorage gw-side), for every page
+       with one, and set before the page is drawn by the script at the top of .gw-shell. */
+    window.gwSideNav = function (navId, storageKey, startId) {
+        var nav = document.getElementById(navId);
+        if (!nav) return;
+        var shell = nav.closest('.gw-shell');
+        var start = startId && document.getElementById(startId);
+        var smooth = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        var current = null;
+        window.addEventListener('gw:tab', function (e) {
+            if (e.detail.bar !== navId) return;
+            current = e.detail.tab;
+            nav.querySelectorAll('[data-side-group]').forEach(function (g) {
+                g.classList.toggle('gw-side-open', g.dataset.sideGroup === current);
+            });
+            mark(null);
+        });
+        gwTabs(navId, storageKey);
+        nav.querySelectorAll('[data-tab]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                if (start && start.getBoundingClientRect().top < 0) start.scrollIntoView({ behavior: 'auto', block: 'start' });
+            });
+        });
+        nav.addEventListener('click', function (e) {
+            var sub = e.target.closest('[data-jump]');
+            if (!sub) return;
+            var target = document.getElementById(sub.dataset.jump);
+            if (!target) return;
+            var panel = target.closest('[data-panel]');
+            var tab = panel && nav.querySelector('[data-tab="' + panel.dataset.panel + '"]');
+            if (tab && current !== panel.dataset.panel) tab.click();
+            target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+            mark(sub.dataset.jump);
+        });
+        function mark(id) {
+            nav.querySelectorAll('[data-jump]').forEach(function (b) {
+                if (b.dataset.jump === id) b.setAttribute('aria-current', 'true');
+                else b.removeAttribute('aria-current');
+            });
+        }
+        // The part in view: the last one whose top has passed the upper third of the window.
+        if ('IntersectionObserver' in window) {
+            var spies = Array.prototype.slice.call(document.querySelectorAll('[data-spy]'));
+            var pick = function () {
+                var best = null, line = window.innerHeight / 3;
+                spies.forEach(function (el) {
+                    if (!el.offsetParent) return;                // in a section that is not shown
+                    if (el.getBoundingClientRect().top <= line) best = el.id;
+                });
+                if (!best) {
+                    var first = spies.filter(function (el) { return el.offsetParent; })[0];
+                    best = first ? first.id : null;
+                }
+                mark(best);
+            };
+            var io = new IntersectionObserver(pick, { rootMargin: '0px 0px -60% 0px' });
+            spies.forEach(function (el) { io.observe(el); });
+            window.addEventListener('gw:tab', function () { requestAnimationFrame(pick); });
+        }
+        // Folded to its icons: each item is named by its title, which a folded item needs.
+        var toggle = shell && shell.querySelector('[data-side-toggle]');
+        var items = shell ? shell.querySelectorAll('.gw-side-tab, .gw-side-link') : [];
+        function fold(rail, keep) {
+            if (!shell) return;
+            shell.classList.toggle('gw-shell-rail', rail);
+            Array.prototype.forEach.call(items, function (el) {
+                var label = el.querySelector('.gw-side-label');
+                if (rail && label) el.setAttribute('title', label.textContent.trim());
+                else el.removeAttribute('title');
+            });
+            if (toggle) {
+                toggle.setAttribute('aria-expanded', rail ? 'false' : 'true');
+                toggle.setAttribute('aria-label', rail ? 'Expand the menu' : 'Collapse the menu to icons');
+                toggle.setAttribute('title', rail ? 'Expand the menu' : 'Collapse the menu');
+            }
+            if (keep) { try { localStorage.setItem('gw-side', rail ? 'rail' : 'full'); } catch (e) {} }
+            window.dispatchEvent(new Event('resize'));
+        }
+        fold(shell ? shell.classList.contains('gw-shell-rail') : false, false);
+        if (toggle) toggle.addEventListener('click', function () {
+            fold(!shell.classList.contains('gw-shell-rail'), true);
+        });
+    };
     </script>
 
     <script>
@@ -448,6 +537,66 @@
         }
         .gw-tab-count-warn { background: rgb(var(--gw-aa) / 0.14); color: rgb(var(--gw-aa)); }
         .gw-tab-count-crit { background: rgb(var(--gw-ar) / 0.14); color: rgb(var(--gw-ar)); }
+
+        /* ── Side navigation (gwSideNav): a page in .gw-shell, the menu on the left, foldable to
+           its icons (.gw-shell-rail); on a narrow screen a row of the sections above the page ── */
+        .gw-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+        .gw-shell-main { min-width: 0; }
+        .gw-side-nav { display: flex; flex-direction: column; gap: 2px; }
+        .gw-side-tab, .gw-side-link, .gw-side-toggle {
+            position: relative; width: 100%; display: flex; align-items: center; gap: 12px;
+            height: 40px; padding: 0 12px 0 16px; border-radius: 20px; border: 0; background: none;
+            font-size: 14px; font-weight: 500; color: rgb(var(--gw-t2)); cursor: pointer; text-align: left;
+            transition: background 0.15s, color 0.15s;
+        }
+        .gw-side-tab:hover, .gw-side-link:hover, .gw-side-toggle:hover { background: rgb(var(--gw-t1) / 0.05); color: rgb(var(--gw-t1)); }
+        .gw-side-tab:focus-visible, .gw-side-link:focus-visible, .gw-side-sub:focus-visible, .gw-side-toggle:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 1px; }
+        .gw-side-tab.gw-tab-on { background: rgb(var(--gw-ab) / 0.12); color: rgb(var(--gw-ab)); }
+        [data-theme="dark"] .gw-side-tab.gw-tab-on { background: rgb(var(--gw-ab) / 0.18); }
+        .gw-side-tab.gw-tab-on::after { content: none; } /* not the top tab bar's underline */
+        .gw-side-icon { width: 20px; height: 20px; flex-shrink: 0; }
+        .gw-side-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .gw-side-tab .gw-tab-count { flex-shrink: 0; }
+        .gw-side-subs { display: none; flex-direction: column; margin: 2px 0 8px 26px; padding-left: 10px; border-left: 1px solid rgb(var(--gw-n4)); }
+        .gw-side-open .gw-side-subs { display: flex; }
+        .gw-side-sub {
+            display: block; width: 100%; text-align: left; padding: 6px 12px; border: 0; background: none;
+            border-radius: 8px; font-size: 13px; color: rgb(var(--gw-t3)); cursor: pointer;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .gw-side-sub:hover { color: rgb(var(--gw-t1)); background: rgb(var(--gw-t1) / 0.04); }
+        .gw-side-sub[aria-current="true"] { color: rgb(var(--gw-ab)); font-weight: 500; }
+        .gw-side-links { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgb(var(--gw-n4)); display: flex; flex-direction: column; gap: 2px; }
+        .gw-side-link { font-weight: 400; color: rgb(var(--gw-t3)); text-decoration: none; }
+        .gw-side-toggle { margin-bottom: 8px; color: rgb(var(--gw-t3)); }
+        .gw-side-toggle .gw-side-icon { transition: transform 0.2s; }
+        [data-spy] { scroll-margin-top: 80px; }
+        @media (min-width: 1024px) {
+            .gw-shell { grid-template-columns: 224px minmax(0, 1fr); gap: 32px; transition: grid-template-columns 0.2s ease; }
+            .gw-side { position: sticky; top: 80px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto; overflow-x: hidden; }
+            /* Folded: the icons only, each named by its title; a count that warns is a dot. */
+            .gw-shell-rail { grid-template-columns: 56px minmax(0, 1fr); }
+            .gw-shell-rail .gw-side-tab, .gw-shell-rail .gw-side-link, .gw-shell-rail .gw-side-toggle { width: 48px; padding: 0; justify-content: center; }
+            .gw-shell-rail .gw-side-label, .gw-shell-rail .gw-side-subs, .gw-shell-rail .gw-side-open .gw-side-subs { display: none; }
+            .gw-shell-rail .gw-side-tab .gw-tab-count { display: none; }
+            .gw-shell-rail .gw-side-tab .gw-tab-count-warn, .gw-shell-rail .gw-side-tab .gw-tab-count-crit {
+                display: block; position: absolute; top: 7px; right: 9px; width: 9px; height: 9px; padding: 0;
+                font-size: 0; border-radius: 50%; box-shadow: 0 0 0 2px rgb(var(--gw-n0));
+            }
+            .gw-shell-rail .gw-side-tab .gw-tab-count-warn { background: rgb(var(--gw-aa)); }
+            .gw-shell-rail .gw-side-tab .gw-tab-count-crit { background: rgb(var(--gw-ar)); }
+            .gw-shell-rail .gw-side-links { width: 48px; }
+            .gw-shell-rail .gw-side-toggle .gw-side-icon { transform: scaleX(-1); }
+        }
+        @media (max-width: 1023.98px) {
+            .gw-side { position: sticky; top: 56px; z-index: 30; background: rgb(var(--gw-n0)); margin: -8px 0 0; padding: 8px 0; border-bottom: 1px solid rgb(var(--gw-n4)); }
+            .gw-side-nav { flex-direction: row; overflow-x: auto; }
+            .gw-side-group { flex-shrink: 0; }
+            .gw-side-tab { width: auto; padding: 0 16px; }
+            .gw-side-tab .gw-side-icon { display: none; }
+            .gw-side-open .gw-side-subs, .gw-side-links, .gw-side-toggle { display: none; }
+            [data-spy] { scroll-margin-top: 128px; }
+        }
 
         /* ── Toasts and confirm dialog (gwToast / gwConfirm) ── */
         .gw-toasts {

@@ -273,6 +273,24 @@ class TestTabs:
         # Azure and AWS routes are listed only with that access (the test user has both).
         assert "/azure/v1" in guide and "/aws/v1" in guide
 
+    def test_the_side_navigation_folds_to_its_icons(self, client, test_user):
+        """The shared side navigation (base.html's gwSideNav): a toggle folds it to
+        its icons, every item has a label to name it by when folded, and the
+        choice is kept per browser and applied before the page is drawn."""
+        import re
+        from pathlib import Path
+
+        body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
+        shell = body[body.index('<div class="gw-shell">'):]
+        assert shell.index("localStorage.getItem('gw-side')") < shell.index('<aside class="gw-side"')
+        assert 'data-side-toggle' in shell and 'aria-expanded="true"' in shell
+        aside = shell[:shell.index("</aside>")]
+        for item in re.findall(r'<(?:button|a)[^>]*class="gw-side-(?:tab|link)"[^>]*>.*?</(?:button|a)>', aside, re.S):
+            assert 'class="gw-side-label"' in item, item[:80]
+        assert "gwSideNav('dashTabs', 'dashTab', 'dashPanels')" in body
+        base = Path("app/templates/base.html").read_text()
+        assert "window.gwSideNav" in base and ".gw-shell-rail" in base
+
     def test_the_front_door_is_the_dashboard(self, client, test_user):
         resp = client.get("/", headers=web_auth_header(sub=test_user.username), follow_redirects=False)
         assert resp.status_code == 302 and resp.headers["location"] == "/dashboard"

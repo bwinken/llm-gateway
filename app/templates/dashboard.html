@@ -48,12 +48,18 @@
 {% set show_bedrock_row = bedrock_access %}
 {% set show_cloud_row = cloud_limit is not none and (azure_access or bedrock_access) %}
 
-<div class="gw-dash">
+<div class="gw-shell">
+{# Folded to its icons before the page is drawn, when that is what this browser chose. #}
+<script>try { if (localStorage.getItem('gw-side') === 'rail') document.currentScript.parentNode.classList.add('gw-shell-rail'); } catch (e) {}</script>
 
 {# ── The side navigation: the page's sections (gwTabs, data-tab) and, under the one that is
    open, the parts of it (data-jump: shows the section, then scrolls to the part). On a narrow
    screen it is a row of the sections above the page. ── #}
 <aside class="gw-side" aria-label="Dashboard sections">
+    <button type="button" class="gw-side-toggle" data-side-toggle aria-expanded="true" aria-label="Collapse the menu to icons">
+        <svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/></svg>
+        <span class="gw-side-label">Collapse</span>
+    </button>
     <nav id="dashTabs" class="gw-side-nav" role="tablist" aria-orientation="vertical">
         <div class="gw-side-group" data-side-group="models">
             <button type="button" class="gw-side-tab" data-tab="models" role="tab">
@@ -113,22 +119,22 @@
     <div class="gw-side-links">
         <button type="button" class="gw-side-link" onclick="document.getElementById('apiKeyModal').classList.remove('hidden')">
             <svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M17 6l3 3M14 9l2 2"/></svg>
-            My API key
+            <span class="gw-side-label">My API key</span>
         </button>
         {% if setup_page_enabled() %}
         <a href="/setup" class="gw-side-link">
             <svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-            Set up Claude Code
+            <span class="gw-side-label">Set up Claude Code</span>
         </a>
         {% endif %}
         <a href="/docs" class="gw-side-link" target="_blank" rel="noopener">
             <svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
-            API reference
+            <span class="gw-side-label">API reference</span>
         </a>
     </div>
 </aside>
 
-<div class="gw-dash-main">
+<div class="gw-shell-main">
 
 {# ── Page Header ── #}
 <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 gw-anim">
@@ -336,51 +342,6 @@
 
 {# ── The dashboard's own styles: every colour is a theme variable (page_themes above). ── #}
 <style>
-    /* Layout: the side navigation and the page beside it; one column below lg. */
-    .gw-dash { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
-    .gw-dash-main { min-width: 0; }
-    @media (min-width: 1024px) {
-        .gw-dash { grid-template-columns: 224px minmax(0, 1fr); gap: 32px; }
-        .gw-side { position: sticky; top: 80px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto; }
-    }
-    .gw-side-nav { display: flex; flex-direction: column; gap: 2px; }
-    .gw-side-tab, .gw-side-link {
-        width: 100%; display: flex; align-items: center; gap: 12px;
-        height: 40px; padding: 0 12px 0 16px; border-radius: 20px; border: 0; background: none;
-        font-size: 14px; font-weight: 500; color: rgb(var(--gw-t2)); cursor: pointer; text-align: left;
-        transition: background 0.15s, color 0.15s;
-    }
-    .gw-side-tab:hover, .gw-side-link:hover { background: rgb(var(--gw-t1) / 0.05); color: rgb(var(--gw-t1)); }
-    .gw-side-tab:focus-visible, .gw-side-link:focus-visible, .gw-side-sub:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 1px; }
-    .gw-side-tab.gw-tab-on { background: rgb(var(--gw-ab) / 0.12); color: rgb(var(--gw-ab)); }
-    [data-theme="dark"] .gw-side-tab.gw-tab-on { background: rgb(var(--gw-ab) / 0.18); }
-    .gw-side-tab.gw-tab-on::after { content: none; } /* the top tab bar's underline (base.html) */
-    .gw-side-icon { width: 20px; height: 20px; flex-shrink: 0; }
-    .gw-side-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .gw-side-tab .gw-tab-count { flex-shrink: 0; }
-    .gw-side-subs { display: none; flex-direction: column; margin: 2px 0 8px 26px; padding-left: 10px; border-left: 1px solid rgb(var(--gw-n4)); }
-    .gw-side-open .gw-side-subs { display: flex; }
-    .gw-side-sub {
-        display: block; width: 100%; text-align: left; padding: 6px 12px; border: 0; background: none;
-        border-radius: 8px; font-size: 13px; color: rgb(var(--gw-t3)); cursor: pointer;
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .gw-side-sub:hover { color: rgb(var(--gw-t1)); background: rgb(var(--gw-t1) / 0.04); }
-    .gw-side-sub[aria-current="true"] { color: rgb(var(--gw-ab)); font-weight: 500; }
-    .gw-side-links { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgb(var(--gw-n4)); display: flex; flex-direction: column; gap: 2px; }
-    .gw-side-link { font-weight: 400; color: rgb(var(--gw-t3)); text-decoration: none; }
-    @media (max-width: 1023.98px) {
-        /* A row of the sections above the page; their parts and the links are left out. */
-        .gw-side { position: sticky; top: 56px; z-index: 30; background: rgb(var(--gw-n0)); margin: -8px 0 0; padding: 8px 0; border-bottom: 1px solid rgb(var(--gw-n4)); }
-        .gw-side-nav { flex-direction: row; overflow-x: auto; }
-        .gw-side-group { flex-shrink: 0; }
-        .gw-side-tab { width: auto; padding: 0 16px; }
-        .gw-side-tab .gw-side-icon { display: none; }
-        .gw-side-open .gw-side-subs, .gw-side-links { display: none; }
-    }
-    [data-spy] { scroll-margin-top: 80px; }
-    @media (max-width: 1023.98px) { [data-spy] { scroll-margin-top: 128px; } }
-
     /* Card parts */
     .gw-card-head {
         display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -2030,8 +1991,8 @@ ranked = requests.post(
 
 </div>
 
-</div>{# gw-dash-main #}
-</div>{# gw-dash #}
+</div>{# gw-shell-main #}
+</div>{# gw-shell #}
 
 <script>
 /* How to use: the example tabs, and a copy button for each address and code block. */
@@ -2101,70 +2062,7 @@ ranked = requests.post(
         gwFlowChart(box, graph).start(ROWS.some(function (r) { return r.cost_usd > 0; }));
     });
 </script>
-<script>
-/* The side navigation. gwTabs shows one section at a time (data-tab / data-panel, the
-   active one in the URL hash); under it, the open section lists its parts. A part
-   (data-jump) opens its section and scrolls to it; while scrolling, the part in view
-   is marked (aria-current). Switching sections scrolls back to where they start when
-   the page is below it. */
-(function () {
-    var nav = document.getElementById('dashTabs');
-    var start = document.getElementById('dashPanels');
-    var smooth = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    var current = null;
-    window.addEventListener('gw:tab', function (e) {
-        if (e.detail.bar !== 'dashTabs') return;
-        current = e.detail.tab;
-        nav.querySelectorAll('[data-side-group]').forEach(function (g) {
-            g.classList.toggle('gw-side-open', g.dataset.sideGroup === current);
-        });
-        mark(null);
-    });
-    gwTabs('dashTabs', 'dashTab');
-    function tabButton(name) { return nav.querySelector('[data-tab="' + name + '"]'); }
-    function open(name) { var b = tabButton(name); if (b && current !== name) b.click(); }
-    nav.querySelectorAll('[data-tab]').forEach(function (b) {
-        b.addEventListener('click', function () {
-            if (start.getBoundingClientRect().top < 0) start.scrollIntoView({ behavior: 'auto', block: 'start' });
-        });
-    });
-    nav.addEventListener('click', function (e) {
-        var sub = e.target.closest('[data-jump]');
-        if (!sub) return;
-        var target = document.getElementById(sub.dataset.jump);
-        if (!target) return;
-        var panel = target.closest('[data-panel]');
-        if (panel) open(panel.dataset.panel);
-        target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
-        mark(sub.dataset.jump);
-    });
-    function mark(id) {
-        nav.querySelectorAll('[data-jump]').forEach(function (b) {
-            if (b.dataset.jump === id) b.setAttribute('aria-current', 'true');
-            else b.removeAttribute('aria-current');
-        });
-    }
-    // The part in view: the last one whose top has passed the upper third of the window.
-    if ('IntersectionObserver' in window) {
-        var spies = Array.prototype.slice.call(document.querySelectorAll('[data-spy]'));
-        var pick = function () {
-            var best = null, line = window.innerHeight / 3;
-            spies.forEach(function (el) {
-                if (!el.offsetParent) return;                // in a section that is not shown
-                if (el.getBoundingClientRect().top <= line) best = el.id;
-            });
-            if (!best) {
-                var first = spies.filter(function (el) { return el.offsetParent; })[0];
-                best = first ? first.id : null;
-            }
-            mark(best);
-        };
-        var io = new IntersectionObserver(pick, { rootMargin: '0px 0px -60% 0px' });
-        spies.forEach(function (el) { io.observe(el); });
-        window.addEventListener('gw:tab', function () { requestAnimationFrame(pick); });
-    }
-})();
-</script>
+<script>gwSideNav('dashTabs', 'dashTab', 'dashPanels');</script>
 <script>
 /* "I've applied it" on a client-rule notice and "I've switched" on a model
    change: post it, then load the page again, so the panels, the one patch

@@ -23,7 +23,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 **檔案**：`dashboard.html` ← `dashboard/page.py`（資料：`services/dashboard_view.py`；同一份資料的 JSON：`/dashboard/api/*`）
 **權限**：JWT scope 含 `read` 或 `admin`
 
-頁面有淺色與深色兩種主題（`page_themes`；所有顏色都是主題變數，圖表用 `gwColor` 讀顏色，並在 `gw:theme` 時重畫）。左側是側邊導覽（`lg` 以下變成頁面上方的一列區段），列出各區段，由 `gwTabs('dashTabs', 'dashTab')` 一次顯示一個（見 [`base.html`](#basehtml--base-layout)）：**Models**（預設；顯示「N down」/「N queueing」）、**Usage**（本月費用）、**Service accounts**（只有名下有服務帳號的人才有）和 **How to use**。展開中的區段下方列出它的各部分（`data-jump`：開啟該區段並捲到那一部分；捲動時標出目前看到的部分），區段下方另有 *My API key*、*Set up Claude Code* 與 API reference（`/docs`）的連結。頁首、一張 *Needs your attention* 卡片與預算主卡固定在各區段上方。
+頁面有淺色與深色兩種主題（`page_themes`；所有顏色都是主題變數，圖表用 `gwColor` 讀顏色，並在 `gw:theme` 時重畫）。左側是側邊導覽（`lg` 以下變成頁面上方的一列區段），列出各區段，由 `gwTabs('dashTabs', 'dashTab')` 一次顯示一個（見 [`base.html`](#basehtml--base-layout)）：**Models**（預設；顯示「N down」/「N queueing」）、**Usage**（本月費用）、**Service accounts**（只有名下有服務帳號的人才有）和 **How to use**。展開中的區段下方列出它的各部分（`data-jump`：開啟該區段並捲到那一部分；捲動時標出目前看到的部分），區段下方另有 *My API key*、*Set up Claude Code* 與 API reference（`/docs`）的連結；最上面的按鈕可以把它收成只剩圖示（`base.html` 的 `gwSideNav`，每個瀏覽器各自記住）。頁首、一張 *Needs your attention* 卡片與預算主卡固定在各區段上方。
 
 ### 頁面區塊
 
