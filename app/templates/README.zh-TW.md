@@ -34,7 +34,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | ↳ **Please regenerate your API key** | — | 使用者自己的 key，或他擁有的服務帳號的 key，早於目前的 256 bits 格式時顯示（`schema.is_legacy_api_key`）。請他在方便更新 client 設定時重新產生；不強制，舊 key 照常可用。使用者重新產生自己的 key 後當場移除 |
 | **Spent today（預算主卡）** | — | 今日費用對比 `daily_limit_usd`、Remaining、距重置（當地午夜）時間，以及一條進度條（Remaining 依比例變色：ok < 70 % · warn < 90 % · crit < 100 % · over）。`daily_limit_usd = 0` 時顯示 "No daily budget on this account"。使用者可用任一雲端後端時（token 帶 admin scope 的人一律可用），進度條依後端分段（on-prem 綠、Azure 紫、AWS 橘），下方圖例列出各後端金額，只列使用者有權使用的後端；另有一條細的 **Cloud (Azure + AWS)** 線，顯示今日雲端合計費用對比使用者的雲端上限（`deps.effective_cloud_limit`；無上限時不顯示） |
 | **This month** | — | 本月費用、請求數、Tokens in / out（附今日數字） |
-| **Base URL** | Models | 所有模型共用的唯一 base URL（由模型名稱決定後端；不再列 `/azure/v1`、`/aws/v1`），附 Copy，以及卡片上能力字母的圖例（T tools、R reasoning、V vision、C prompt cache） |
+| **Base URL** | Models | 所有模型共用的唯一 base URL，不含 `/v1`（OpenAI SDK 要自己加上，*How to use* 有說明；由模型名稱決定後端；不再列 `/azure/v1`、`/aws/v1`），附 Copy，以及卡片上能力字母的圖例（T tools、R reasoning、V vision、C prompt cache） |
 | **On-Prem Models** | Models | 每個未隱藏的 vLLM 模型一張卡片，依類型分組（各類型並排，一組的寬度等於它的卡片數），順序照唯一的顯示順序：名稱與複製鈕、顯示名稱、實際計費的 in / out 每 1M 價格（per-model → per-type → default，與計費一致）、context 與 max out（`128K · 32K out`）、狀態（available 與 running 數、queued、busy，或 down 與其請求改送的模型）、能力字母。down 或 busy 的卡片為紅色，排隊中為琥珀色。標題列顯示 online / queueing / down 數量 |
 | **Azure OpenAI Models** | Models | 僅當 `can_use_azure`，或 token 帶 admin scope 時顯示。未隱藏的 `[azure_models.*]` 以同樣的卡片呈現（價格、context、能力；沒有健康檢查，顯示 *Managed service*）。有權限但尚未設定任何模型時顯示 "Contact your administrator" |
 | **AWS Bedrock Models** | Models | 同 Azure，條件為 `can_use_bedrock`（或 token 帶 admin scope）、來源為 `[bedrock_models.*]` |
