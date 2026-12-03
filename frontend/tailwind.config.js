@@ -16,19 +16,16 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'monospace'],
+        sans: ['Roboto', 'system-ui', '"Noto Sans TC"', 'sans-serif'],
+        mono: ['"Roboto Mono"', 'ui-monospace', 'monospace'],
       },
-      colors: {
-        n0: '#0c0d12', n1: '#13141a', n2: '#191a22', n3: '#1f2029',
-        n4: '#262731', n5: '#2e3040', n6: '#3e4050',
-        // Text, brightest to dimmest. t3 (secondary) and t4 (hints, labels) are
-        // read on n0..n3: t4 keeps at least 4.5:1 against n2, the card colour
-        // (it was #4e5569, 2.3:1, and explanations set in it were hard to read).
-        t1: '#eef0f4', t2: '#c4c9d4', t3: '#9aa1b3', t4: '#7b8296',
-        ab: '#6398ff', ac: '#4dd9e8', ag: '#3dd68c',
-        aa: '#f5a623', ar: '#ff5c5c', av: '#a78bfa',
-      },
+      // Every colour is a variable of the theme in force (light or dark),
+      // set in tailwind.input.css: the names say what a colour is for, the
+      // theme says which colour it is. Change a value there, not here.
+      colors: Object.fromEntries(
+        ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 't1', 't2', 't3', 't4', 'ab', 'ac', 'ag', 'aa', 'ar', 'av']
+          .map((name) => [name, `rgb(var(--gw-${name}) / <alpha-value>)`]),
+      ),
     },
   },
 };

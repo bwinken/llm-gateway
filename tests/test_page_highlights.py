@@ -339,24 +339,43 @@ class TestOneWayToWriteMoney:
 class TestReadableHints:
     def test_the_dim_text_colours_keep_a_readable_contrast(self):
         """Explanations and labels are set in t3 / t4: they must stay
-        readable on a card (n2). t4 was 2.3:1 and hard to read."""
+        readable on a card (n2), in the light theme and in the dark one.
+        t4 was 2.3:1 and hard to read."""
+        import re
+        from pathlib import Path
+
+        css = Path("frontend/tailwind.input.css").read_text()
+
+        def palette(selector: str) -> dict[str, tuple[int, int, int]]:
+            start = css.index(selector)
+            block = css[css.index("{", start):css.index("}", start)]
+            return {name: tuple(int(c) for c in rgb) for name, *rgb in
+                    re.findall(r"--gw-([nt]\d):\s*(\d+)\s+(\d+)\s+(\d+);", block)}
+
+        def luminance(rgb: tuple[int, int, int]) -> float:
+            r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in rgb)]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        def contrast(a, b) -> float:
+            hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+            return (hi + 0.05) / (lo + 0.05)
+
+        for selector in ('[data-theme="light"]', '[data-theme="dark"]'):
+            colour = palette(selector)
+            assert {"n2", "t3", "t4"} <= colour.keys(), selector
+            assert contrast(colour["t4"], colour["n2"]) >= 4.5, selector
+            assert contrast(colour["t3"], colour["n2"]) > contrast(colour["t4"], colour["n2"]), selector
+
+    def test_the_colours_are_the_themes_variables(self):
+        """tailwind.config.js names the variables; the values are in
+        tailwind.input.css, once per theme. A hex value in the config
+        would be the same in both themes."""
         import re
         from pathlib import Path
 
         config = Path("frontend/tailwind.config.js").read_text()
-        colour = {name: value for name, value in re.findall(r"\b([nt]\d): '(#[0-9a-f]{6})'", config)}
-
-        def luminance(value: str) -> float:
-            channels = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-            r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-            return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-        def contrast(a: str, b: str) -> float:
-            hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
-            return (hi + 0.05) / (lo + 0.05)
-
-        assert contrast(colour["t4"], colour["n2"]) >= 4.5
-        assert contrast(colour["t3"], colour["n2"]) > contrast(colour["t4"], colour["n2"])
+        assert not re.search(r"'#[0-9a-fA-F]{3,8}'", config)
+        assert "rgb(var(--gw-" in config
 
     def test_an_example_in_an_empty_field_does_not_look_like_a_value(self):
         from pathlib import Path

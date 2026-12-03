@@ -54,7 +54,7 @@
     .ud-table td { padding: 5px 6px; border-top: 1px solid rgba(255,255,255,0.03); }
     .ud-dl { display: grid; grid-template-columns: 6rem 1fr; gap: 3px 10px; font-size: 12px; margin-top: 4px; }
     .ud-dl dt { color: #7b8296; }
-    .ud-dl dd { color: #c4c9d4; font-family: "JetBrains Mono", monospace; font-size: 11px; }
+    .ud-dl dd { color: #c4c9d4; font-family: "Roboto Mono", monospace; font-size: 11px; }
     .ud-audit { display: grid; grid-template-columns: 6.5rem 1fr 6rem 2.2rem; gap: 8px; font-size: 11px; padding: 4px 0;
                 border-top: 1px solid rgba(255,255,255,0.03); align-items: baseline; }
     .um-name { color: inherit; font: inherit; text-align: left; cursor: pointer; border-bottom: 1px dashed transparent; }
@@ -90,7 +90,7 @@
     .op:focus-within { border-color: rgba(99,152,255,0.4); box-shadow: 0 0 0 3px rgba(99,152,255,0.08); }
     .op-chips { display: contents; }
     .op-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 7px; border-radius: 6px; font-size: .75rem;
-               font-family: "JetBrains Mono", monospace; color: #c4c9d4; background: rgba(99,152,255,0.12); border: 1px solid rgba(99,152,255,0.2); }
+               font-family: "Roboto Mono", monospace; color: #c4c9d4; background: rgba(99,152,255,0.12); border: 1px solid rgba(99,152,255,0.2); }
     .op-x { width: 16px; height: 16px; line-height: 14px; border-radius: 4px; color: #9aa1b3; font-size: .875rem; }
     .op-x:hover { color: #ff8a8a; background: rgba(255,92,92,0.12); }
     .op-input { flex: 1 1 5rem; min-width: 5rem; background: transparent; border: 0; outline: 0; color: #eef0f4; font-size: .8125rem; padding: 2px; }
@@ -100,7 +100,7 @@
     #opMenu li { display: flex; align-items: baseline; gap: 8px; padding: 6px 9px; border-radius: 7px; cursor: pointer; font-size: .8125rem; color: #c4c9d4; }
     #opMenu li[aria-selected="true"] { background: rgba(99,152,255,0.16); color: #eef0f4; }
     #opMenu li.op-none { cursor: default; color: #9aa1b3; }
-    #opMenu .op-user { font-family: "JetBrains Mono", monospace; color: #eef0f4; }
+    #opMenu .op-user { font-family: "Roboto Mono", monospace; color: #eef0f4; }
     #opMenu .op-meta { color: #9aa1b3; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #opMenu mark { background: transparent; color: #6398ff; font-weight: 700; }
     /* Attention strip: compact count chips in its header line. */
@@ -3113,7 +3113,7 @@ function submitExportCsv() {
                 tooltip: {
                     backgroundColor: '#1f2029', borderColor: 'rgba(255,255,255,0.08)', borderWidth: 1,
                     titleColor: '#eef0f4', bodyColor: '#c4c9d4', footerColor: '#eef0f4', cornerRadius: 8, padding: 10,
-                    bodyFont: { family: 'JetBrains Mono', size: 11 }, footerFont: { family: 'JetBrains Mono', size: 11 },
+                    bodyFont: { family: 'Roboto Mono', size: 11 }, footerFont: { family: 'Roboto Mono', size: 11 },
                     callbacks: {
                         title: function(items){ var i = items[0].dataIndex; return raw[i].date + (i === last ? ' · today' : ''); },
                         label: function(c){ return ' ' + c.dataset.label + '  $' + c.parsed.y.toFixed(2); },
@@ -3123,12 +3123,12 @@ function submitExportCsv() {
             },
             scales: {
                 x: { stacked: true, grid: { display: false }, border: { display: false },
-                     ticks: { color: '#7b8296', font: { size: 10, family: 'JetBrains Mono' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+                     ticks: { color: '#7b8296', font: { size: 10, family: 'Roboto Mono' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
                 // A floor under the axis width: Chart.js measures (and caches) the
                 // labels before the mono font is in, and cut off the "$".
                 y: { stacked: true, beginAtZero: true, grid: { color: 'rgba(255,255,255,0.03)' }, border: { display: false },
                      afterFit: function(scale){ scale.width = Math.max(scale.width, 52); },
-                     ticks: { color: '#7b8296', font: { size: 10, family: 'JetBrains Mono' }, callback: function(v){ return '$' + v; } } }
+                     ticks: { color: '#7b8296', font: { size: 10, family: 'Roboto Mono' }, callback: function(v){ return '$' + v; } } }
             }
         }
     });
@@ -3173,13 +3173,13 @@ function submitExportCsv() {
             scales: {
                 x: {
                     grid: { display: false },
-                    ticks: { color: '#7b8296', font: { size: 10, family: 'JetBrains Mono' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5 },
+                    ticks: { color: '#7b8296', font: { size: 10, family: 'Roboto Mono' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5 },
                     border: { display: false }
                 },
                 y: {
                     beginAtZero: true,
                     grid: { color: 'rgba(255,255,255,0.03)' },
-                    ticks: { color: '#7b8296', font: { size: 10, family: 'JetBrains Mono' }, precision: 0 },
+                    ticks: { color: '#7b8296', font: { size: 10, family: 'Roboto Mono' }, precision: 0 },
                     border: { display: false }
                 }
             }

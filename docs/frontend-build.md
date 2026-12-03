@@ -25,7 +25,7 @@
 |---|---|---|---|
 | `app/static/css/tailwind.css` | 整個網站的樣式（顏色、間距、排版） | `scripts/build_css.sh` 從模板產生 | **改了模板的 class 就要重新產生** |
 | `app/static/vendor/chart.umd.min.js` | 畫圖表的程式（Chart.js） | `scripts/vendor_frontend.sh` 下載 | 幾乎不用，要升級版本時才動 |
-| `app/static/fonts/*.woff2`、`fonts.css` | 兩種字型（Plus Jakarta Sans、JetBrains Mono） | `scripts/vendor_frontend.sh` 下載 | 幾乎不用 |
+| `app/static/fonts/*.woff2`、`fonts.css` | 兩種字型（Roboto、Roboto Mono） | `scripts/vendor_frontend.sh` 下載 | 幾乎不用 |
 
 這三種檔案都**已經 commit 在 repo 裡**，所以伺服器上不需要裝 Node.js，也不需要做任何 build。
 
@@ -204,6 +204,10 @@ curl -skI https://<你的網域>/static/css/tailwind.css | head -n 5
 ```
 
 要看到 `200` 和 `content-type: text/css`。
+
+### 顏色和深色／淺色主題
+
+所有顏色都是 CSS 變數，寫在 `frontend/tailwind.input.css`：`[data-theme="light"]` 一組、`[data-theme="dark"]` 一組（`--gw-n0`… 背景、`--gw-t1`… 文字、`--gw-ab` 等強調色，值是 `R G B` 三個數字）。`tailwind.config.js` 只寫變數名稱，不寫色碼。要改顏色就改 `tailwind.input.css` 的兩組值，再跑一次 `bash scripts/build_css.sh`。頁面最上面寫了 `{% set page_themes = "light dark" %}` 才會提供淺色，其他頁面固定深色。
 
 ---
 

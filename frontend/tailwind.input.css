@@ -1,5 +1,76 @@
 /* The input of scripts/build_css.sh. The page's own styles stay in the
-   templates' <style> blocks; this file only asks for Tailwind's three layers. */
+   templates' <style> blocks; this file asks for Tailwind's three layers and
+   holds the one thing every page shares: the colours of the two themes.
+
+   Every colour a page uses is one of these variables, as "R G B" channels so
+   Tailwind can add an opacity (tailwind.config.js: bg-n2, text-t3, ...) and a
+   page's own CSS can write rgb(var(--gw-ab) / 0.12). <html data-theme> picks
+   the set: base.html's first script writes it before anything is drawn.
+
+   n0..n6  surfaces: n0 the page, n1 an inset (a tile, a code chip, a table
+           head), n2 a card, n3 a track or a chip, n4 a line, n5 / n6 stronger
+           lines and scrollbars
+   t1..t4  text, strongest to dimmest. t3 (secondary) and t4 (hints, labels)
+           keep at least 4.5:1 against n2, the card, in both themes
+           (tests/test_page_highlights.py::TestReadableHints reads them here)
+   ab ac ag aa ar av   blue (the brand), cyan, green, amber, red, violet
+   on-ab   text on a blue fill (a primary button) */
+
+:root,
+[data-theme="light"] {
+    color-scheme: light;
+    --gw-n0: 241 243 244;  /* #f1f3f4 */
+    --gw-n1: 248 249 250;  /* #f8f9fa */
+    --gw-n2: 255 255 255;  /* #ffffff */
+    --gw-n3: 232 234 237;  /* #e8eaed */
+    --gw-n4: 218 220 224;  /* #dadce0 */
+    --gw-n5: 189 193 198;  /* #bdc1c6 */
+    --gw-n6: 154 160 166;  /* #9aa0a6 */
+    --gw-t1: 32 33 36;     /* #202124 */
+    --gw-t2: 60 64 67;     /* #3c4043 */
+    --gw-t3: 77 81 86;     /* #4d5156 */
+    --gw-t4: 95 99 104;    /* #5f6368 */
+    --gw-ab: 26 115 232;   /* #1a73e8 */
+    --gw-ab-hover: 21 87 176;
+    --gw-on-ab: 255 255 255;
+    --gw-ac: 0 123 131;    /* #007b83 */
+    --gw-ag: 24 128 56;    /* #188038 */
+    --gw-aa: 176 96 0;     /* #b06000 */
+    --gw-ar: 217 48 37;    /* #d93025 */
+    --gw-av: 132 48 206;   /* #8430ce */
+    --gw-shadow: 0 1px 2px rgba(60, 64, 67, 0.12), 0 1px 3px 1px rgba(60, 64, 67, 0.08);
+    --gw-shadow-lg: 0 4px 8px 3px rgba(60, 64, 67, 0.15), 0 1px 3px rgba(60, 64, 67, 0.3);
+    --gw-card-line: transparent;
+    --gw-overlay: rgba(32, 33, 36, 0.6);
+}
+
+[data-theme="dark"] {
+    color-scheme: dark;
+    --gw-n0: 27 28 30;     /* #1b1c1e */
+    --gw-n1: 32 33 36;     /* #202124 */
+    --gw-n2: 38 39 42;     /* #26272a */
+    --gw-n3: 47 48 51;     /* #2f3033 */
+    --gw-n4: 60 64 67;     /* #3c4043 */
+    --gw-n5: 74 77 81;     /* #4a4d51 */
+    --gw-n6: 95 99 104;    /* #5f6368 */
+    --gw-t1: 232 234 237;  /* #e8eaed */
+    --gw-t2: 210 213 217;  /* #d2d5d9 */
+    --gw-t3: 189 193 198;  /* #bdc1c6 */
+    --gw-t4: 154 160 166;  /* #9aa0a6 */
+    --gw-ab: 138 180 248;  /* #8ab4f8 */
+    --gw-ab-hover: 174 203 250;
+    --gw-on-ab: 32 33 36;
+    --gw-ac: 120 217 236;  /* #78d9ec */
+    --gw-ag: 129 201 149;  /* #81c995 */
+    --gw-aa: 253 214 99;   /* #fdd663 */
+    --gw-ar: 242 139 130;  /* #f28b82 */
+    --gw-av: 197 138 249;  /* #c58af9 */
+    --gw-shadow: none;
+    --gw-shadow-lg: 0 4px 8px 3px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --gw-card-line: rgb(53 54 58);
+    --gw-overlay: rgba(0, 0, 0, 0.6);
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

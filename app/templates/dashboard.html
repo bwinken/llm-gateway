@@ -508,15 +508,15 @@
                 tooltip: { callbacks: {
                     title: items => dayTitle(items[0].label),
                     label: c => c.dataset.yAxisID === 'yCost' ? ' ' + gwMoney(Number(c.raw)) : ' ' + c.raw + ' requests',
-                }, backgroundColor: '#1f2029', borderColor: 'rgba(255,255,255,0.06)', borderWidth: 1, titleColor: '#eef0f4', bodyColor: '#c4c9d4', padding: 12, cornerRadius: 8, bodyFont: { family: 'JetBrains Mono', size: 12 }, titleFont: { family: 'Plus Jakarta Sans', size: 13, weight: '600' } }
+                }, backgroundColor: '#1f2029', borderColor: 'rgba(255,255,255,0.06)', borderWidth: 1, titleColor: '#eef0f4', bodyColor: '#c4c9d4', padding: 12, cornerRadius: 8, bodyFont: { family: 'Roboto Mono', size: 12 }, titleFont: { family: 'Roboto', size: 13, weight: '600' } }
             },
             scales: {
                 // MM/DD, unrotated, about one label per 4 days.
-                x: { grid: { display: false }, ticks: { color: '#7b8296', font: { family: 'JetBrains Mono', size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback: function(v) { return this.getLabelForValue(v).slice(5).replace('-', '/'); } }, border: { display: false } },
+                x: { grid: { display: false }, ticks: { color: '#7b8296', font: { family: 'Roboto Mono', size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback: function(v) { return this.getLabelForValue(v).slice(5).replace('-', '/'); } }, border: { display: false } },
                 // A floor under the axis width: Chart.js measures (and caches) the
                 // labels before the mono font is in, and cut off the "$".
-                yCost: { afterFit: function(scale) { scale.width = Math.max(scale.width, 52); }, type: 'linear', display: true, position: 'left', beginAtZero: true, grid: { color: 'rgba(255,255,255,0.025)' }, ticks: { color: '#7b8296', font: { family: 'JetBrains Mono', size: 11 }, callback: function(v) { return '$' + v; } }, border: { display: false } },
-                yReqs: { type: 'linear', display: false, position: 'left', beginAtZero: true, grid: { color: 'rgba(255,255,255,0.025)' }, ticks: { color: '#7b8296', precision: 0, font: { family: 'JetBrains Mono', size: 11 } }, border: { display: false } }
+                yCost: { afterFit: function(scale) { scale.width = Math.max(scale.width, 52); }, type: 'linear', display: true, position: 'left', beginAtZero: true, grid: { color: 'rgba(255,255,255,0.025)' }, ticks: { color: '#7b8296', font: { family: 'Roboto Mono', size: 11 }, callback: function(v) { return '$' + v; } }, border: { display: false } },
+                yReqs: { type: 'linear', display: false, position: 'left', beginAtZero: true, grid: { color: 'rgba(255,255,255,0.025)' }, ticks: { color: '#7b8296', precision: 0, font: { family: 'Roboto Mono', size: 11 } }, border: { display: false } }
             }
         }
     });
@@ -621,8 +621,8 @@
     .gw-flow-link { transition: fill-opacity 0.15s; }
     .gw-flow-node { cursor: default; outline: none; }
     .gw-flow-node:focus-visible rect { stroke: #eef0f4; stroke-width: 1.5; }
-    .gw-flow-name { font: 500 12px 'Plus Jakarta Sans', sans-serif; fill: #eef0f4; }
-    .gw-flow-value { font: 11px 'JetBrains Mono', monospace; fill: #9aa1b3; }
+    .gw-flow-name { font: 500 12px Roboto, sans-serif; fill: #eef0f4; }
+    .gw-flow-value { font: 11px 'Roboto Mono', monospace; fill: #9aa1b3; }
     .gw-flow-tip {
         position: absolute; z-index: 5; pointer-events: none; min-width: 170px; max-width: 280px;
         background: #1f2029; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px 12px;
@@ -630,8 +630,8 @@
     }
     .gw-flow-tip-title { font-weight: 600; color: #eef0f4; margin-bottom: 2px; word-break: break-word; }
     .gw-flow-tip-note { color: #9aa1b3; margin-bottom: 4px; word-break: break-word; }
-    .gw-flow-tip-row { display: flex; justify-content: space-between; gap: 16px; font-family: 'JetBrains Mono', monospace; }
-    .gw-flow-tip-row span:first-child { color: #9aa1b3; font-family: 'Plus Jakarta Sans', sans-serif; }
+    .gw-flow-tip-row { display: flex; justify-content: space-between; gap: 16px; font-family: 'Roboto Mono', monospace; }
+    .gw-flow-tip-row span:first-child { color: #9aa1b3; font-family: Roboto, sans-serif; }
     .gw-flow-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 0 14px; font-size: 11px; color: #9aa1b3; }
     .gw-flow-key { display: inline-flex; align-items: center; gap: 6px; }
     .gw-flow-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
@@ -1092,9 +1092,9 @@
             var c = chart.ctx;
             c.save();
             c.textAlign = 'center'; c.textBaseline = 'middle';
-            c.fillStyle = '#eef0f4'; c.font = '600 16px JetBrains Mono, monospace';
+            c.fillStyle = '#eef0f4'; c.font = '600 16px Roboto Mono, monospace';
             c.fillText(gwMoney(total), x, y - 8);
-            c.fillStyle = '#7b8296'; c.font = '11px Plus Jakarta Sans, sans-serif';
+            c.fillStyle = '#7b8296'; c.font = '11px Roboto, sans-serif';
             c.fillText(mbPeriod === 'day' ? 'today' : 'this month', x, y + 12);
             c.restore();
         }
@@ -1125,8 +1125,8 @@
                     tooltip: {
                         backgroundColor: '#1f2029', borderColor: 'rgba(255,255,255,0.06)', borderWidth: 1,
                         titleColor: '#eef0f4', bodyColor: '#c4c9d4', padding: 12, cornerRadius: 8,
-                        bodyFont: { family: 'JetBrains Mono', size: 12 },
-                        titleFont: { family: 'Plus Jakarta Sans', size: 13, weight: '600' },
+                        bodyFont: { family: 'Roboto Mono', size: 12 },
+                        titleFont: { family: 'Roboto', size: 13, weight: '600' },
                         callbacks: {
                             title: function (items) { return items[0].label; },
                             label: function (item) {
