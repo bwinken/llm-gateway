@@ -81,6 +81,14 @@ def _mail(db_session, now: datetime | None = None, only_unmailed: bool = False) 
     return client_mail.run_auto_mail(db_session, now)
 
 
+def _mail_rule(db_session, rule_id: str, only_unmailed: bool = True) -> dict[str, int]:
+    """An admin's click on one check's mail button, as the route does it:
+    queue the check's accounts, then send the first batch."""
+    client_mail.request_mail(db_session, rule_id, only_unmailed)
+    result = client_mail.send_batch(db_session.get_bind())
+    return {"sent": result["sent"], "failed": result["failed"]}
+
+
 def _violators(db_session, rule_id: str) -> list[str]:
     db_session.expire_all()
     return sorted(v.username for v in db_session.exec(select(ClientViolation).where(ClientViolation.rule_id == rule_id)).all())
@@ -213,7 +221,7 @@ class TestLifecycle:
             _configure(db_session, AUTO)
             _violation(db_session, AUTO, "testuser")
             assert "sent=0" in _mail(db_session)
-            assert client_mail.send_rule_mail(AUTO, only_unmailed=False) == {"sent": 0, "failed": 0}
+            assert _mail_rule(db_session, AUTO, only_unmailed=False) == {"sent": 0, "failed": 0}
             resp = client.post(f"/admin/client-rules/{AUTO}/mail", headers=_admin(admin_user))
             assert resp.status_code == 400 and "deprecated" in resp.json()["detail"]
         assert mail_on == []
@@ -1090,7 +1098,7 @@ class TestResolved:
         assert client_rules.resolve(db_session, AUTO, "testuser")
         assert "sent=1" in _mail(db_session)
         assert [to for to, _, _ in mail_on] == ["admin@example.test"]
-        assert client_mail.send_rule_mail(AUTO, only_unmailed=False) == {"sent": 1, "failed": 0}
+        assert _mail_rule(db_session, AUTO, only_unmailed=False) == {"sent": 1, "failed": 0}
         assert [to for to, _, _ in mail_on] == ["admin@example.test"] * 2
 
     def test_admin_sees_who_says_fixed_and_counts_only_the_open_ones(self, client, db_session, admin_user, test_user):
@@ -1370,7 +1378,7 @@ class TestMail:
         _violation(db_session, AUTO, "testuser")     # local-only
         _violation(db_session, AUTO, "awsuser")      # AWS access
         _violation(db_session, AUTO, "admin")        # only the retired stored is_admin: grants nothing
-        assert client_mail.send_rule_mail(AUTO) == {"sent": 3, "failed": 0}
+        assert _mail_rule(db_session, AUTO) == {"sent": 3, "failed": 0}
         bodies = {to: body for to, _, body in mail_on}
         assert "local-m" in bodies["testuser@example.test"] and "claude-m" not in bodies["testuser@example.test"]
         assert "claude-m" in bodies["awsuser@example.test"]
@@ -1379,7 +1387,7 @@ class TestMail:
     def test_a_failed_send_is_recorded_on_the_account(self, db_session, test_user, mail_on):
         _violation(db_session, AUTO, "testuser")
         with patch.object(mailer, "_send_sync", side_effect=TimeoutError("timed out")):
-            assert client_mail.send_rule_mail(AUTO) == {"sent": 0, "failed": 1}
+            assert _mail_rule(db_session, AUTO) == {"sent": 0, "failed": 1}
         [row] = _violations(db_session, AUTO)
         assert row.mailed_at is None and row.mail_error == "TimeoutError: timed out" and row.mail_attempted_at
 
@@ -1394,7 +1402,7 @@ class TestMail:
         _violation(db_session, AUTO, "testuser")
         _mail(db_session)                                           # one check
         _violation(db_session, OUTDATED, "testuser")
-        client_mail.send_rule_mail(OUTDATED, only_unmailed=False)   # two checks, by an admin's click
+        _mail_rule(db_session, OUTDATED, only_unmailed=False)   # two checks, by an admin's click
         draft = SimpleNamespace(id="CC001", title="t", message="", email_subject="")
         bodies = [body for _, _, body in mail_on] + [client_mail.render_mail(draft, "u", {})[1]]    # and a test mail
         assert len(bodies) == 3
@@ -1468,7 +1476,7 @@ class TestOneMailPerAccount:
         assert "One script fixes 2 of them" in body and "CC003 needs something else" in body
         assert "fixes them all" not in body
         client_rules.resolve(db_session, OUTDATED, "testuser")
-        client_mail.send_rule_mail(AUTO, only_unmailed=False)
+        _mail_rule(db_session, AUTO, only_unmailed=False)
         assert "One script fixes them all" in mail_on[1][2] and "something else" not in mail_on[1][2]
 
     def test_a_mail_about_nothing_a_script_can_fix_offers_no_script(self, db_session, test_user, mail_on):
@@ -1476,7 +1484,7 @@ class TestOneMailPerAccount:
         _configure(db_session, NO_CLOUD_ACCESS, title="Ask for access")
         _violation(db_session, OUTDATED, "testuser")
         _violation(db_session, NO_CLOUD_ACCESS, "testuser")
-        client_mail.send_rule_mail(OUTDATED)
+        _mail_rule(db_session, OUTDATED)
         body = mail_on[0][2]
         assert "all/patch" not in body and "One script" not in body and "<pre" not in body
         assert 'href="https://gw.example.test/dashboard"' in body
@@ -1513,7 +1521,7 @@ class TestOneMailPerAccount:
         client_rules.resolve(db_session, HTTP, "testuser")
         with TestLifecycle._with(deprecated="on its way out"):          # CC001, the one with automatic mail
             assert "sent=0" in client_mail.run_auto_mail(db_session)   # nothing left that asks for mail
-            assert client_mail.send_rule_mail(OUTDATED) == {"sent": 1, "failed": 0}
+            assert _mail_rule(db_session, OUTDATED) == {"sent": 1, "failed": 0}
         [(_, _, body)] = mail_on
         assert "Update Claude Code" in body and "Use https" not in body and "Fix auto mode" not in body
 

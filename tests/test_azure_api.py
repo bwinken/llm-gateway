@@ -574,7 +574,6 @@ class TestAzureFallback:
                 "endpoint": "https://test.openai.azure.com",
                 "deployment": "first-deploy",
                 "api_key": "k",
-                "api_version": "2024-08-01-preview",
             },
         }
         # Insert before existing keys
@@ -619,7 +618,6 @@ class TestAzureFallback:
             "endpoint": "https://test.openai.azure.com",
             "deployment": "embed-deploy",
             "api_key": "k",
-            "api_version": "2024-08-01-preview",
         }
         try:
             resp = client.post(

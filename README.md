@@ -364,8 +364,6 @@ Production runs as a user-level systemd service behind nginx and oauth2-proxy, w
 uv run alembic upgrade head
 ```
 
-Coming from the old SQLite database? See the [migration guide](docs/migration-guide.md).
-
 ## Develop
 
 ```bash

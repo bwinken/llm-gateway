@@ -15,7 +15,7 @@ from unittest.mock import patch
 from sqlmodel import Session, select
 
 from app.models.schema import UsageLog
-from tests.conftest import auth_header, make_httpx_response
+from tests.conftest import auth_header, make_httpx_response, make_post_coro_raise
 
 
 def _make_post_coro(response):
@@ -62,12 +62,6 @@ def _make_post_router(routes: dict, raises: dict | None = None):
         raise AssertionError(f"unexpected downstream URL: {url}")
 
     return _post, calls
-
-
-def _make_post_coro_raise(exc):
-    async def _post(*args, **kwargs):
-        raise exc
-    return _post
 
 
 class TestChatCompletionsRender:
@@ -195,7 +189,7 @@ class TestChatCompletionsRender:
         assert resp.status_code == 400
 
     def test_downstream_error_returns_502(self, client, test_user):
-        client.__httpx_mock__.post = _make_post_coro_raise(
+        client.__httpx_mock__.post = make_post_coro_raise(
             Exception("connection refused")
         )
         resp = client.post(
@@ -488,7 +482,7 @@ class TestRenderIsNotObserved:
     def test_downstream_error_is_not_observed(self, client, test_user):
         """Not even the error path — a failed render is not a failed
         generation, so it must not show up as one in Langfuse."""
-        client.__httpx_mock__.post = _make_post_coro_raise(Exception("boom"))
+        client.__httpx_mock__.post = make_post_coro_raise(Exception("boom"))
 
         with patch("app.services.billing.record_generation") as rec, \
                 patch("app.services.vllm_proxy._log_error") as log_error:

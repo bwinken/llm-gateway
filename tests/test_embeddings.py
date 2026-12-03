@@ -6,19 +6,7 @@ Covers: single input, batch input, model routing, usage logging, error handling.
 
 from __future__ import annotations
 
-from tests.conftest import auth_header, make_httpx_response
-
-
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
-
-
-def _make_post_coro_raise(exc):
-    async def _post(*args, **kwargs):
-        raise exc
-    return _post
+from tests.conftest import auth_header, make_httpx_response, make_post_coro, make_post_coro_raise
 
 
 class TestEmbeddings:
@@ -37,7 +25,7 @@ class TestEmbeddings:
             "usage": {"prompt_tokens": 5, "total_tokens": 5},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/embeddings",
@@ -63,7 +51,7 @@ class TestEmbeddings:
             "usage": {"prompt_tokens": 15, "total_tokens": 15},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/embeddings",
@@ -113,7 +101,7 @@ class TestEmbeddings:
 
     def test_downstream_error_502(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro_raise(Exception("timeout"))
+        mock.post = make_post_coro_raise(Exception("timeout"))
 
         resp = client.post(
             "/v1/embeddings",
@@ -124,7 +112,7 @@ class TestEmbeddings:
 
     def test_downstream_non_200(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(
+        mock.post = make_post_coro(
             make_httpx_response(500, {"error": "internal"})
         )
 

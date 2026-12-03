@@ -46,7 +46,7 @@ Parses `config.toml` and `.env`, producing global configuration objects. `config
 | `MODEL_ROUTING` | `dict[str, dict]` | `config.toml` `[models.<type>.*]` | vLLM routing table: alias → `{base_url, real_model, api_key, type}` plus optional per-model fields |
 | `PRICING_MAP` | `dict[str, dict]` | `config.toml` `[pricing]` | Pricing table: type → `{input_price_per_1m, output_price_per_1m}` (with `_default` entry) |
 | `FALLBACK_MAP` | `dict[str, str]` | `config.toml` `[fallback]` | type → preferred fallback alias (vLLM path) |
-| `AZURE_MODELS` | `dict[str, dict]` | `config.toml` `[azure_models.*]` | Azure routing: alias → `{type, endpoint, deployment, api_key, api_version, ...}` (`api_version` default `2024-08-01-preview`) |
+| `AZURE_MODELS` | `dict[str, dict]` | `config.toml` `[azure_models.*]` | Azure routing: alias → `{type, endpoint, deployment, api_key, ...}` |
 | `AZURE_FALLBACK_MAP` | `dict[str, str]` | `config.toml` `[azure_fallback]` | type → preferred Azure alias, used only for unknown / wrong-type aliases |
 | `BEDROCK_MODELS` | `dict[str, dict]` | `config.toml` `[bedrock_models.*]` | Bedrock routing: alias → `{type, model_id, api_key, ...}` plus optional `region`, `endpoint`, `aws_access_key_id` / `aws_secret_access_key` |
 | `BEDROCK_FALLBACK_MAP` | `dict[str, str]` | `config.toml` `[bedrock_fallback]` | type → preferred Bedrock alias (same reactive-only contract as `[azure_fallback]`) |

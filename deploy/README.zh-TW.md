@@ -143,7 +143,7 @@ uv run python scripts/keycloak_preflight.py              # 把登入換成 Keycl
 systemctl --user disable --now llm-gateway-scan.timer llm-gateway-cleanup.timer
 ```
 
-其他腳本，需要時在 `~/opt/llm-gateway` 手動執行：`scripts/migrate_sqlite_to_pg.py`（一次性的 SQLite → PostgreSQL 資料遷移，`--dry-run` / `--sync`）與 `scripts/azure_latency_probe.py`（把 Azure 延遲拆成各階段，比較直連與經過 gateway；見 `--help`）。
+另一個腳本，需要時在 `~/opt/llm-gateway` 手動執行：`scripts/azure_latency_probe.py`（把 Azure 延遲拆成各階段，比較直連與經過 gateway；見 `--help`）。
 
 ## 健康檢查
 

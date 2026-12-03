@@ -795,21 +795,6 @@ def send_batch(bind=None) -> dict[str, int]:
         return {"sent": 0, "failed": 0, "waiting": 0}
 
 
-def send_rule_mail(rule_id: str, only_unmailed: bool = True, bind=None) -> dict[str, int]:
-    """Queue a check's accounts and send the first batch: what an admin's
-    click does, in one call. Returns ``{"sent", "failed"}`` of that batch."""
-    try:
-        with Session(bind or engine) as session:
-            if get_rule(session, rule_id) is None or not mailer.is_enabled():
-                return {"sent": 0, "failed": 0}
-            request_mail(session, rule_id, only_unmailed)
-        result = send_batch(bind)
-        return {"sent": result["sent"], "failed": result["failed"]}
-    except Exception as exc:
-        logger.warning("Client rule mail failed | rule={} error={}: {}", rule_id, type(exc).__name__, exc)
-        return {"sent": 0, "failed": 0}
-
-
 def run_auto_mail(session: Session, now: datetime | None = None) -> str:
     """The ``client_rule_mail`` job: one batch per run of what is waiting.
 

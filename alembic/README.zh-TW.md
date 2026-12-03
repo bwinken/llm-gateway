@@ -326,4 +326,3 @@ erDiagram
 - `env.py` 會從 `app.core.config` 讀取 `DATABASE_URL`，確保 `.env` 已正確設定
 - 自動產生的 migration 需要人工檢查，特別是涉及資料轉換時
 - 正式環境降級前務必備份資料庫
-- 從 SQLite 遷移到 PostgreSQL 請使用 `scripts/migrate_sqlite_to_pg.py`，不是 Alembic

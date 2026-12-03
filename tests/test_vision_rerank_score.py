@@ -10,19 +10,7 @@ References:
 
 from __future__ import annotations
 
-from tests.conftest import auth_header, make_httpx_response
-
-
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
-
-
-def _make_post_coro_raise(exc):
-    async def _post(*args, **kwargs):
-        raise exc
-    return _post
+from tests.conftest import auth_header, make_httpx_response, make_post_coro, make_post_coro_raise
 
 
 _SAMPLE_IMAGE_URL = "https://upload.wikimedia.org/wikipedia/commons/thumb/4/47/PNG_transparency_demonstration_1.png/300px-PNG_transparency_demonstration_1.png"
@@ -48,7 +36,7 @@ class TestVisionRerank:
             "usage": {"prompt_tokens": 40, "total_tokens": 40},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -79,7 +67,7 @@ class TestVisionRerank:
             "usage": {"prompt_tokens": 80, "total_tokens": 80},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -108,7 +96,7 @@ class TestVisionRerank:
             "usage": {"prompt_tokens": 60, "total_tokens": 60},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -140,7 +128,7 @@ class TestVisionRerank:
             "usage": {"prompt_tokens": 100, "total_tokens": 100},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -172,7 +160,7 @@ class TestVisionRerank:
             "usage": {"prompt_tokens": 90, "total_tokens": 90},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -233,7 +221,7 @@ class TestVisionRerank:
 
     def test_downstream_error_502(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro_raise(Exception("connection refused"))
+        mock.post = make_post_coro_raise(Exception("connection refused"))
 
         resp = client.post(
             "/v1/rerank",
@@ -265,7 +253,7 @@ class TestVisionScore:
             "usage": {"prompt_tokens": 20, "total_tokens": 20},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -295,7 +283,7 @@ class TestVisionScore:
             "usage": {"prompt_tokens": 70, "total_tokens": 70},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -324,7 +312,7 @@ class TestVisionScore:
             "usage": {"prompt_tokens": 55, "total_tokens": 55},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -355,7 +343,7 @@ class TestVisionScore:
             "usage": {"prompt_tokens": 85, "total_tokens": 85},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -385,7 +373,7 @@ class TestVisionScore:
             "usage": {"prompt_tokens": 95, "total_tokens": 95},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -471,7 +459,7 @@ class TestVisionScore:
             "usage": {"prompt_tokens": 0, "total_tokens": 55, "completion_tokens": 0},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -489,7 +477,7 @@ class TestVisionScore:
 
     def test_downstream_error_502(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro_raise(Exception("connection reset"))
+        mock.post = make_post_coro_raise(Exception("connection reset"))
 
         resp = client.post(
             "/v1/score",
@@ -504,7 +492,7 @@ class TestVisionScore:
 
     def test_downstream_non_200(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(
+        mock.post = make_post_coro(
             make_httpx_response(422, {"error": "invalid input"})
         )
 

@@ -364,8 +364,6 @@ Gateway 會讀取的所有變數，分成三組：一定要設的、某個功能
 uv run alembic upgrade head
 ```
 
-從舊的 SQLite 資料庫搬過來？請看[遷移指南](docs/migration-guide.md)。
-
 ## 開發
 
 ```bash

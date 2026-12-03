@@ -331,8 +331,6 @@ api_key = ""                        # decider's server checks no key
 #    stripped automatically.
 #  - `deployment` is the Azure portal deployment name. The gateway sets
 #    body.model to this on each request.
-#  - `api_version` is accepted for backward compatibility but currently
-#    unused; the v1 Responses surface does not take an api-version query.
 #  - Routed by deployment name (no health-check). Type-aware fallback for
 #    unknown aliases is configured via [azure_fallback] above. Same
 #    metadata and per-model pricing override fields as [models.*] are

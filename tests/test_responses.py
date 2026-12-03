@@ -11,25 +11,13 @@ import httpx
 from sqlmodel import select
 
 from app.models.schema import UsageLog
-from tests.conftest import FakeStreamResponse, auth_header, make_httpx_response
-
-
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
+from tests.conftest import FakeStreamResponse, auth_header, make_httpx_response, make_post_coro_raise
 
 
 def _make_content_post_coro(response):
     """For vllm_forward_responses which uses client.post(url, content=..., ...)."""
     async def _post(*args, **kwargs):
         return response
-    return _post
-
-
-def _make_post_coro_raise(exc):
-    async def _post(*args, **kwargs):
-        raise exc
     return _post
 
 
@@ -143,7 +131,7 @@ class TestResponsesNonStream:
 
     def test_downstream_error_502(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro_raise(Exception("refused"))
+        mock.post = make_post_coro_raise(Exception("refused"))
 
         resp = client.post(
             "/v1/responses",

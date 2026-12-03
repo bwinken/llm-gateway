@@ -165,14 +165,12 @@ class TestAdminAzureFallbackValidation:
                 "endpoint": "https://x.openai.azure.com",
                 "deployment": "d",
                 "api_key": "k",
-                "api_version": "2024-08-01-preview",
             },
             "az-vlm": {
                 "type": "vlm",
                 "endpoint": "https://x.openai.azure.com",
                 "deployment": "d2",
                 "api_key": "k",
-                "api_version": "2024-08-01-preview",
             },
         },
     }

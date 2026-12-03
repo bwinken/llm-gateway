@@ -12,17 +12,9 @@ import pytest
 
 from app.core import api_versions
 from app.core.api_versions import DEPRECATED, NIGHTLY, STABLE, ApiVersion
-from tests.conftest import auth_header
+from tests.conftest import auth_header, no_nulls
 
 # app.routers.* are imported inside the tests, never at module level.
-
-
-def _no_nulls(value) -> bool:
-    if isinstance(value, dict):
-        return all(_no_nulls(v) for v in value.values())
-    if isinstance(value, list):
-        return all(_no_nulls(v) for v in value)
-    return value is not None
 
 
 class TestEndpoint:
@@ -30,7 +22,7 @@ class TestEndpoint:
         resp = client.get("/v1/version")
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert _no_nulls(body), body
+        assert no_nulls(body), body
         assert body["object"] == "version"
         assert body["gateway"] == api_versions.GATEWAY_VERSION
         assert body["statuses"] == ["stable", "deprecated", "nightly"]
@@ -111,7 +103,7 @@ class TestPayload:
     def test_a_deprecated_version_says_until_when_and_what_next(self):
         api_versions.check(self.VERSIONS)
         body = api_versions.payload(self.VERSIONS)
-        assert _no_nulls(body)
+        assert no_nulls(body)
         assert body["stable"] == "v2"
         assert body["versions"] == [
             {"version": "v1", "status": "deprecated", "sunset": "2027-06-30", "successor": "v2"},

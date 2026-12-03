@@ -12,7 +12,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 |---|---|---|
 | 已刪除 | 10 | `GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
 | 新增 | 3 | `GET /v1/version`，以及 dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`） |
-| 保留，但值得之後再看（見「刪除候選」） | 25 | 頁面沒在用、可能有外部呼叫者：先保留，看 access log 再決定 |
+| 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
 **判斷「不必要」的標準**：頁面沒有呼叫，**而且**外部也不可能有人呼叫。只符合前一半的不刪：使用者或腳本可能直接打 API。照這個標準，確定可以刪的是兩條重複的文件頁，和兩條只回傳 HTML 片段、只有現有頁面在用的路由。`GET /v1/model-changes` 是另一種情況：內容已經在 `GET /v1/notices` 裡，由 owner 決定拿掉。
@@ -28,13 +28,17 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | `GET /dashboard/model-changes` | 同上，模型汰換面板的 HTML 片段（按下 *I've switched* 之後）。`/dashboard/model-changes/patch.{bat,sh}` 與 `.../applied` 不受影響 |
 | `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` | 和同名的帳號端點（`GET /v1/me` ...）回一樣的內容，只是登入方式不同。帳號端點現在兩種登入都收（API key 或 SSO），所以只留 `/v1` 那一條；登入者原本多看到的部分也搬過去：遮罩的 key、`site`、service account 的 `id` 等兩種登入都給，只有 admin 的 `is_admin` 和 `sent_for` 只給 SSO 登入。刪的時候還沒有任何頁面或前端在用這五條 |
 
-### 刪除候選（這次沒有刪）
+### 決定保留（2026-12-03）
 
-這三組在 repo 裡找不到呼叫者，但 repo 看不到正式環境的流量。要刪之前先確認一段時間（建議 30 天）內沒有請求，有兩個地方可以查。
+這三組在 repo 裡找不到呼叫者，2026-11-23 列為刪除候選；2026-12-03 由 owner 決定全部保留，不再列為候選。要重提刪除，請先有新的理由（例如正式環境一段時間內沒有請求），而不只是「repo 裡沒人呼叫」。
 
-**Langfuse（前兩組）**：generation 的 `name` 是 client 實際打的路徑，沒有改寫過（`/chat/completions` 不會變成 `/v1/chat/completions`）。在 Langfuse 用 `name` 分組，就看得到每一條路徑的請求數、token 和費用，也看得到是誰（`userId`）、用什麼工具（`version`）在打。限制：只有送到後端的請求才會記錄（`/v1/models`、帳號端點、`/admin` 不會）；`LANGFUSE_SAMPLE_RATE` 小於 1 時是抽樣，沒出現不代表沒人用；這項改動上線前的紀錄，`name` 還是改寫過的路由。
+| 組別 | 條數 | 為什麼留 |
+|---|---|---|
+| 根目錄無 `/v1` 前綴的別名 | 11 | 有不少 client 的 base URL 沒寫 `/v1`，刪掉它們會變 404。注意：範例 nginx（`deploy/llm-gateway-example.nginx.conf`）只把 `/v1/`、`/azure/`、`/aws/`、`/auth/`、`= /me` 直接轉給 gateway，照範例部署時這 11 條會落到走 SSO 的 `location /`；要讓帶 API key 的 client 打得到，nginx 得另外放行這些路徑 |
+| `/azure`、`/aws` 無 `/v1` 的別名 | 9 | base URL 設成 `https://host/azure`（沒有 `/v1`）的 OpenAI 相容 client 會用到；`docs/client-guide` 與 README 也寫了「不加 `/v1` 也可以」 |
+| admin 的 JSON API | 5 | 要帶 admin scope 的 SSO token 才能用，不增加風險；測試大量使用（約 45 處）。之後 admin 也要前後端分離的話，JSON API 才是要留的那一邊，被取代的反而是表單路由 |
 
-**nginx access log（三組都能查，而且是完整的）**：
+想知道實際有沒有人在打，有兩個地方可以查：Langfuse 的 generation `name` 是 client 實際打的路徑（沒有改寫，只記錄送到後端的請求，`LANGFUSE_SAMPLE_RATE` 小於 1 時是抽樣），nginx access log 則是完整的：
 
 ```bash
 # 根目錄、沒有 /v1 前綴的別名
@@ -44,12 +48,6 @@ grep -cE '"(GET|POST) /(azure|aws)/(models|chat/completions|responses|messages)[
 # admin 的 JSON API
 grep -cE '"(GET|POST|PATCH) /admin/(users(/[0-9]+)?|api/anomalies|api/audit-log)[ ?]' /var/log/nginx/access.log
 ```
-
-| 組別 | 條數 | 現況 | 刪掉的影響 |
-|---|---|---|---|
-| 根目錄無 `/v1` 前綴的別名 | 11 | 範例 nginx（`deploy/llm-gateway-example.nginx.conf`）只把 `/v1/`、`/azure/`、`/aws/`、`/auth/`、`= /me` 直接轉給 gateway；這 11 條會落到走 SSO 的 `location /`，帶 API key 的 client 會被導去登入頁。也就是說，照範例部署的話它們本來就打不到。`/me` 有自己的 location，不在此列 | 正式環境的 nginx 若和範例一樣：沒有影響。若另外放行了這些路徑：base URL 沒寫 `/v1` 的 client 會變 404 |
-| `/azure`、`/aws` 無 `/v1` 的別名 | 9 | nginx 打得到。只有 base URL 設成 `https://host/azure`（沒有 `/v1`）的 OpenAI 相容 client 會用到；Anthropic SDK 和 Claude Code 一律自己加 `/v1` | 那些 client 變 404；`docs/client-guide` 與 README 裡「不加 `/v1` 也可以」的說明要一起改 |
-| admin 的 JSON API | 5 | admin 頁面不呼叫它們（頁面用表單路由和 `bulk-update`）。要用得帶 admin scope 的 SSO token。測試大量使用（約 45 處） | 用 SSO token 打這幾條的管理腳本會壞。另外：之後 admin 也要前後端分離的話，JSON API 才是要留的那一邊，被取代的反而是表單路由 |
 
 ## 給前端 / 工具的 API（之後前後端分離的對象）
 
@@ -161,7 +159,7 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 
 ### 無 `/v1` 前綴的別名：根目錄
 
-和上面 `/v1` 的同名路由是同一個 handler。見「刪除候選」。
+和上面 `/v1` 的同名路由是同一個 handler。見「決定保留」。
 
 | 端點 | Handler |
 |---|---|
@@ -223,7 +221,7 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 
 ### 頁面不使用的 JSON API
 
-見「刪除候選」。
+見「決定保留」。
 
 | 端點 | Handler |
 |---|---|

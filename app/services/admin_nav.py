@@ -80,13 +80,6 @@ SECTIONS: tuple[NavSection, ...] = (
 )
 
 
-def sections_by_tab() -> dict[str, list[NavSection]]:
-    out: dict[str, list[NavSection]] = {tab: [] for tab, _ in TABS}
-    for section in SECTIONS:
-        out[section.tab].append(section)
-    return out
-
-
 def _models() -> list[dict[str, Any]]:
     """Every configured model, as a jump into the Models page (its URL hash
     is the selection: ``#<backend>/<alias>``). A broken config lists none."""

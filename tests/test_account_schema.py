@@ -25,7 +25,7 @@ from sqlmodel import Session
 from app.core import api_docs
 from app.models.schema import AppOwner, ClientViolation, UsageLog, User
 from app.services import account_schema as shapes
-from tests.conftest import auth_header, earlier_today, web_auth_header
+from tests.conftest import auth_header, earlier_today, no_nulls, web_auth_header
 
 # app.routers.* are imported inside the tests, never at module level.
 
@@ -45,14 +45,6 @@ def _fits(shape, body) -> None:
     """``body`` is exactly a ``shape``: it validates, and nothing in it is
     beyond what the shape declares."""
     assert TypeAdapter(shape).validate_python(body) == body
-
-
-def _no_nulls(value) -> bool:
-    if isinstance(value, dict):
-        return all(_no_nulls(v) for v in value.values())
-    if isinstance(value, list):
-        return all(_no_nulls(v) for v in value)
-    return value is not None
 
 
 def _add(db_session: Session, **fields) -> User:
@@ -120,7 +112,7 @@ class TestEveryAnswerFitsItsShape:
         for how, headers in _sign_ins().items():
             resp = client.get(path, headers=headers)
             assert resp.status_code == 200, (how, resp.text)
-            assert _no_nulls(resp.json()), how
+            assert no_nulls(resp.json()), how
             _fits(READS[path], resp.json())
 
     @pytest.mark.parametrize("path", list(READS))
