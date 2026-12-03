@@ -126,7 +126,6 @@ let modalState = null;
 const MODEL_TYPES = ['llm', 'vlm', 'embedding', 'vision_embedding', 'reranker', 'vision_reranker', 'systemone'];
 // /azure/v1/* and /aws/v1/* only serve chat-style models.
 const CLOUD_TYPES = ['llm', 'vlm'];
-const AZURE_DEFAULT_API_VERSION = '2024-08-01-preview';
 const BEDROCK_DEFAULT_REGION = 'us-east-1';
 
 const BACKENDS = {
@@ -150,7 +149,6 @@ const CONNECTION_FIELDS = {
         { f: 'endpoint', label: 'Endpoint', t: 'str', req: true, mono: true, ph: 'https://my-resource.cognitiveservices.azure.com', tip: 'Azure resource host. A trailing /openai is stripped automatically.' },
         { f: 'deployment', label: 'Deployment', t: 'str', req: true, mono: true, tip: 'Deployment name from the Azure portal; sent as body.model.' },
         { f: 'api_key', label: 'API key', t: 'secret', req: true, mono: true },
-        { f: 'api_version', label: 'API version', t: 'opt', mono: true, ph: AZURE_DEFAULT_API_VERSION, tip: 'Kept for compatibility; the v1 Responses surface does not use it.' },
     ],
     bedrock: [
         { f: 'model_id', label: 'Model ID', t: 'str', req: true, mono: true, ph: 'us.anthropic.claude-sonnet-4-5-v1:0', tip: 'Bedrock model or inference-profile ID.' },
@@ -1482,7 +1480,7 @@ function submitModal() {
 
 function newEntry(kind, type, alias) {
     if (kind === 'vllm') return { type, real_model: alias, base_url: 'http://localhost:8000/v1', api_key: '' };
-    if (kind === 'azure') return { type, endpoint: '', deployment: alias, api_key: '', api_version: AZURE_DEFAULT_API_VERSION };
+    if (kind === 'azure') return { type, endpoint: '', deployment: alias, api_key: '' };
     return { type, model_id: '', api_key: '' };   // region / IAM keys: blank = shared .env values
 }
 

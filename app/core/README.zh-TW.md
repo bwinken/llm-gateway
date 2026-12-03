@@ -46,7 +46,7 @@ graph TD
 | `MODEL_ROUTING` | `dict[str, dict]` | `config.toml` `[models.<type>.*]` | vLLM 路由表：alias → `{base_url, real_model, api_key, type}`，加上可選的 per-model 欄位 |
 | `PRICING_MAP` | `dict[str, dict]` | `config.toml` `[pricing]` | 定價表：type → `{input_price_per_1m, output_price_per_1m}`（包含 `_default`） |
 | `FALLBACK_MAP` | `dict[str, str]` | `config.toml` `[fallback]` | type → 偏好的 fallback alias（vLLM 路徑） |
-| `AZURE_MODELS` | `dict[str, dict]` | `config.toml` `[azure_models.*]` | Azure 路由：alias → `{type, endpoint, deployment, api_key, api_version, ...}`（`api_version` 預設 `2024-08-01-preview`） |
+| `AZURE_MODELS` | `dict[str, dict]` | `config.toml` `[azure_models.*]` | Azure 路由：alias → `{type, endpoint, deployment, api_key, ...}` |
 | `AZURE_FALLBACK_MAP` | `dict[str, str]` | `config.toml` `[azure_fallback]` | type → 偏好的 Azure alias，只在 alias 不存在或型別不符時使用 |
 | `BEDROCK_MODELS` | `dict[str, dict]` | `config.toml` `[bedrock_models.*]` | Bedrock 路由：alias → `{type, model_id, api_key, ...}`，可選 `region`、`endpoint`、`aws_access_key_id` / `aws_secret_access_key` |
 | `BEDROCK_FALLBACK_MAP` | `dict[str, str]` | `config.toml` `[bedrock_fallback]` | type → 偏好的 Bedrock alias（與 `[azure_fallback]` 相同，只處理錯誤 alias） |

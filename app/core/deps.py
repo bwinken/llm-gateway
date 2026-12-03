@@ -201,18 +201,6 @@ def _check_backend_daily_limit(
     return True
 
 
-def _check_azure_daily_limit(session: Session, user: User) -> None:
-    """Reject (429) if the user's cloud cap is spent, for an Azure request.
-    See ``_check_backend_daily_limit``."""
-    _check_backend_daily_limit(session, user, "azure")
-
-
-def _check_bedrock_daily_limit(session: Session, user: User) -> None:
-    """Reject (429) if the user's cloud cap is spent, for a Bedrock request.
-    See ``_check_backend_daily_limit``."""
-    _check_backend_daily_limit(session, user, "bedrock")
-
-
 def check_cloud_budget(user: User, backend: str, *, allow_fallback: bool = False) -> bool:
     """Standalone cloud-cap check for call sites without a request-scoped
     session — i.e. the unified ``/v1/*`` handlers, which only learn the request

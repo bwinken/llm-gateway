@@ -279,14 +279,12 @@ TEST_AZURE_MODELS: dict[str, dict[str, Any]] = {
         "endpoint": "https://test.openai.azure.com",
         "deployment": "gpt-4-deploy",
         "api_key": "azure-test-key",
-        "api_version": "2024-08-01-preview",
     },
     "azure-embed": {
         "type": "embedding",
         "endpoint": "https://test.openai.azure.com",
         "deployment": "embed-deploy",
         "api_key": "azure-test-key",
-        "api_version": "2024-08-01-preview",
     },
 }
 

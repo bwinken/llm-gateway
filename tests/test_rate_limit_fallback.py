@@ -32,7 +32,6 @@ def _azure_entry(deployment: str, **extra) -> dict:
         "endpoint": "https://test.openai.azure.com",
         "deployment": deployment,
         "api_key": "azure-test-key",
-        "api_version": "2024-08-01-preview",
         **extra,
     }
 

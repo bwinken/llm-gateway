@@ -280,10 +280,10 @@ def _load_toml() -> dict[str, Any]:
         return toml.load(f)
 
 
-# Required and optional keys for [azure_models.*] entries
+# Required keys for [azure_models.*] entries
 _AZURE_REQUIRED_KEYS: tuple[str, ...] = ("type", "endpoint", "deployment", "api_key")
-_AZURE_OPTIONAL_KEYS: tuple[str, ...] = ("api_version",)
-_AZURE_DEFAULT_API_VERSION = "2024-08-01-preview"
+# An older entry may still carry `api_version`: it is ignored (the v1
+# Responses surface takes no api-version query) and dropped on the next save.
 
 # [bedrock_models.*] entries (AWS Bedrock deployments, served via /aws/v1/*).
 # `model_id` is the Bedrock model ID or inference-profile ID (e.g.
@@ -397,7 +397,6 @@ def _build_config(raw: dict[str, Any]) -> tuple[
             "endpoint": cfg.get("endpoint", "").rstrip("/"),
             "deployment": cfg.get("deployment", ""),
             "api_key": cfg.get("api_key", ""),
-            "api_version": cfg.get("api_version", _AZURE_DEFAULT_API_VERSION),
         }
         for meta_key in _MODEL_METADATA_KEYS:
             if meta_key in cfg:
@@ -672,7 +671,6 @@ def save_config(
                 "endpoint": (info.get("endpoint") or "").rstrip("/"),
                 "deployment": info.get("deployment", ""),
                 "api_key": info.get("api_key", ""),
-                "api_version": info.get("api_version") or _AZURE_DEFAULT_API_VERSION,
             }
             for meta_key in _MODEL_METADATA_KEYS:
                 if meta_key in info:

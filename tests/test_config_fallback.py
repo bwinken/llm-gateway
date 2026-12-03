@@ -100,6 +100,26 @@ class TestExampleConfigIsUsable:
         assert source.count("os.replace(tmp_path, _CONFIG_PATH)") == 2
 
 
+class TestAzureApiVersionIsIgnored:
+    def test_an_older_entry_still_loads_and_the_field_goes_on_save(self, tmp_path):
+        """`api_version` is unused since the move to the v1 Responses API: an
+        entry that still has it loads as before, and a save leaves it out."""
+        import toml
+
+        raw = {"azure_models": {"az": {
+            "type": "llm", "endpoint": "https://x.openai.azure.com", "deployment": "d",
+            "api_key": "k", "api_version": "2024-08-01-preview",
+        }}}
+        azure = cfg._build_config(raw)[4]
+        assert azure["az"]["deployment"] == "d" and "api_version" not in azure["az"]
+
+        path = tmp_path / "config.toml"
+        path.write_text("")
+        with patch.object(cfg, "_CONFIG_PATH", path), patch.object(cfg, "reload_config"):
+            cfg.save_config({}, {}, {}, azure_models=raw["azure_models"])
+        assert "api_version" not in toml.load(path)["azure_models"]["az"]
+
+
 class TestBedrockIamCredentials:
     def test_iam_keys_survive_build_and_save(self, tmp_path):
         """aws_access_key_id / aws_secret_access_key load into BEDROCK_MODELS

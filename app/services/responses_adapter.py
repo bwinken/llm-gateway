@@ -441,7 +441,6 @@ class ResponsesToChatStreamTranslator:
         self.output_tokens = 0
         self.cached_tokens = 0
         self.finish_reason: str | None = None
-        self.saw_completed = False
         self.emitted_text_chars = 0
         self.emitted_reasoning_chars = 0
         self._tool_item_to_index: dict[str, int] = {}
@@ -526,7 +525,6 @@ class ResponsesToChatStreamTranslator:
                 })
 
         elif etype == "response.completed":
-            self.saw_completed = True
             resp = event.get("response") or {}
             usage = resp.get("usage") or {}
             self.input_tokens = usage.get("input_tokens", 0) or 0
@@ -542,7 +540,6 @@ class ResponsesToChatStreamTranslator:
                 self.finish_reason = "stop"
 
         elif etype in ("response.failed", "response.error", "error"):
-            self.saw_completed = True
             self.finish_reason = "stop"
             # Capture the error payload so the proxy can surface it as an
             # actual error to the client instead of an empty completion.

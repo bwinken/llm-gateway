@@ -1156,13 +1156,6 @@ class AnthropicStreamTranslator:
 # Error formatting
 # ---------------------------------------------------------------------------
 
-def anthropic_error(message: str, err_type: str = "api_error") -> dict[str, Any]:
-    return {
-        "type": "error",
-        "error": {"type": err_type, "message": message},
-    }
-
-
 def _anthropic_content_chars(content: list) -> tuple[int, int]:
     """(text_chars, thinking_chars) over Anthropic content blocks."""
     text_chars = sum(

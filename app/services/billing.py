@@ -446,11 +446,6 @@ def clear_overflow() -> None:
     _overflow_from.set(None)
 
 
-def overflow_from() -> str | None:
-    return _overflow_from.get()
-
-
-
 def _submit_background(fn: Any, *args: Any) -> None:
     """Run ``fn(*args)`` off the event loop, fire-and-forget: the usage-log
     DB write and the Langfuse generation.
