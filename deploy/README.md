@@ -144,7 +144,7 @@ Upgrading an install that still has the old `llm-gateway-scan` / `llm-gateway-cl
 systemctl --user disable --now llm-gateway-scan.timer llm-gateway-cleanup.timer
 ```
 
-Other scripts, run by hand from `~/opt/llm-gateway`: `scripts/migrate_sqlite_to_pg.py` (one-off SQLite → PostgreSQL data migration, `--dry-run` / `--sync`) and `scripts/azure_latency_probe.py` (splits Azure latency into phases, direct vs. through the gateway; `--help`).
+Another script, run by hand from `~/opt/llm-gateway`: `scripts/azure_latency_probe.py` (splits Azure latency into phases, direct vs. through the gateway; `--help`).
 
 ## Widening usage_logs.id
 

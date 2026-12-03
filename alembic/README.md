@@ -326,4 +326,3 @@ erDiagram
 - `env.py` reads `DATABASE_URL` from `app.core.config` — ensure `.env` is properly configured
 - Auto-generated migrations should be manually reviewed, especially those involving data transformations
 - Always back up the database before downgrading in production
-- For SQLite to PostgreSQL migration, use `scripts/migrate_sqlite_to_pg.py`, not Alembic
