@@ -21,8 +21,8 @@
     .mc-row { padding: 5px 8px; }
     .mc-group-h { position: sticky; top: 0; z-index: 2; background: rgb(var(--gw-n2)); display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; }
     .mc-fold { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: rgb(var(--gw-t3)); }
-    .mc-fold:hover, .mc-type:hover { color: rgb(var(--gw-t2)); }
-    .mc-type { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px 6px 2px; font-size: 10px; font-family: "Roboto Mono", monospace; color: rgb(var(--gw-t4)); }
+    .mc-fold:hover { color: rgb(var(--gw-t2)); }
+    .mc-tchip { flex-shrink: 0; padding: 0 5px; border-radius: 4px; font-size: 10px; line-height: 16px; color: rgb(var(--gw-t3)); background: rgb(var(--gw-t1) / 0.06); }
     .mc-chev { width: 10px; height: 10px; transition: transform 0.15s; flex-shrink: 0; }
     .mc-chev.open { transform: rotate(90deg); }
     .mc-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgb(var(--gw-t1) / 0.07); color: rgb(var(--gw-t3)); }
@@ -74,7 +74,7 @@
             <svg class="w-4 h-4 text-t4 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
         </div>
         <div id="listFilters" class="flex flex-wrap gap-1 mb-2"></div>
-        <button onclick="openAddModal()" class="gw-btn gw-btn-primary text-xs px-3 py-2 justify-center mb-2">+ Add model</button>
+        <button onclick="openAddModal()" class="gw-btn gw-btn-tonal text-xs px-3 py-2 justify-center mb-2">+ Add model</button>
         <nav id="modelList" class="overflow-y-auto -mx-1 px-1 space-y-2 text-sm" aria-label="Models"></nav>
         <p class="mc-hint mt-2 px-1 hidden xl:block"><span class="mc-kbd">/</span> search · <span class="mc-kbd">↑</span><span class="mc-kbd">↓</span> move through the list</p>
     </aside>
@@ -531,17 +531,12 @@ function renderList() {
         if (!total) {
             html += `<p class="px-2 py-1 text-xs text-t4">None configured.</p>`;
         } else if (open) {
-            const groups = groupByType(kind, visible);
-            // A type header only when the backend has more than one type.
+            // One list per backend, its models in type order; where the backend has more
+            // than one type, each row says its type in a chip (a header per type was a
+            // line for every single model).
             const typed = new Set(Object.values(map).map(i => i.type || 'llm')).size > 1;
-            for (const [t, aliases] of groups) {
-                const key = kind + ':' + t;
-                const topen = filtering || !typed || !collapsed.has(key);
-                if (typed) {
-                    html += `<button type="button" class="mc-type" onclick="toggleGroup(${js(key)})" aria-expanded="${topen}">
-                        ${chevron(topen)}${escHtml(t)} <span>${aliases.length}</span></button>`;
-                }
-                if (topen) html += aliases.map(a => listItem(kind, a, map[a])).join('');
+            for (const [, aliases] of groupByType(kind, visible)) {
+                html += aliases.map(a => listItem(kind, a, map[a], typed)).join('');
             }
         }
         html += `</div>`;
@@ -564,7 +559,9 @@ function moveSelection(delta) {
     if (slash === -1) select(nav); else select(nav.slice(0, slash), decodeURIComponent(nav.slice(slash + 1)));
 }
 
-function listItem(kind, alias, info) {
+// The type as a row's chip: short, so the alias keeps its room.
+const TYPE_CHIP = { llm: 'LLM', vlm: 'VLM', embedding: 'embed', vision_embedding: 'v-embed', reranker: 'rerank', vision_reranker: 'v-rerank', systemone: 'S1' };
+function listItem(kind, alias, info, typed) {
     const active = sel && sel.kind === kind && sel.alias === alias;
     const bad = problems(kind, alias, info).length > 0;
     const badges = [];
@@ -585,6 +582,7 @@ function listItem(kind, alias, info) {
                 onclick="select(${js(kind)}, ${js(alias)})" ${hover ? `title="${escAttr(hover)}"` : ''}>
             <div class="flex items-center gap-1.5 min-w-0">
                 <span class="font-mono text-[13px] ${active ? 'text-t1' : 'text-t2'} truncate">${escHtml(alias)}</span>
+                ${typed ? `<span class="mc-tchip" title="${escAttr(info.type || 'llm')}">${escHtml(TYPE_CHIP[info.type || 'llm'] || info.type)}</span>` : ''}
                 ${marker}
                 ${badges.length ? `<span class="ml-auto flex gap-1 shrink-0">${badges.join('')}</span>` : ''}
             </div>
@@ -665,7 +663,7 @@ function renderOrderEditor() {
                 return `
                     <li class="mc-order-row" draggable="true" data-order-row="${key}" data-kind="${kind}" data-type="${escAttr(type)}" data-alias="${escAttr(a)}">
                         <svg class="w-4 h-4 text-t4 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
-                        <span class="w-5 text-right text-[11px] font-mono text-t4 shrink-0">${i + 1}</span>
+                        <span class="w-5 text-right text-[11px] tabular-nums text-t4 shrink-0">${i + 1}</span>
                         <span class="font-mono text-[13px] text-t1 truncate">${escHtml(a)}</span>
                         ${sub ? `<span class="text-[11px] text-t4 truncate hidden sm:inline">${escHtml(sub)}</span>` : ''}
                         <span class="ml-auto flex items-center gap-1 shrink-0">
@@ -987,10 +985,10 @@ function renderOverflow(alias, info) {
                 ${current ? `
                 <span class="mc-label gw-tip gw-tip-wide" data-tip="${escAttr(thTip)}">move at ≥</span>
                 <input type="number" min="1" step="1" ${fieldAttrs('vllm', alias, 'overflow_waiting_high', 'int')} oninput="setField(this)"
-                       value="${info.overflow_waiting_high ?? ''}" placeholder="default" class="gw-input w-24 text-sm font-mono py-1.5 px-2">
+                       value="${info.overflow_waiting_high ?? ''}" placeholder="default" class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
                 <span class="mc-label">back at ≤</span>
                 <input type="number" min="0" step="1" ${fieldAttrs('vllm', alias, 'overflow_waiting_low', 'int')} oninput="setField(this)"
-                       value="${info.overflow_waiting_low ?? ''}" placeholder="default" class="gw-input w-24 text-sm font-mono py-1.5 px-2">` : ''}
+                       value="${info.overflow_waiting_low ?? ''}" placeholder="default" class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">` : ''}
             </div>
             ${groups ? '' : '<span class="mc-hint">Add an Azure or AWS llm/vlm model to overflow to.</span>'}
         </div>`;
@@ -1329,7 +1327,7 @@ function renderSettings() {
 
     const pricingRow = (t, label) => {
         const p = config.pricing[t];
-        const cell = f => `<input type="number" min="0" step="0.01" value="${p[f]}" onchange="setTypePrice(${js(t)}, '${f}', this.value)" oninput="setTypePrice(${js(t)}, '${f}', this.value)" class="gw-input w-28 text-sm py-1 px-2 font-mono">`;
+        const cell = f => `<input type="number" min="0" step="0.01" value="${p[f]}" onchange="setTypePrice(${js(t)}, '${f}', this.value)" oninput="setTypePrice(${js(t)}, '${f}', this.value)" class="gw-input w-28 text-sm py-1 px-2 tabular-nums">`;
         return `<tr><td class="${t === '_default' ? 'font-medium text-t2' : 'font-mono text-t1'}">${label}</td><td>${cell('input_price_per_1m')}</td><td>${cell('output_price_per_1m')}</td></tr>`;
     };
     const pricing = `

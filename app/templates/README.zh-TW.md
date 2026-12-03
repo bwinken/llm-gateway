@@ -38,7 +38,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | **On-Prem Models** | Models | 每個未隱藏的 vLLM 模型一張卡片，依類型分組（各類型並排，一組的寬度等於它的卡片數），順序照唯一的顯示順序：名稱與複製鈕、顯示名稱、實際計費的 in / out 每 1M 價格（per-model → per-type → default，與計費一致）、context 與 max out（`128K · 32K out`）、狀態（available 與 running 數、queued、busy，或 down 與其請求改送的模型）、能力字母。down 或 busy 的卡片為紅色，排隊中為琥珀色。標題列顯示 online / queueing / down 數量 |
 | **Azure OpenAI Models** | Models | 僅當 `can_use_azure`，或 token 帶 admin scope 時顯示。未隱藏的 `[azure_models.*]` 以同樣的卡片呈現（價格、context、能力；沒有健康檢查，顯示 *Managed service*）。有權限但尚未設定任何模型時顯示 "Contact your administrator" |
 | **AWS Bedrock Models** | Models | 同 Azure，條件為 `can_use_bedrock`（或 token 帶 admin scope）、來源為 `[bedrock_models.*]` |
-| **Usage Trend** | Usage | Chart.js 圖表，近 30 天趨勢，可切換 Requests / Cost (USD) |
+| **Usage Trend** | Usage | Chart.js 長條圖，近 30 天，依後端（地端 / Azure / AWS）堆疊，可切換 Cost (USD) / Requests |
 | **Cost by Model** | Usage | 依後端（On-Prem / Azure / AWS Bedrock）分組的各模型費用，含占比條與甜甜圈圖；This Month / Today 切換與 Refresh 按鈕都會呼叫 `GET /dashboard/api/model-breakdown?period=month\|day` 並原地重繪。使用者無權使用的後端不列入 |
 | **Daily Breakdown** | Usage | 近 30 天有請求的日子：請求數、費用、input / output tokens |
 | **Connect** | How to use | 唯一的 base URL（根網址：每個模型路由有沒有 `/v1` 都能用，所以 OpenAI SDK、Claude Code、Anthropic SDK 都用它）附 Copy，以及 key 怎麼送（`Authorization: Bearer` 或 `x-api-key`） |

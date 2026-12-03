@@ -148,20 +148,27 @@
 
     /* ── Foldable cards (/admin) ── */
     [data-section] { scroll-margin-top: 80px; }
+    /* The fold control: a round icon button beside a card's title; a folded card is
+       one line, its title and a chevron to open it again. */
     .gw-fold-btn {
-        margin-left: 8px; padding: 0 6px; font-size: 11px; font-weight: 500; line-height: 1.6; vertical-align: middle;
-        color: rgb(var(--gw-t3)); background: rgb(var(--gw-t1) / 0.05); border: 0; border-radius: 5px; cursor: pointer;
-        text-transform: none; letter-spacing: 0;
+        display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+        margin-left: 6px; vertical-align: middle; color: rgb(var(--gw-t3)); background: none; border: 0;
+        border-radius: 50%; cursor: pointer;
     }
-    .gw-fold-btn:hover { color: rgb(var(--gw-t1)); background: rgb(var(--gw-t1) / 0.09); }
+    .gw-fold-btn:hover { color: rgb(var(--gw-t1)); background: rgb(var(--gw-t1) / 0.08); }
+    .gw-fold-btn:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 1px; }
+    .gw-fold-btn svg, .gw-fold-more svg { width: 18px; height: 18px; }
     .gw-fold-bar { display: none; }
     .gw-folded > * { display: none !important; }
     .gw-folded > .gw-fold-bar {
         display: flex !important; width: 100%; align-items: center; gap: 10px; text-align: left;
-        font-size: 14px; font-weight: 500; color: rgb(var(--gw-t2)); background: none; border: 0; cursor: pointer;
+        font-size: 16px; line-height: 24px; font-weight: 500; color: rgb(var(--gw-t1)); background: none; border: 0; cursor: pointer;
     }
-    .gw-fold-bar:hover { color: rgb(var(--gw-t1)); }
-    .gw-fold-more { margin-left: auto; font-size: 12px; font-weight: 500; color: rgb(var(--gw-ab)); }
+    .gw-fold-bar:hover .gw-fold-more { color: rgb(var(--gw-t1)); background: rgb(var(--gw-t1) / 0.08); }
+    .gw-fold-more {
+        margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+        width: 28px; height: 28px; border-radius: 50%; color: rgb(var(--gw-t3));
+    }
     .gw-sec-flash { animation: gwSecFlash 1.2s ease-out; }
     @keyframes gwSecFlash { 0% { box-shadow: 0 0 0 2px rgb(var(--gw-ab) / 0.7); } 100% { box-shadow: 0 0 0 2px rgb(var(--gw-ab) / 0); } }
 </style>
@@ -185,6 +192,8 @@
 
     /* ── Folding (/admin) ── */
     var FOLD_KEY = 'adminFolded';
+    var CHEVRON = function (d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>'; };
+    var CHEVRON_UP = CHEVRON('M6 15l6-6 6 6'), CHEVRON_DOWN = CHEVRON('M6 9l6 6 6-6');
     function foldedIds() { try { return JSON.parse(store('local', FOLD_KEY) || '[]'); } catch (e) { return []; } }
     function setFolded(card, on, keep) {
         if (!card || !card.querySelector(':scope > .gw-fold-bar')) return;
@@ -252,14 +261,18 @@
                 var card = document.getElementById(s.id), h = card && card.querySelector('h2');
                 if (!s.fold || !h) return;
                 var btn = document.createElement('button');
-                btn.type = 'button'; btn.className = 'gw-fold-btn'; btn.textContent = 'Fold';
-                btn.title = 'Fold this card to one line'; btn.setAttribute('aria-expanded', 'true');
+                btn.type = 'button'; btn.className = 'gw-fold-btn'; btn.innerHTML = CHEVRON_UP;
+                btn.title = 'Fold this card to one line'; btn.setAttribute('aria-label', 'Fold ' + s.title);
+                btn.setAttribute('aria-expanded', 'true');
                 btn.addEventListener('click', function () { setFolded(card, true); });
-                h.appendChild(btn);
+                // After the title's own "Why?" link where it has one, not between the two.
+                var row = h.parentElement;
+                (row && row !== card && row.classList.contains('items-baseline') ? row : h).appendChild(btn);
                 var line = document.createElement('button');
                 line.type = 'button'; line.className = 'gw-fold-bar';
                 var name = document.createElement('span'); name.textContent = s.title;
-                var more = document.createElement('span'); more.className = 'gw-fold-more'; more.textContent = 'Show';
+                var more = document.createElement('span'); more.className = 'gw-fold-more'; more.innerHTML = CHEVRON_DOWN;
+                line.title = 'Show this card'; line.setAttribute('aria-label', 'Show ' + s.title);
                 line.appendChild(name); line.appendChild(more);
                 line.addEventListener('click', function () { setFolded(card, false); });
                 card.insertBefore(line, card.firstChild);

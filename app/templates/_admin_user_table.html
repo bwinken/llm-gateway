@@ -57,17 +57,17 @@
     </td>
     {% endif %}
     <td class="whitespace-nowrap um-dim">
-        <span class="text-sm text-t1 font-mono font-medium">{{ money(u.monthly_cost) }}</span>
-        <span class="ml-1 text-xs text-t4 font-mono">{{ format_token(u.monthly_tokens) }} tok · {{ u.monthly_reqs }} reqs</span>
+        <span class="text-sm text-t1 tabular-nums font-medium">{{ money(u.monthly_cost) }}</span>
+        <span class="ml-1 text-xs text-t4 tabular-nums">{{ format_token(u.monthly_tokens) }} tok · {{ u.monthly_reqs }} reqs</span>
         {# What a service account sent for its users (X-On-Behalf-Of): on their bills, not in the figure above. #}
         {% if is_apps and u.for_users_reqs %}
-        <div class="text-xs text-t3 font-mono gw-tip gw-tip-wide"
+        <div class="text-xs text-t3 tabular-nums gw-tip gw-tip-wide"
              data-tip="Sent for its users this month (X-On-Behalf-Of). Billed to those users and counted against their limits, so it is not part of this account's own figure above.">
             + {{ money(u.for_users_cost) }} for {{ u.for_users_count }} user{{ '' if u.for_users_count == 1 else 's' }} · {{ u.for_users_reqs }} reqs
         </div>
         {% endif %}
     </td>
-    <td class="whitespace-nowrap um-dim font-mono text-sm">
+    <td class="whitespace-nowrap um-dim tabular-nums text-sm">
         <span class="text-t1">${{ '%g'|format(u.daily_limit_usd) }}</span>
         {% if cloud %}
         <span class="ml-1 text-xs text-t4 gw-tip gw-tip-wide"

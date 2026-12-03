@@ -106,6 +106,12 @@
     #opMenu .op-user { font-family: "Roboto Mono", monospace; color: rgb(var(--gw-t1)); }
     #opMenu .op-meta { color: rgb(var(--gw-t3)); font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #opMenu mark { background: transparent; color: rgb(var(--gw-ab)); font-weight: 700; }
+    /* A form to add something (an announcement, an allowlist rule): folded to its button
+       until it is wanted; open, the button stays as its heading. */
+    .gw-addform > summary { list-style: none; width: max-content; }
+    .gw-addform > summary::-webkit-details-marker { display: none; }
+    .gw-addform[open] > summary { margin-bottom: 12px; }
+    .gw-addform-body { padding: 16px; border-radius: 10px; border: 1px solid rgb(var(--gw-n4)); background: rgb(var(--gw-n1) / 0.5); }
     /* Attention strip: compact count chips in its header line. */
     .gw-att-chip { font-size: .6875rem; font-weight: 600; padding: .125rem .5rem; border-radius: 999px; white-space: nowrap; }
     .gw-att-crit { background: rgb(var(--gw-ar) / 0.14); color: rgb(var(--gw-ar)); }
@@ -177,7 +183,7 @@
                  data-tip="Unusual usage flagged by the gateway's hourly scan. Detection only: nothing is blocked.">Usage anomalies</div>
             {% for a in anomalies %}
             <div id="anomaly-{{ a.id }}" class="py-2 flex items-start gap-2 {{ 'opacity-50' if a.status == 'acknowledged' }}" style="border-top:1px solid rgb(var(--gw-t1) / 0.03)">
-                <span class="mt-0.5 text-[10px] px-1.5 py-0.5 rounded font-mono uppercase flex-shrink-0"
+                <span class="mt-0.5 text-[10px] px-1.5 py-0.5 rounded tabular-nums uppercase flex-shrink-0"
                       style="{{ 'background:rgb(var(--gw-ar) / 0.14);color:rgb(var(--gw-ar))' if a.severity == 'critical' else 'background:rgb(var(--gw-aa) / 0.12);color:rgb(var(--gw-aa))' }}">{{ a.severity }}</span>
                 <div class="min-w-0 flex-1">
                     <div class="text-sm text-t1">
@@ -209,7 +215,7 @@
             {% for q in system_status.queueing %}
             <div class="py-2 flex items-center justify-between gap-2" style="border-top:1px solid rgb(var(--gw-t1) / 0.03)">
                 <code class="text-sm font-mono text-t1 truncate">{{ q.name }}</code>
-                <span class="text-xs font-semibold font-mono px-1.5 py-0.5 rounded"
+                <span class="text-xs font-semibold tabular-nums px-1.5 py-0.5 rounded"
                       style="{{ 'background:rgb(var(--gw-ar) / 0.14);color:rgb(var(--gw-ar))' if q.waiting >= 10 else 'background:rgb(var(--gw-aa) / 0.12);color:rgb(var(--gw-aa))' }}">{{ q.waiting }} queued</span>
             </div>
             {% endfor %}
@@ -223,11 +229,11 @@
             <a href="?q={{ b.username | urlencode }}#users" class="py-2 block hover:bg-[rgb(var(--gw-t1) / 0.02)]" style="border-top:1px solid rgb(var(--gw-t1) / 0.03)">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-sm text-t1 truncate">{{ b.display_name or b.username }}</span>
-                    <span class="text-xs font-mono font-semibold" style="color:{{ 'rgb(var(--gw-ar))' if b.percent >= 100 else 'rgb(var(--gw-aa))' }}">{{ b.percent|round(0)|int }}%{{ ' · blocked' if b.percent >= 100 }}</span>
+                    <span class="text-xs tabular-nums font-semibold" style="color:{{ 'rgb(var(--gw-ar))' if b.percent >= 100 else 'rgb(var(--gw-aa))' }}">{{ b.percent|round(0)|int }}%{{ ' · blocked' if b.percent >= 100 }}</span>
                 </div>
                 <div class="mt-1 flex items-center gap-2">
                     <div class="flex-1 h-1.5 rounded-full overflow-hidden bg-n3"><div class="h-1.5 rounded-full" style="width:{{ [b.percent, 100]|min }}%;background:{{ 'rgb(var(--gw-ar))' if b.percent >= 100 else 'rgb(var(--gw-aa))' }}"></div></div>
-                    <span class="text-[11px] font-mono text-t4 whitespace-nowrap">{{ money(b.cost) }} / ${{ '%g'|format(b.limit) }}</span>
+                    <span class="text-[11px] tabular-nums text-t4 whitespace-nowrap">{{ money(b.cost) }} / ${{ '%g'|format(b.limit) }}</span>
                 </div>
             </a>
             {% else %}
@@ -426,17 +432,17 @@ function anomalyAction(id, action) {
 <div data-panel="overview">
 {# ── Key numbers: today first, then the month ── #}
 <div id="ov-numbers" data-section class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8 gw-anim gw-d2">
-    <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-ag)),rgb(var(--gw-ac)))">
+    <div class="gw-card relative p-5">
         <dt class="text-xs font-medium text-t3">Spend today</dt>
         <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ money(today_totals.cost) }}</dd>
         <div class="mt-1 text-xs text-t4">all accounts</div>
     </div>
-    <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-ab)),rgb(var(--gw-ac)))">
+    <div class="gw-card relative p-5">
         <dt class="text-xs font-medium text-t3">Requests today</dt>
         <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ today_totals.requests }}</dd>
         <div class="mt-1 text-xs text-t4">all accounts</div>
     </div>
-    <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-av)),rgb(var(--gw-ab)))">
+    <div class="gw-card relative p-5">
         <dt class="text-xs font-medium text-t3 gw-tip" data-tip="People (not service accounts) with at least one request today">Active users today</dt>
         <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ today_totals.active_users }}</dd>
         <div class="mt-1 text-xs text-t4">{{ user_total }} accounts total</div>
@@ -444,7 +450,7 @@ function anomalyAction(id, action) {
     {# In-flight requests are counted only while the concurrency limit runs;
        with it off, the tile shows today's cloud spend instead of a dash. #}
     {% if concurrency_mode != 'off' %}
-    <div class="gw-card gw-stat relative p-5" style="--accent:linear-gradient(90deg,rgb(var(--gw-ag)),rgb(var(--gw-ag)))">
+    <div class="gw-card relative p-5">
         <dt class="text-xs font-medium text-t3 gw-tip gw-tip-wide" data-tip="Chat / responses / messages requests running right now">In flight now</dt>
         <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ concurrency_in_flight.total if concurrency_in_flight is not none else '—' }}</dd>
         <div class="mt-1 text-xs text-t4">
@@ -452,13 +458,13 @@ function anomalyAction(id, action) {
         </div>
     </div>
     {% else %}
-    <div class="gw-card gw-stat relative p-5" data-stat="cloud-today" style="--accent:linear-gradient(90deg,rgb(var(--gw-av)),rgb(var(--gw-ao)))">
+    <div class="gw-card relative p-5" data-stat="cloud-today">
         <dt class="text-xs font-medium text-t3 gw-tip gw-tip-wide" data-tip="Azure + AWS Bedrock spend of all accounts today, estimated at the configured prices">Cloud spend today</dt>
         <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ money(today_totals.azure_cost + today_totals.bedrock_cost) }}</dd>
         <div class="mt-1 text-xs text-t4 tabular-nums"><span style="color:rgb(var(--gw-av))">Azure</span> {{ money(today_totals.azure_cost) }} · <span style="color:rgb(var(--gw-ao))">AWS</span> {{ money(today_totals.bedrock_cost) }}</div>
     </div>
     {% endif %}
-    <div class="gw-card gw-stat relative p-5 col-span-2 lg:col-span-1" style="--accent:linear-gradient(90deg,rgb(var(--gw-aa)),rgb(var(--gw-ao)))">
+    <div class="gw-card relative p-5 col-span-2 lg:col-span-1">
         <dt class="text-xs font-medium text-t3">{{ month_label }}</dt>
         <dd class="mt-2 text-[32px] leading-10 font-normal text-t1 tabular-nums">{{ money(monthly_total_cost) }}</dd>
         <div class="mt-1 text-xs text-t4 tabular-nums">{{ monthly_total_reqs }} reqs · {{ format_token(monthly_total_input) }} in · {{ format_token(monthly_total_output) }} out</div>
@@ -468,16 +474,16 @@ function anomalyAction(id, action) {
 {# ── Spend by backend and daily active users, last 30 days ── #}
 <div id="ov-trends" data-section class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8 gw-anim gw-d2">
     <div class="gw-card overflow-hidden lg:col-span-2">
-        <div class="px-5 py-3 flex items-center justify-between gap-3" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.04)">
+        <div class="gw-card-head">
             <div class="flex items-center gap-3">
-                <h3 class="text-xs font-bold text-t3 uppercase tracking-wider gw-tip gw-tip-wide" data-tip="Estimated: tokens at the configured prices (notional for on-prem models), per Asia/Taipei day.">Estimated spend</h3>
-                <span class="text-[11px] text-t4">Last 30 days</span>
+                <h3 class="gw-card-title gw-tip gw-tip-wide" data-tip="Estimated: tokens at the configured prices (notional for on-prem models), per Asia/Taipei day.">Estimated spend</h3>
+                <span class="gw-card-hint">Last 30 days</span>
             </div>
             <div class="flex items-center gap-3 text-[11px] text-t3">
                 <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-sm" style="background:rgb(var(--gw-ag))"></span>On-prem</span>
                 <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-sm" style="background:rgb(var(--gw-av))"></span>Azure</span>
                 <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-sm" style="background:rgb(var(--gw-ao))"></span>AWS</span>
-                <span class="font-mono text-t2">{{ money(spend_data | sum(attribute='total')) }}</span>
+                <span class="tabular-nums text-t2">{{ money(spend_data | sum(attribute='total')) }}</span>
             </div>
         </div>
         <div class="p-5" style="height:220px">
@@ -485,14 +491,14 @@ function anomalyAction(id, action) {
         </div>
     </div>
     <div class="gw-card overflow-hidden">
-        <div class="px-5 py-3 flex items-center justify-between" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.04)">
+        <div class="gw-card-head">
             <div class="flex items-center gap-3">
-                <h3 class="text-xs font-bold text-t3 uppercase tracking-wider">Daily Active Users</h3>
-                <span class="text-[11px] text-t4">Last 30 days</span>
+                <h3 class="gw-card-title">Daily Active Users</h3>
+                <span class="gw-card-hint">Last 30 days</span>
             </div>
             <div class="flex items-center gap-2">
                 <span class="text-xs text-t4">Today</span>
-                <span class="text-lg font-bold font-mono text-t1">{{ today_dau }}</span>
+                <span class="text-lg font-bold tabular-nums text-t1">{{ today_dau }}</span>
             </div>
         </div>
         <div class="p-5" style="height:220px">
@@ -505,9 +511,9 @@ function anomalyAction(id, action) {
 <div id="ov-leaderboards" data-section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8 gw-anim gw-d3">
     {# Service account leaderboard #}
     <div class="gw-card overflow-hidden">
-        <div class="px-5 py-3 flex items-center gap-2" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.04)">
-            <h3 class="text-xs font-bold text-t3 uppercase tracking-wider">Service Account Leaderboard</h3>
-            <span class="ml-auto text-[11px] text-t4 font-mono">{{ month_label }} · top 10</span>
+        <div class="gw-card-head">
+            <h3 class="gw-card-title">Service Account Leaderboard</h3>
+            <span class="ml-auto text-xs text-t3 tabular-nums">{{ month_label }} · top 10</span>
         </div>
         <div class="overflow-x-auto">
             <table class="gw-table">
@@ -518,7 +524,7 @@ function anomalyAction(id, action) {
                 <tbody>
                     {% for u in app_leaderboard %}
                     <tr>
-                        <td class="text-sm text-t4 font-mono">{{ loop.index }}</td>
+                        <td class="text-sm text-t4 tabular-nums">{{ loop.index }}</td>
                         <td class="whitespace-nowrap">
                             <div class="flex items-center gap-2">
                                 <div class="h-7 w-7 rounded-lg bg-[rgb(var(--gw-ab) / 0.1)] flex items-center justify-center text-ab font-bold text-xs">
@@ -528,20 +534,20 @@ function anomalyAction(id, action) {
                                 <button type="button" class="um-name text-sm font-medium text-t1" data-um-detail="{{ u.id }}">{{ u.username }}</button>
                             </div>
                         </td>
-                        <td class="text-right text-sm font-mono font-medium text-t1">{{ money(u.monthly_cost) }}
+                        <td class="text-right text-sm tabular-nums font-medium text-t1">{{ money(u.monthly_cost) }}
                             {# What it sent for its users (X-On-Behalf-Of): on their bills, so apart from its own cost. #}
                             {% if u.for_users_reqs %}
                             <div class="text-[11px] font-normal text-t3 gw-tip gw-tip-wide" data-tip="Sent for its users this month ({{ u.for_users_reqs }} requests, {{ u.for_users_count }} user{{ '' if u.for_users_count == 1 else 's' }}). Billed to those users, so it is in the user leaderboard and not in this account's own cost. The ranking counts both.">+ {{ money(u.for_users_cost) }} for users</div>
                             {% endif %}
                         </td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_input) }}</td>
-                        <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if u.cache_hit is defined %}{{ u.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_output) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ u.monthly_reqs }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(u.monthly_input) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">{% if u.cache_hit is defined %}{{ u.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(u.monthly_output) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ u.monthly_reqs }}</td>
                     </tr>
                     {% endfor %}
                     {% if not app_leaderboard %}
-                    <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No service accounts found.</td></tr>
+                    <tr><td colspan="7" class="gw-empty">No service accounts found.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -550,9 +556,9 @@ function anomalyAction(id, action) {
 
     {# User Leaderboard #}
     <div class="gw-card overflow-hidden">
-        <div class="px-5 py-3 flex items-center gap-2" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.04)">
-            <h3 class="text-xs font-bold text-t3 uppercase tracking-wider">User Leaderboard</h3>
-            <span class="ml-auto text-[11px] text-t4 font-mono">{{ month_label }} · top 10</span>
+        <div class="gw-card-head">
+            <h3 class="gw-card-title">User Leaderboard</h3>
+            <span class="ml-auto text-xs text-t3 tabular-nums">{{ month_label }} · top 10</span>
         </div>
         <div class="overflow-x-auto">
             <table class="gw-table">
@@ -563,7 +569,7 @@ function anomalyAction(id, action) {
                 <tbody>
                     {% for u in user_leaderboard %}
                     <tr>
-                        <td class="text-sm text-t4 font-mono">{{ loop.index }}</td>
+                        <td class="text-sm text-t4 tabular-nums">{{ loop.index }}</td>
                         <td class="whitespace-nowrap">
                             <div class="flex items-center gap-2">
                                 <div class="h-7 w-7 rounded-lg bg-[rgb(var(--gw-av) / 0.1)] flex items-center justify-center text-av font-bold text-xs">
@@ -577,15 +583,15 @@ function anomalyAction(id, action) {
                                 </div>
                             </div>
                         </td>
-                        <td class="text-right text-sm font-mono font-medium text-t1">{{ money(u.monthly_cost) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_input) }}</td>
-                        <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if u.cache_hit is defined %}{{ u.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(u.monthly_output) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ u.monthly_reqs }}</td>
+                        <td class="text-right text-sm tabular-nums font-medium text-t1">{{ money(u.monthly_cost) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(u.monthly_input) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">{% if u.cache_hit is defined %}{{ u.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(u.monthly_output) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ u.monthly_reqs }}</td>
                     </tr>
                     {% endfor %}
                     {% if not user_leaderboard %}
-                    <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No user accounts found.</td></tr>
+                    <tr><td colspan="7" class="gw-empty">No user accounts found.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -596,9 +602,9 @@ function anomalyAction(id, action) {
 {# ── Department Usage ── #}
 <div id="ov-departments" data-section class="mb-8 gw-anim gw-d4">
     <div class="gw-card overflow-hidden">
-        <div class="px-5 py-3 flex items-center gap-2" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.04)">
-            <h3 class="text-xs font-bold text-t3 uppercase tracking-wider">Department Usage</h3>
-            <span class="ml-auto text-[11px] text-t4 font-mono">{{ month_label }}</span>
+        <div class="gw-card-head">
+            <h3 class="gw-card-title">Department Usage</h3>
+            <span class="ml-auto text-xs text-t3 tabular-nums">{{ month_label }}</span>
         </div>
         <div class="overflow-x-auto">
             <table class="gw-table">
@@ -612,16 +618,16 @@ function anomalyAction(id, action) {
                         <td>
                             <span class="text-sm font-medium text-t1">{{ d.department }}</span>
                         </td>
-                        <td class="text-right text-sm font-mono text-t3">{{ d.user_count }}</td>
-                        <td class="text-right text-sm font-mono font-medium text-t1">{{ money(d.cost) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(d.input_tokens) }}</td>
-                        <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if d.cache_hit is defined %}{{ d.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(d.output_tokens) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ d.requests }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ d.user_count }}</td>
+                        <td class="text-right text-sm tabular-nums font-medium text-t1">{{ money(d.cost) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(d.input_tokens) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">{% if d.cache_hit is defined %}{{ d.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(d.output_tokens) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ d.requests }}</td>
                     </tr>
                     {% endfor %}
                     {% if not dept_usage %}
-                    <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage data this month.</td></tr>
+                    <tr><td colspan="7" class="gw-empty">No usage data this month.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -665,9 +671,9 @@ function anomalyAction(id, action) {
 {# ── Prompt cache by model: how much of the input each model's cache served ── #}
 <div id="ov-cache" data-section class="mb-8 gw-anim gw-d4">
     <div class="gw-card overflow-hidden">
-        <div class="px-5 py-3 flex flex-wrap items-center gap-2" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.04)">
-            <h3 class="text-xs font-bold text-t3 uppercase tracking-wider">Prompt Cache by Model</h3>
-            <span class="text-[11px] text-t4 gw-tip gw-tip-wide" data-tip="Read: the share of a model's input tokens its prompt cache served. Write: the share written to the cache, where the backend reports it. Both are weighted by tokens and are part of Input. The on-prem rows are the gateway's count of what vLLM's own prefix-cache counters measure (gpu_prefix_cache_hits / gpu_prefix_cache_queries). A dash: no cache counts reported; they are recorded from 2026-12-01, so a month that began earlier reads low.">all accounts · what is this?</span>
+        <div class="gw-card-head" style="justify-content:flex-start">
+            <h3 class="gw-card-title">Prompt Cache by Model</h3>
+            <span class="text-xs text-t3 gw-tip gw-tip-wide" data-tip="Read: the share of a model's input tokens its prompt cache served. Write: the share written to the cache, where the backend reports it. Both are weighted by tokens and are part of Input. The on-prem rows are the gateway's count of what vLLM's own prefix-cache counters measure (gpu_prefix_cache_hits / gpu_prefix_cache_queries). A dash: no cache counts reported; they are recorded from 2026-12-01, so a month that began earlier reads low.">all accounts · what is this?</span>
             <div class="ml-auto bg-n1 p-1 rounded-lg inline-flex items-center gap-0.5">
                 <button type="button" class="gw-chtab gw-chtab-on" data-cache-tab="month">This Month</button>
                 <button type="button" class="gw-chtab" data-cache-tab="day">Today</button>
@@ -688,26 +694,26 @@ function anomalyAction(id, action) {
                     <tr>
                         <td class="whitespace-nowrap"><code class="text-sm font-mono font-medium text-t1">{{ m.model }}</code>{% if m.type %}<span class="text-[10px] text-t4 ml-1.5">{{ m.type }}</span>{% endif %}</td>
                         <td class="text-xs text-t3">{{ {'vllm': 'On-Prem', 'azure': 'Azure', 'bedrock': 'AWS Bedrock'}.get(m.backend, m.backend) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ m.requests }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(m.input_tokens) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{% if m.cached_tokens %}{{ format_token(m.cached_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono font-medium text-t1">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t3">{% if m.cache_write_tokens %}{{ format_token(m.cache_write_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t2">{% if m.cache_write is defined %}{{ m.cache_write }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ m.requests }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.input_tokens) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{% if m.cached_tokens %}{{ format_token(m.cached_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums font-medium text-t1">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{% if m.cache_write_tokens %}{{ format_token(m.cache_write_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t2">{% if m.cache_write is defined %}{{ m.cache_write }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
                     </tr>
                     {% endfor %}
                     {% if cb.rows %}
                     <tr style="background:rgb(var(--gw-t1) / 0.015)">
                         <td colspan="2" class="text-[11px] font-bold text-t4 uppercase tracking-wider">All models</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ cb.total.requests }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(cb.total.input_tokens) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{% if cb.total.cached_tokens %}{{ format_token(cb.total.cached_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono font-medium text-t1">{% if cb.total.cache_hit is defined %}{{ cb.total.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t3">{% if cb.total.cache_write_tokens %}{{ format_token(cb.total.cache_write_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
-                        <td class="text-right text-sm font-mono text-t2">{% if cb.total.cache_write is defined %}{{ cb.total.cache_write }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ cb.total.requests }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(cb.total.input_tokens) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{% if cb.total.cached_tokens %}{{ format_token(cb.total.cached_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums font-medium text-t1">{% if cb.total.cache_hit is defined %}{{ cb.total.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{% if cb.total.cache_write_tokens %}{{ format_token(cb.total.cache_write_tokens) }}{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                        <td class="text-right text-sm tabular-nums text-t2">{% if cb.total.cache_write is defined %}{{ cb.total.cache_write }}%{% else %}<span class="text-t4">–</span>{% endif %}</td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="8" class="text-center py-6 text-sm text-t4">No usage {{ 'this month' if period == 'month' else 'today' }}.</td></tr>
+                    <tr><td colspan="8" class="gw-empty">No usage {{ 'this month' if period == 'month' else 'today' }}.</td></tr>
                     {% endif %}
                 </tbody>
             </table>
@@ -735,7 +741,7 @@ function anomalyAction(id, action) {
     <div class="gw-card p-5">
         <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h3 class="text-sm font-bold text-t2 mb-1">Export Usage Report</h3>
+                <h3 class="gw-card-title mb-1">Export Usage Report</h3>
                 <p class="text-xs text-t4 gw-tip gw-tip-wide" data-tip="xlsx with 4 sheets: Summary, By Department, By Service Account, Top 10 Users with rank movement.">
                     Multi-sheet xlsx across a range of complete months. Department = <code class="font-mono">org_code</code>.
                 </p>
@@ -822,8 +828,8 @@ function submitExportCsv() {
         {% for s in special_access %}
         {% set n = s.users + s.apps %}
         <a href="{{ s.url }}" class="sa-chip {{ 'is-zero' if n == 0 }} {{ 'is-active' if table_state.status == s.key }}">
-            {{ s.label }} <span class="font-mono {{ 'text-t1' if s.users else '' }}">{{ s.users }}</span>
-            {% if s.apps %}<span class="text-t4 font-mono">+{{ s.apps }} service</span>{% endif %}
+            {{ s.label }} <span class="tabular-nums {{ 'text-t1' if s.users else '' }}">{{ s.users }}</span>
+            {% if s.apps %}<span class="text-t4 tabular-nums">+{{ s.apps }} service</span>{% endif %}
         </a>
         {% endfor %}
         <a href="/admin/guide#accounts" class="ml-auto text-[11px] text-ab hover:underline whitespace-nowrap gw-tip"
@@ -835,12 +841,12 @@ function submitExportCsv() {
 <div id="user-management" data-section class="gw-anim gw-d6">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div class="flex items-center gap-4">
-            <h2 class="text-sm font-bold text-t2">User Management</h2>
+            <h2 class="gw-card-title">User Management</h2>
             <div class="flex rounded-lg overflow-hidden border" style="border-color:rgb(var(--gw-t1) / 0.06)" role="tablist" aria-label="Account type">
                 <button type="button" id="umTabUsers" data-um-tab="users" role="tab" class="text-xs font-medium px-3 py-1.5 transition-colors">
-                    Users <span class="text-t4 font-mono" data-um-count="users">{{ users_table.total }}</span></button>
+                    Users <span class="text-t4 tabular-nums" data-um-count="users">{{ users_table.total }}</span></button>
                 <button type="button" id="umTabApps" data-um-tab="apps" role="tab" class="text-xs font-medium px-3 py-1.5 transition-colors">
-                    Service accounts <span class="text-t4 font-mono" data-um-count="apps">{{ apps_table.total }}</span></button>
+                    Service accounts <span class="text-t4 tabular-nums" data-um-count="apps">{{ apps_table.total }}</span></button>
             </div>
             <button type="button" class="text-xs text-ab hover:underline"
                     onclick="gwAdminReveal('create-app',{block:'center'});document.querySelector('#create-app input[name=username]').focus({preventScroll:true})">+ New service account</button>
@@ -887,7 +893,7 @@ function submitExportCsv() {
     {# Several accounts at once (POST /admin/users/bulk-update): shown while a
        row is ticked. Every choice names its value; nothing here flips. #}
     <div id="umBulk" class="um-bulk hidden" role="region" aria-label="Change the selected accounts">
-        <span class="text-sm text-t1"><b class="font-mono" data-um-bulk-count>0</b> selected</span>
+        <span class="text-sm text-t1"><b class="tabular-nums" data-um-bulk-count>0</b> selected</span>
         <select id="umBulkAction" aria-label="What to change" class="gw-input text-xs py-1.5 px-2">
             <option value="">Change&hellip;</option>
             <optgroup label="Limits">
@@ -910,7 +916,7 @@ function submitExportCsv() {
             </optgroup>
         </select>
         <label id="umBulkAmount" class="hidden flex items-center gap-1.5 text-sm text-t4">$
-            <input type="number" step="0.1" min="0" aria-label="Amount (USD)" class="gw-input w-28 text-sm font-mono py-1 px-2">
+            <input type="number" step="0.1" min="0" aria-label="Amount (USD)" class="gw-input w-28 text-sm tabular-nums py-1 px-2">
             <span class="text-[11px]" data-um-bulk-hint></span>
         </label>
         <button type="button" id="umBulkApply" class="gw-btn gw-btn-primary text-xs px-3 py-1.5" disabled>Apply</button>
@@ -920,7 +926,7 @@ function submitExportCsv() {
 
 {# ── Create a service account (formerly "app account"; the id and the route keep the old name) ── #}
 <div id="create-app" data-section class="gw-card p-5 mt-6 mb-6 gw-anim gw-d5">
-    <h2 class="text-sm font-bold text-t2 mb-1">Create Service Account</h2>
+    <h2 class="gw-card-title mb-1">Create Service Account</h2>
     <p class="text-xs text-t4 mb-4 max-w-3xl">An account for a program rather than a person: its own key and daily limit, no concurrency limit by default, no sign-in. Name it as you like (the <span class="font-mono">app_</span> prefix older accounts carry is no longer needed), but not after a person's sign-in name: nobody can sign in under a service account's name.</p>
     <form action="/admin/users/create" method="POST" id="create-service-form" class="flex items-start gap-4 flex-wrap">
         <div>
@@ -945,7 +951,7 @@ function submitExportCsv() {
             <div class="flex items-center gap-1">
                 <span class="text-sm text-t4">$</span>
                 <input type="number" step="0.1" min="0" name="daily_limit_usd" value="10.0"
-                       class="gw-input w-24 text-sm font-mono py-1.5 px-2">
+                       class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
             </div>
         </div>
         <div>
@@ -969,9 +975,9 @@ function submitExportCsv() {
 
 <div data-panel="clients">
 {# ── Client rules: the checks are code (app/services/client_checks.py); this card sets how each is used ── #}
-<div id="client-rules" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-aa))">
+<div id="client-rules" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="mb-4 max-w-3xl">
-        <h2 class="text-sm font-bold text-t2 mb-1">Client rules</h2>
+        <h2 class="gw-card-title mb-1">Client rules</h2>
         <p class="text-xs text-t4">
             Reach the people whose Claude Code needs a change the gateway cannot make for them. The gateway checks every Messages request against the rules below;
             an account that trips one sees your message on its dashboard, can download a script that sets environment variables in its settings.json
@@ -997,12 +1003,12 @@ function submitExportCsv() {
         <span class="text-sm font-semibold text-t2">Monthly reminder</span>
         {% if cr.monthly.enabled %}
         <span class="text-xs text-ag">on</span>
-        <span class="text-xs text-t3">The only automatic mail: every month on day {{ cr.monthly.day }} from {{ '%02d' | format(cr.monthly.hour) }}:00, everyone who still has something open is mailed, in the usual batches. Next: <span class="font-mono text-t2">{{ cr.monthly.next }}</span></span>
+        <span class="text-xs text-t3">The only automatic mail: every month on day {{ cr.monthly.day }} from {{ '%02d' | format(cr.monthly.hour) }}:00, everyone who still has something open is mailed, in the usual batches. Next: <span class="tabular-nums text-t2">{{ cr.monthly.next }}</span></span>
         <button type="submit" class="gw-btn gw-btn-ghost text-sm px-3 py-1.5 ml-auto">Turn off</button>
         {% else %}
         <span class="text-xs text-t4">off</span>
         <span class="text-xs text-t3">Nothing is mailed automatically. Turn it on to mail everyone who still has something open on day {{ cr.monthly.day }} of every month, from {{ '%02d' | format(cr.monthly.hour) }}:00.</span>
-        <button type="submit" class="gw-btn gw-btn-primary text-sm px-3 py-1.5 ml-auto">Turn on</button>
+        <button type="submit" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5 ml-auto">Turn on</button>
         {% endif %}
     </form>
     <div id="client-rules-mail-all" class="flex flex-wrap items-center gap-3 mb-4 p-3 rounded" style="background:rgb(var(--gw-t1) / 0.02);border:1px solid rgb(var(--gw-t1) / 0.06)">
@@ -1077,7 +1083,7 @@ function submitExportCsv() {
     </div>
 
     {# Rules #}
-    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">Rules <span class="text-t4 font-mono">{{ cr.rules | selectattr('enabled') | list | length }} of {{ cr.rules | length }} on</span></div>
+    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">Rules <span class="text-t4 tabular-nums">{{ cr.rules | selectattr('enabled') | list | length }} of {{ cr.rules | length }} on</span></div>
     {% for r in cr.rules %}
     <details id="client-rule-{{ r.id }}" class="mb-2 rounded" style="border:1px solid rgb(var(--gw-t1) / 0.06)">
         <summary class="cursor-pointer select-none px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1088,7 +1094,7 @@ function submitExportCsv() {
             {% else %}<span class="gw-badge gw-badge-muted">off</span>{% endif %}
             {% if r.missing_patch %}<span class="gw-badge" style="background:rgb(var(--gw-ar) / 0.14);color:rgb(var(--gw-ar))">no patch</span>{% endif %}
             {% if r.stale %}<span class="text-xs" style="color:rgb(var(--gw-ag))">quiet for {{ r.quiet_days }} days</span>{% endif %}
-            <span class="ml-auto text-xs font-mono" style="color:{{ 'rgb(var(--gw-aa))' if r.open else '' }}">{{ r.open }} account{{ '' if r.open == 1 else 's' }}{% if r.hits|length - r.open %} <span class="text-t4">· {{ r.hits|length - r.open }} say fixed</span>{% endif %}</span>
+            <span class="ml-auto text-xs tabular-nums" style="color:{{ 'rgb(var(--gw-aa))' if r.open else '' }}">{{ r.open }} account{{ '' if r.open == 1 else 's' }}{% if r.hits|length - r.open %} <span class="text-t4">· {{ r.hits|length - r.open }} say fixed</span>{% endif %}</span>
         </summary>
         <div class="px-3 pb-3 pt-1">
             <p class="text-xs text-t3 max-w-3xl mb-2">{{ r.description }}</p>
@@ -1145,7 +1151,7 @@ function submitExportCsv() {
                     <span class="text-xs text-t4 py-2" data-cr-mail-when>Mail about this rule goes out only when you press a mail button below, or by the Monthly reminder above when it is on. A rule never mails by itself.</span>
                 </div>
                 <div class="mt-4 flex flex-wrap items-center gap-2">
-                    <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
+                    <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Save</button>
                     {% if r.has_patch %}<span class="text-xs text-t4 gw-tip gw-tip-wide" data-tip="What each kind of account downloads, as saved: .bat for Windows, .sh for Linux. A link is a 404 when that audience gets no variables.">Patch scripts:
                         {% for a in ('local', 'azure', 'aws') %}{{ {'local': 'local-only', 'azure': 'Azure', 'aws': 'AWS'}[a] }}
                         <a href="/admin/client-rules/{{ r.id }}/patch.bat?audience={{ a }}" class="text-ab hover:underline">.bat</a>
@@ -1173,16 +1179,16 @@ function submitExportCsv() {
                     {% for h in r.hits %}
                     <tr class="{{ 'opacity-60' if h.resolved }}">
                         <td class="text-sm"><a href="?q={{ h.username | urlencode }}#users" class="font-mono text-t1 hover:underline">{{ h.username }}</a></td>
-                        <td class="text-xs whitespace-nowrap">{% if h.resolved %}<span class="text-ag">says fixed</span> <span class="text-t4 font-mono">{{ h.resolved }}</span>{% if h.still_seen %} <span style="color:rgb(var(--gw-aa))" data-cr-still-seen>· still seen</span> <span class="text-t4">· quiet until <span class="font-mono">{{ h.quiet_until }}</span></span>{% endif %}{% else %}<span style="color:rgb(var(--gw-aa))">open</span>{% if h.reopened %} <span class="text-t4">again · said fixed <span class="font-mono">{{ h.reopened }}</span></span>{% endif %}{% endif %}</td>
+                        <td class="text-xs whitespace-nowrap">{% if h.resolved %}<span class="text-ag">says fixed</span> <span class="text-t4 tabular-nums">{{ h.resolved }}</span>{% if h.still_seen %} <span style="color:rgb(var(--gw-aa))" data-cr-still-seen>· still seen</span> <span class="text-t4">· quiet until <span class="tabular-nums">{{ h.quiet_until }}</span></span>{% endif %}{% else %}<span style="color:rgb(var(--gw-aa))">open</span>{% if h.reopened %} <span class="text-t4">again · said fixed <span class="tabular-nums">{{ h.reopened }}</span></span>{% endif %}{% endif %}</td>
                         <td class="font-mono text-xs text-t3">{{ h.version or '—' }}</td>
-                        <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ h.first_seen }}</td>
-                        <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ h.last_seen }}</td>
+                        <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ h.first_seen }}</td>
+                        <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ h.last_seen }}</td>
                         <td class="text-xs">
                             {% if h.resolved %}<span class="text-t4">{{ h.mailed or '—' }}</span>
                             {% elif not h.mailable %}<span class="text-t4">no mailbox</span>
-                            {% elif h.queued %}<span style="color:rgb(var(--gw-aa))">queued</span>{% if h.mail_error %} <span class="text-ar">· last try: {{ h.mail_error }}</span>{% elif h.mailed %} <span class="text-t4 font-mono">· last {{ h.mailed }}</span>{% endif %}
+                            {% elif h.queued %}<span style="color:rgb(var(--gw-aa))">queued</span>{% if h.mail_error %} <span class="text-ar">· last try: {{ h.mail_error }}</span>{% elif h.mailed %} <span class="text-t4 tabular-nums">· last {{ h.mailed }}</span>{% endif %}
                             {% elif h.mail_error %}<span class="text-ar">{{ h.mail_error }}</span>
-                            {% elif h.mailed %}<span class="font-mono text-t3">{{ h.mailed }}</span>
+                            {% elif h.mailed %}<span class="tabular-nums text-t3">{{ h.mailed }}</span>
                             {% else %}<span class="text-t4">not yet</span>{% endif %}
                         </td>
                     </tr>
@@ -1243,7 +1249,7 @@ function submitExportCsv() {
             <tbody id="mail-log-rows">
                 {% for m in ml.rows %}
                 <tr>
-                    <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ m.at }}</td>
+                    <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ m.at }}</td>
                     <td class="text-sm">{% if m.username %}<a href="?q={{ m.username | urlencode }}#users" class="font-mono text-t1 hover:underline">{{ m.username }}</a>{% else %}<span class="text-t4">—</span>{% endif %}</td>
                     <td class="font-mono text-xs text-t2">{{ m.address }}</td>
                     <td class="font-mono text-xs text-t3">{{ m.rules | join(', ') or '—' }}</td>
@@ -1251,7 +1257,7 @@ function submitExportCsv() {
                     <td class="text-xs" title="{{ m.subject }}">{% if m.ok %}<span class="text-ag">sent</span>{% else %}<span class="text-ar">failed</span>{% if m.error %} <span class="text-t3">· {{ m.error }}</span>{% endif %}{% endif %}</td>
                 </tr>
                 {% else %}
-                <tr><td colspan="6" class="text-xs text-t4">No mail has been sent yet.</td></tr>
+                <tr><td colspan="6" class="gw-empty">No mail has been sent yet.</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -1268,7 +1274,7 @@ function submitExportCsv() {
     {# Retired checks: no longer evaluated; kept so an id seen in old mail or the database can be looked up #}
     {% if cr.retired %}
     <details id="client-rules-retired" class="mt-4 pt-3" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
-        <summary class="cursor-pointer select-none text-xs text-t3">Retired <span class="text-t4 font-mono">{{ cr.retired | length }}</span></summary>
+        <summary class="cursor-pointer select-none text-xs text-t3">Retired <span class="text-t4 tabular-nums">{{ cr.retired | length }}</span></summary>
         <div class="overflow-x-auto mt-2">
         <table class="gw-table">
             <thead><tr><th>Id</th><th>Rule</th><th>Why it was retired</th><th>Accounts ever</th><th>Last violation</th></tr></thead>
@@ -1278,8 +1284,8 @@ function submitExportCsv() {
                     <td class="font-mono text-xs text-t3">{{ c.id }}</td>
                     <td class="text-sm text-t3">{{ c.name }}</td>
                     <td class="text-xs text-t3">{{ c.reason }}</td>
-                    <td class="font-mono text-xs text-t3">{{ c.ever_accounts }}</td>
-                    <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ c.last_seen or '—' }}</td>
+                    <td class="tabular-nums text-xs text-t3">{{ c.ever_accounts }}</td>
+                    <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ c.last_seen or '—' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -1327,9 +1333,9 @@ function submitExportCsv() {
             <span class="text-xs text-t4">for {{ c.audience }}</span>
             {% if c.gone %}<span class="gw-badge gw-tip gw-tip-wide" style="background:rgb(var(--gw-aa) / 0.14);color:rgb(var(--gw-aa))" data-tip="Not a model the gateway has any more: already removed, or a typo. The script still replaces the name.">{{ c.gone | join(', ') }} not configured</span>{% endif %}
 {% endmacro %}
-<div id="model-changes" data-section class="gw-card p-5 mb-6" style="border-left:3px solid rgb(var(--gw-av))">
+<div id="model-changes" data-section class="gw-card p-5 mb-6">
     <div class="mb-4 max-w-3xl">
-        <h2 class="text-sm font-bold text-t2 mb-1">Model changes</h2>
+        <h2 class="gw-card-title mb-1">Model changes</h2>
         <p class="text-xs text-t4">
             Announce that a model is being replaced, before you remove it. While an announcement is switched on, the accounts it is for see it on their dashboard
             with a script that renames the model in their Claude Code settings, and you can mail them. Switch it off when it is no longer needed.
@@ -1342,9 +1348,9 @@ function submitExportCsv() {
     <datalist id="mc-model-names">{% for name in mc.models %}<option value="{{ name }}"></option>{% endfor %}</datalist>
     <template id="mc-row-template">{{ mc_row(mc, none) }}</template>
 
-    <details id="model-change-new" class="mb-4 rounded" style="border:1px solid rgb(var(--gw-av) / 0.3)" {{ 'open' if not mc.showing and not mc.off }}>
-        <summary class="cursor-pointer select-none px-3 py-2 text-sm font-semibold" style="color:rgb(var(--gw-av))">+ New announcement</summary>
-        <div class="px-3 pb-3 pt-1">
+    <details id="model-change-new" class="gw-addform mb-4">
+        <summary class="gw-btn gw-btn-tonal text-sm px-4 py-2">+ New announcement</summary>
+        <div class="gw-addform-body">
             <form action="/admin/model-changes" method="POST" data-mc-form="create">
                 {{ mc_fields(none, mc) }}
                 <div class="mt-4 pt-3 flex flex-wrap items-center gap-3" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
@@ -1358,12 +1364,12 @@ function submitExportCsv() {
 
     {% for state, heading, rows in (('showing', 'Shown now', mc.showing), ('off', 'Switched off', mc.off)) %}
     {% if rows or state == 'showing' %}
-    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2 {{ 'mt-4' if state == 'off' }}">{{ heading }} <span class="text-t4 font-mono">{{ rows | length }}</span></div>
+    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2 {{ 'mt-4' if state == 'off' }}">{{ heading }} <span class="text-t4 tabular-nums">{{ rows | length }}</span></div>
     {% for c in rows %}
     <details id="model-change-{{ c.id }}" class="mb-2 rounded" style="border:1px solid rgb(var(--gw-t1) / 0.06)">
         <summary class="cursor-pointer select-none px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             {{ mc_summary(c) }}
-            <span class="ml-auto text-xs font-mono">{{ c.accounts }} account{{ '' if c.accounts == 1 else 's' }} <span class="text-t4">· {{ c.applied }} switched · {{ c.mailed }} mailed{% if c.queued and c.shown %}</span> <span style="color:rgb(var(--gw-aa))">· {{ c.queued }} waiting for mail</span><span class="text-t4">{% endif %}</span></span>
+            <span class="ml-auto text-xs tabular-nums">{{ c.accounts }} account{{ '' if c.accounts == 1 else 's' }} <span class="text-t4">· {{ c.applied }} switched · {{ c.mailed }} mailed{% if c.queued and c.shown %}</span> <span style="color:rgb(var(--gw-aa))">· {{ c.queued }} waiting for mail</span><span class="text-t4">{% endif %}</span></span>
         </summary>
         <div class="px-3 pb-3 pt-1">
             {# The switch: whether the announcement is shown, and nothing else. #}
@@ -1375,14 +1381,14 @@ function submitExportCsv() {
                 <button type="submit" class="gw-btn gw-btn-ghost text-sm px-3 py-1.5 ml-auto">Stop showing</button>
                 {% else %}
                 <span class="text-sm text-t3"><span class="font-semibold">Switched off</span>: nobody sees it, the API returns nothing for it and nobody is mailed.</span>
-                <button type="submit" class="gw-btn gw-btn-primary text-sm px-3 py-1.5 ml-auto">Show it now</button>
+                <button type="submit" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5 ml-auto">Show it now</button>
                 {% endif %}
             </form>
 
             <form action="/admin/model-changes/{{ c.id }}" method="POST" data-mc-form="save" data-ref="{{ c.ref }}">
                 {{ mc_fields(c, mc) }}
                 <div class="mt-4 flex flex-wrap items-center gap-3">
-                    <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
+                    <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Save</button>
                     <span class="text-xs text-t4">Created {{ c.created }} by {{ c.created_by or 'an admin' }}{% if c.updated_by and c.updated != c.created %}, last changed {{ c.updated }} by {{ c.updated_by }}{% endif %}.</span>
                 </div>
             </form>
@@ -1405,7 +1411,7 @@ function submitExportCsv() {
                 <p class="text-xs text-t4">Mail is off (see Client rules above).</p>
                 {% else %}
                 <form action="/admin/model-changes/{{ c.id }}/mail" method="POST" data-mc-form="mail" data-ref="{{ c.ref }}" class="flex flex-wrap items-center gap-3 mb-2">
-                    <button type="submit" class="gw-btn gw-btn-primary text-sm px-3 py-1.5">Send to all</button>
+                    <button type="submit" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Send to all</button>
                     <label class="flex items-center gap-2 text-xs text-t3 gw-tip gw-tip-wide" data-tip="Off: only accounts that were not mailed about this announcement yet. On: everyone again. Accounts that pressed 'I've switched' are never mailed."><input type="checkbox" name="again"> also those already mailed</label>
                     <span class="text-xs text-t4">{{ c.accounts }} account{{ '' if c.accounts == 1 else 's' }} ({{ c.audience }}), in batches of {{ mc.mail_pace.batch }} every {{ '%g' | format(mc.mail_pace.interval_s / 60) }} min</span>
                 </form>
@@ -1430,13 +1436,13 @@ function submitExportCsv() {
 
 {# ── Client setup: the fields GET /v1/settings offers a terminal tool (app/services/client_settings.py) ── #}
 {% set cs = client_setup %}
-<div id="client-setup" data-section class="gw-card p-5 mb-6" style="border-left:3px solid rgb(var(--gw-ab))">
+<div id="client-setup" data-section class="gw-card p-5 mb-6">
     <div class="mb-4 max-w-3xl">
-        <h2 class="text-sm font-bold text-t2 mb-1">Client setup</h2>
+        <h2 class="gw-card-title mb-1">Client setup</h2>
         <p class="text-xs text-t4 gw-tip gw-tip-wide"
            data-tip="Each variable is one entry of the env block of Claude Code's settings.json. A tool applies the default as it is, or lets the user pick one of the options. Default and options can differ per tier, the account's cloud access: a value for Everyone, and one for Azure, AWS or Azure + AWS where those accounts should get something else (the most specific that applies wins). A model variable without options offers every chat model the account can see; without a default it suggests the gateway's fallback LLM. Separate from the client rules above, except where a rule's patch says NAME=@setup: that account is then told the default shown here.">
             The variables a terminal tool offers when it sets Claude Code up for a user (<span class="font-mono">GET /v1/settings</span>).
-            Each card shows what accounts get: the default, and what the user can pick instead. Press <span class="text-t2">Edit</span> to change one; the card follows your edit, and nothing applies until you save.
+            Each card says in one line what accounts get; <span class="text-t2">Details</span> shows it per kind of account (the default, and what the user can pick instead). Press <span class="text-t2">Edit</span> to change one; the card follows your edit, and nothing applies until you save.
         </p>
     </div>
     <p class="text-xs text-t4 mb-3" id="cs-source" data-path="{{ cs.path }}">
@@ -1466,9 +1472,9 @@ function submitExportCsv() {
 </div>
 
 {# ── Client installs: what setup tools reported with POST /v1/events (app/services/client_events.py) ── #}
-<div id="client-installs" data-section class="gw-card p-5 mb-6" style="border-left:3px solid rgb(var(--gw-ag))">
+<div id="client-installs" data-section class="gw-card p-5 mb-6">
     <div class="mb-4 max-w-3xl">
-        <h2 class="text-sm font-bold text-t2 mb-1">Client installs</h2>
+        <h2 class="gw-card-title mb-1">Client installs</h2>
         <p class="text-xs text-t4 gw-tip gw-tip-wide"
            data-tip="A setup tool reports what it did on its user's machine: installed, updated or removed a component, or applied settings, with the version, the operating system and, if it sends it, the machine's name (without one, an account's machines of the same OS count as one). Everything here is what the tool said; the gateway cannot check it, and nothing is routed, limited or refused by it. An account can report at most {{ client_installs.max_per_hour if client_installs else '' }} events an hour.">
             What setup tools say they installed for their users (<span class="font-mono">POST /v1/events</span>): which account has what, in which version, on which operating system.
@@ -1478,13 +1484,13 @@ function submitExportCsv() {
     <p class="text-xs text-ar">Client installs could not be loaded (has <span class="font-mono">alembic upgrade head</span> been run?).</p>
     {% else %}
     {% set ci = client_installs %}
-    <p class="text-xs text-t4 mb-3" id="client-installs-summary">
+    <p class="{{ 'text-xs text-t4 mb-3' if ci.installs else 'gw-empty' }}" id="client-installs-summary">
         {% if ci.installs %}
         {{ ci.accounts }} account{{ '' if ci.accounts == 1 else 's' }} in {{ ci.days }} days{% for o in ci.os %} · <span class="text-t2">{{ o.label }}</span> {{ o.machines }} machine{{ '' if o.machines == 1 else 's' }}{% endfor %}
         {% else %}No tool has reported an install yet.{% endif %}
     </p>
     {% if ci.components %}
-    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">What is installed <span class="text-t4 font-mono">{{ ci.components | length }}</span></div>
+    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">What is installed <span class="text-t4 tabular-nums">{{ ci.components | length }}</span></div>
     <div class="overflow-x-auto mb-4">
     <table class="gw-table" id="client-install-components">
         <thead><tr><th>Kind</th><th>Component</th><th>Accounts</th><th>Machines</th><th>Versions</th></tr></thead>
@@ -1493,8 +1499,8 @@ function submitExportCsv() {
             <tr>
                 <td class="text-xs text-t3">{{ c.kind }}</td>
                 <td class="text-sm text-t1">{{ c.component }}{% if c.clients %} <span class="text-xs text-t4">in {{ c.clients | join(', ') }}</span>{% endif %}</td>
-                <td class="font-mono text-xs text-t2">{{ c.accounts }}</td>
-                <td class="font-mono text-xs text-t2">{{ c.machines }}</td>
+                <td class="tabular-nums text-xs text-t2">{{ c.accounts }}</td>
+                <td class="tabular-nums text-xs text-t2">{{ c.machines }}</td>
                 <td class="font-mono text-xs text-t3">{% for v in c.versions[:5] %}<span class="text-t1">{{ v.version or '—' }}</span> <span class="text-t4">· {{ v.machines }}</span>{{ ', ' if not loop.last }}{% endfor %}{% if c.versions | length > 5 %} <span class="text-t4">+{{ c.versions | length - 5 }} more</span>{% endif %}</td>
             </tr>
             {% endfor %}
@@ -1503,7 +1509,7 @@ function submitExportCsv() {
     </div>
     {% endif %}
     {% if ci.installs %}
-    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">Installed now <span class="text-t4 font-mono">{{ ci.total }}</span>{% if ci.total > ci.installs | length %} <span class="normal-case tracking-normal font-normal text-t4">showing the newest {{ ci.installs | length }}</span>{% endif %}</div>
+    <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">Installed now <span class="text-t4 tabular-nums">{{ ci.total }}</span>{% if ci.total > ci.installs | length %} <span class="normal-case tracking-normal font-normal text-t4">showing the newest {{ ci.installs | length }}</span>{% endif %}</div>
     <div class="overflow-x-auto mb-4">
     <table class="gw-table" id="client-installs-table">
         <thead><tr><th>Account</th><th>Component</th><th>Version</th><th>OS</th><th>Machine</th><th>Installed by</th><th>Since</th></tr></thead>
@@ -1516,7 +1522,7 @@ function submitExportCsv() {
                 <td class="text-xs text-t2 whitespace-nowrap">{{ i.os_label }}{% if i.os_version or i.arch %} <span class="text-t4">{{ i.os_version }} {{ i.arch }}</span>{% endif %}</td>
                 <td class="font-mono text-xs {{ 'text-t2' if i.hostname else 'text-t4' }}">{{ i.hostname or '—' }}</td>
                 <td class="text-xs text-t3 whitespace-nowrap">{{ i.tool }} <span class="font-mono text-t4">{{ i.tool_version }}</span>{% if i.method %} <span class="text-t4">· {{ i.method }}</span>{% endif %}</td>
-                <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ i.at }}</td>
+                <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ i.at }}</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -1525,14 +1531,14 @@ function submitExportCsv() {
     {% endif %}
     {% if ci.events %}
     <details id="client-events">
-        <summary class="cursor-pointer select-none text-xs text-t3">Recent events <span class="text-t4 font-mono">{{ ci.events | length }}</span>{% if ci.failed %} · <span class="text-ar">{{ ci.failed }} failed</span>{% endif %}</summary>
+        <summary class="cursor-pointer select-none text-xs text-t3">Recent events <span class="text-t4 tabular-nums">{{ ci.events | length }}</span>{% if ci.failed %} · <span class="text-ar">{{ ci.failed }} failed</span>{% endif %}</summary>
         <div class="overflow-x-auto mt-2">
         <table class="gw-table">
             <thead><tr><th>Time</th><th>Account</th><th>Event</th><th>Component</th><th>OS</th><th>Machine</th><th>Tool</th><th>Result</th></tr></thead>
             <tbody>
                 {% for e in ci.events %}
                 <tr>
-                    <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ e.at }}</td>
+                    <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ e.at }}</td>
                     <td class="text-sm"><a href="?q={{ e.username | urlencode }}#users" class="font-mono text-t1 hover:underline">{{ e.username }}</a></td>
                     <td class="text-xs text-t2 whitespace-nowrap">{{ e.event }}</td>
                     <td class="text-xs text-t2">{{ e.component }}{% if e.kind != 'app' %} <span class="text-t4">{{ e.kind }}{% if e.client %} in {{ e.client }}{% endif %}</span>{% endif %} <span class="font-mono text-t3">{% if e.previous_version %}{{ e.previous_version }} → {% endif %}{{ e.component_version }}</span></td>
@@ -1554,9 +1560,9 @@ function submitExportCsv() {
 
 <div data-panel="security">
 {# ── IP Allowlist (API surfaces only; rules in ip_allow_rules) ── #}
-<div id="ip-allowlist" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-ao))">
+<div id="ip-allowlist" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="mb-4 max-w-3xl">
-        <h2 class="text-sm font-bold text-t2 mb-1">IP Allowlist</h2>
+        <h2 class="gw-card-title mb-1">IP Allowlist</h2>
         <p class="text-xs text-t4 gw-tip gw-tip-wide"
            data-tip="Checked on every /v1, /azure and /aws request right after its API key: it is admitted when an active rule covers both its address and its account. A rule with no accounts and no org codes is for everyone. The web UI, sign-in and health checks are never checked, so this page always stays reachable. Only admins add, edit or end rules. Monitor: requests no rule admits are served and logged as 'IP allowlist would refuse (monitor)' with the account, address and reason. Enforce: they get 403. A change reaches every worker within 15 seconds; a preset end time is exact. Only the start of a request is checked: a stream already running is not cut off.">
             Which accounts may call the API from which addresses. Each rule is an address range for everyone, or for listed accounts and org codes; permanent, or for one window.
@@ -1583,7 +1589,7 @@ function submitExportCsv() {
                 {% endfor %}
             </select>
         </div>
-        <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Apply</button>
+        <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Apply</button>
     </form>
 
     {% set sections = [('active', 'Active'), ('upcoming', 'Scheduled'), ('expired', 'Ended in the last 7 days')] %}
@@ -1591,7 +1597,7 @@ function submitExportCsv() {
     {% set rows = ipa.rules[key] %}
     {% if rows or key == 'active' %}
     <div class="mb-4">
-        <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">{{ heading }} <span class="text-t4 font-mono">{{ rows | length }}</span></div>
+        <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">{{ heading }} <span class="text-t4 tabular-nums">{{ rows | length }}</span></div>
         {% if rows %}
         <div class="overflow-x-auto">
         <table class="gw-table">
@@ -1625,8 +1631,8 @@ function submitExportCsv() {
                         </details>
                         {% endif %}
                     </td>
-                    <td class="font-mono text-xs text-t3 whitespace-nowrap">{{ r.starts or '—' }}</td>
-                    <td class="font-mono text-xs whitespace-nowrap">
+                    <td class="tabular-nums text-xs text-t3 whitespace-nowrap">{{ r.starts or '—' }}</td>
+                    <td class="tabular-nums text-xs whitespace-nowrap">
                         {% if not r.expires %}<span class="text-t2">permanent</span>
                         {% else %}<span class="text-t3">{{ r.expires }}</span>{% if r.remaining and key == 'active' %} <span class="text-t4">· {{ r.remaining }}</span>{% endif %}{% endif %}
                     </td>
@@ -1650,7 +1656,9 @@ function submitExportCsv() {
     {% endif %}
     {% endfor %}
 
-    <form action="/admin/ip-allowlist/rules" method="POST" data-ip-form="add" class="flex flex-wrap items-end gap-3 pt-4" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
+    <details id="ip-allowlist-add" class="gw-addform pt-4" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
+    <summary class="gw-btn gw-btn-tonal text-sm px-4 py-2">+ Add a rule</summary>
+    <form action="/admin/ip-allowlist/rules" method="POST" data-ip-form="add" class="gw-addform-body flex flex-wrap items-end gap-3">
         <div>
             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
                    data-tip="One address (203.0.113.5) or a CIDR range (10.0.0.0/8, 2001:db8::/32).">Address or range</label>
@@ -1686,15 +1694,16 @@ function submitExportCsv() {
         </div>
         <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Add rule</button>
     </form>
+    </details>
     {% endif %}
 </div>
 
 {# ── Guardrail (Qwen3Guard-Gen prompt screening, local vLLM traffic only) ── #}
 {% set g = guardrail %}
-<div id="guardrail" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-aa))">
+<div id="guardrail" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
         <div class="max-w-3xl">
-            <h2 class="text-sm font-bold text-t2 mb-1">Guardrail</h2>
+            <h2 class="gw-card-title mb-1">Guardrail</h2>
             <p class="text-xs text-t4">
                 Screens the newest user turn of local (vLLM) chat / responses / messages requests with a guard model: in Monitor mode alongside the model call (no added latency), in Block mode before forwarding.
                 Azure and AWS requests are not screened. Runs only when <b>enabled</b> and a <b>base URL</b> is set.
@@ -1745,13 +1754,13 @@ function submitExportCsv() {
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
                        data-tip="Longest wait for a verdict. On timeout the request is let through and recorded as guardrail=timeout. Monitor: the guard runs alongside the model call and adds no latency. Block: every screened request waits for the verdict (up to this long) before it is forwarded.">Timeout (s)</label>
                 <input type="number" name="timeout_s" step="0.1" min="0.1" max="30" required value="{{ g.timeout_s }}"
-                       class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                       class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
             </div>
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
                        data-tip="Longer user text is cut to its head and tail before it is judged.">Max chars</label>
                 <input type="number" name="max_input_chars" step="1" min="200" max="100000" required value="{{ g.max_input_chars }}"
-                       class="gw-input w-24 text-sm font-mono py-1.5 px-2">
+                       class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
             </div>
         </div>
 
@@ -1832,7 +1841,7 @@ function submitExportCsv() {
 
         <div class="flex flex-wrap items-center gap-3">
             <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
-            <button type="button" id="guardrail-test" class="gw-btn text-sm px-4 py-2 gw-tip gw-tip-wide"
+            <button type="button" id="guardrail-test" class="gw-btn gw-btn-ghost text-sm px-4 py-2 gw-tip gw-tip-wide"
                     data-tip="Sends a sample text to the guard with the values in this form (saved or not) and shows the verdict.">Test connection</button>
             <span id="guardrail-test-result" class="text-xs font-mono"></span>
         </div>
@@ -1840,10 +1849,10 @@ function submitExportCsv() {
 </div>
 
 {# ── Audit log (app/services/audit.py): newest entries, full trail as CSV ── #}
-<div id="auditLogCard" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-t3))">
+<div id="auditLogCard" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
         <div class="max-w-2xl">
-            <h2 class="text-sm font-bold text-t2 mb-1">Audit Log</h2>
+            <h2 class="gw-card-title mb-1">Audit Log</h2>
             <p class="text-xs text-t4 gw-tip gw-tip-wide"
                data-tip="Recorded automatically for every POST / PUT / PATCH / DELETE under /admin and /dashboard, every full API key shown and every export: who, when, from which address, what was submitted (secrets redacted) and the result. Append-only: the gateway never edits or deletes entries.">
                 Every change made in the admin and dashboard pages, every API key revealed and every export. Times in Asia/Taipei.
@@ -1858,10 +1867,10 @@ function submitExportCsv() {
             <tbody>
             {% for e in audit_recent %}
                 <tr>
-                    <td class="whitespace-nowrap font-mono text-t3">{{ e.at }}</td>
+                    <td class="whitespace-nowrap tabular-nums text-t3">{{ e.at }}</td>
                     <td class="whitespace-nowrap">{{ e.actor or '—' }}<span class="text-t4 font-mono"> {{ e.client }}</span></td>
                     <td class="whitespace-nowrap font-mono text-t2">{{ e.method }} {{ e.route }}</td>
-                    <td class="whitespace-nowrap font-mono {{ 'text-ag' if e.status < 400 else 'text-ar' }}">{{ e.status }}</td>
+                    <td class="whitespace-nowrap tabular-nums {{ 'text-ag' if e.status < 400 else 'text-ar' }}">{{ e.status }}</td>
                     <td class="text-t3 break-all">{{ e.summary }}</td>
                 </tr>
             {% endfor %}
@@ -1869,7 +1878,7 @@ function submitExportCsv() {
         </table>
     </div>
     {% else %}
-    <p class="text-xs text-t4">No entries yet.</p>
+    <p class="gw-empty">No entries yet.</p>
     {% endif %}
 </div>
 
@@ -1880,14 +1889,14 @@ function submitExportCsv() {
 {# ── In force now: every limit on this tab in one line each ── #}
 <div id="limits-summary" data-section class="gw-card p-4 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-baseline justify-between gap-3 mb-3">
-        <h2 class="text-xs font-bold text-t3 uppercase tracking-wider">In force now</h2>
+        <h2 class="gw-card-title">In force now</h2>
         <a href="/admin/guide" class="text-xs text-ab hover:underline">Why each setting is the way it is &rarr;</a>
     </div>
     {% macro limit_now(card, label, value, note='', tone='') %}
     <button type="button" class="text-left rounded-lg p-3 bg-n1 hover:bg-n3" title="Jump to {{ label }}"
             onclick="gwAdminReveal('{{ card }}')">
         <div class="text-[10px] font-bold uppercase tracking-wider text-t4">{{ label }}</div>
-        <div class="mt-1 text-sm font-mono {{ tone or 'text-t1' }}">{{ value }}</div>
+        <div class="mt-1 text-sm tabular-nums {{ tone or 'text-t1' }}">{{ value }}</div>
         <div class="mt-0.5 text-[11px] text-t4">{{ note }}</div>
     </button>
     {% endmacro %}
@@ -1919,10 +1928,10 @@ function submitExportCsv() {
 
 <div class="grid grid-cols-1 xl:grid-cols-2 gap-x-6 gw-anim gw-d5">
 {# ── Concurrency Limit ── #}
-<div id="concurrency-limit" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-ag))">
+<div id="concurrency-limit" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-center justify-between gap-4">
         <div class="max-w-xl">
-            <div class="flex items-baseline gap-2"><h2 class="text-sm font-bold text-t2 mb-1">Concurrency Limit</h2><a href="/admin/guide#concurrency" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
+            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">Concurrency Limit</h2><a href="/admin/guide#concurrency" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
             <p class="text-xs text-t4 gw-tip gw-tip-wide"
                data-tip="Counts chat / responses / messages requests (streams included) across all gateway workers, from admission until the response is fully sent. Local (on-prem) and cloud (Azure / AWS) requests are counted apart, each against its own limit: a full one neither borrows from nor blocks the other. A cloud model served on-prem because the cloud budget is spent counts as local. Monitor: everything is served, over-limit requests are logged as 'Concurrency limit exceeded (monitor)'. Enforce: over-limit requests get 429 with Retry-After: 5 (Claude Code retries automatically). Admins and accounts marked Waive are never limited; app accounts start out waived (un-waive one to limit it). count_tokens, tokenize, models, embeddings and rerank are not counted.">
                 Maximum in-flight inference requests per account: one limit for local models, a wider one for cloud. Admins and waived accounts (all service accounts, by default) are exempt.
@@ -1932,10 +1941,10 @@ function submitExportCsv() {
                 In flight now: <span class="text-t3">unavailable</span>
                 {% else %}
                 In flight now:
-                <span class="font-mono text-t2">{{ concurrency_in_flight.total }}</span> request{{ '' if concurrency_in_flight.total == 1 else 's' }}
-                across <span class="font-mono text-t2">{{ concurrency_in_flight.users }}</span> account{{ '' if concurrency_in_flight.users == 1 else 's' }}
-                · busiest account <span class="font-mono text-t2">{{ concurrency_in_flight.peak_user }}</span> local,
-                <span class="font-mono text-t2">{{ concurrency_in_flight.peak_cloud_user }}</span> cloud
+                <span class="tabular-nums text-t2">{{ concurrency_in_flight.total }}</span> request{{ '' if concurrency_in_flight.total == 1 else 's' }}
+                across <span class="tabular-nums text-t2">{{ concurrency_in_flight.users }}</span> account{{ '' if concurrency_in_flight.users == 1 else 's' }}
+                · busiest account <span class="tabular-nums text-t2">{{ concurrency_in_flight.peak_user }}</span> local,
+                <span class="tabular-nums text-t2">{{ concurrency_in_flight.peak_cloud_user }}</span> cloud
                 {% if concurrency_mode == 'off' %}<span class="text-t4">(not tracked while Off)</span>{% endif %}
                 {% endif %}
             </p>
@@ -1952,14 +1961,14 @@ function submitExportCsv() {
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip" data-tip="In-flight requests to local (on-prem) models, per account">Local</label>
                 <input type="number" step="1" min="1" required name="limit" value="{{ concurrency_limit }}"
-                       class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                       class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
             </div>
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip" data-tip="In-flight requests to Azure / AWS models, per account. Counted apart from local.">Cloud</label>
                 <input type="number" step="1" min="1" required name="cloud_limit" value="{{ concurrency_cloud_limit }}"
-                       class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                       class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
             </div>
-            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Apply</button>
+            <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Apply</button>
         </form>
     </div>
     {% set op = concurrency_offpeak %}
@@ -1973,7 +1982,7 @@ function submitExportCsv() {
                data-tip="During these hours local (on-prem) requests are not held to the local limit: they still count (the in-flight numbers stay true), but none is refused or logged as over the limit. Cloud requests keep their limit. Times are Asia/Taipei; a window may cross midnight (22:00 → 08:00); the end is not included. Leave both times empty for no daily window. Has no effect while the mode is Off.">
                 {% if op.start or op.weekends %}
                 Local requests unlimited
-                {% if op.start %}<span class="font-mono text-t2">{{ op.start }}–{{ op.end }}</span> daily{% endif %}{% if op.start and op.weekends %} and{% endif %}
+                {% if op.start %}<span class="tabular-nums text-t2">{{ op.start }}–{{ op.end }}</span> daily{% endif %}{% if op.start and op.weekends %} and{% endif %}
                 {% if op.weekends %}all weekend{% endif %} (Asia/Taipei). Cloud keeps its limit.
                 {% else %}
                 None set: the local limit applies around the clock.
@@ -1992,16 +2001,16 @@ function submitExportCsv() {
             <label class="flex items-center gap-2 text-sm text-t2 py-1.5">
                 <input type="checkbox" name="weekends" value="on" {{ 'checked' if op.weekends else '' }}> Weekends
             </label>
-            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Apply</button>
+            <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Apply</button>
         </form>
     </div>
 </div>
 
 {# ── Default Daily Limit ── #}
-<div id="default-daily-limit" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-ab))">
+<div id="default-daily-limit" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-            <div class="flex items-baseline gap-2"><h2 class="text-sm font-bold text-t2 mb-1">Default Daily Limit</h2><a href="/admin/guide#default-daily-limit" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
+            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">Default Daily Limit</h2><a href="/admin/guide#default-daily-limit" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
             <p class="text-xs text-t4 gw-tip gw-tip-wide" data-tip="New users get this value. Existing users below it get bumped up to it, except accounts set to $0 (blocked on purpose). Users at or above this stay unchanged. Every account has a limit: 0 means $0, not unlimited.">
                 Floor for daily spend (USD). Applies to new users; existing users below the floor are auto-raised.
             </p>
@@ -2012,19 +2021,19 @@ function submitExportCsv() {
                 <div class="flex items-center gap-1">
                     <span class="text-sm text-t4">$</span>
                     <input type="number" step="0.1" min="0" name="new_default" value="{{ default_daily_limit }}"
-                           class="gw-input w-28 text-sm font-mono py-1.5 px-2">
+                           class="gw-input w-28 text-sm tabular-nums py-1.5 px-2">
                 </div>
             </div>
-            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Apply</button>
+            <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Apply</button>
         </form>
     </div>
 </div>
 
 {# ── Cloud Daily Limit (Azure + Bedrock combined) ── #}
-<div id="cloud-daily-limit" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-av))">
+<div id="cloud-daily-limit" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-            <div class="flex items-baseline gap-2"><h2 class="text-sm font-bold text-t2 mb-1">Cloud Daily Limit</h2><a href="/admin/guide#cloud-daily-limit" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
+            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">Cloud Daily Limit</h2><a href="/admin/guide#cloud-daily-limit" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
             <p class="text-xs text-t4 gw-tip gw-tip-wide" data-tip="Each user's Azure + AWS spend per day, combined: users split it between the two however they like. Applies to every user with Azure or AWS access who has no Cloud $ of their own in the users table; a user's own value wins. It sits inside each user's overall daily limit (cloud spend counts toward both). Blank = no default cap; 0 = $0, cloud refused.">
                 Default cap on Azure + AWS spend per day (USD) for users with cloud access. A user's own cloud cap (Users → Manage) overrides it. Blank = no default cap.
             </p>
@@ -2036,19 +2045,19 @@ function submitExportCsv() {
                     <span class="text-sm text-t4">$</span>
                     <input type="number" step="0.1" min="0" name="new_cloud_limit" placeholder="no cap"
                            value="{{ cloud_daily_limit if cloud_daily_limit is not none else '' }}"
-                           class="gw-input w-28 text-sm font-mono py-1.5 px-2">
+                           class="gw-input w-28 text-sm tabular-nums py-1.5 px-2">
                 </div>
             </div>
-            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Apply</button>
+            <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Apply</button>
         </form>
     </div>
 </div>
 
 {# ── Cloud Budget Fallback ── #}
-<div id="cloud-budget-fallback" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-av))">
+<div id="cloud-budget-fallback" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-            <div class="flex items-baseline gap-2"><h2 class="text-sm font-bold text-t2 mb-1">Cloud Budget Fallback</h2><a href="/admin/guide#cloud-budget-fallback" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
+            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">Cloud Budget Fallback</h2><a href="/admin/guide#cloud-budget-fallback" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
             <p class="text-xs text-t4 gw-tip gw-tip-wide"
                data-tip="Applies to the unified /v1/* surface only. A user whose cloud daily limit is spent gets the on-prem default model (response carries X-Budget-Fallback) instead of a 429. The overall daily limit still applies — once that is gone too, requests are refused. /azure/v1/* and /aws/v1/* never fall back.">
                 When a user's cloud daily limit is exhausted, serve their request with the on-prem model instead of refusing it.
@@ -2071,15 +2080,15 @@ function submitExportCsv() {
 </div>
 
 {# ── Cloud Overflow (peak overflow, app/services/overflow.py) ── #}
-<div id="cloud-overflow" data-section class="gw-card p-5 mb-6 gw-anim gw-d5 xl:col-span-2" style="border-left:3px solid rgb(var(--gw-ao))">
+<div id="cloud-overflow" data-section class="gw-card p-5 mb-6 gw-anim gw-d5 xl:col-span-2">
     {% if overflow is none %}
-    <h2 class="text-sm font-bold text-t2 mb-1">Cloud Overflow</h2>
+    <h2 class="gw-card-title mb-1">Cloud Overflow</h2>
     <p class="text-xs text-ar">Unavailable: its tables are missing. Run <code class="font-mono">alembic upgrade head</code>.</p>
     {% else %}
     {% set os = overflow.settings %}
     <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="max-w-2xl">
-            <h2 class="text-sm font-bold text-t2 mb-1">Cloud Overflow
+            <h2 class="gw-card-title mb-1">Cloud Overflow
                 {% if os.mode == 'enforce' %}<span class="ml-1.5 text-[11px] font-semibold" style="color:rgb(var(--gw-ao))">● on</span>
                 {% elif os.mode == 'monitor' %}<span class="ml-1.5 text-[11px] font-semibold text-aa">● monitor (nothing is moved)</span>
                 {% else %}<span class="ml-1.5 text-[11px] font-semibold text-t4">off</span>{% endif %}
@@ -2093,7 +2102,7 @@ function submitExportCsv() {
         </div>
         <div class="text-right">
             <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1">Spent today</div>
-            <div class="text-sm font-mono text-t1">${{ "%.2f"|format(overflow.spent_usd) }} <span class="text-t4">of ${{ "%g"|format(overflow.budget_usd) }}</span></div>
+            <div class="text-sm tabular-nums text-t1">${{ "%.2f"|format(overflow.spent_usd) }} <span class="text-t4">of ${{ "%g"|format(overflow.budget_usd) }}</span></div>
             <div class="rounded-full h-1.5 overflow-hidden bg-n3 mt-1.5" style="width:180px;margin-left:auto">
                 <div class="h-1.5 rounded-full" style="width: {{ overflow.budget_pct|round(1) }}%; background:{{ 'rgb(var(--gw-ar))' if overflow.budget_state == 'spent' else ('rgb(var(--gw-aa))' if overflow.budget_state == 'closing' else 'rgb(var(--gw-ao))') }}"></div>
             </div>
@@ -2120,13 +2129,13 @@ function submitExportCsv() {
                 <tr>
                     <td class="whitespace-nowrap">{% for m in srv.models %}<code class="text-sm font-mono text-t1">{{ m.alias }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
                     <td class="whitespace-nowrap">{% for m in srv.models %}<code class="text-sm font-mono text-t3">{{ m.to }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
-                    <td class="text-right text-sm font-mono {{ 'text-aa' if srv.waiting is not none and srv.waiting >= srv.high else 'text-t2' }}">
+                    <td class="text-right text-sm tabular-nums {{ 'text-aa' if srv.waiting is not none and srv.waiting >= srv.high else 'text-t2' }}">
                         {{ srv.waiting if srv.waiting is not none else '—' }}
                         {% if srv.over_streak %}<span class="text-[11px] text-aa">· over ×{{ srv.over_streak }}</span>{% endif %}
                         {% if srv.under_streak and srv.on_cloud %}<span class="text-[11px] text-t4">· under ×{{ srv.under_streak }}</span>{% endif %}
                     </td>
-                    <td class="text-right text-sm font-mono text-t3">≥ {{ srv.high }} / ≤ {{ srv.low }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ srv.on_cloud }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">≥ {{ srv.high }} / ≤ {{ srv.low }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ srv.on_cloud }}</td>
                 </tr>
                 {% else %}
                 <tr><td colspan="5" class="text-center py-5 text-sm text-t4">
@@ -2147,9 +2156,9 @@ function submitExportCsv() {
                 <tr>
                     <td class="text-sm font-mono text-t1">{{ st.username }}{% if st.mode == 'monitor' %} <span class="gw-badge gw-badge-muted">monitor</span>{% endif %}{% if st.lapsed %} <span class="gw-badge gw-badge-off">lapsed</span>{% endif %}</td>
                     <td class="text-xs font-mono text-t3">{{ st.models|join(', ') }}</td>
-                    <td class="text-sm font-mono text-t3 whitespace-nowrap">{{ overflow_local(st.entered_at) }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ st.minutes }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ money(st.cost_today) }}</td>
+                    <td class="text-sm tabular-nums text-t3 whitespace-nowrap">{{ overflow_local(st.entered_at) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ st.minutes }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ money(st.cost_today) }}</td>
                     <td class="text-xs text-t4">{{ st.reason_in }}</td>
                 </tr>
                 {% endfor %}
@@ -2169,9 +2178,9 @@ function submitExportCsv() {
                     <tr>
                         <td class="text-sm font-mono text-t2">{{ st.username }}{% if st.mode == 'monitor' %} <span class="gw-badge gw-badge-muted">monitor</span>{% endif %}</td>
                         <td class="text-xs font-mono text-t3">{{ st.models|join(', ') }}</td>
-                        <td class="text-sm font-mono text-t3 whitespace-nowrap">{{ overflow_local(st.entered_at) }}</td>
-                        <td class="text-sm font-mono text-t3 whitespace-nowrap">{{ overflow_local(st.released_at) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ st.minutes }}</td>
+                        <td class="text-sm tabular-nums text-t3 whitespace-nowrap">{{ overflow_local(st.entered_at) }}</td>
+                        <td class="text-sm tabular-nums text-t3 whitespace-nowrap">{{ overflow_local(st.released_at) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ st.minutes }}</td>
                         <td class="text-xs text-t4">{{ st.reason_out }}</td>
                     </tr>
                     {% endfor %}
@@ -2199,11 +2208,11 @@ function submitExportCsv() {
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="What overflow may spend on the cloud per day (Asia/Taipei), all accounts together. Once it is spent everyone is moved back on-prem until midnight. $0 = nobody is moved.">Daily budget</label>
                         <div class="flex items-center gap-1"><span class="text-sm text-t4">$</span>
-                            <input type="number" step="0.1" min="0" required name="daily_budget_usd" value="{{ '%g'|format(os.daily_budget_usd) }}" class="gw-input w-24 text-sm font-mono py-1.5 px-2"></div>
+                            <input type="number" step="0.1" min="0" required name="daily_budget_usd" value="{{ '%g'|format(os.daily_budget_usd) }}" class="gw-input w-24 text-sm tabular-nums py-1.5 px-2"></div>
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="Share of the daily budget at which no further account is moved. Those already on the cloud stay until they are moved back, so the budget is not hit with everyone returning at once.">Stop at %</label>
-                        <input type="number" step="1" min="1" max="100" required name="budget_stop_pct" value="{{ os.budget_stop_pct }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="1" max="100" required name="budget_stop_pct" value="{{ os.budget_stop_pct }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                 </div>
             </fieldset>
@@ -2213,15 +2222,15 @@ function submitExportCsv() {
                 <div class="flex flex-wrap items-end gap-3">
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="Waiting requests on a server at or above which accounts are moved to the cloud. A model can set its own in Models.">Move at ≥</label>
-                        <input type="number" step="1" min="1" required name="waiting_high" value="{{ os.waiting_high }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="1" required name="waiting_high" value="{{ os.waiting_high }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="Waiting requests at or below which accounts are moved back. Must be below the first number.">Back at ≤</label>
-                        <input type="number" step="1" min="0" required name="waiting_low" value="{{ os.waiting_low }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="0" required name="waiting_low" value="{{ os.waiting_low }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="How many readings in a row must be over, or under, before anyone is moved. One reading alone is noise.">In a row</label>
-                        <input type="number" step="1" min="1" required name="consecutive" value="{{ os.consecutive }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="1" required name="consecutive" value="{{ os.consecutive }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                 </div>
             </fieldset>
@@ -2231,19 +2240,19 @@ function submitExportCsv() {
                 <div class="flex flex-wrap items-end gap-3">
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="Accounts moved to the cloud per round, at most: one when the queue is just over the threshold, this many at twice the threshold.">Move / round</label>
-                        <input type="number" step="1" min="1" required name="grab_max" value="{{ os.grab_max }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="1" required name="grab_max" value="{{ os.grab_max }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="Accounts moved back per round once the queue is short again.">Back / round</label>
-                        <input type="number" step="1" min="1" required name="release_per_round" value="{{ os.release_per_round }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="1" required name="release_per_round" value="{{ os.release_per_round }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="Minutes an account stays on the cloud at least, however short the queue gets.">Min stay (min)</label>
-                        <input type="number" step="1" min="0" required name="min_stay_min" value="{{ os.min_stay_min }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="0" required name="min_stay_min" value="{{ os.min_stay_min }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="An account with no finished request for this many minutes is idle: it is moved back first, since neither side holds a warm prompt cache for it any more.">Idle after (min)</label>
-                        <input type="number" step="1" min="1" required name="idle_min" value="{{ os.idle_min }}" class="gw-input w-20 text-sm font-mono py-1.5 px-2">
+                        <input type="number" step="1" min="1" required name="idle_min" value="{{ os.idle_min }}" class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
                     </div>
                 </div>
             </fieldset>
@@ -2253,11 +2262,11 @@ function submitExportCsv() {
                 Which cloud model stands in for which on-prem model is set per model, in <a href="/admin/models" class="text-ab hover:underline">Models</a>.
                 Who may be moved is the <b>Overflow</b> switch in an account's panel (Users tab &rarr; Manage).
             </p>
-            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Apply</button>
+            <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Apply</button>
         </div>
     </form>
     <p class="text-[11px] text-t4 mt-2">
-        Last round: {% if overflow.job.last_started_at %}{{ overflow_local(overflow.job.last_started_at) }} · {{ overflow.job.last_status }}{% if overflow.job.last_detail %} · <span class="font-mono">{{ overflow.job.last_detail }}</span>{% endif %}{% else %}not run yet{% endif %}
+        Last round: {% if overflow.job.last_started_at %}{{ overflow_local(overflow.job.last_started_at) }} · {{ overflow.job.last_status }}{% if overflow.job.last_detail %} · <span class="tabular-nums">{{ overflow.job.last_detail }}</span>{% endif %}{% else %}not run yet{% endif %}
     </p>
     {% endif %}
 </div>
@@ -2268,9 +2277,9 @@ function submitExportCsv() {
 <div data-panel="settings">
 {# ── Settings: weekly report mails and site links ── #}
 {# ── Weekly reports (mail) ── #}
-<div class="gw-card p-5 mb-6 gw-anim gw-d5" id="weekly-reports" data-section style="border-left:3px solid rgb(var(--gw-aa))">
+<div class="gw-card p-5 mb-6 gw-anim gw-d5" id="weekly-reports" data-section>
     <div class="mb-4">
-        <h2 class="text-sm font-bold text-t2 mb-1">Weekly reports</h2>
+        <h2 class="gw-card-title mb-1">Weekly reports</h2>
         <p class="text-xs text-t4 gw-tip gw-tip-wide"
            data-tip="Each report is about the last full week, Monday to Sunday (Asia/Taipei), and goes out as one mail to all its recipients within a few minutes of the time set. Token and estimated-cost figures come from the gateway's own usage record; latency, error rate and guardrail verdicts are read from Langfuse, so a report can only be turned on while Langfuse monitoring is on. If the gateway was down at that time, the mail goes out when it is back, the same week. Saving a schedule after this week's time has passed does not mail at once: use Send now.">
             Two mails about last week, each with its own day, time and recipients. Preview shows the mail in a new tab, with live data.
@@ -2317,7 +2326,7 @@ function submitExportCsv() {
                 <input type="text" name="recipients" value="{{ r.recipients | join(', ') }}" placeholder="alice, bob"
                        class="gw-input w-full text-sm font-mono py-1.5 px-2">
             </div>
-            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
+            <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Save</button>
         </div>
         <div class="flex items-center gap-3 flex-wrap mt-3">
             <a href="/admin/reports/{{ r.name }}/preview" target="_blank" rel="noopener" class="gw-btn gw-btn-ghost text-sm px-3 py-1.5">Preview</a>
@@ -2325,9 +2334,9 @@ function submitExportCsv() {
             <button type="button" data-report-send="me" class="gw-btn gw-btn-ghost text-sm px-3 py-1.5" {{ '' if can_send else 'disabled' }}>Send to me</button>
             <button type="button" data-report-send="recipients" class="gw-btn gw-btn-ghost text-sm px-3 py-1.5" {{ '' if can_send else 'disabled' }}>Send now to recipients</button>
             <span class="text-xs text-t4" data-report-status>
-                {% if r.next %}Next: <span class="font-mono text-t3">{{ r.next }}</span>{% else %}Off{% endif %}
+                {% if r.next %}Next: <span class="tabular-nums text-t3">{{ r.next }}</span>{% else %}Off{% endif %}
                 {% if r.last_status %}
-                · Last: <span class="font-mono {{ 'text-ar' if r.last_status == 'failed' else 'text-t3' }}">{{ r.last_status }}</span>
+                · Last: <span class="tabular-nums {{ 'text-ar' if r.last_status == 'failed' else 'text-t3' }}">{{ r.last_status }}</span>
                 {% if r.last_attempt %}{{ r.last_attempt }}{% endif %}{% if r.last_period %}, week of {{ r.last_period }}{% endif %}{% if r.last_detail %} ({{ r.last_detail }}){% endif %}
                 {% endif %}
             </span>
@@ -2338,9 +2347,9 @@ function submitExportCsv() {
 </div>
 
 {# ── Site Links (support bot + install guide) ── #}
-<div id="site-links" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" style="border-left:3px solid rgb(var(--gw-ac))">
+<div id="site-links" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="mb-4">
-        <h2 class="text-sm font-bold text-t2 mb-1">Site Links</h2>
+        <h2 class="gw-card-title mb-1">Site Links</h2>
         <p class="text-xs text-t4">
             Links shown to every user in the web UI. Leave a field empty to hide that element.
         </p>
@@ -2364,7 +2373,7 @@ function submitExportCsv() {
                    placeholder="https://wiki.example.com/claude-code-guide"
                    class="gw-input w-80 text-sm font-mono py-1.5 px-2">
         </div>
-        <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
+        <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Save</button>
     </form>
 </div>
 
@@ -3188,12 +3197,12 @@ function submitExportCsv() {
                 },
                 scales: {
                     x: { stacked: true, grid: { display: false }, border: { display: false },
-                         ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto Mono' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+                         ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
                     // A floor under the axis width: Chart.js measures (and caches) the
                     // labels before the mono font is in, and cut off the "$".
                     y: { stacked: true, beginAtZero: true, grid: { color: gwColor('n4', 0.6) }, border: { display: false },
                          afterFit: function(scale){ scale.width = Math.max(scale.width, 52); },
-                         ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto Mono' }, callback: function(v){ return '$' + v; } } }
+                         ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto' }, callback: function(v){ return '$' + v; } } }
                 }
             }
         });
@@ -3233,13 +3242,13 @@ function submitExportCsv() {
                 scales: {
                     x: {
                         grid: { display: false },
-                        ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto Mono' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5 },
+                        ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto' }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5 },
                         border: { display: false }
                     },
                     y: {
                         beginAtZero: true,
                         grid: { color: gwColor('n4', 0.6) },
-                        ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto Mono' }, precision: 0 },
+                        ticks: { color: gwColor('t3'), font: { size: 11, family: 'Roboto' }, precision: 0 },
                         border: { display: false }
                     }
                 }
@@ -3631,6 +3640,7 @@ function submitExportCsv() {
         var MANY = 12;                       // options shown before "+ N more"
         var doc = null, mode = 'form';
         var open = new Set();                // the fields whose editor is open
+        var shown = new Set();               // the fields whose "what accounts get" is unfolded
         var resolved = {};                   // account -> field name -> what it is offered
         var stale = false;                   // the last check failed: resolved is the last valid text's
         var painters = [];                   // one per card: repaints its "what accounts get"
@@ -3724,6 +3734,25 @@ function submitExportCsv() {
                     : g.accounts.map(function(a) { return ACCOUNT_LABEL[a]; }).join(', ');
                 node.appendChild(offerRow(label, g.offer));
             });
+        }
+        // One line in place of the table: the default (one, or how many differ by access) and
+        // how many options there are to pick from.
+        function paintSummary(node, f) {
+            node.textContent = '';
+            var name = (f.name || '').trim();
+            var offers = ACCOUNTS.map(function(a) { return (resolved[a] || {})[name] || null; });
+            if (offers.every(function(o) { return !o; })) {
+                node.appendChild(small(stale ? 'Not checked yet: fix the problem below.' : 'Not offered to any account.'));
+                return;
+            }
+            var defaults = [];
+            offers.forEach(function(o) { var d = o ? o['default'] : null; if (d != null && defaults.indexOf(String(d)) === -1) defaults.push(String(d)); });
+            var counts = offers.filter(Boolean).map(function(o) { return o.options.length; });
+            var lo = Math.min.apply(null, counts), hi = Math.max.apply(null, counts);
+            node.appendChild(el('span', { class: 'text-t4', text: 'Default ' }));
+            if (defaults.length === 1) node.appendChild(el('code', { class: 'font-mono text-t1', text: defaults[0] }));
+            else node.appendChild(el('span', { class: 'text-t2', text: defaults.length + ' different by access' }));
+            node.appendChild(el('span', { class: 'text-t4', text: ' · ' + (lo === hi ? lo : lo + '–' + hi) + ' option' + (hi === 1 ? '' : 's') + (offers.some(function(o) { return !o; }) ? ' · not for every account' : '') }));
         }
         function setResolved(preview) {
             resolved = {};
@@ -3833,14 +3862,20 @@ function submitExportCsv() {
                 desc.textContent = f.description || '';
             }
             head();
+            var expanded = isOpen || shown.has(f);
             var offers = el('div', { class: 'rounded-md px-3 py-2 space-y-2', style: 'background:rgb(var(--gw-n1))' });
-            painters.push(function() { paintOffers(offers, f); });
-            paintOffers(offers, f);
+            var summary = el('p', { class: 'text-xs', 'data-cs-summary': '' });
+            painters.push(function() { paintOffers(offers, f); paintSummary(summary, f); });
+            paintOffers(offers, f); paintSummary(summary, f);
+            var details = isOpen ? null : btn(expanded ? 'Hide' : 'Details', function() {
+                if (shown.has(f)) shown.delete(f); else shown.add(f); draw();
+            }, expanded ? 'Hide what each kind of account gets' : 'Show what each kind of account gets', 'text-t3');
             return el('div', { class: 'rounded-lg p-3 space-y-2', style: 'background:rgb(var(--gw-t1) / 0.02);border:1px solid ' + (isOpen ? 'rgb(var(--gw-ab) / 0.45)' : 'rgb(var(--gw-t1) / 0.06)'), 'data-cs-field': '' }, [
                 el('div', { class: 'flex flex-wrap items-center gap-2' }, [
                     name, label,
                     el('span', { class: 'gw-badge gw-badge-muted', text: f.type === 'model' ? 'model' : 'choice' }),
                     el('span', { class: 'flex-1' }),
+                    details,
                     btn(isOpen ? 'Done' : 'Edit', function() { if (isOpen) open.delete(f); else open.add(f); draw(); }, isOpen ? 'Close the editor' : 'Edit this field', 'text-ab'),
                     btn('↑', function() { if (i) { fields.splice(i - 1, 0, fields.splice(i, 1)[0]); redraw(); } }, 'Move up'),
                     btn('↓', function() { if (i < fields.length - 1) { fields.splice(i + 1, 0, fields.splice(i, 1)[0]); redraw(); } }, 'Move down'),
@@ -3849,7 +3884,7 @@ function submitExportCsv() {
                             .then(function(yes) { if (yes) { fields.splice(i, 1); redraw(); } });
                     }, 'Remove this field', 'text-ar')
                 ]),
-                desc, offers,
+                desc, expanded ? offers : summary,
                 isOpen ? editor(f, head) : null
             ]);
         }

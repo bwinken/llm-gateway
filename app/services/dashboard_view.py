@@ -442,7 +442,7 @@ def page_context(session: Session, user: User) -> dict:
         cloud_limit=cloud_limit,
         cloud_today_cost=round(cloud_today_cost, 4),
         cloud_usage_percent=round(cloud_usage_percent, 1),
-        trend_data=get_daily_trends(session, user.id),
+        trend_data=get_daily_trends(session, user.id, by_backend=True),
         model_breakdown_groups=model_breakdown_groups,
         today_str=datetime.now(LOCAL_TZ).strftime("%Y-%m-%d"),
         owned_apps=owned_apps,

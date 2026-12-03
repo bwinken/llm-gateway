@@ -343,12 +343,6 @@
 {# ── The dashboard's own styles: every colour is a theme variable (page_themes above). ── #}
 <style>
     /* Card parts */
-    .gw-card-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-        padding: 16px 20px; border-bottom: 1px solid rgb(var(--gw-n4));
-    }
-    .gw-card-title { font-size: 16px; line-height: 24px; font-weight: 500; color: rgb(var(--gw-t1)); }
-    .gw-card-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: rgb(var(--gw-t3)); }
     .gw-label { font-size: 12px; font-weight: 500; letter-spacing: 0.02em; color: rgb(var(--gw-t3)); }
     .gw-figure-xl { font-size: 40px; line-height: 48px; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
     .gw-figure-lg { font-size: 32px; line-height: 40px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -403,6 +397,9 @@
 
     /* Models: a card per model */
     .gw-mbase { padding: 14px 20px; }
+    /* A chart's key, in its card's header. */
+    .gw-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: rgb(var(--gw-t3)); }
+    .gw-legend > span { display: inline-flex; align-items: center; gap: 6px; }
     .gw-mlegend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 10px; font-size: 12px; color: rgb(var(--gw-t4)); }
     .gw-mlegend > span { display: inline-flex; align-items: center; gap: 6px; }
     .gw-mlegend > span:last-child { margin-left: auto; }
@@ -498,8 +495,8 @@
         </button>
     </div>
     <div class="gw-mcard-line">
-        <span class="font-mono text-t2 gw-tip" data-tip="USD per 1M tokens: input / output">{{ price(m.input_price) }}{% if m.output_price %} <span class="text-t4">/</span> {{ price(m.output_price) }}{% else %} <span class="text-t4">in</span>{% endif %}</span>
-        <span class="font-mono gw-tip" data-tip="Context window{% if onprem %} · most tokens one answer can have{% endif %}: {{ '{:,}'.format(m.context_window) if m.context_window else 'not set' }}{% if onprem and m.max_output_tokens %} · {{ '{:,}'.format(m.max_output_tokens) }}{% endif %}">{{ tokens(m.context_window) }}{% if onprem and m.max_output_tokens %} <span class="text-t4">· {{ tokens(m.max_output_tokens) }} out</span>{% endif %}</span>
+        <span class="tabular-nums text-t2 gw-tip" data-tip="USD per 1M tokens: input / output">{{ price(m.input_price) }}{% if m.output_price %} <span class="text-t4">/</span> {{ price(m.output_price) }}{% else %} <span class="text-t4">in</span>{% endif %}</span>
+        <span class="tabular-nums gw-tip" data-tip="Context window{% if onprem %} · most tokens one answer can have{% endif %}: {{ '{:,}'.format(m.context_window) if m.context_window else 'not set' }}{% if onprem and m.max_output_tokens %} · {{ '{:,}'.format(m.max_output_tokens) }}{% endif %}">{{ tokens(m.context_window) }}{% if onprem and m.max_output_tokens %} <span class="text-t4">· {{ tokens(m.max_output_tokens) }} out</span>{% endif %}</span>
     </div>
     <div class="gw-mcard-line">
         <span class="min-w-0 truncate">
@@ -610,12 +607,19 @@
 <section class="gw-card overflow-hidden mb-6 gw-anim" id="usage-trend" data-spy aria-label="Usage trend">
     <div class="gw-card-head">
         <h2 class="gw-card-title">Usage Trend <span class="gw-card-hint">Last 30 Days</span></h2>
-        <div class="gw-segbar">
-            <button id="btnShowCost" onclick="switchChart('cost')" class="gw-chtab gw-chtab-on" aria-pressed="true">Cost (USD)</button>
-            <button id="btnShowReqs" onclick="switchChart('reqs')" class="gw-chtab" aria-pressed="false">Requests</button>
+        <div class="flex flex-wrap items-center gap-4">
+            <div class="gw-legend" aria-hidden="true">
+                <span><i class="gw-swatch" style="background:rgb(var(--gw-ag))"></i>On-prem</span>
+                <span><i class="gw-swatch" style="background:rgb(var(--gw-av))"></i>Azure</span>
+                <span><i class="gw-swatch" style="background:rgb(var(--gw-ao))"></i>AWS</span>
+            </div>
+            <div class="gw-segbar">
+                <button id="btnShowCost" onclick="switchChart('cost')" class="gw-chtab gw-chtab-on" aria-pressed="true">Cost (USD)</button>
+                <button id="btnShowReqs" onclick="switchChart('reqs')" class="gw-chtab" aria-pressed="false">Requests</button>
+            </div>
         </div>
     </div>
-    <div class="w-full h-72 px-5 pb-5"><canvas id="trendChart"></canvas></div>
+    <div class="w-full h-72 px-5 pb-5"><canvas id="trendChart" role="img" aria-label="Cost and requests per day, last 30 days, stacked by backend; the same figures are in the table of days below"></canvas></div>
 </section>
 
 <div id="trendData" data-trend='{{ trend_data | tojson }}' style="display:none;"></div>
@@ -623,57 +627,65 @@
     const ctx = document.getElementById('trendChart').getContext('2d');
     const trendData = JSON.parse(document.getElementById('trendData').dataset.trend || '[]');
     const labels = trendData.map(d => d.date);
-    const dataCost = trendData.map(d => d.cost);
-    const dataReqs = trendData.map(d => d.reqs);
+    // One bar per local day, stacked by the backend that served it, in the colours the
+    // hero, Usage Flow and Cost by Model use. A day's total is a count, not a point on a
+    // curve, and a smoothed line drew rises and dips between days that never happened.
+    // Cost comes first because the budget is in dollars.
+    const BACKENDS = [['vllm', 'On-prem', 'ag'], ['azure', 'Azure', 'av'], ['bedrock', 'AWS', 'ao']];
+    const part = (d, b, k) => ((d.backends || {})[b] || {})[k] || 0;
 
-    // One bar per local day: a day's total is a count, not a point on a
-    // curve, and a smoothed line drew rises and dips between days that never
-    // happened. Cost comes first because the budget is in dollars.
     const lastIdx = labels.length - 1;
-    function barColors(color, todayColor) {
-        return labels.map((_, i) => i === lastIdx ? todayColor : color);
-    }
     const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     function dayTitle(iso) {
         const d = new Date(iso + 'T00:00:00');
         return iso + ' (' + WEEKDAYS[d.getDay()] + ')' + (iso === labels[lastIdx] ? ' · today' : '');
     }
-    const BAR = { borderRadius: 3, maxBarThickness: 28, categoryPercentage: 0.8, barPercentage: 0.9 };
-    // The bars: the day's figure at 45 %, today in full.
-    function trendColors() {
-        return {
-            cost: barColors(gwColor('ag', 0.45), gwColor('ag')), costHover: gwColor('ag'),
-            reqs: barColors(gwColor('ab', 0.45), gwColor('ab')), reqsHover: gwColor('ab')
-        };
+    const BAR = { borderRadius: 2, maxBarThickness: 28, categoryPercentage: 0.8, barPercentage: 0.9 };
+    // Past days a little lighter, today in full.
+    function backendColors(token) {
+        return labels.map((_, i) => i === lastIdx ? gwColor(token) : gwColor(token, 0.6));
     }
-    const TC = trendColors();
+    function datasets() {
+        const out = [];
+        ['cost', 'reqs'].forEach(function (k) {
+            BACKENDS.forEach(function (b) {
+                out.push({
+                    label: b[1], metric: k, data: trendData.map(d => part(d, b[0], k)),
+                    backgroundColor: backendColors(b[2]), hoverBackgroundColor: gwColor(b[2]),
+                    yAxisID: k === 'cost' ? 'yCost' : 'yReqs', stack: k, hidden: k !== 'cost', ...BAR
+                });
+            });
+        });
+        return out;
+    }
 
     const chart = new Chart(ctx, {
         type: 'bar',
-        data: {
-            labels: labels,
-            datasets: [
-                { label: 'Cost (USD)', data: dataCost, backgroundColor: TC.cost, hoverBackgroundColor: TC.costHover, yAxisID: 'yCost', ...BAR },
-                { label: 'Requests', data: dataReqs, backgroundColor: TC.reqs, hoverBackgroundColor: TC.reqsHover, yAxisID: 'yReqs', hidden: true, ...BAR }
-            ]
-        },
+        data: { labels: labels, datasets: datasets() },
         options: {
             responsive: true, maintainAspectRatio: false,
             interaction: { mode: 'index', intersect: false },
             plugins: {
                 legend: { display: false },
-                tooltip: { callbacks: {
-                    title: items => dayTitle(items[0].label),
-                    label: c => c.dataset.yAxisID === 'yCost' ? ' ' + gwMoney(Number(c.raw)) : ' ' + c.raw + ' requests',
-                }, ...gwChartTip() }
+                tooltip: {
+                    filter: c => !c.chart.getDatasetMeta(c.datasetIndex).hidden && Number(c.raw) > 0,
+                    callbacks: {
+                        title: items => dayTitle(items[0].label),
+                        label: c => ' ' + c.dataset.label + '  ' + (c.dataset.metric === 'cost' ? gwMoney(Number(c.raw)) : c.raw + ' requests'),
+                        footer: items => {
+                            const d = trendData[items[0].dataIndex];
+                            return 'Total  ' + (items[0].dataset.metric === 'cost' ? gwMoney(d.cost) : d.reqs + ' requests');
+                        },
+                    }, ...gwChartTip()
+                }
             },
             scales: {
                 // MM/DD, unrotated, about one label per 4 days.
-                x: { grid: { display: false }, ticks: { color: gwColor('t3'), font: { family: 'Roboto Mono', size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback: function(v) { return this.getLabelForValue(v).slice(5).replace('-', '/'); } }, border: { display: false } },
+                x: { stacked: true, grid: { display: false }, ticks: { color: gwColor('t3'), font: { family: 'Roboto', size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback: function(v) { return this.getLabelForValue(v).slice(5).replace('-', '/'); } }, border: { display: false } },
                 // A floor under the axis width: Chart.js measures (and caches) the
-                // labels before the mono font is in, and cut off the "$".
-                yCost: { afterFit: function(scale) { scale.width = Math.max(scale.width, 52); }, type: 'linear', display: true, position: 'left', beginAtZero: true, grid: { color: gwColor('n4', 0.6) }, ticks: { color: gwColor('t3'), font: { family: 'Roboto Mono', size: 11 }, callback: function(v) { return '$' + v; } }, border: { display: false } },
-                yReqs: { type: 'linear', display: false, position: 'left', beginAtZero: true, grid: { color: gwColor('n4', 0.6) }, ticks: { color: gwColor('t3'), precision: 0, font: { family: 'Roboto Mono', size: 11 } }, border: { display: false } }
+                // labels before the font is in, and cut off the "$".
+                yCost: { stacked: true, afterFit: function(scale) { scale.width = Math.max(scale.width, 52); }, type: 'linear', display: true, position: 'left', beginAtZero: true, grid: { color: gwColor('n4', 0.6) }, ticks: { color: gwColor('t3'), font: { family: 'Roboto', size: 11 }, callback: function(v) { return '$' + v; } }, border: { display: false } },
+                yReqs: { stacked: true, type: 'linear', display: false, position: 'left', beginAtZero: true, grid: { color: gwColor('n4', 0.6) }, ticks: { color: gwColor('t3'), precision: 0, font: { family: 'Roboto', size: 11 } }, border: { display: false } }
             }
         }
     });
@@ -683,15 +695,16 @@
         var bC = document.getElementById('btnShowCost'), bR = document.getElementById('btnShowReqs');
         bC.className = 'gw-chtab' + (cost ? ' gw-chtab-on' : ''); bC.setAttribute('aria-pressed', cost);
         bR.className = 'gw-chtab' + (cost ? '' : ' gw-chtab-on'); bR.setAttribute('aria-pressed', !cost);
-        chart.getDatasetMeta(0).hidden = !cost; chart.getDatasetMeta(1).hidden = cost;
+        chart.data.datasets.forEach(function (ds, i) { chart.getDatasetMeta(i).hidden = (ds.metric === 'cost') !== cost; });
         chart.options.scales.yCost.display = cost; chart.options.scales.yReqs.display = !cost;
         chart.update();
     }
     // Another theme: the same chart in its colours.
     window.addEventListener('gw:theme', function () {
-        const c = trendColors();
-        Object.assign(chart.data.datasets[0], { backgroundColor: c.cost, hoverBackgroundColor: c.costHover });
-        Object.assign(chart.data.datasets[1], { backgroundColor: c.reqs, hoverBackgroundColor: c.reqsHover });
+        chart.data.datasets.forEach(function (ds) {
+            const b = BACKENDS.find(x => x[1] === ds.label);
+            Object.assign(ds, { backgroundColor: backendColors(b[2]), hoverBackgroundColor: gwColor(b[2]) });
+        });
         Object.assign(chart.options.plugins.tooltip, gwChartTip());
         chart.options.scales.x.ticks.color = gwColor('t3');
         ['yCost', 'yReqs'].forEach(function (k) {
@@ -743,16 +756,16 @@
                         {% if src.description %}<div class="text-xs text-t3 mt-0.5" style="margin-left:1.125rem">{{ src.description }}</div>{% endif %}
                         {% endif %}
                     </td>
-                    <td class="text-right text-sm font-mono text-t2">{{ src.requests }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ format_token(src.input_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ format_token(src.output_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t1">{{ money(src.cost_usd) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ src.requests }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ format_token(src.input_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ format_token(src.output_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t1">{{ money(src.cost_usd) }}</td>
                     <td>
                         <div class="flex items-center gap-2">
                             <div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">
                                 <div class="h-1.5 rounded-full" style="width: {{ src.share }}%; background:{{ 'rgb(var(--gw-n6))' if src.source == 'own_key' else 'rgb(var(--gw-ab))' }}"></div>
                             </div>
-                            <span class="text-[11px] font-mono text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ src.share }}%</span>
+                            <span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ src.share }}%</span>
                         </div>
                     </td>
                 </tr>
@@ -767,10 +780,10 @@
                         <span class="text-[10px] text-t4 ml-1.5">{{ m.backend_label }}</span>
                         {% if m.overflow %}<span class="gw-badge gw-badge-muted ml-1.5">overflow</span>{% endif %}
                     </td>
-                    <td class="text-right text-sm font-mono text-t3">{{ m.requests }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(m.input_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(m.output_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ money(m.cost_usd) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ m.requests }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.input_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.output_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ money(m.cost_usd) }}</td>
                     <td></td>
                 </tr>
                 {% endfor %}
@@ -791,7 +804,7 @@
     .gw-flow-node { cursor: default; outline: none; }
     .gw-flow-node:focus-visible rect { stroke: rgb(var(--gw-t1)); stroke-width: 1.5; }
     .gw-flow-name { font: 500 12px Roboto, sans-serif; fill: rgb(var(--gw-t1)); }
-    .gw-flow-value { font: 11px 'Roboto Mono', monospace; fill: rgb(var(--gw-t3)); }
+    .gw-flow-value { font: 11px 'Roboto', sans-serif; font-variant-numeric: tabular-nums; fill: rgb(var(--gw-t3)); }
     /* The tooltip is inverted, like every tooltip on the site (.gw-tipbox). */
     .gw-flow-tip {
         position: absolute; z-index: 5; pointer-events: none; min-width: 170px; max-width: 280px;
@@ -800,7 +813,7 @@
     }
     .gw-flow-tip-title { font-weight: 500; color: rgb(var(--gw-n2)); margin-bottom: 2px; word-break: break-word; }
     .gw-flow-tip-note { color: rgb(var(--gw-n2) / 0.7); margin-bottom: 4px; word-break: break-word; }
-    .gw-flow-tip-row { display: flex; justify-content: space-between; gap: 16px; font-family: 'Roboto Mono', monospace; }
+    .gw-flow-tip-row { display: flex; justify-content: space-between; gap: 16px; font-family: 'Roboto', sans-serif; font-variant-numeric: tabular-nums; }
     .gw-flow-tip-row span:first-child { color: rgb(var(--gw-n2) / 0.7); font-family: Roboto, sans-serif; }
     .gw-flow-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 0 14px; font-size: 12px; color: rgb(var(--gw-t3)); }
     .gw-flow-key { display: inline-flex; align-items: center; gap: 6px; }
@@ -1152,7 +1165,7 @@
                             <span class="gw-group-label">{{ g.label }}</span>
                         </span>
                     </td>
-                    <td class="text-right text-xs font-mono font-medium text-t2">{{ money(g.cost_usd) }}</td>
+                    <td class="text-right text-xs tabular-nums font-medium text-t2">{{ money(g.cost_usd) }}</td>
                     <td></td>
                 </tr>
                 {% for m in g.rows %}
@@ -1163,24 +1176,24 @@
                         {% if m.type %}<span class="text-[10px] text-t4 ml-1.5">{{ m.type }}</span>{% endif %}
                         {% if m.overflow %}<span class="gw-badge gw-badge-muted ml-1.5 gw-tip gw-tip-wide" data-tip="You asked for an on-prem model while its server was congested, and the gateway served these requests from this cloud model instead. They are billed at this model's price and count toward your daily limit.">overflow</span>{% endif %}
                     </td>
-                    <td class="text-right text-sm font-mono text-t3">{{ m.requests }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(m.input_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(m.output_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}{% if m.cache_write is defined %}<span class="text-[10px] text-t4 ml-1">w {{ m.cache_write }}%</span>{% endif %}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ money(m.cost_usd) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ m.requests }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.input_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.output_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}{% if m.cache_write is defined %}<span class="text-[10px] text-t4 ml-1">w {{ m.cache_write }}%</span>{% endif %}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ money(m.cost_usd) }}</td>
                     <td>
                         <div class="flex items-center gap-2">
                             <div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">
                                 <div class="h-1.5 rounded-full" style="width: {{ m.share }}%; background:{{ bcolor }}"></div>
                             </div>
-                            <span class="text-[11px] font-mono text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ m.share }}%</span>
+                            <span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ m.share }}%</span>
                         </div>
                     </td>
                 </tr>
                 {% endfor %}
                 {% endfor %}
                 {% if not model_breakdown_groups %}
-                <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>
+                <tr><td colspan="7" class="gw-empty">No usage data yet.</td></tr>
                 {% endif %}
             </tbody>
         </table>
@@ -1325,7 +1338,7 @@
                 + '<span class="w-2 h-2 rounded-full flex-shrink-0" style="background:' + dot + '"></span>'
                 + '<span class="gw-group-label">' + mbEsc(g.label) + '</span>'
                 + '</span></td>'
-                + '<td class="text-right text-xs font-mono font-medium text-t2">' + gwMoney(g.cost_usd) + '</td>'
+                + '<td class="text-right text-xs tabular-nums font-medium text-t2">' + gwMoney(g.cost_usd) + '</td>'
                 + '<td></td></tr>';
             g.rows.forEach(function (m) {
                 var color = colors[mbKey(g, m)] || dot;
@@ -1335,23 +1348,23 @@
                     + (m.type ? '<span class="text-[10px] text-t4 ml-1.5">' + mbEsc(m.type) + '</span>' : '')
                     + (m.overflow ? '<span class="gw-badge gw-badge-muted ml-1.5 gw-tip gw-tip-wide" data-tip="' + mbEsc(MB_OVERFLOW_TIP) + '">overflow</span>' : '')
                     + '</td>'
-                    + '<td class="text-right text-sm font-mono text-t3">' + m.requests + '</td>'
-                    + '<td class="text-right text-sm font-mono text-t3">' + mbFmtTok(m.input_tokens) + '</td>'
-                    + '<td class="text-right text-sm font-mono text-t3">' + mbFmtTok(m.output_tokens) + '</td>'
-                    + '<td class="text-right text-sm font-mono text-t3 whitespace-nowrap">'
+                    + '<td class="text-right text-sm tabular-nums text-t3">' + m.requests + '</td>'
+                    + '<td class="text-right text-sm tabular-nums text-t3">' + mbFmtTok(m.input_tokens) + '</td>'
+                    + '<td class="text-right text-sm tabular-nums text-t3">' + mbFmtTok(m.output_tokens) + '</td>'
+                    + '<td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">'
                     + (m.cache_hit != null ? m.cache_hit + '%' : '<span class="text-t4">–</span>')
                     + (m.cache_write != null ? '<span class="text-[10px] text-t4 ml-1">w ' + m.cache_write + '%</span>' : '')
                     + '</td>'
-                    + '<td class="text-right text-sm font-mono text-t2">' + gwMoney(m.cost_usd) + '</td>'
+                    + '<td class="text-right text-sm tabular-nums text-t2">' + gwMoney(m.cost_usd) + '</td>'
                     + '<td><div class="flex items-center gap-2">'
                     + '<div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">'
                     + '<div class="h-1.5 rounded-full" style="width: ' + m.share + '%; background:' + color + '"></div></div>'
-                    + '<span class="text-[11px] font-mono text-t4 tabular-nums" style="min-width:38px;text-align:right">' + m.share + '%</span>'
+                    + '<span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">' + m.share + '%</span>'
                     + '</div></td></tr>';
             });
         });
         if (!mbGroups.length) {
-            html = '<tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>';
+            html = '<tr><td colspan="7" class="gw-empty">No usage data yet.</td></tr>';
         }
         document.getElementById('mbBody').innerHTML = html;
     }
@@ -1417,17 +1430,17 @@
             <tbody>
                 {% for d in trend_data | reverse if d.reqs %}
                 <tr class="{{ 'gw-row-today' if d.date == today_str }}">
-                    <td class="whitespace-nowrap text-sm font-mono {{ 'text-ab font-medium' if d.date == today_str else 'text-t2' }}">
+                    <td class="whitespace-nowrap text-sm tabular-nums {{ 'text-ab font-medium' if d.date == today_str else 'text-t2' }}">
                         {{ d.date }}{% if d.date == today_str %} <span class="text-[10px] text-ab ml-1">Today</span>{% endif %}
                     </td>
-                    <td class="text-right text-sm font-mono text-t2">{{ d.reqs }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ money(d.cost) }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(d.input_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(d.output_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ d.reqs }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ money(d.cost) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(d.input_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(d.output_tokens) }}</td>
                 </tr>
                 {% endfor %}
                 {% if not trend_data | selectattr('reqs') | list %}
-                <tr><td colspan="5" class="text-center py-6 text-sm text-t4">No usage data yet.</td></tr>
+                <tr><td colspan="5" class="gw-empty">No usage data yet.</td></tr>
                 {% endif %}
             </tbody>
         </table>
@@ -1489,8 +1502,8 @@
     <p class="text-xs text-t3 mb-4">
         Acts for its users: each request names a user (<span class="font-mono">X-On-Behalf-Of</span>) and is billed to that user, not to this account.
         {% if app.monthly_reqs %}
-        On its own account this month: <span class="font-mono text-t2">{{ money(app.monthly_cost) }}</span> in
-        <span class="font-mono text-t2">{{ app.monthly_reqs }}</span> request{{ '' if app.monthly_reqs == 1 else 's' }}, by model below.
+        On its own account this month: <span class="tabular-nums text-t2">{{ money(app.monthly_cost) }}</span> in
+        <span class="tabular-nums text-t2">{{ app.monthly_reqs }}</span> request{{ '' if app.monthly_reqs == 1 else 's' }}, by model below.
         {% else %}
         Nothing was billed to this account itself this month.
         {% endif %}
@@ -1505,9 +1518,9 @@
     {# It acted for its users earlier this month, before the switch was turned off. #}
     {% if app.on_behalf.requests %}
     <p class="text-xs text-t3 mb-4">
-        Earlier this month it also sent <span class="font-mono text-t2">{{ app.on_behalf.requests }}</span> request{{ '' if app.on_behalf.requests == 1 else 's' }}
-        (<span class="font-mono text-t2">{{ money(app.on_behalf.cost) }}</span>) for
-        <span class="font-mono text-t2">{{ app.on_behalf.users }}</span> user{{ '' if app.on_behalf.users == 1 else 's' }}, billed to them.
+        Earlier this month it also sent <span class="tabular-nums text-t2">{{ app.on_behalf.requests }}</span> request{{ '' if app.on_behalf.requests == 1 else 's' }}
+        (<span class="tabular-nums text-t2">{{ money(app.on_behalf.cost) }}</span>) for
+        <span class="tabular-nums text-t2">{{ app.on_behalf.users }}</span> user{{ '' if app.on_behalf.users == 1 else 's' }}, billed to them.
     </p>
     {% endif %}
     {% endif %}
@@ -1549,16 +1562,16 @@
                         <td class="whitespace-nowrap">
                             {% for b in person.backends %}<span class="inline-flex items-center gap-1 text-xs text-t3 mr-2"><span class="w-2 h-2 rounded-full" style="background:{{ backend_colors.get(b, other_color) }}"></span>{{ {'vllm': 'On-prem', 'azure': 'Azure', 'bedrock': 'AWS'}.get(b, b) }}</span>{% endfor %}
                         </td>
-                        <td class="text-right text-sm font-mono text-t3">{{ person.requests }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(person.input_tokens) }}</td>
-                        <td class="text-right text-sm font-mono text-t3">{{ format_token(person.output_tokens) }}</td>
-                        <td class="text-right text-sm font-mono text-t2">{{ money(person.cost_usd) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ person.requests }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(person.input_tokens) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t3">{{ format_token(person.output_tokens) }}</td>
+                        <td class="text-right text-sm tabular-nums text-t2">{{ money(person.cost_usd) }}</td>
                         <td>
                             <div class="flex items-center gap-2">
                                 <div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">
                                     <div class="h-1.5 rounded-full" style="width: {{ person.share }}%; background:rgb(var(--gw-ab))"></div>
                                 </div>
-                                <span class="text-[11px] font-mono text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ person.share }}%</span>
+                                <span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ person.share }}%</span>
                             </div>
                         </td>
                     </tr>
@@ -1665,22 +1678,22 @@
                             <span class="text-xs text-t3">{{ m.backend_label }}</span>
                         </span>
                     </td>
-                    <td class="text-right text-sm font-mono text-t3">{{ m.requests }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(m.input_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t3">{{ format_token(m.output_tokens) }}</td>
-                    <td class="text-right text-sm font-mono text-t2">{{ money(m.cost_usd) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ m.requests }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.input_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.output_tokens) }}</td>
+                    <td class="text-right text-sm tabular-nums text-t2">{{ money(m.cost_usd) }}</td>
                     <td>
                         <div class="flex items-center gap-2">
                             <div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">
                                 <div class="h-1.5 rounded-full" style="width: {{ m.share }}%; background:{{ bcolor }}"></div>
                             </div>
-                            <span class="text-[11px] font-mono text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ m.share }}%</span>
+                            <span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ m.share }}%</span>
                         </div>
                     </td>
                 </tr>
                 {% endfor %}
                 {% if not app.models %}
-                <tr><td colspan="7" class="text-center py-6 text-sm text-t4">No usage this month.</td></tr>
+                <tr><td colspan="7" class="gw-empty">No usage this month.</td></tr>
                 {% endif %}
             </tbody>
         </table>
@@ -2113,8 +2126,8 @@ ranked = requests.post(
                 <div id="dashKeyPatch" class="mt-4 rounded-lg px-4 py-3 border border-n4 bg-n1">
                     <p id="dashKeyPatchLead" class="text-xs text-t2 font-medium mb-2">Using Claude Code? Let a script put this key into its settings</p>
                     <div class="flex flex-wrap items-center gap-2">
-                        <a href="/dashboard/api-key/patch.bat" class="gw-btn gw-btn-primary text-sm px-3 py-1.5">Windows (.bat)</a>
-                        <a href="/dashboard/api-key/patch.sh" class="gw-btn gw-btn-primary text-sm px-3 py-1.5">Linux (.sh)</a>
+                        <a href="/dashboard/api-key/patch.bat" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Windows (.bat)</a>
+                        <a href="/dashboard/api-key/patch.sh" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Linux (.sh)</a>
                     </div>
                     <p class="text-xs text-t4 mt-2">
                         Sets <code class="font-mono">{{ api_key_env }}</code> in the <code class="font-mono">env</code> block of

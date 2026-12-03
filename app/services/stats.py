@@ -140,32 +140,49 @@ def get_user_monthly_summary(session: Session, user_id: int) -> dict:
     }
 
 
-def get_daily_trends(session: Session, user_id: int, days: int = 30) -> list[dict]:
+TREND_BACKENDS = ("vllm", "azure", "bedrock")
+
+
+def get_daily_trends(session: Session, user_id: int, days: int = 30, *, by_backend: bool = False) -> list[dict]:
     """Return one row per local day for the last ``days`` days, today included.
 
     Days without usage are present with zeros. The chart plots one point per
     row on an evenly spaced axis, so a skipped day would draw the line
     straight across a quiet weekend and put non-adjacent days side by side.
+
+    With ``by_backend`` each row also carries ``backends``: the day's cost and
+    requests per backend (``vllm`` / ``azure`` / ``bedrock``, every one present),
+    a split of the row's own figures that adds up to them. The dashboard's
+    trend chart stacks it; ``GET /v1/usage`` does not ask for it.
     """
     first = local_today() - timedelta(days=days - 1)
-    by_day = {}
-    for (day,), entry in aggregate(
-        session, first, _tomorrow(), ("day",), user_ids=[user_id],
-    ).items():
+    dims = ("day", "backend") if by_backend else ("day",)
+
+    def empty(day_str: str) -> dict:
+        row = {"date": day_str, "reqs": 0, "cost": 0.0, "input_tokens": 0, "output_tokens": 0}
+        if by_backend:
+            row["backends"] = {b: {"cost": 0.0, "reqs": 0} for b in TREND_BACKENDS}
+        return row
+
+    by_day: dict[str, dict] = {}
+    for key, entry in aggregate(session, first, _tomorrow(), dims, user_ids=[user_id]).items():
+        day_str = key[0].isoformat()
         t = _totals(entry)
-        by_day[day.isoformat()] = {
-            "date": day.isoformat(),
-            "reqs": t["requests"],
-            "cost": round(t["cost"], 6),
-            "input_tokens": t["input_tokens"],
-            "output_tokens": t["output_tokens"],
-        }
+        row = by_day.setdefault(day_str, empty(day_str))
+        row["reqs"] += t["requests"]
+        row["cost"] += t["cost"]
+        row["input_tokens"] += t["input_tokens"]
+        row["output_tokens"] += t["output_tokens"]
+        if by_backend:
+            part = row["backends"].setdefault(key[1] or "vllm", {"cost": 0.0, "reqs": 0})
+            part["cost"] = round(part["cost"] + t["cost"], 6)
+            part["reqs"] += t["requests"]
     out = []
     for i in range(days):
         day_str = (first + timedelta(days=i)).isoformat()
-        out.append(by_day.get(day_str) or {
-            "date": day_str, "reqs": 0, "cost": 0.0, "input_tokens": 0, "output_tokens": 0,
-        })
+        row = by_day.get(day_str) or empty(day_str)
+        row["cost"] = round(row["cost"], 6)
+        out.append(row)
     return out
 
 

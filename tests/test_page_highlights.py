@@ -318,12 +318,33 @@ class TestDailyTrends:
         assert [r["reqs"] for r in rows].count(0) == 28
         assert rows[-2] == {"date": dates[-2], "reqs": 0, "cost": 0.0, "input_tokens": 0, "output_tokens": 0}
 
+    def test_the_chart_splits_each_day_by_backend(self, db_session, test_user):
+        """The dashboard's chart stacks a day by the backend that served it: a split of
+        the day's own figures, every backend present, adding up to the row."""
+        from app.services.stats import get_daily_trends
+
+        _spend(db_session, test_user, 1.0)
+        db_session.add(UsageLog(
+            user_id=test_user.id, model="azure-gpt-4", model_type="llm", backend="azure",
+            input_tokens=10, output_tokens=1, cost_usd=Decimal("2.5"), endpoint="/v1/messages",
+            created_at=earlier_today(),
+        ))
+        db_session.commit()
+        today = get_daily_trends(db_session, test_user.id, by_backend=True)[-1]
+        assert today["reqs"] == 2 and today["cost"] == 3.5
+        assert today["backends"] == {"vllm": {"cost": 1.0, "reqs": 1}, "azure": {"cost": 2.5, "reqs": 1},
+                                     "bedrock": {"cost": 0.0, "reqs": 0}}
+        # A quiet day has every backend at zero; without the flag there is no split.
+        rows = get_daily_trends(db_session, test_user.id, by_backend=True)
+        assert rows[0]["backends"]["bedrock"] == {"cost": 0.0, "reqs": 0}
+        assert "backends" not in get_daily_trends(db_session, test_user.id)[-1]
+
     def test_daily_table_lists_only_active_days(self, client, db_session, test_user):
         _spend(db_session, test_user, 1.0)
         body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text
         table = body[body.index("Daily Breakdown"):]
         assert "No usage data yet." not in table
-        assert table.count('text-right text-sm font-mono text-t2">1</td>') == 1  # just today's row
+        assert table.count('text-right text-sm tabular-nums text-t2">1</td>') == 1  # just today's row
 
     def test_daily_table_empty_state(self, client, test_user):
         body = client.get("/dashboard", headers=web_auth_header(sub=test_user.username)).text

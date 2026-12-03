@@ -58,7 +58,7 @@
             return {
                 backgroundColor: gwColor('t1'), titleColor: gwColor('n2'), bodyColor: gwColor('n2', 0.85),
                 footerColor: gwColor('n2'), borderWidth: 0, padding: 12, cornerRadius: 8, boxPadding: 4,
-                bodyFont: { family: 'Roboto Mono', size: 12 }, footerFont: { family: 'Roboto Mono', size: 12 },
+                bodyFont: { family: 'Roboto', size: 12 }, footerFont: { family: 'Roboto', size: 12 },
                 titleFont: { family: 'Roboto', size: 13, weight: '500' }
             };
         };
@@ -378,12 +378,24 @@
             box-shadow: var(--gw-shadow);
             position: relative;
         }
-        /* A coloured cap along the top edge of a stat card (--accent). */
-        .gw-stat::before {
-            content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
-            background: var(--accent, rgb(var(--gw-ab)));
-            border-radius: 12px 12px 0 0;
+
+        /* A card's header: its title (and a grey hint) on the left, its controls on the right,
+           a rule below. The dashboard and the admin pages both draw their cards with it. */
+        .gw-card-head {
+            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+            padding: 16px 20px; border-bottom: 1px solid rgb(var(--gw-n4));
         }
+        .gw-card-title { font-size: 16px; line-height: 24px; font-weight: 500; color: rgb(var(--gw-t1)); }
+        .gw-card-hint { margin-left: 8px; font-size: 12px; font-weight: 400; color: rgb(var(--gw-t3)); }
+
+        /* Nothing to show: a quiet tray icon and one line, in place of an empty table
+           (whose header is then hidden too) or a list. */
+        .gw-empty { padding: 28px 16px !important; text-align: center; font-size: 13px; color: rgb(var(--gw-t3)); }
+        .gw-empty::before {
+            content: ''; display: block; width: 28px; height: 28px; margin: 0 auto 8px; background-color: rgb(var(--gw-t4) / 0.7);
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.56A3.98 3.98 0 0 0 12 18a3.98 3.98 0 0 0 3.44-2H19v3zm0-5h-4.99a2 2 0 0 1-4 0H5V5h14v9z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5v-3h3.56A3.98 3.98 0 0 0 12 18a3.98 3.98 0 0 0 3.44-2H19v3zm0-5h-4.99a2 2 0 0 1-4 0H5V5h14v9z'/%3E%3C/svg%3E") center / contain no-repeat;
+        }
+        table:has(td.gw-empty) thead { display: none; }
 
         /* ── Section divider and heading ── */
         .gw-divider {
@@ -448,6 +460,11 @@
         .gw-btn:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 2px; }
         .gw-btn-primary { background: rgb(var(--gw-ab)); color: rgb(var(--gw-on-ab)); border: 1px solid transparent; }
         .gw-btn-primary:hover { background: rgb(var(--gw-ab-hover)); box-shadow: var(--gw-shadow); }
+        /* The second rank: a tinted button for a form's own Apply / Save when the card has
+           a filled one already, or holds several small forms (one filled button a card). */
+        .gw-btn-tonal { background: rgb(var(--gw-ab) / 0.12); color: rgb(var(--gw-ab)); border: 1px solid transparent; }
+        .gw-btn-tonal:hover { background: rgb(var(--gw-ab) / 0.2); }
+        .gw-btn-tonal:disabled { opacity: 0.5; cursor: default; }
         .gw-btn-ghost {
             background: rgb(var(--gw-n2)); border: 1px solid rgb(var(--gw-n4)); color: rgb(var(--gw-t2));
         }
