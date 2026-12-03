@@ -6,19 +6,7 @@ Both endpoints route to the same handler. Covers: rerank, score, total_tokens fa
 
 from __future__ import annotations
 
-from tests.conftest import auth_header, make_httpx_response
-
-
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
-
-
-def _make_post_coro_raise(exc):
-    async def _post(*args, **kwargs):
-        raise exc
-    return _post
+from tests.conftest import auth_header, make_httpx_response, make_post_coro, make_post_coro_raise
 
 
 class TestRerank:
@@ -34,7 +22,7 @@ class TestRerank:
             "usage": {"prompt_tokens": 50, "total_tokens": 50},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -65,7 +53,7 @@ class TestRerank:
             "usage": {"prompt_tokens": 80, "total_tokens": 80},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/rerank",
@@ -107,7 +95,7 @@ class TestScore:
             "usage": {"prompt_tokens": 30, "total_tokens": 30},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -161,7 +149,7 @@ class TestScore:
             "usage": {"prompt_tokens": 0, "total_tokens": 42, "completion_tokens": 0},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/score",
@@ -178,7 +166,7 @@ class TestScore:
 
     def test_downstream_error_502(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro_raise(Exception("connection reset"))
+        mock.post = make_post_coro_raise(Exception("connection reset"))
 
         resp = client.post(
             "/v1/score",
@@ -193,7 +181,7 @@ class TestScore:
 
     def test_downstream_non_200(self, client, test_user):
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(
+        mock.post = make_post_coro(
             make_httpx_response(422, {"error": "invalid input"})
         )
 

@@ -446,7 +446,7 @@ reported as zero, no cloud block without access, the retired stored admin
 flag granting nothing. `TestOverBudget` pins that it still answers once the budget is spent
 (and reports soft mode); `TestAuth` covers missing / invalid / disabled keys
 and `x-api-key`; `TestConcurrency` the reported concurrency mode. Every
-response is checked for `null`s (`_no_nulls`).
+response is checked for `null`s (`no_nulls`, in `conftest.py`).
 
 ### `test_api_version.py` — `GET /v1/version`
 

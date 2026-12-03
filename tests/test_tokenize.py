@@ -11,13 +11,7 @@ from __future__ import annotations
 from sqlmodel import Session, select
 
 from app.models.schema import UsageLog
-from tests.conftest import auth_header, make_httpx_response
-
-
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
+from tests.conftest import auth_header, make_httpx_response, make_post_coro, make_post_coro_raise
 
 
 def _make_post_coro_capture(response):
@@ -30,12 +24,6 @@ def _make_post_coro_capture(response):
         return response
 
     return _post, captured
-
-
-def _make_post_coro_raise(exc):
-    async def _post(*args, **kwargs):
-        raise exc
-    return _post
 
 
 class TestTokenize:
@@ -100,7 +88,7 @@ class TestTokenize:
     def test_alias_without_v1_prefix(self, client, test_user):
         """``/tokenize`` mirrors ``/v1/tokenize`` for clients that prefer the
         vLLM-native path."""
-        client.__httpx_mock__.post = _make_post_coro(
+        client.__httpx_mock__.post = make_post_coro(
             make_httpx_response(200, {"count": 5, "tokens": [1, 2, 3, 4, 5]})
         )
         resp = client.post(
@@ -112,7 +100,7 @@ class TestTokenize:
         assert resp.json()["count"] == 5
 
     def test_x_api_key(self, client, test_user):
-        client.__httpx_mock__.post = _make_post_coro(
+        client.__httpx_mock__.post = make_post_coro(
             make_httpx_response(200, {"count": 2, "tokens": [1, 2]})
         )
         resp = client.post(
@@ -138,7 +126,7 @@ class TestTokenize:
         assert resp.status_code == 400
 
     def test_downstream_error_returns_502(self, client, test_user):
-        client.__httpx_mock__.post = _make_post_coro_raise(
+        client.__httpx_mock__.post = make_post_coro_raise(
             Exception("connection refused")
         )
         resp = client.post(
@@ -149,7 +137,7 @@ class TestTokenize:
         assert resp.status_code == 502
 
     def test_downstream_non_200_propagated(self, client, test_user):
-        client.__httpx_mock__.post = _make_post_coro(
+        client.__httpx_mock__.post = make_post_coro(
             make_httpx_response(404, {"detail": "Not Found"})
         )
         resp = client.post(

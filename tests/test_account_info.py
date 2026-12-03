@@ -9,7 +9,7 @@ from unittest.mock import patch
 from sqlmodel import Session
 
 from app.models.schema import UsageLog, User
-from tests.conftest import auth_header
+from tests.conftest import auth_header, no_nulls
 
 
 def _spend(db_session: Session, user: User, amount: str, backend: str = "vllm", **kwargs) -> None:
@@ -36,21 +36,13 @@ def _update(db_session: Session, user: User, **fields) -> None:
     db_session.commit()
 
 
-def _no_nulls(value) -> bool:
-    if isinstance(value, dict):
-        return all(_no_nulls(v) for v in value.values())
-    if isinstance(value, list):
-        return all(_no_nulls(v) for v in value)
-    return value is not None
-
-
 def _me(client, path: str = "/v1/me", headers=None):
     resp = client.get(path, headers=headers or auth_header())
     assert resp.status_code == 200, resp.text
     body = resp.json()
     # Every account has a finite limit, so every amount is a number: a null
     # would read as "unlimited" (or as zero) to a client.
-    assert _no_nulls(body), body
+    assert no_nulls(body), body
     return body
 
 

@@ -132,6 +132,30 @@ def make_httpx_response(
     )
 
 
+def make_post_coro(response: httpx.Response):
+    """A stand-in for an httpx client's ``post`` that answers ``response``."""
+    async def _post(*args, **kwargs):
+        return response
+    return _post
+
+
+def make_post_coro_raise(exc: BaseException):
+    """A stand-in for an httpx client's ``post`` that raises ``exc``."""
+    async def _post(*args, **kwargs):
+        raise exc
+    return _post
+
+
+def no_nulls(value) -> bool:
+    """No ``null`` anywhere in a JSON answer: what a client built against
+    the account endpoints is promised."""
+    if isinstance(value, dict):
+        return all(no_nulls(v) for v in value.values())
+    if isinstance(value, list):
+        return all(no_nulls(v) for v in value)
+    return value is not None
+
+
 class FakeStreamResponse:
     """Simulates an httpx streaming response with aiter_lines.
 

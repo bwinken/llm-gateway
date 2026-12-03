@@ -19,21 +19,13 @@ import pytest
 from sqlmodel import Session, select
 
 from app.models.schema import AppOwner, AuditLog, ClientViolation, UsageLog, User
-from tests.conftest import auth_header, earlier_today, web_auth_header
+from tests.conftest import auth_header, earlier_today, no_nulls, web_auth_header
 
 # app.routers.* are imported inside the tests, never at module level.
 
 READS = ["me", "status", "usage", "service-accounts", "notices"]
 OWN_KEY = "sk-testkey123"
 SERVICE_KEY = "sk-hr-chat-secret"
-
-
-def _no_nulls(value) -> bool:
-    if isinstance(value, dict):
-        return all(_no_nulls(v) for v in value.values())
-    if isinstance(value, list):
-        return all(_no_nulls(v) for v in value)
-    return value is not None
 
 
 def _sso(sub: str = "testuser", **kw) -> dict[str, str]:
@@ -45,7 +37,7 @@ def _get(client, name: str, sub: str = "testuser", **params) -> dict:
     resp = client.get(f"/v1/{name}", headers=_sso(sub), params=params)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert _no_nulls(body), body
+    assert no_nulls(body), body
     return body
 
 

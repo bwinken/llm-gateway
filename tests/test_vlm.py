@@ -9,13 +9,7 @@ from __future__ import annotations
 import base64
 
 
-from tests.conftest import auth_header, make_httpx_response
-
-
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
+from tests.conftest import auth_header, make_httpx_response, make_post_coro
 
 
 # A tiny 1x1 red PNG for testing
@@ -45,7 +39,7 @@ class TestVLMWithImage:
             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/chat/completions",
@@ -89,7 +83,7 @@ class TestVLMWithImage:
             "usage": {"prompt_tokens": 200, "completion_tokens": 12, "total_tokens": 212},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/chat/completions",
@@ -133,7 +127,7 @@ class TestVLMWithImage:
             "usage": {"prompt_tokens": 300, "completion_tokens": 20, "total_tokens": 320},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/chat/completions",
@@ -231,7 +225,7 @@ class TestVLMWithImage:
             "usage": {"prompt_tokens": 500, "completion_tokens": 8, "total_tokens": 508},
         }
         mock = client.__httpx_mock__
-        mock.post = _make_post_coro(make_httpx_response(200, downstream_body))
+        mock.post = make_post_coro(make_httpx_response(200, downstream_body))
 
         resp = client.post(
             "/v1/chat/completions",

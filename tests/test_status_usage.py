@@ -20,6 +20,7 @@ from tests.conftest import (
     TEST_MODEL_ROUTING,
     auth_header,
     earlier_today,
+    no_nulls,
     web_auth_header,
 )
 
@@ -39,14 +40,6 @@ def _update(db_session: Session, user: User, **fields) -> None:
         setattr(user, key, value)
     db_session.add(user)
     db_session.commit()
-
-
-def _no_nulls(value) -> bool:
-    if isinstance(value, dict):
-        return all(_no_nulls(v) for v in value.values())
-    if isinstance(value, list):
-        return all(_no_nulls(v) for v in value)
-    return value is not None
 
 
 # GET /v1/notices with nothing to tell: no violation open, and (a second
@@ -209,7 +202,7 @@ class TestStatus:
         resp = client.get("/v1/status", headers=headers or auth_header())
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert _no_nulls(body), body
+        assert no_nulls(body), body
         return body
 
     def test_lists_what_the_account_can_use(self, client, test_user):
@@ -324,7 +317,7 @@ class TestUsage:
         resp = client.get("/v1/usage", params=params, headers=auth_header())
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert _no_nulls(body), body
+        assert no_nulls(body), body
         return body
 
     def test_one_row_per_day_today_last(self, client, db_session, test_user):
@@ -440,7 +433,7 @@ class TestApps:
     def _apps(self, client, headers=None):
         resp = client.get("/v1/service-accounts", headers=headers or auth_header())
         assert resp.status_code == 200, resp.text
-        assert _no_nulls(resp.json()), resp.text
+        assert no_nulls(resp.json()), resp.text
         return resp
 
     def test_none(self, client, test_user):
@@ -575,7 +568,7 @@ class TestNotices:
         resp = client.get("/v1/notices", headers=headers or auth_header())
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert _no_nulls(body), body
+        assert no_nulls(body), body
         return body
 
     def test_nothing_open(self, client, test_user):
@@ -812,7 +805,7 @@ class TestSettings:
         resp = client.get("/v1/settings", headers=headers or auth_header())
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert _no_nulls(body), body
+        assert no_nulls(body), body
         return body
 
     def _fields(self, client, headers=None) -> dict[str, dict]:
