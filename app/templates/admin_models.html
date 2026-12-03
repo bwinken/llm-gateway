@@ -1134,11 +1134,6 @@ function setField(el) {
 //     mapping names, or stripped when the mapping doesn't name it;
 //   * none accepted — the parameter is stripped from every request.
 
-function hasReasoning(info) {
-    return Array.isArray(info.reasoning_efforts)
-        || Object.keys(info.reasoning_effort_map || {}).length > 0;
-}
-
 // Declared levels in EFFORT_LEVELS order, with any non-standard ones an
 // operator hand-wrote in config.toml kept at the end instead of being eaten.
 function orderedEfforts(list) {

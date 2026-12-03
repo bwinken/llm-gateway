@@ -14,12 +14,6 @@ from app.models.schema import UsageLog
 from tests.conftest import FakeStreamResponse, auth_header, make_httpx_response
 
 
-def _make_post_coro(response):
-    async def _post(*args, **kwargs):
-        return response
-    return _post
-
-
 def _make_content_post_coro(response):
     """For vllm_forward_responses which uses client.post(url, content=..., ...)."""
     async def _post(*args, **kwargs):
