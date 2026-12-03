@@ -498,7 +498,7 @@ function anomalyAction(id, action) {
             </div>
             <div class="flex items-center gap-2">
                 <span class="text-xs text-t4">Today</span>
-                <span class="text-lg font-bold tabular-nums text-t1">{{ today_dau }}</span>
+                <span class="text-base font-medium tabular-nums text-t1">{{ today_dau }}</span>
             </div>
         </div>
         <div class="p-5" style="height:220px">
@@ -3739,6 +3739,7 @@ function submitExportCsv() {
         // how many options there are to pick from.
         function paintSummary(node, f) {
             node.textContent = '';
+            node.style.opacity = stale ? '0.5' : '';
             var name = (f.name || '').trim();
             var offers = ACCOUNTS.map(function(a) { return (resolved[a] || {})[name] || null; });
             if (offers.every(function(o) { return !o; })) {
