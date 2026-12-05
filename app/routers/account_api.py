@@ -173,6 +173,9 @@ async def model_status(user: User = Depends(get_account_user)):
     | `models[].falls_back_to` | string | On a `down` model: the model that answers in its place. Absent when none can |
     | `models[].running`, `waiting` | integer | Requests the server is running and has queued. Absent when it does not report them |
     | `models[].input_price_per_1m`, `output_price_per_1m` | number | The billed price per 1M tokens |
+    | `models[].cached_input_price_per_1m`, `cache_write_input_price_per_1m` | number | The billed price per 1M input tokens read from / written to a prompt cache. Each absent when not set: those tokens are billed at `input_price_per_1m` |
+    | `models[].reasoning_efforts` | array of string | The reasoning-effort levels passed on as sent, weakest first; empty when the model takes none. Absent when the admin declared nothing: whatever is sent is passed on |
+    | `models[].reasoning_effort_rewrites` | object | `{asked: sent}`: a level the model does not take that is sent as another one. Absent when there is none |
     | `models[].display_name`, `context_window`, `max_output_tokens`, `supports_*`, `is_reasoning`, ... | various | What the admin declared for the model. Each absent when not declared |
 
     **Limits and things to know**
@@ -182,6 +185,10 @@ async def model_status(user: User = Depends(get_account_user)):
     - A model the admin hid from the dashboard is not listed, and neither is a cloud backend the account
       has no access to. A model that is not listed is still served when a request names it.
     - Signed in by SSO with the `admin` scope, the cloud models are listed whatever the account's own access.
+    - With `reasoning_efforts` present, a level that is in neither it nor `reasoning_effort_rewrites` is
+      removed from the request, and the model applies its own default. A request is never refused for it.
+    - A cache price applies only to the tokens the backend reports as cache reads or writes; an on-prem
+      server reports them only when it runs with `--enable-prompt-tokens-details`.
     - No database read. Answers when the budget is spent, and is never billed.
 
     **Errors.** Only the group's (401, 403, 429).

@@ -166,6 +166,42 @@ def _declared_map(route: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
+def _level_rank(level: str) -> int:
+    return EFFORT_LEVELS.index(level) if level in EFFORT_LEVELS else len(EFFORT_LEVELS)
+
+
+def effort_summary(route: dict[str, Any] | None) -> dict[str, Any]:
+    """What a model's declaration means for the levels a caller can send,
+    for an account to read (``model_catalog.model_extras``): read through
+    ``declared_efforts`` / ``_declared_map``, the request path's own parsers,
+    so what is shown is what ``adapt_effort`` does.
+
+    * ``reasoning_efforts``: the levels passed through as asked, weakest
+      first (an empty list: the model takes none, the field is always
+      removed). Absent when the model declares nothing: the gateway then
+      forwards whatever is sent and cannot say what the downstream takes.
+    * ``reasoning_effort_rewrites``: ``{asked: sent}`` for each level the
+      model does not take that the gateway sends as another level. Absent
+      when there is none.
+
+    Every other level is removed from the request. Nothing here is ``None``.
+    """
+    supported = declared_efforts(route)
+    if supported is None:
+        return {}
+    summary: dict[str, Any] = {
+        "reasoning_efforts": sorted(supported, key=_level_rank),
+    }
+    rewrites = {
+        src: target
+        for src, target in sorted(_declared_map(route).items(), key=lambda kv: _level_rank(kv[0]))
+        if target and src not in supported
+    }
+    if rewrites:
+        summary["reasoning_effort_rewrites"] = rewrites
+    return summary
+
+
 def adapt_effort(
     effort: Any, route: dict[str, Any] | None,
 ) -> tuple[str | None, str | None]:

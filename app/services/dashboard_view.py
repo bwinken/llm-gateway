@@ -41,6 +41,7 @@ from app.services import client_patch, client_rules, model_changes, unused_keys
 from app.services.model_catalog import (
     catalog_keys,
     fallback_target,
+    model_extras,
     resolve_prices,
     usage_row_key,
     visible_usage_rows,
@@ -329,6 +330,8 @@ def _onprem_groups(pricing_map: dict, order: dict[str, dict[str, int]]) -> dict[
                 # Load snapshot from /metrics — None when unavailable.
                 "running": metrics.get("running") if metrics else None,
                 "waiting": metrics.get("waiting") if metrics else None,
+                # Cache prices and effort levels, as /v1/status gives them.
+                **model_extras(route, model_type, pricing_map),
             }
         )
     # Catalog order, except that servers that are down go last in their
@@ -363,6 +366,7 @@ def _cloud_groups(
             "position": order[backend].get(alias),
             "input_price": in_price,
             "output_price": out_price,
+            **model_extras(entry, model_type, pricing_map),
         })
     for models in groups.values():
         models.sort(key=_catalog_sort_key)

@@ -6,8 +6,10 @@ can_use_bedrock must not see those sections at all.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from app.models.schema import User
-from tests.conftest import web_auth_header
+from tests.conftest import TEST_MODEL_ROUTING, web_auth_header
 
 
 def _get_dashboard(client, username):
@@ -160,3 +162,39 @@ class TestCostSplitAccessGating:
         body = _get_dashboard(client, "revoked").text
         # Spend happened today, but without access the row stays hidden.
         assert 'data-tip="AWS Bedrock portion' not in body
+
+
+class TestCachePricesAndEffort:
+    """The cards show what /v1/status gives (``model_catalog.model_extras``)."""
+
+    def test_a_card_shows_the_cache_prices_and_the_effort_levels(self, client, db_session):
+        db_session.add(User(username="extrasuser"))
+        db_session.commit()
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {
+                **TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 3.0, "output_price_per_1m": 15.0,
+                "cached_input_price_per_1m": 0.3, "cache_write_input_price_per_1m": 3.75,
+                "supports_prompt_caching": True, "is_reasoning": True,
+                "reasoning_efforts": ["low", "medium", "xhigh"], "reasoning_effort_map": {"high": "xhigh"},
+            },
+        }
+        with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
+            resp = _get_dashboard(client, "extrasuser")
+        assert resp.status_code == 200
+        body = resp.text
+        card = body[body.index('data-model="test-llm"'):]
+        card = card[:card.index('data-model=', 20)] if 'data-model=' in card[20:] else card
+        assert "data-model-extras" in card
+        assert "$0.30 <span class=\"text-t4\">read</span>" in card
+        assert "$3.75 <span class=\"text-t4\">write</span>" in card
+        assert "effort low · medium · xhigh" in card
+        assert "high is sent as xhigh" in card
+        assert "any other level is removed from the request" in card
+        assert "billed at $0.30 per 1M" in card  # the C badge names the price
+
+    def test_nothing_declared_adds_no_line(self, client, db_session):
+        db_session.add(User(username="plainextras"))
+        db_session.commit()
+        body = _get_dashboard(client, "plainextras").text
+        assert "data-model-extras" not in body

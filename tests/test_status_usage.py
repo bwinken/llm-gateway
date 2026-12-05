@@ -233,6 +233,52 @@ class TestStatus:
             by_id = {m["id"]: m for m in self._status(client)["models"]}
         assert by_id["test-llm"]["is_reasoning"] is False
 
+    def test_cache_prices_are_the_billed_ones(self, client, test_user):
+        # From the same dict as the input price, as billing reads them: a
+        # model's own pair carries its cache prices; without the pair the
+        # type's prices apply, and a cache price on the entry alone is not
+        # billed, so it is not shown either.
+        own = {
+            **TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 3.0, "output_price_per_1m": 15.0,
+            "cached_input_price_per_1m": 0.3, "cache_write_input_price_per_1m": 3.75,
+        }
+        stray = {**TEST_MODEL_ROUTING["test-vlm"], "cached_input_price_per_1m": 0.01}
+        routing = {**TEST_MODEL_ROUTING, "test-llm": own, "test-vlm": stray}
+        with patch("app.core.config.get_model_routing_snapshot", return_value=routing):
+            by_id = {m["id"]: m for m in self._status(client)["models"]}
+        assert by_id["test-llm"]["cached_input_price_per_1m"] == 0.3
+        assert by_id["test-llm"]["cache_write_input_price_per_1m"] == 3.75
+        assert "cached_input_price_per_1m" not in by_id["test-vlm"]
+        assert "cache_write_input_price_per_1m" not in by_id["test-embedding"]
+
+        from decimal import Decimal
+
+        from app.services.billing import _calc_cost
+        # 1M input of which 400K read and 100K written, priced as shown.
+        shown = by_id["test-llm"]
+        expected = Decimal(str(round(
+            0.5 * shown["input_price_per_1m"] + 0.4 * shown["cached_input_price_per_1m"]
+            + 0.1 * shown["cache_write_input_price_per_1m"], 6)))
+        cost = _calc_cost(own, "llm", 1_000_000, 0, cached_tokens=400_000, cache_write_tokens=100_000)
+        assert Decimal(str(cost)).quantize(Decimal("0.000001")) == expected
+
+    def test_reasoning_effort_levels(self, client, test_user):
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {**TEST_MODEL_ROUTING["test-llm"], "is_reasoning": True,
+                         "reasoning_efforts": ["medium", "low", "xhigh"],
+                         "reasoning_effort_map": {"high": "xhigh"}},
+            "test-vlm": {**TEST_MODEL_ROUTING["test-vlm"], "reasoning_efforts": []},
+        }
+        with patch("app.core.config.get_model_routing_snapshot", return_value=routing):
+            by_id = {m["id"]: m for m in self._status(client)["models"]}
+        assert by_id["test-llm"]["reasoning_efforts"] == ["low", "medium", "xhigh"]
+        assert by_id["test-llm"]["reasoning_effort_rewrites"] == {"high": "xhigh"}
+        # None accepted is said; nothing declared (pass-through) is left out.
+        assert by_id["test-vlm"]["reasoning_efforts"] == []
+        assert "reasoning_effort_rewrites" not in by_id["test-vlm"]
+        assert "reasoning_efforts" not in by_id["test-embedding"]
+
     def test_up_down_and_load(self, client, test_user):
         down = TEST_MODEL_ROUTING["test-vlm"]["base_url"]
         busy = TEST_MODEL_ROUTING["test-llm"]["base_url"]
