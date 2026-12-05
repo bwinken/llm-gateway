@@ -44,7 +44,7 @@ gw:q.admin.models a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.admin ;
     rdfs:label "How do I add, list, order or hide a model, and set what stands in for it?"@en ,
         "怎麼新增、列出、排序或隱藏模型，設定它的替代和溢出目標？"@zh-TW ;
-    gw:involves gw:ModelAlias , gw:ModelType , gw:Backend , gw:StandIn , gw:PeakOverflow , gw:RateLimitFallback ;
+    gw:involves gw:ModelAlias , gw:ModelType , gw:Backend , gw:StandIn , gw:PeakOverflow , gw:RateLimitFallback , gw:ModelPrice , gw:EffortPolicy ;
     gw:answeredAt "GET /admin/models" , "PUT /admin/api/config" , "POST /admin/api/test-model" .
 
 gw:q.admin.congestion a owl:NamedIndividual , gw:Concern ;

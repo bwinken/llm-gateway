@@ -155,6 +155,18 @@ class ModelStatus(TypedDict):
     is_reasoning: NotRequired[bool]
     input_price_per_1m: float
     output_price_per_1m: float
+    cached_input_price_per_1m: NotRequired[Annotated[float, Field(
+        description="USD per 1M input tokens a prompt cache served. Absent when not set: they are billed at input_price_per_1m.",
+    )]]
+    cache_write_input_price_per_1m: NotRequired[Annotated[float, Field(
+        description="USD per 1M input tokens written to a prompt cache. Absent when not set: they are billed at input_price_per_1m.",
+    )]]
+    reasoning_efforts: NotRequired[Annotated[list[str], Field(
+        description="The reasoning-effort levels passed on as sent, weakest first; empty when the model takes none (the field is removed). Absent when the admin declared nothing: whatever is sent is passed on.",
+    )]]
+    reasoning_effort_rewrites: NotRequired[Annotated[dict[str, str], Field(
+        description="A level the model does not take → the level sent in its place. Any level in neither this nor reasoning_efforts is removed from the request.",
+    )]]
 
 
 class Status(TypedDict):

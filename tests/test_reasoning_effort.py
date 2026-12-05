@@ -15,11 +15,13 @@ import json
 import pytest
 
 from app.services.reasoning_effort import (
+    EFFORT_LEVELS,
     adapt_effort,
     canonical_effort,
     apply_to_openai_body,
     apply_to_responses_body,
     declared_efforts,
+    effort_summary,
     normalize_effort,
 )
 from tests.conftest import (
@@ -89,6 +91,46 @@ class TestNormalizeAndDeclare:
 
     def test_malformed_declaration_degrades_to_passthrough(self):
         assert declared_efforts({"reasoning_efforts": "high"}) is None
+
+
+class TestEffortSummary:
+    """What an account is told (``/v1/status``, the dashboard's cards) is
+    what the request path does: read by the same parsers."""
+
+    def test_undeclared_says_nothing(self):
+        # Pass-through: the gateway cannot say what the downstream takes.
+        assert effort_summary({"type": "llm"}) == {}
+        assert effort_summary(None) == {}
+        assert effort_summary({"reasoning_efforts": "high"}) == {}  # malformed = undeclared
+
+    def test_none_accepted_is_an_empty_list(self):
+        assert effort_summary({"reasoning_efforts": []}) == {"reasoning_efforts": []}
+
+    def test_levels_weakest_first_and_the_rewrites(self):
+        route = {
+            "reasoning_efforts": ["xhigh", "Low", "none", "x-high"],
+            # A rule for an accepted level never applies; a blank target drops.
+            "reasoning_effort_map": {"high": "xhigh", "low": "medium", "max": ""},
+        }
+        assert effort_summary(route) == {
+            "reasoning_efforts": ["none", "low", "xhigh"],
+            "reasoning_effort_rewrites": {"high": "xhigh"},
+        }
+
+    @pytest.mark.parametrize("route", [
+        UPGRADED, MAPPED, {"reasoning_efforts": []},
+        {"reasoning_efforts": [], "reasoning_effort_map": {"high": "low"}},
+        {"reasoning_efforts": ["low"], "reasoning_effort_map": {"max": "", "medium": "high"}},
+    ])
+    def test_it_predicts_what_adapt_effort_does(self, route):
+        summary = effort_summary(route)
+        rewrites = summary.get("reasoning_effort_rewrites", {})
+        for level in EFFORT_LEVELS:
+            if level in summary["reasoning_efforts"]:
+                expected = level
+            else:
+                expected = rewrites.get(level)  # anything else is removed
+            assert adapt_effort(level, route)[0] == expected, level
 
 
 class TestCanonicalSpelling:

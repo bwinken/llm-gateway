@@ -12,13 +12,23 @@ from typing import Any
 from app.core import config
 from app.core.server_state import get_metrics, is_alive
 from app.models.schema import User
-from app.services import model_fallback
+from app.services import model_fallback, reasoning_effort
 from app.services.model_order import catalog_key, positions, type_rank, unknown_key
 
 # ``usage_logs.backend`` → the name the account endpoints use (``/v1/me``).
 BACKEND_NAMES: dict[str, str] = {"vllm": "onprem", "azure": "azure", "bedrock": "aws"}
 BACKEND_ORDER: tuple[str, ...] = ("vllm", "azure", "bedrock")
 
+
+
+def _price_source(entry: dict, model_type: str, pricing_map: dict) -> dict:
+    """The dict a model's prices are read from, by billing's rule: the entry
+    itself when it carries both ``input_price_per_1m`` and
+    ``output_price_per_1m``, else ``[pricing.<type>]``, else ``_default``.
+    The cache prices come from the same dict, never from a mix of two."""
+    if "input_price_per_1m" in entry and "output_price_per_1m" in entry:
+        return entry
+    return pricing_map.get(model_type) or pricing_map.get("_default") or {}
 
 
 def resolve_prices(entry: dict, model_type: str, pricing_map: dict) -> tuple[float, float]:
@@ -29,10 +39,42 @@ def resolve_prices(entry: dict, model_type: str, pricing_map: dict) -> tuple[flo
     ``[pricing.<type>]`` → ``_default`` — so what a page shows is exactly
     what the request will be billed at.
     """
-    if "input_price_per_1m" in entry and "output_price_per_1m" in entry:
-        return float(entry["input_price_per_1m"]), float(entry["output_price_per_1m"])
-    p = pricing_map.get(model_type) or pricing_map.get("_default") or {}
+    p = _price_source(entry, model_type, pricing_map)
     return float(p.get("input_price_per_1m", 0.0)), float(p.get("output_price_per_1m", 0.0))
+
+
+# The prompt-cache prices, as ``_calc_cost_breakdown`` reads them.
+CACHE_PRICE_KEYS: tuple[str, ...] = ("cached_input_price_per_1m", "cache_write_input_price_per_1m")
+
+
+def resolve_cache_prices(entry: dict, model_type: str, pricing_map: dict) -> dict[str, float]:
+    """The prompt-cache prices a model's requests are billed at, USD per 1M
+    tokens: ``cached_input_price_per_1m`` (cache reads) and
+    ``cache_write_input_price_per_1m`` (cache writes), from the same dict as
+    ``resolve_prices``. A key is left out when no price is set: those tokens
+    are then billed at the input price, as billing does."""
+    p = _price_source(entry, model_type, pricing_map)
+    out: dict[str, float] = {}
+    for key in CACHE_PRICE_KEYS:
+        try:
+            if p.get(key) is not None:
+                out[key] = float(p[key])
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def model_extras(entry: dict, model_type: str, pricing_map: dict) -> dict[str, Any]:
+    """What an account is told about a model beyond its input and output
+    price: the prompt-cache prices (``resolve_cache_prices``) and, when the
+    model declares them, the reasoning-effort levels it takes and the ones
+    the gateway sends as another level (``reasoning_effort.effort_summary``,
+    the request path's own reading of the declaration). Keys without a value
+    are left out. One function for the dashboard's model cards and
+    ``GET /v1/status``."""
+    extras: dict[str, Any] = dict(resolve_cache_prices(entry, model_type, pricing_map))
+    extras.update(reasoning_effort.effort_summary(entry))
+    return extras
 
 
 def hidden_cloud_backends(user: User) -> frozenset[str]:
@@ -163,9 +205,11 @@ def visible_models(user: User) -> list[dict[str, Any]]:
     the cloud backends the account may use; hidden entries left out.
 
     Each row has ``id``, ``backend`` (``onprem`` / ``azure`` / ``aws``),
-    ``type``, ``state`` and the billed prices, plus the metadata the config
-    declares (``config._MODEL_METADATA_KEYS``, as ``/v1/models`` passes it:
-    display name, context window, capability flags).
+    ``type``, ``state`` and the billed prices (the prompt-cache prices when
+    set), plus the metadata the config declares
+    (``config._MODEL_METADATA_KEYS``, as ``/v1/models`` passes it: display
+    name, context window, capability flags) and the reasoning-effort levels
+    when declared (``model_extras``).
     ``state`` is ``up`` / ``down`` for on-prem servers (the health loop's
     view, per worker), with ``running`` / ``waiting`` when the server's
     ``/metrics`` answered, and ``unchecked`` for cloud models, which the
@@ -209,6 +253,7 @@ def visible_models(user: User) -> list[dict[str, Any]]:
                     row[key] = entry[key]
             row["input_price_per_1m"] = in_price
             row["output_price_per_1m"] = out_price
+            row.update(model_extras(entry, model_type, pricing_map))
             sort_key = (
                 type_rank(model_type),
                 catalog_key(alias, order[backend].get(alias), in_price + out_price),

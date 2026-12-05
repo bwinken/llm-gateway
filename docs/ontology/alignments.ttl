@@ -44,6 +44,9 @@ gw:WeeklyReport  skos:closeMatch schema:Report .
 gw:LocalDay    rdfs:subClassOf time:ProperInterval .
 gw:Endpoint    skos:closeMatch hydra:Operation .
 
+# ── Prices: a price per unit (per 1M tokens) ──
+gw:ModelPrice skos:closeMatch schema:UnitPriceSpecification .
+
 # ── Code ──
 gw:Module      rdfs:subClassOf schema:SoftwareSourceCode .
 
@@ -56,6 +59,7 @@ prov:Agent               a owl:Class ; rdfs:label "Agent (PROV-O)"@en .
 prov:SoftwareAgent       a owl:Class ; rdfs:label "Software agent (PROV-O)"@en .
 prov:Entity              a owl:Class ; rdfs:label "Entity (PROV-O)"@en .
 schema:SoftwareApplication a owl:Class ; rdfs:label "Software application (schema.org)"@en .
+schema:UnitPriceSpecification a owl:Class ; rdfs:label "Unit price specification (schema.org)"@en .
 schema:SoftwareSourceCode a owl:Class ; rdfs:label "Software source code (schema.org)"@en .
 schema:Report            a owl:Class ; rdfs:label "Report (schema.org)"@en .
 org:OrganizationalUnit   a owl:Class ; rdfs:label "Organizational unit (W3C ORG)"@en .

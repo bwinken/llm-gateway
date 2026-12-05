@@ -19,7 +19,7 @@ gw:q.integrator.which-routes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.integrator ;
     rdfs:label "Which routes do I build a dashboard or a status line on?"@en ,
         "要做 dashboard 或狀態列，該串哪些路由？"@zh-TW ;
-    gw:involves gw:AccountEndpoints , gw:UsageRow , gw:DailyLimit , gw:ModelAlias , gw:ServiceAccount ;
+    gw:involves gw:AccountEndpoints , gw:UsageRow , gw:DailyLimit , gw:ModelAlias , gw:ModelPrice , gw:EffortPolicy , gw:ServiceAccount ;
     gw:answeredAt "GET /v1/me" , "GET /v1/status" , "GET /v1/usage" , "GET /v1/service-accounts" , "GET /v1/notices" ;
     gw:answeredBy "docs/client-guide.md" ;
     gw:caution "The account endpoints show what the dashboard shows, through the same functions: never build your own figure from another route."@en ,

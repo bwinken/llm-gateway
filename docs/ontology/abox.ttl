@@ -1053,6 +1053,9 @@ gw:Dashboard gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/o
 gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.users , gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
 
+gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/models> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
+    gw:implementedIn gw:mod.app.services.model_catalog , gw:mod.app.services.reasoning_effort .
+
 gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azure_api , gw:mod.app.routers.v1_api .
 
 gw:GuardrailVerdict gw:implementedIn gw:mod.app.services.guardrail , gw:mod.app.services.langfuse_reader .
@@ -1082,6 +1085,9 @@ gw:ModelApi gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/on
 gw:ModelChange gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/model-changes/patch.%7Bfmt%7D> ;
     gw:implementedIn gw:mod.app.services.model_changes ;
     gw:inTable gw:table.model_change_states , gw:table.model_changes .
+
+gw:ModelPrice gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
+    gw:implementedIn gw:mod.app.services.billing , gw:mod.app.services.model_catalog .
 
 gw:ModelSubstitution gw:implementedIn gw:mod.app.routers.v1_api .
 

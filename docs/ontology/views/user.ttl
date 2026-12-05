@@ -24,6 +24,15 @@ gw:q.user.models a owl:NamedIndividual , gw:Concern ;
     gw:caution "A cloud model is listed only with cloud access; asking for one without it is served on-prem, silently."@en ,
         "雲端模型只有在有雲端權限時才會列出；沒權限卻指定雲端模型，會默默改由地端服務。"@zh-TW .
 
+gw:q.user.price a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.user ;
+    rdfs:label "What does a model cost me, prompt-cache reads and writes included, and which reasoning-effort levels does it take?"@en ,
+        "一個模型要花我多少錢（含 prompt cache 的讀取和寫入），它接受哪些推理強度等級？"@zh-TW ;
+    gw:involves gw:ModelPrice , gw:EffortPolicy , gw:ModelAlias ;
+    gw:answeredAt "GET /v1/status" , "GET /dashboard" ;
+    gw:caution "A level the model does not take and the gateway does not rewrite is removed from the request, not refused: the model then uses its own default."@en ,
+        "模型不接受、gateway 也沒有改寫的等級會從請求中拿掉，不會被拒絕：模型會改用它自己的預設值。"@zh-TW .
+
 gw:q.user.budget a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.user ;
     rdfs:label "How much can I still spend today, and what happens when it runs out?"@en ,

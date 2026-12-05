@@ -153,6 +153,22 @@ class TestEveryAnswerFitsItsShape:
         assert rows["test-llm"]["state"] == "down" and rows["test-vlm"]["running"] == 4
         _fits(shapes.Status, body)
 
+    def test_a_model_with_cache_prices_and_effort_levels(self, client, test_user):
+        from tests.conftest import TEST_MODEL_ROUTING
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {**TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 3.0, "output_price_per_1m": 15.0,
+                         "cached_input_price_per_1m": 0.3, "cache_write_input_price_per_1m": 3.75,
+                         "reasoning_efforts": ["low", "high"], "reasoning_effort_map": {"max": "high"}},
+            "test-vlm": {**TEST_MODEL_ROUTING["test-vlm"], "reasoning_efforts": []},
+        }
+        with patch("app.core.config.get_model_routing_snapshot", return_value=routing):
+            body = client.get("/v1/status", headers=auth_header()).json()
+        rows = {m["id"]: m for m in body["models"]}
+        assert rows["test-llm"]["reasoning_effort_rewrites"] == {"max": "high"}
+        assert rows["test-vlm"]["reasoning_efforts"] == []
+        _fits(shapes.Status, body)
+
     def test_a_concurrency_limit_with_off_peak_hours(self, client, test_user):
         with patch("app.services.account_view.get_concurrency_settings", return_value=("enforce", 4)), \
                 patch("app.services.account_view.get_concurrency_offpeak",

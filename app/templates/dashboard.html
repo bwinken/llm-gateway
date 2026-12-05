@@ -466,12 +466,23 @@
     {%- elif n % 1000 == 0 -%}{{ n // 1000 }}K
     {%- else -%}{{ "{:,}".format(n) }}{%- endif -%}
 {%- endmacro %}
+{# What the gateway does with a reasoning-effort level sent for this model
+   (reasoning_efforts / reasoning_effort_rewrites, as /v1/status gives them).
+   Empty when the model declares nothing: then whatever is sent is passed on. #}
+{% macro effort_text(m) -%}
+    {%- if m.reasoning_efforts is defined -%}
+        {%- set rewrites = m.reasoning_effort_rewrites if m.reasoning_effort_rewrites is defined else {} -%}
+        {%- if m.reasoning_efforts -%}Effort levels: {{ m.reasoning_efforts|join(', ') }}{%- else -%}Takes no effort level{%- endif -%}
+        {%- for asked, sent in rewrites.items() %} · {{ asked }} is sent as {{ sent }}{% endfor -%}
+        {%- if m.reasoning_efforts or rewrites %} · any other level is removed from the request{% else %}: it is removed from every request{% endif -%}
+    {%- endif -%}
+{%- endmacro %}
 {# Capabilities as one letter each; the legend under the base URL names them. #}
 {% macro capability_badges(m) %}
     {% if m.supports_tools %}<span class="gw-cap gw-tint-ab gw-tip" data-tip="Tools: function calling" aria-label="tools">T</span>{% endif %}
-    {% if m.is_reasoning %}<span class="gw-cap gw-tint-aa gw-tip" data-tip="Reasoning: emits thinking tokens" aria-label="reasoning">R</span>{% endif %}
+    {% if m.is_reasoning %}<span class="gw-cap gw-tint-aa gw-tip gw-tip-wide" data-tip="Reasoning: emits thinking tokens{% if m.reasoning_efforts is defined %} · {{ effort_text(m) }}{% endif %}" aria-label="reasoning">R</span>{% endif %}
     {% if m.supports_vision %}<span class="gw-cap gw-tint-av gw-tip" data-tip="Vision: takes images" aria-label="vision">V</span>{% endif %}
-    {% if m.supports_prompt_caching %}<span class="gw-cap gw-tint-ac gw-tip" data-tip="Prompt cache: repeated prompt prefixes are billed at the cache price" aria-label="prompt cache">C</span>{% endif %}
+    {% if m.supports_prompt_caching %}<span class="gw-cap gw-tint-ac gw-tip gw-tip-wide" data-tip="Prompt cache: repeated prompt prefixes are read from a cache{% if m.cached_input_price_per_1m is defined %}, billed at {{ price(m.cached_input_price_per_1m) }} per 1M{% else %}, billed at the input price{% endif %}{% if m.cache_write_input_price_per_1m is defined %}; writing to it is billed at {{ price(m.cache_write_input_price_per_1m) }} per 1M{% endif %}" aria-label="prompt cache">C</span>{% endif %}
 {% endmacro %}
 {% macro type_head(type_key, models) -%}
 <div class="gw-mtype">
@@ -509,6 +520,18 @@
         </span>
         <span class="gw-caps">{{ capability_badges(m) }}</span>
     </div>
+    {% set has_cache_price = m.cached_input_price_per_1m is defined or m.cache_write_input_price_per_1m is defined %}
+    {% if has_cache_price or m.reasoning_efforts is defined %}
+    <div class="gw-mcard-line" data-model-extras>
+        <span class="min-w-0 truncate tabular-nums">
+        {%- if has_cache_price -%}<span class="gw-tip gw-tip-wide" data-tip="USD per 1M input tokens a prompt cache served (read) or stored (write). A price not shown is the input price.">cache
+            {%- if m.cached_input_price_per_1m is defined %} {{ price(m.cached_input_price_per_1m) }} <span class="text-t4">read</span>{% endif -%}
+            {%- if m.cache_write_input_price_per_1m is defined %}{% if m.cached_input_price_per_1m is defined %} <span class="text-t4">·</span>{% endif %} {{ price(m.cache_write_input_price_per_1m) }} <span class="text-t4">write</span>{% endif -%}
+        </span>{%- endif -%}
+        </span>
+        {% if m.reasoning_efforts is defined %}<span class="min-w-0 truncate text-t4 gw-tip gw-tip-wide" data-tip="{{ effort_text(m) }}">effort {{ m.reasoning_efforts|join(' · ') if m.reasoning_efforts else 'none' }}</span>{% endif %}
+    </div>
+    {% endif %}
 </div>
 {%- endmacro %}
 {# The types of a backend sit side by side: a group is as wide as its cards
@@ -539,7 +562,7 @@
         <span><span class="gw-cap gw-tint-aa">R</span>reasoning</span>
         <span><span class="gw-cap gw-tint-av">V</span>vision</span>
         <span><span class="gw-cap gw-tint-ac">C</span>prompt cache</span>
-        <span>Price: USD per 1M tokens, in / out</span>
+        <span>Price: USD per 1M tokens, in / out; cache read / write where it has its own</span>
     </div>
 </section>
 
