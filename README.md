@@ -75,7 +75,7 @@ Two kinds of client call the same routes with `Authorization: Bearer`: a program
 | Endpoint | What it is for |
 |---|---|
 | `GET /v1/me` | Access (on-prem / Azure / AWS) and today's budget: limit, spent, remaining; the department, the key masked, the site's title and links |
-| `GET /v1/status` | The account's models: up or down, load, price, what a down one falls back to |
+| `GET /v1/status` | The account's models: up or down, load, price (with the prompt cache's read / write prices where set), the reasoning-effort levels a model takes, what a down one falls back to |
 | `GET /v1/usage` | Usage per day, and today and this month by model |
 | `GET /v1/service-accounts` | The service accounts the user owns, with this month's usage and each key masked |
 | `GET /v1/settings` | The recommended client settings for this account: per variable a default and the options to pick from |

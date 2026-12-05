@@ -165,13 +165,16 @@ curl https://your-gateway/v1/status -H "Authorization: Bearer sk-your-api-key"
   "models": [
     {"id": "qwen3-coder", "backend": "onprem", "type": "llm", "state": "up",
      "running": 2, "waiting": 0, "display_name": "Qwen3 Coder", "context_window": 131072,
-     "input_price_per_1m": 0.5, "output_price_per_1m": 1.5},
+     "is_reasoning": true, "input_price_per_1m": 0.5, "output_price_per_1m": 1.5,
+     "cached_input_price_per_1m": 0.05,
+     "reasoning_efforts": ["low", "medium", "xhigh"], "reasoning_effort_rewrites": {"high": "xhigh"}},
     {"id": "glm-4.6", "backend": "onprem", "type": "llm", "state": "down",
      "input_price_per_1m": 0.5, "output_price_per_1m": 1.5},
     {"id": "bge-m3", "backend": "onprem", "type": "embedding", "state": "up",
      "input_price_per_1m": 0.02, "output_price_per_1m": 0.0},
     {"id": "gpt-5", "backend": "azure", "type": "llm", "state": "unchecked",
-     "context_window": 400000, "input_price_per_1m": 1.25, "output_price_per_1m": 10.0}
+     "context_window": 400000, "input_price_per_1m": 1.25, "output_price_per_1m": 10.0,
+     "cached_input_price_per_1m": 0.125}
   ]
 }
 ```
@@ -181,6 +184,8 @@ curl https://your-gateway/v1/status -H "Authorization: Bearer sk-your-api-key"
 - `state`：地端模型是 `up` 或 `down`，也就是 gateway 健康檢查最近一次看到的狀態；雲端模型是 `unchecked`，因為 gateway 不探測雲端。
 - `running` / `waiting` 是地端伺服器正在處理和排隊中的請求數，只有伺服器有回報時才會出現。
 - `input_price_per_1m` / `output_price_per_1m` 是實際計費的價格，單位是每 100 萬 token 的美元。
+- `cached_input_price_per_1m` / `cache_write_input_price_per_1m` 是 input 中由 prompt cache 提供（讀取）或寫進 cache（寫入）那部分的計費價格，單位同上。管理員有設定才會出現；沒有時那些 token 照 `input_price_per_1m` 計費。價格只套用在後端回報為 cache 讀取或寫入的 token 上（即 `/v1/usage` 的 `cached_input_tokens` / `cache_write_input_tokens`）；地端伺服器要用 `--enable-prompt-tokens-details` 啟動才會回報。
+- `reasoning_efforts` 列出 gateway 會原樣轉送給模型的推理強度等級，由弱到強；`reasoning_effort_rewrites` 列出會改送另一個等級的（`{"high": "xhigh"}`：要求 `high` 的請求送到模型時是 `xhigh`）。兩者都沒列到的等級會從請求中拿掉（不會被拒絕），模型改用它自己的預設值。`reasoning_efforts: []` 表示這個模型不吃 effort，這個欄位一律會被拿掉。管理員沒替模型宣告時兩個 key 都不會出現，gateway 會照你送的轉送。
 - `display_name`、`context_window`、`max_output_tokens` 和能力旗標（`supports_tools`、`supports_vision`、`supports_prompt_caching`、`is_reasoning`）在管理員有設定時才會出現，和 `/v1/models` 相同。欄位不會是 `null`：沒有值時就沒有這個 key。
 - `onprem` 是地端模型的統計：總數、正常的數量、以及離線模型的名稱。
 - 指定的模型離線時，只要同類型還有模型正常，請求會由那個模型回答（回應會帶 `X-Model-Fallback`）。

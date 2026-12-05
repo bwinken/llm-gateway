@@ -129,7 +129,7 @@ What an account reads and reports about itself, as JSON, for a program that is n
 | Method | Path(s) | Description |
 |---|---|---|
 | `GET` | `/v1/me`, `/me` | Caller's access (on-prem / Azure / AWS) and today's budget per backend. Auth skips the daily-limit 429 so it answers when the budget is spent |
-| `GET` | `/v1/status` | The models the caller can see with `state` (`up` / `down` on-prem, `unchecked` cloud), load and billed prices (`model_catalog.visible_models`). Unmetered auth; no DB read |
+| `GET` | `/v1/status` | The models the caller can see with `state` (`up` / `down` on-prem, `unchecked` cloud), load and billed prices, the prompt-cache read / write prices where set and the reasoning-effort levels a model declares (`model_catalog.visible_models` → `model_extras`). Unmetered auth; no DB read |
 | `GET` | `/v1/usage` | The caller's usage per local day (`?days=`, 1 to 90, default 7), and today and this month by model, through `usage_rollup.aggregate`. Unmetered auth; plain `def` |
 | `GET` | `/v1/service-accounts` | The service accounts the caller owns with their daily limit and this month's usage, in total and per model (`stats.get_owned_apps_summary`), never their keys. Unmetered auth; plain `def` |
 | `GET` | `/v1/notices` | The caller's open client-rule notices and their patches as `{set, unset}` (`client_rules.notices_for` / `combined_for`). Unmetered auth; plain `def` |

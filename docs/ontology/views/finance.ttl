@@ -28,7 +28,7 @@ gw:q.finance.pricing a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.finance ;
     rdfs:label "How is a request's cost worked out?"@en ,
         "一個請求的費用是怎麼算出來的？"@zh-TW ;
-    gw:involves gw:UsageRow , gw:ModelAlias ;
+    gw:involves gw:UsageRow , gw:ModelAlias , gw:ModelPrice ;
     gw:answeredBy "docs/architecture.md" ;
     gw:caution "Tokens at the configured prices: an estimate, notional for on-prem models, not an invoice."@en ,
         "依設定的價格乘上 token 數：是估算，地端模型的費用只是名目上的，不是帳單。"@zh-TW .

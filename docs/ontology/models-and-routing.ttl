@@ -133,6 +133,34 @@ gw:CloudBudgetFallback a owl:Class ;
     gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
     gw:test "tests/test_cloud_budget_fallback.py" .
 
+gw:ModelPrice a owl:Class ;
+    rdfs:label "Model price"@en , "模型價格"@zh-TW ;
+    skos:altLabel "input / output price"@en , "cache read / write price"@en , "cached_input_price_per_1m"@en ;
+    rdfs:comment "What a model's requests are billed at, USD per 1M tokens: input and output, and, when set, the prompt cache's read and write prices (the parts of the input a cache served or stored). Read from one place by billing's rule: the model's own input + output pair, else [pricing.<type>], else the default."@en ,
+                 "模型請求的計費價格，單位是每 100 萬 token 的美元：input 和 output，有設定時再加上 prompt cache 的讀取價和寫入價（input 中由 cache 提供或寫進 cache 的部分）。依計費的規則從同一處讀取：模型自己的 input + output 價，否則 [pricing.<type>]，否則預設值。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:setting "input_price_per_1m" , "output_price_per_1m" , "cached_input_price_per_1m" , "cache_write_input_price_per_1m" ;
+    gw:code "app/services/billing.py" , "app/services/model_catalog.py" ;
+    gw:route "GET /v1/status" , "GET /dashboard" ;
+    gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
+    gw:test "tests/test_pricing.py" , "tests/test_status_usage.py" , "tests/test_dashboard_models.py" ;
+    gw:caution "What an account is shown is read by billing's own rule (model_catalog.resolve_prices / resolve_cache_prices): a cache price on an entry without its own input + output pair is not billed, so it is not shown. A cache price not set is left out; those tokens bill at the input price."@en ,
+               "帳號看到的價格依計費本身的規則讀取（model_catalog.resolve_prices / resolve_cache_prices）：模型沒有自己的 input + output 價時，設在它上面的 cache 價不會被計費，所以也不顯示。沒設 cache 價就不給；那些 token 照 input 價計費。"@zh-TW .
+
+gw:EffortPolicy a owl:Class ;
+    rdfs:label "Reasoning-effort policy"@en , "推理強度設定"@zh-TW ;
+    skos:altLabel "reasoning_efforts"@en , "reasoning_effort_map"@en , "reasoning_effort_rewrites"@en ;
+    rdfs:comment "Which reasoning-effort levels a model takes, as its entry declares them: a level it takes is passed on as sent, a level the map names is sent as another, any other is removed. A model that declares nothing passes on whatever is sent."@en ,
+                 "模型接受哪些推理強度等級，依它的設定宣告：接受的等級原樣轉送，map 列到的等級改送另一個，其他的拿掉。沒有宣告的模型則送什麼就轉送什麼。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:setting "reasoning_efforts" , "reasoning_effort_map" , "is_reasoning" ;
+    gw:code "app/services/reasoning_effort.py" , "app/services/model_catalog.py" ;
+    gw:route "GET /v1/status" , "GET /dashboard" , "GET /admin/models" ;
+    gw:doc "docs/architecture.md#reasoning-effort-compatibility-appservicesreasoning_effortpy" ;
+    gw:test "tests/test_reasoning_effort.py" , "tests/test_status_usage.py" ;
+    gw:caution "No nearest-level guess: what was asked, what the map says, or nothing. What an account is shown (reasoning_efforts, reasoning_effort_rewrites) is read by the parsers the request path uses (reasoning_effort.effort_summary); absent when nothing is declared, [] when the model takes none."@en ,
+               "不猜最接近的等級：送請求指定的、map 寫的，或什麼都不送。帳號看到的（reasoning_efforts、reasoning_effort_rewrites）由請求路徑本身的解析函式讀取（reasoning_effort.effort_summary）；沒宣告就不給，模型不吃 effort 時是 []。"@zh-TW .
+
 gw:ConcurrencyPool a owl:Class ;
     rdfs:label "Concurrency pool"@en , "併發池"@zh-TW ;
     skos:altLabel "local / cloud"@en ;

@@ -165,13 +165,16 @@ curl https://your-gateway/v1/status -H "Authorization: Bearer sk-your-api-key"
   "models": [
     {"id": "qwen3-coder", "backend": "onprem", "type": "llm", "state": "up",
      "running": 2, "waiting": 0, "display_name": "Qwen3 Coder", "context_window": 131072,
-     "input_price_per_1m": 0.5, "output_price_per_1m": 1.5},
+     "is_reasoning": true, "input_price_per_1m": 0.5, "output_price_per_1m": 1.5,
+     "cached_input_price_per_1m": 0.05,
+     "reasoning_efforts": ["low", "medium", "xhigh"], "reasoning_effort_rewrites": {"high": "xhigh"}},
     {"id": "glm-4.6", "backend": "onprem", "type": "llm", "state": "down",
      "input_price_per_1m": 0.5, "output_price_per_1m": 1.5},
     {"id": "bge-m3", "backend": "onprem", "type": "embedding", "state": "up",
      "input_price_per_1m": 0.02, "output_price_per_1m": 0.0},
     {"id": "gpt-5", "backend": "azure", "type": "llm", "state": "unchecked",
-     "context_window": 400000, "input_price_per_1m": 1.25, "output_price_per_1m": 10.0}
+     "context_window": 400000, "input_price_per_1m": 1.25, "output_price_per_1m": 10.0,
+     "cached_input_price_per_1m": 0.125}
   ]
 }
 ```
@@ -181,6 +184,8 @@ curl https://your-gateway/v1/status -H "Authorization: Bearer sk-your-api-key"
 - `state` is `up` or `down` for on-prem models, as the gateway's health check last saw them, and `unchecked` for cloud models, which the gateway does not probe.
 - `running` / `waiting` are the requests an on-prem server is working on and has queued. They are present only when the server reports them.
 - `input_price_per_1m` / `output_price_per_1m` are what a request is billed at, in USD per 1M tokens.
+- `cached_input_price_per_1m` / `cache_write_input_price_per_1m` are what the part of the input a prompt cache served (read) or stored (write) is billed at, in USD per 1M tokens. Each is present only when the administrator set it; without it those tokens are billed at `input_price_per_1m`. A price only applies to the tokens the backend reports as cache reads or writes (`cached_input_tokens` / `cache_write_input_tokens` in `/v1/usage`); an on-prem server reports them only when it runs with `--enable-prompt-tokens-details`.
+- `reasoning_efforts` lists the reasoning-effort levels the gateway passes on to the model as sent, weakest first, and `reasoning_effort_rewrites` the levels it sends as another (`{"high": "xhigh"}`: a request for `high` reaches the model as `xhigh`). Any level in neither is removed from the request (never refused), and the model uses its own default. `reasoning_efforts: []` means the model takes no level: the field is always removed. Both keys are absent when the administrator declared nothing for the model; the gateway then passes on whatever you send.
 - `display_name`, `context_window`, `max_output_tokens` and the capability flags (`supports_tools`, `supports_vision`, `supports_prompt_caching`, `is_reasoning`) appear when the administrator declared them, as in `/v1/models`. A field is never `null`: when there is no value, the key is absent.
 - `onprem` sums the on-prem models up: how many, how many are up, and the names of those that are down.
 - A request for a model that is down is answered by another model of its type when one is up (the response then carries `X-Model-Fallback`).

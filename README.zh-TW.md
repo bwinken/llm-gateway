@@ -75,7 +75,7 @@ ANTHROPIC_BASE_URL=https://your-gateway ANTHROPIC_AUTH_TOKEN=sk-your-api-key cla
 | 端點 | 用途 |
 |---|---|
 | `GET /v1/me` | 權限（地端 / Azure / AWS）和今日額度：上限、已用、剩餘；部門、遮罩的 key、站台的標題與連結 |
-| `GET /v1/status` | 這個帳號的模型：是否正常、負載、價格、掛掉時由哪個模型代替 |
+| `GET /v1/status` | 這個帳號的模型：是否正常、負載、價格（有設定時含 prompt cache 的讀取 / 寫入價）、模型接受的推理強度等級、掛掉時由哪個模型代替 |
 | `GET /v1/usage` | 每天的用量，以及今天和本月各模型的用量 |
 | `GET /v1/service-accounts` | 使用者名下的服務帳號、本月用量，以及各自遮罩的 key |
 | `GET /v1/settings` | 對這個帳號建議的 client 設定：每個變數的預設值和可選的值 |
