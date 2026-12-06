@@ -99,16 +99,16 @@ gw:McpGateway a owl:Class ;
         [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ;
     rdfs:label "MCP gateway"@en , "MCP gateway"@zh-TW ;
     skos:altLabel "POST /mcp"@en , "MCP router"@en ;
-    rdfs:comment "Beta, off by default: one MCP endpoint for every MCP client, in front of the MCP servers of other applications. By a Keycloak access token issued for the MCP audience only; so far it serves its own two diagnostic tools and forwards to no application."@en ,
-                 "Beta，預設關閉：給所有 MCP client 的單一 MCP 入口，後面接各應用程式的 MCP server。只收 Keycloak 發給 MCP audience 的 access token；目前只有自己的兩個診斷工具，還沒有轉發到任何應用程式。"@zh-TW ;
+    rdfs:comment "Beta, off by default: one MCP endpoint for every MCP client, in front of the MCP servers of other applications. By a Keycloak access token issued for the MCP audience only, of a person who holds the gateway's own read role (who may use the dashboard may use it); so far it serves its own two diagnostic tools and forwards to no application."@en ,
+                 "Beta，預設關閉：給所有 MCP client 的單一 MCP 入口，後面接各應用程式的 MCP server。只收 Keycloak 發給 MCP audience 的 access token，而且這個人要有 gateway 自己的 read 角色（能用 dashboard 的人才能用它）；目前只有自己的兩個診斷工具，還沒有轉發到任何應用程式。"@zh-TW ;
     gw:area "surfaces" ;
     gw:setting "MCP_GATEWAY_ENABLED" , "MCP_KEYCLOAK_CLIENT_ID" , "MCP_KEYCLOAK_CLIENT_SECRET" , "MCP_ALLOWED_CLIENTS" , "MCP_PUBLIC_URL" ;
     gw:code "app/routers/mcp_api.py" , "app/services/mcp_gateway.py" , "app/core/keycloak.py" ;
     gw:route "POST /mcp" ;
     gw:doc "docs/architecture.md#mcp-gateway-appservicesmcp_gatewaypy" ;
     gw:test "tests/test_mcp_gateway.py" ;
-    gw:caution "An API key is a 401, and so is the web sign-in's token: the token must name the MCP audience in aud. Served only while SSO_PROVIDER is keycloak. Not part of the v1 promise."@en ,
-               "API key 是 401，網頁登入的 token 也是：token 的 aud 必須是 MCP 的 audience。只有 SSO_PROVIDER 是 keycloak 時才提供。不在 v1 的承諾內。"@zh-TW .
+    gw:caution "An API key is a 401, and so is the web sign-in's token: the token must name the MCP audience in aud. A person without the read role of the web sign-in's client is a 403 and gets no account; a token whose aud also names that client is refused. Served only while SSO_PROVIDER is keycloak. Not part of the v1 promise."@en ,
+               "API key 是 401，網頁登入的 token 也是：token 的 aud 必須是 MCP 的 audience。沒有網頁登入 client 的 read 角色的人是 403，也不建帳號；aud 同時寫著那個 client 的 token 會被拒絕。只有 SSO_PROVIDER 是 keycloak 時才提供。不在 v1 的承諾內。"@zh-TW .
 
 gw:WelcomePages a owl:Class ;
     rdfs:subClassOf gw:Surface ;

@@ -124,7 +124,7 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 
 ### MCP gateway（beta；Keycloak token）
 
-給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 MCP 這個 audience（預設 `gateway-mcp`）的 access token：API key、網頁登入的 token 都是 401，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。目前只有兩個診斷用的工具（`gateway__whoami`、`gateway__exchange_check`），用來驗證 Keycloak 的設定；下游 MCP 還沒接。beta，不在 `v1` 的「只增不改」承諾內。設計與分階段計畫見 [design/mcp-gateway.md](design/mcp-gateway.md)。
+給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 MCP 這個 audience（預設 `gateway-mcp`）的 access token：API key、網頁登入的 token 都是 401，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。這個人還要有 gateway 的 `read` 角色（和 dashboard 同一個條件），沒有就是 403，也不會替他建帳號。目前只有兩個診斷用的工具（`gateway__whoami`、`gateway__exchange_check`），用來驗證 Keycloak 的設定；下游 MCP 還沒接。beta，不在 `v1` 的「只增不改」承諾內。設計與分階段計畫見 [design/mcp-gateway.md](design/mcp-gateway.md)。
 
 | 端點 | Handler |
 |---|---|

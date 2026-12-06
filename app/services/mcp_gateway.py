@@ -6,7 +6,8 @@ What is here now is the part the Keycloak set-up is tested against, and
 nothing behind it yet (no downstream is forwarded to):
 
 - who the caller is: a Keycloak access token issued for the gateway's MCP
-  audience (``keycloak.decode_for``), never an API key;
+  audience (``keycloak.decode_for``), never an API key, of a person who
+  holds the gateway's own ``read`` role, as on the web UI;
 - the MCP messages a client needs to connect and list tools (``initialize``,
   ``ping``, ``tools/list``, ``tools/call``), stateless: no session, one
   answer per POST;
@@ -99,6 +100,9 @@ def settings() -> dict[str, Any]:
         "scopes": os.getenv("MCP_SCOPES", "").split(),
         "diagnostics": os.getenv("MCP_DIAGNOSTIC_TOOLS", "").strip().lower() not in _FALSE,
         "issuer": kc["issuer"],
+        # The web sign-in's client (KEYCLOAK_CLIENT_ID): the gateway's own
+        # roles are its roles, and a caller needs ``read`` there as on the web UI.
+        "sign_in_client": kc["client_id"],
         "token_url": token_url,
         "ca_file": kc["ca_file"],
     }
@@ -114,6 +118,10 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
         return "sign-in is not Keycloak (SSO_PROVIDER)"
     if not s["issuer"]:
         return "KEYCLOAK_ISSUER_URL is not set"
+    if s["client_id"] == s["sign_in_client"]:
+        # One client for both would make every web sign-in an MCP token and
+        # every MCP token a web sign-in: the two audiences must differ.
+        return "MCP_KEYCLOAK_CLIENT_ID is the web sign-in's client (KEYCLOAK_CLIENT_ID): it must be a client of its own"
     return None
 
 
@@ -280,13 +288,15 @@ def _seconds_left(expires_at: int) -> int:
 
 
 async def _whoami(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+    s = settings()
     return {
         "username": caller.username,
         "signed_in_through": caller.client,
         "token_audiences": list(caller.audiences),
         "roles": caller.roles,
         "token_expires_in_s": _seconds_left(caller.expires_at),
-        "gateway_audience": settings()["client_id"],
+        "gateway_audience": s["client_id"],
+        "gateway_roles": caller.roles.get(s["sign_in_client"], []),
     }, False
 
 

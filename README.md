@@ -129,7 +129,7 @@ AWS Bedrock only, for accounts with AWS access.
 
 | Endpoint | What it is for |
 |---|---|
-| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the MCP audience, not an API key. Off unless `MCP_GATEWAY_ENABLED=true`; so far it serves two diagnostic tools for testing the Keycloak set-up. Design and phases: [docs/design/mcp-gateway.md](docs/design/mcp-gateway.md) |
+| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the MCP audience, not an API key, of a person who holds the gateway's `read` role (as the dashboard asks). Off unless `MCP_GATEWAY_ENABLED=true`; so far it serves two diagnostic tools for testing the Keycloak set-up. Design and phases: [docs/design/mcp-gateway.md](docs/design/mcp-gateway.md) |
 | `GET /.well-known/oauth-protected-resource/mcp` | Where an MCP client signs in (the Keycloak realm). No credential |
 
 ### `health`
@@ -340,7 +340,7 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | | `OFFBOARDING_KEYCLOAK_ORG_ATTR` | optional (not set) | The user attribute holding the org code: with it, a person who changed department is updated without waiting for their next sign-in |
 | | `OFFBOARDING_INTERVAL_S`, `OFFBOARDING_MAX_PER_RUN` | optional (`3600`, `20`) | Seconds between checks; above this many accounts due at once, a check changes none |
 | **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | Serve `POST /mcp` and its sign-in metadata |
-| | `MCP_KEYCLOAK_CLIENT_ID` | optional (`gateway-mcp`) | The Keycloak client that stands for the endpoint: the audience a caller's token must carry |
+| | `MCP_KEYCLOAK_CLIENT_ID` | optional (`gateway-mcp`) | The Keycloak client that stands for the endpoint: the audience a caller's token must carry. A client of its own, never `KEYCLOAK_CLIENT_ID` |
 | | `MCP_KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | That client's secret; without it people can connect but no token is exchanged |
 | | `MCP_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
 | | `MCP_PUBLIC_URL`, `MCP_SCOPES` | optional (from the request; none) | The endpoint's public address and the scopes named in its sign-in metadata |

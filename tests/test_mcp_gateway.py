@@ -53,7 +53,11 @@ def _claims(**over) -> dict:
         "preferred_username": "alice",
         "name": "Alice Chen",
         "org_code": "RD-7",
-        "resource_access": {"app-a": {"roles": ["viewer"]}, "app-c": {"roles": ["editor"]}},
+        "resource_access": {
+            SIGN_IN_CLIENT: {"roles": ["read"]},  # may use the gateway at all, as on the web UI
+            "app-a": {"roles": ["viewer"]},
+            "app-c": {"roles": ["editor"]},
+        },
     }
     claims.update(over)
     return {k: v for k, v in claims.items() if v is not None}
@@ -128,6 +132,13 @@ class TestOffUnlessSwitchedOn:
     def test_not_without_the_realm(self, client, mcp_env):
         mcp_env.setenv("KEYCLOAK_ISSUER_URL", "")
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
+
+    def test_not_with_the_web_sign_ins_client_as_its_audience(self, client, mcp_env):
+        # One client for both would make every web sign-in an MCP token.
+        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
+        web = _token(azp=SIGN_IN_CLIENT, aud=SIGN_IN_CLIENT)
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(web)).status_code == 404
+        assert "KEYCLOAK_CLIENT_ID" in mcp_gateway.unavailable_reason()
 
     def test_a_setting_that_cannot_work_is_said_at_startup_and_stops_nothing(self, mcp_env):
         mcp_env.setenv("SSO_PROVIDER", "authcenter")
@@ -223,6 +234,29 @@ class TestSignIn:
 
     def test_signed_by_someone_else(self, client, mcp_env):
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(key=_OTHER_KEY))).status_code == 401
+
+    def test_who_may_use_it_is_who_may_use_the_dashboard(self, client, mcp_env, db_session):
+        # The gateway's own read role, read from this token. Roles in other
+        # applications are no way in, and nothing is created for the person.
+        for roles in ({"app-a": {"roles": ["viewer"]}}, {SIGN_IN_CLIENT: {"roles": ["something"]}}, {}, None):
+            r = client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(resource_access=roles)))
+            assert r.status_code == 403 and "read" in r.json()["detail"], roles
+        assert db_session.exec(select(User).where(User.username == "alice")).first() is None
+
+    def test_an_admin_is_let_in_as_on_the_web_ui(self, client, mcp_env):
+        admin = _token(resource_access={SIGN_IN_CLIENT: {"roles": ["admin"]}})
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(admin)).status_code == 200
+
+    def test_a_token_that_would_also_be_a_web_sign_in_is_refused(self, client, mcp_env, db_session):
+        # The realm's mistake (the roles client scope left on the sign-in
+        # client): this token opens the dashboard's data and POST /auth/api-key.
+        both = _token(aud=[AUDIENCE, SIGN_IN_CLIENT])
+        assert keycloak.decode(both) is not None
+        with patch("app.routers.mcp_api.logger") as log:
+            r = client.post("/mcp", json=_rpc("ping"), headers=_bearer(both))
+        assert r.status_code == 403 and "web sign-in" in r.json()["detail"]
+        assert log.error.called and both not in str(log.error.call_args)
+        assert db_session.exec(select(User).where(User.username == "alice")).first() is None
 
     def test_only_the_programs_named_may_bring_a_person(self, client, mcp_env):
         mcp_env.setenv("MCP_ALLOWED_CLIENTS", "mcp-cli, chat-web")
@@ -354,7 +388,8 @@ class TestWhoami:
         assert result["isError"] is False
         assert seen["username"] == "alice" and seen["signed_in_through"] == CLI
         assert seen["token_audiences"] == [AUDIENCE] and seen["gateway_audience"] == AUDIENCE
-        assert seen["roles"] == {"app-a": ["viewer"], "app-c": ["editor"]}
+        assert seen["roles"] == {SIGN_IN_CLIENT: ["read"], "app-a": ["viewer"], "app-c": ["editor"]}
+        assert seen["gateway_roles"] == ["read"]
         assert 0 < seen["token_expires_in_s"] <= 300
         assert json.loads(result["content"][0]["text"]) == seen
 

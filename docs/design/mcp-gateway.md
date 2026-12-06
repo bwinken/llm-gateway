@@ -145,6 +145,7 @@ flowchart LR
 | D10 | 程式放哪裡？ | **同一個 gateway process**，自己的 router、自己的 nginx location，預設關閉 | 另開一個服務 | beta 階段共用帳號、登入檢查、部署；之後流量大再拆 |
 | D11 | `X-On-Behalf-Of` 用在 MCP 嗎？ | **不用**。它只給模型 API | 讓網頁後端用 service account key + header 連 MCP | 那個 header 是「應用程式說這是誰」，適合記帳，不適合開資料。網頁後端改帶使用者自己的 Keycloak token |
 | D12 | 有狀態還是無狀態？ | **無狀態**：每個 POST 一個 JSON 回應，不發 session id | 有 session、SSE 串流 | gateway 多個 worker，session 需要黏著路由。代價見[第 9 節](#9-下游-mcp-的契約) |
+| D13 | 誰能用 MCP？ | **和 gateway 一致**：要有網頁登入 client（`llm_gateway`）的 `read` 角色（`admin` 也算），從 token 1 讀；沒有就 403，不建帳號 | 只要 token 有效就進得來，能看到什麼由各應用程式的角色決定 | MCP 是 gateway 的一個入口，不該是繞過 gateway 使用權限的路；沒有權限的人也不會因為連過一次就在 Users 表多一個帳號。代價：`mcp` scope 要多帶 `llm_gateway` 的角色，而且 `aud` 仍然不能有 `llm_gateway`（[第 5 節](#5-keycloak-裡有什麼)） |
 
 ## 4. 角色與名詞
 
@@ -165,6 +166,8 @@ flowchart LR
 
 全部在**同一個 realm**。既有的東西（網頁登入的 `llm_gateway`、各應用程式的 client 與角色）不動；新增三樣：兩個 client、一個 client scope。
 
+**誰能用 MCP，和誰能用 gateway 一致**：這個人要有 `llm_gateway` 的 `read` 角色（`admin` 也算），和 dashboard、帳號端點、`POST /auth/api-key` 同一個條件。沒有的人即使在某個應用程式有角色，也會被 403，gateway 不會替他建帳號。所以 token 1 除了應用程式的角色，還要帶著 `llm_gateway` 的角色（放在 `resource_access.llm_gateway.roles`）；但 `aud` **仍然只有 `gateway-mcp`**，不能出現 `llm_gateway`，否則這張 token 同時也是網頁登入的 token。
+
 ```mermaid
 flowchart TB
     subgraph realm["Keycloak realm（同一個）"]
@@ -179,12 +182,13 @@ flowchart TB
 
         subgraph added["新增"]
             cli["mcp-cli<br/>公開 client，PKCE<br/>給人登入用"]
-            scope["client scope: mcp<br/>1. 把 gateway-mcp 放進 aud<br/>2. 帶出 app-a/b/c 的角色"]
+            scope["client scope: mcp<br/>1. 把 gateway-mcp 放進 aud<br/>2. 帶出 llm_gateway 的 read<br/>和 app-a/b/c 的角色"]
             gm["gateway-mcp<br/>機密 client（有密鑰）<br/>開啟 Standard token exchange<br/>沒有人用它登入"]
         end
 
         cli -->|"預設帶這個 scope"| scope
         scope -->|"aud"| gm
+        scope -.->|"角色對應（read / admin）<br/>不進 aud"| lg
         scope -.->|"角色對應"| appa
         scope -.->|"角色對應"| appb
         scope -.->|"角色對應"| appc
@@ -193,7 +197,7 @@ flowchart TB
         gm -.-> appc
     end
 
-    user(["王小明<br/>app-a: viewer<br/>app-c: editor"])
+    user(["王小明<br/>llm_gateway: read<br/>app-a: viewer<br/>app-c: editor"])
     user -->|"用它登入"| cli
 ```
 
@@ -223,14 +227,15 @@ flowchart LR
 - 新增一種 client：建一個 client，把 `mcp` scope 指給它。**不必碰任何下游。**
 - 新增一個下游：把它的角色加進 `mcp` scope 的對應、在 gateway 的設定加一筆。**不必碰任何 client。**
 - 給某人某個下游的權限：在該應用程式的 client 上給他角色，和今天給網頁權限的動作一樣。
+- 讓某人能用 MCP：他本來就要有 `llm_gateway` 的 `read`（能開 dashboard 的人都有），不必另外給。
 
 ### 每個 client 的設定
 
 | Client | 類型 | 重點設定 | 為什麼 |
 |---|---|---|---|
-| `mcp-cli` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `mcp`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `gateway-mcp`（那個 scope 的 audience resolve 會把有角色的應用程式都加進 `aud`，token 1 就能直接拿去打 App A） |
+| `mcp-cli` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `mcp`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `gateway-mcp`（那個 scope 的 audience resolve 會把有角色的 client 都加進 `aud`，token 1 就能直接拿去打 App A，也能當成網頁登入的 token 去讀 dashboard 的資料、換 API key；gateway 看到 `aud` 含 `llm_gateway` 的 token 會直接 403） |
 | `gateway-mcp` | 機密（Client authentication **On**） | 所有登入流程 **Off**；**Standard token exchange On**；保留預設的 `roles` scope；能取得 app-a/b/c 的角色（把 `mcp` scope 也指給它，或在它的 scope 分頁逐一對應） | 它是 token 1 的 audience，也是換 token 的請求者。token 2 的內容是照**這個** client 的 scope 算出來的，所以它要拿得到下游的角色 |
-| `mcp`（client scope） | Default | Mapper 1：Audience → `gateway-mcp`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 app-a/b/c 的角色 | 一個 scope 同時決定「token 是給 gateway 的」和「帶哪些應用程式的角色」 |
+| `mcp`（client scope） | Default | Mapper 1：Audience → `gateway-mcp`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 `llm_gateway` 的 `read`、`admin`，以及 app-a/b/c 的角色 | 一個 scope 同時決定「token 是給 gateway 的」、「這個人能不能用 gateway」和「帶哪些應用程式的角色」 |
 | `app-a` … | 既有 | 不動。**要確認的只有一件事**：它驗證 token 時看的是 `aud` 包含自己（token 2 會符合），而不是 `azp` 等於自己（token 2 的 `azp` 是 `gateway-mcp`，不會符合） | 見[未決問題 Q1](#14-未決問題) |
 
 逐步操作與每一步怎麼驗證在[階段 0](#階段-0keycloak-設定與驗證不寫程式)。
@@ -349,7 +354,17 @@ sequenceDiagram
         G-->>C: 403
     end
 
-    G->>D: 6 找帳號（第一次來就建立）
+    G->>G: 6 aud 不含 llm_gateway？<br/>（含的話，這張也是網頁登入的 token）
+    break 含（Keycloak 設定有誤）
+        G-->>C: 403
+    end
+
+    G->>G: 7 有 llm_gateway 的 read 角色？<br/>（admin 也算，和 dashboard 同一個條件）
+    break 沒有（不建帳號）
+        G-->>C: 403
+    end
+
+    G->>D: 8 找帳號（第一次來就建立）
     D-->>G: 帳號
     break 是 service account 的名字，或已停用
         G-->>C: 403
@@ -358,6 +373,8 @@ sequenceDiagram
     G->>G: 處理 MCP 訊息
     G-->>C: 200
 ```
+
+第 6、7 步讓 MCP 和 gateway 的其他入口一致：**能用 gateway 的人才能用 MCP**（`llm_gateway` 的 `read`），而且先檢查、後建帳號，沒有權限的人不會在 Users 表留下帳號。第 6 步擋的是設定錯誤：`mcp-cli` 沒拿掉 `roles` scope 時，Keycloak 會把 `llm_gateway` 也放進 `aud`，那張留在使用者電腦上的 token 就能讀 dashboard 的資料、換出 API key；gateway 拒絕它並在 log 寫明原因，第一次測試就會發現。
 
 和其他入口的差別（[牽動的規則](#13--牽動規則)）：這裡**不查 IP 白名單、不計入錯誤 key 的鎖定**。兩者都是針對 API key 的防護；簽過的 token 猜不出來，而一間辦公室同時有幾個人的 token 過期會讓整個出口 IP 被鎖。
 
@@ -474,6 +491,8 @@ sequenceDiagram
 | 還沒登入、token 過期且續不了 | 401 + 登入資訊 | client 自動開瀏覽器重新登入 |
 | 設定裡放了 API key | 401 | 連不上。把 key 拿掉，改用登入 |
 | nginx 沒有 `/mcp` 的 location | 302 到登入頁（不是 gateway 回的） | client 顯示連不上。補 nginx 設定 |
+| 這個人沒有 gateway 的 `read` 角色 | 403 `Insufficient scope: 'read' required.` | 登入成功但連不上。先申請 gateway 的使用權限（和開 dashboard 同一個） |
+| token 1 的 `aud` 含 `llm_gateway` | 403，log 有一行 error 說明 | 每個人都連不上：Keycloak 設定有誤，把 `mcp-cli` 的 `roles` scope 拿掉 |
 | 這個人沒有任何下游的角色 | 200，清單只有診斷工具（或空的） | 連得上，但沒有工具。去申請該應用程式的角色 |
 | 呼叫了沒有權限的工具 | JSON-RPC 錯誤 `Unknown tool` | 模型會改用別的做法 |
 | 下游掛了 | 該下游的工具不出現；呼叫中則回工具錯誤 | 其他工具照常 |
@@ -487,7 +506,7 @@ sequenceDiagram
 | **Claude Code**（有瀏覽器的機器） | 內建的 MCP OAuth，預先建立的 client id | 設定一次；第一次用時瀏覽器閃一下 | 依官方文件；階段 1 實測 |
 | **Claude Code**（SSH 進去的 Linux 主機） | 同上，但它印出網址，在自己電腦的瀏覽器開、把轉回來的網址貼回去 | 多一個複製貼上。主機本身不需要 Kerberos ticket：登入發生在自己電腦的瀏覽器 | 依官方文件；階段 2 實測 |
 | **Claude Desktop** | 只有「第三方部署模式」會從使用者的電腦直接連（管理者派送 `managedMcpServers`）；一般的自訂 connector 是從 Anthropic 的雲端連，連不到內網的 gateway | 管理者派送設定，使用者不用做事 | 依官方文件，**未實測**；先確認公司的 Desktop 是不是這個模式（[Q2](#14-未決問題)） |
-| **自己寫的網頁**（類 ChatGPT） | 網頁本來就讓使用者用 Keycloak 登入。把 `mcp` scope 指給網頁的 client，它後端拿到的 token 就帶 `aud=gateway-mcp`，直接帶去打 `/mcp` | 無（和登入網頁是同一次） | 設計；階段 4 |
+| **自己寫的網頁**（類 ChatGPT） | 網頁本來就讓使用者用 Keycloak 登入。把 `mcp` scope 指給網頁的 client，它後端拿到的 token 就帶 `aud=gateway-mcp`，直接帶去打 `/mcp`。那個 client 和 `mcp-cli` 一樣不能讓 `llm_gateway` 進到 `aud`（拿掉 `roles` scope 的 audience resolve、Full scope allowed Off） | 無（和登入網頁是同一次） | 設計；階段 4 |
 | **外面的軟體** | 要支援 MCP 的 OAuth，並且能填預先建立的 client id | 依軟體而定。每種軟體在 Keycloak 建一個 client（N + M 的 N） | 逐一確認（[Q6](#14-未決問題)） |
 | **沒有人在場的程式**（排程、`claude -p`、CI） | beta 不支援：它們跑不了瀏覽器登入 | – | 之後另外設計 |
 
@@ -622,7 +641,7 @@ flowchart TB
 
 | 檔案 | 內容 |
 |---|---|
-| `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證） |
+| `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證：token、gateway 的 `read` 角色、帳號） |
 | `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、token exchange、兩個診斷工具。不認得 request 也不認得 router |
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，差別只在 token 要發給誰 |
 | `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
@@ -633,7 +652,7 @@ flowchart TB
 | 變數 | 預設 | 用途 |
 |---|---|---|
 | `MCP_GATEWAY_ENABLED` | 關 | 總開關。還要 `SSO_PROVIDER=keycloak` 才會真的開 |
-| `MCP_KEYCLOAK_CLIENT_ID` | `gateway-mcp` | token 1 必須帶的 audience；換 token 時 gateway 的身分 |
+| `MCP_KEYCLOAK_CLIENT_ID` | `gateway-mcp` | token 1 必須帶的 audience；換 token 時 gateway 的身分。不能和網頁登入的 `KEYCLOAK_CLIENT_ID` 相同（相同時 MCP 不開，啟動時 log 一行 error） |
 | `MCP_KEYCLOAK_CLIENT_SECRET` | 無 | 上面那個 client 的密鑰。沒設：連得上，但換不了 token |
 | `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `mcp-cli,chat-web`） |
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
@@ -645,7 +664,7 @@ flowchart TB
 
 | 工具 | 看什麼 | 對應到哪個驗證 |
 |---|---|---|
-| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、各應用程式的角色、剩餘秒數 | 登入、`mcp` scope 的兩個 mapper |
+| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、各應用程式的角色、在 gateway 的角色（`gateway_roles`）、剩餘秒數 | 登入、`mcp` scope 的兩個 mapper |
 | `gateway__exchange_check`（`audience`） | Keycloak 肯不肯為這個人換一張給該應用程式的 token；成功時顯示 token 2 的 `azp`、`aud`、角色 | `gateway-mcp` 的 token exchange 設定 |
 
 兩個都不會顯示 token 本身，`exchange_check` 也不會去連應用程式。
@@ -684,6 +703,8 @@ enabled  = true
 | **token passthrough**：把使用者的 token 轉給下游 | 不轉。每個下游拿到的是 `aud` 只有它自己的 token 2 |
 | **token 外洩**（token 1 留在使用者電腦上） | 短效（5 分鐘）；只能用在 `/mcp`（dashboard、`/auth/api-key`、模型 API 都拒絕）；`mcp-cli` 沒有密鑰可偷 |
 | **`gateway-mcp` 密鑰外洩** | 只在 gateway 的 `.env`；演練用的環境複本會把 `MCP_*` 濾掉。拿到密鑰還需要一張有效的 token 1 才能換 token（它不能憑空指定使用者） |
+| **token 1 同時是網頁登入的 token**（Keycloak 設定錯，`aud` 多了 `llm_gateway`） | gateway 拒絕這種 token（403）並在 log 寫 error，所以設定錯誤在第一次測試就會被發現，不會帶著上線 |
+| **沒有 gateway 使用權限的人經由 MCP 進來** | 和 dashboard 同一個條件：要有 `llm_gateway` 的 `read`。先檢查、後建帳號 |
 | **API key 外洩** | 打不開 MCP：這個入口不收 key |
 | **繞過 gateway 直接連下游** | 下游只接受 gateway 的連線（契約第 6 點）；token 1 的 `aud` 不含下游，直接拿去也會被拒 |
 | **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游 |
@@ -790,10 +811,10 @@ sequenceDiagram
 2. 建 client scope `mcp`（類型 Default）：
    - Mapper：Audience，Included Client Audience = `gateway-mcp`，Add to access token On。
    - Mapper：User Client Role，Token Claim Name = `resource_access.${client_id}.roles`，Multivalued On，Add to access token On。
-   - Scope 分頁：加入 `app-a`、`app-b`、`app-c` 的角色。
+   - Scope 分頁：加入 `llm_gateway` 的 `read` 和 `admin`（gateway 用它判斷這個人能不能用 MCP），以及 `app-a`、`app-b`、`app-c` 的角色。
 3. 建 `mcp-cli`：Client authentication Off，只開 Standard flow，Valid redirect URIs `http://localhost/callback` 和 `http://127.0.0.1/callback`，PKCE Method `S256`，Consent Off。Client scopes：加入 `mcp`（Default），**移除 `roles`**。Dedicated scope 的 Full scope allowed Off。
 4. 讓 `gateway-mcp` 拿得到下游的角色：把 `mcp` scope 也加給它（Default），保留它預設的 `roles` scope。
-5. 用 `mcp-cli` 的 **Client scopes → Evaluate**，選一個測試使用者，看 Generated access token：`aud` 應該只有 `gateway-mcp`，`resource_access` 只有他有角色的應用程式。
+5. 用 `mcp-cli` 的 **Client scopes → Evaluate**，選一個測試使用者，看 Generated access token：`aud` 應該只有 `gateway-mcp`（**不能有 `llm_gateway`**），`resource_access` 有 `llm_gateway: ["read"]` 和他有角色的應用程式。
 6. 手動走一次登入拿真的 token 1：
 
    ```bash
@@ -845,10 +866,10 @@ sequenceDiagram
 
 | # | 檢查 | 預期 |
 |---|---|---|
-| 1 | token 1 的 `azp` / `aud` | `mcp-cli` / 只有 `gateway-mcp` |
-| 2 | token 1 的 `resource_access` | 只有這個人有角色的應用程式，角色正確 |
+| 1 | token 1 的 `azp` / `aud` | `mcp-cli` / 只有 `gateway-mcp`。出現 `llm_gateway` 就是 `mcp-cli` 的 `roles` scope 沒拿掉，gateway 會拒絕這張 token |
+| 2 | token 1 的 `resource_access` | `llm_gateway` 有 `read`（或 `admin`），加上這個人有角色的應用程式，角色正確 |
 | 3 | token 2 的 `azp` / `aud` | `gateway-mcp` / `app-a` |
-| 4 | token 2 的 `resource_access` | 只有 `app-a` |
+| 4 | token 2 的 `resource_access` | 只有 `app-a`（沒有 `llm_gateway`：token 2 是給應用程式的，不該帶 gateway 的角色） |
 | 5 | App A 收 token 2 | 200，而且認得是這個人 |
 | 6 | **應該失敗**：App A 收 token 1 | 401 / 403（`aud` 不對）。如果通過，代表 App A 沒檢查 `aud`，要先修 |
 | 7 | **應該失敗**：`exchange "$T1" app-b`（這個人在 app-b 沒有角色） | 400，`Requested audience not available` |
@@ -940,12 +961,13 @@ sequenceDiagram
 |---|---|---|
 | 1 | 沒帶 token 打 `/mcp` | 401（不是 302），header 有 `resource_metadata` |
 | 2 | 帶 API key 打 `/mcp` | 401 |
-| 3 | `whoami` | 帳號、`signed_in_through=mcp-cli`、角色和 Keycloak 上的一致 |
+| 3 | `whoami` | 帳號、`signed_in_through=mcp-cli`、`token_audiences` 只有 `gateway-mcp`、`gateway_roles` 有 `read`、其餘角色和 Keycloak 上的一致 |
 | 4 | `exchange_check app-a` | `exchanged: true`、`issued_to: gateway-mcp`、`token_audiences: ["app-a"]`、角色正確 |
 | 5 | `exchange_check app-b`（沒有角色） | `exchanged: false`，附 Keycloak 的原因 |
 | 6 | Claude Code 登入 | 瀏覽器開啟後自動完成（Kerberos），不用輸入帳密 |
 | 7 | 放 10 分鐘後再呼叫一次 | 仍然成功（client 自己續期了） |
 | 8 | 第一次用的人 | admin 的 Users 表出現他的帳號 |
+| 8a | **應該失敗**：沒有 `llm_gateway` `read` 角色的人 | 403 `Insufficient scope: 'read' required.`，Users 表**沒有**出現他 |
 | 9 | 現有功能 | dashboard、模型 API、`/auth/api-key` 都和之前一樣 |
 
 ### 階段 2　第一個下游
@@ -1011,6 +1033,7 @@ sequenceDiagram
 | 「每條 API 路由都經過 `get_current_user` / `get_account_user`（才會查 IP 白名單）」 | `/mcp` 不走這兩個，也**不查 IP 白名單**：白名單管的是 API key，而這裡不收 key（和帳號端點的 SSO 登入同一個理由） |
 | 「錯誤 key 的鎖定」 | 不計入：簽過的 token 猜不出來，過期的 token 不該鎖住整個辦公室 |
 | 「帳號只在 `auth._sync_user` 建立」 | 照舊。`/mcp` 的第一次登入經過它建立帳號，service account 的名字一樣被拒 |
+| 「網頁要有 `read` scope 才進得來（`get_web_user`、`_authenticate_sso`、`POST /auth/api-key`）」 | `/mcp` 一樣：要有網頁登入 client 的 `read`（或 `admin`）角色，從 token 1 的 `resource_access` 讀，在建帳號之前檢查 |
 | 「不需要 key 的路由在 `health_api`」 | 兩條登入資訊路由放在那裡；`/v1` 底下仍然只有 `/v1/version` 一條 |
 | 「client 送來的字串不進 Prometheus label、不決定任何事」 | 工具名稱只有在 gateway 認得時才寫進 log；之後的指標 label 只用下游代號 |
 | 「有對外作用的新設定要加進 `ENV_STRIP_RE`」 | `MCP_*` 已加入，演練環境不會拿到 `gateway-mcp` 的密鑰 |
