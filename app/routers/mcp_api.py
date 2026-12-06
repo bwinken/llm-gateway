@@ -153,9 +153,13 @@ async def mcp_endpoint(
     | 404 | The MCP gateway is not switched on |
     | 413 | A body over 1 MB |
     """
-    raw = await request.body()
-    if len(raw) > _MAX_BODY_BYTES:
-        raise HTTPException(status_code=413, detail="Message too large.")
+    # Read with the limit, not checked after: the proxy in front may allow
+    # far larger bodies (the model API's), and a message never needs them.
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > _MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Message too large.")
     try:
         message = json.loads(raw)
     except ValueError:

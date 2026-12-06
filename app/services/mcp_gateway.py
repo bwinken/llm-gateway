@@ -32,6 +32,7 @@ import json
 import os
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
@@ -53,6 +54,12 @@ SEPARATOR = "__"
 OWN_SERVER = "gateway"
 
 _TOKEN_TIMEOUT_S = 10.0
+# The calls to Keycloak's token endpoint block, and have threads of their
+# own: with Keycloak slow or down they queue here, and never take the
+# threads the rest of the gateway writes its usage rows and runs its jobs on
+# (asyncio's default executor) or authenticates on (FastAPI's threadpool).
+_EXCHANGE_THREADS = 4
+_exchange_pool = ThreadPoolExecutor(max_workers=_EXCHANGE_THREADS, thread_name_prefix="mcp-exchange")
 _DETAIL_MAX = 300
 _TRUE = frozenset({"1", "true", "on", "yes"})
 _FALSE = frozenset({"0", "false", "off", "no"})
@@ -209,9 +216,15 @@ def _short(value: Any) -> str:
     return value.strip()[:_DETAIL_MAX] if isinstance(value, str) else ""
 
 
+async def exchange_async(subject_token: str, audience: str) -> dict[str, Any]:
+    """``exchange`` from the event loop, on the exchange's own threads."""
+    return await asyncio.get_running_loop().run_in_executor(_exchange_pool, exchange, subject_token, audience)
+
+
 def exchange(subject_token: str, audience: str) -> dict[str, Any]:
     """Ask Keycloak for a token ``audience`` accepts, for the person
-    ``subject_token`` names. Blocking. Never raises.
+    ``subject_token`` names. Blocking (async callers use ``exchange_async``).
+    Never raises.
 
     ``{"ok": True, "access_token", "expires_in"}`` or
     ``{"ok": False, "error", "error_description"}``: Keycloak's own two
@@ -282,7 +295,7 @@ async def _exchange_check(caller: Caller, arguments: dict) -> tuple[dict, bool]:
     if not isinstance(audience, str) or not audience.strip() or len(audience) > 200:
         raise ToolError("'audience' must be the Keycloak client id of the application to exchange for.")
     audience = audience.strip()
-    result = await asyncio.to_thread(exchange, caller.token, audience)
+    result = await exchange_async(caller.token, audience)
     if not result["ok"]:
         return {
             "exchanged": False,

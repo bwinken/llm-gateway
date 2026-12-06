@@ -314,6 +314,18 @@ class TestMessages:
         r = client.post("/mcp", json=_rpc("ping", {"pad": "x" * 1_000_001}), headers=_bearer())
         assert r.status_code == 413
 
+    def test_a_body_is_not_read_past_the_limit(self, client, mcp_env):
+        # The proxy in front allows the model API's large bodies.
+        sent = []
+
+        def chunks():
+            for _ in range(40):
+                sent.append(1)
+                yield b"x" * 100_000
+
+        r = client.post("/mcp", content=chunks(), headers=_bearer())
+        assert r.status_code == 413
+
     def test_the_tools_are_named_server_then_tool(self, client, mcp_env):
         tools = _call(client, "tools/list").json()["result"]["tools"]
         assert [t["name"] for t in tools] == ["gateway__whoami", "gateway__exchange_check"]
@@ -445,16 +457,23 @@ class TestExchangeCheck:
         mcp_env.setenv("MCP_KEYCLOAK_TOKEN_URL", "https://other.example.test/token")
         assert mcp_gateway.settings()["token_url"] == "https://other.example.test/token"
 
-    def test_the_call_to_keycloak_is_made_off_the_event_loop(self, client, mcp_env):
+    def test_the_call_to_keycloak_has_threads_of_its_own(self, client, mcp_env):
+        # Off the event loop, and on neither pool the rest of the gateway
+        # depends on: a Keycloak that hangs must stall MCP and nothing else
+        # (the usage rows are written on asyncio's default executor).
+        import threading
+
         seen = {}
 
         def post(url, data, ca_file):
             seen["on_loop"] = keycloak._on_event_loop()
+            seen["thread"] = threading.current_thread().name
             return httpx.Response(200, json={"access_token": _exchanged(), "expires_in": 300})
 
         with patch.object(mcp_gateway, "_post_token", side_effect=post):
             _tool(client, "gateway__exchange_check", {"audience": "app-a"})
-        assert seen == {"on_loop": False}
+        assert seen["on_loop"] is False and seen["thread"].startswith("mcp-exchange")
+        assert mcp_gateway._exchange_pool._max_workers == mcp_gateway._EXCHANGE_THREADS <= 8
 
 
 class TestWiring:
