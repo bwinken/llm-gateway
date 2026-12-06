@@ -10,7 +10,7 @@
 
 ## 1. 一頁看懂
 
-**一句話**：同仁的 MCP client 只連 gateway 的一個端點 `POST /mcp`；gateway 依這個人在 Keycloak 的角色決定他看得到哪些下游 MCP，呼叫工具時向 Keycloak 換一張「給那個應用程式、代表這個人」的 token 再轉過去，下游用它既有的方式驗證身分、套用自己的權限。
+**一句話**：同仁的 MCP client 只連 gateway 的一個端點 `POST /mcp`；gateway 依這個人在 Keycloak 的角色決定他用得到哪些下游 MCP（資料來源）。client 看到的不是每個下游的每個工具，而是 gateway 自己的少數幾個工具：**找工具**和**呼叫工具**（meta-tool）。呼叫時 gateway 向 Keycloak 換一張「給那個應用程式、代表這個人」的 token 再轉過去，下游用它既有的方式驗證身分、套用自己的權限。
 
 ```mermaid
 sequenceDiagram
@@ -29,15 +29,15 @@ sequenceDiagram
     end
 
     rect rgba(128, 128, 128, 0.12)
-    Note over C,G: 二、看得到哪些工具
-    C->>G: 有哪些工具？（token 1）
-    G->>G: 驗 token 1，看他在哪些應用程式有角色
-    G-->>C: 只列出那些應用程式的工具
+    Note over C,G: 二、找工具（client 只看得到 gateway 的幾個固定工具）
+    C->>G: gateway__search_tools「訂單」（token 1）
+    G->>G: 驗 token 1，看他在哪些應用程式有角色<br/>只在那些資料來源的工具裡找
+    G-->>C: app-a__search_orders：說明與參數格式
     end
 
     rect rgba(128, 128, 128, 0.12)
     Note over C,A: 三、呼叫工具
-    C->>G: 呼叫 app-a__search（token 1）
+    C->>G: gateway__call_tool<br/>name=app-a__search_orders（token 1）
     G->>K: 拿 token 1 換一張給 App A 的
     K-->>G: token 2（給 App A 的，同一個人）
     G->>A: search（token 2）
@@ -58,7 +58,7 @@ flowchart LR
     end
 
     subgraph gw["LLM Gateway"]
-        mcp["POST /mcp<br/>單一入口：驗證、過濾、轉發、記錄"]
+        mcp["POST /mcp<br/>單一入口：驗證、找工具、轉發、記錄"]
     end
 
     kc[("Keycloak<br/>登入、角色、換 token")]
@@ -78,11 +78,12 @@ flowchart LR
     mcp -.->|"這個人沒有角色：不顯示、不轉發"| c
 ```
 
-三個重點：
+四個重點：
 
 1. **使用者只設定一次、只登入一次。** 一個 URL、一個 client id；登入走瀏覽器，Keycloak 已接 Kerberos，網域內的機器不用輸入帳密。
 2. **gateway 不發 token、不存密碼、不自己定義權限。** 登入是 Keycloak 的，權限是各應用程式在 Keycloak 上既有的 client role，資料層級的權限留在下游。gateway 只做「導流和管控」。
 3. **使用者的 token 不會被轉給下游。** gateway 用它向 Keycloak 換一張只給該應用程式的 token（token exchange，RFC 8693）。下游看到的是一張普通的 Keycloak token，寫著這個人是誰。
+4. **資料來源再多，client 看到的工具數不變。** 模型先用 `gateway__search_tools` 找出需要的工具，再用 `gateway__call_tool` 呼叫。下游的工具不會全部塞進模型的 context（[決策 D14](#3-決策紀錄)、[7.3](#73-找工具階段-2)）。
 
 ### 現在做到哪裡
 
@@ -90,7 +91,7 @@ flowchart LR
 flowchart LR
     p0["階段 0<br/>Keycloak 設定與驗證<br/>（不寫程式）"]
     p1["階段 1<br/>gateway 最小端點<br/>登入 + 診斷工具"]
-    p2["階段 2<br/>第一個下游<br/>列工具、轉發"]
+    p2["階段 2<br/>第一個下游<br/>找工具、轉發"]
     p3["階段 3<br/>管理、稽核、指標"]
     p4["階段 4<br/>擴大：更多 client 與下游"]
 
@@ -109,7 +110,8 @@ flowchart LR
 **目標（beta）**
 
 - 所有 MCP client 連同一個端點，不必每個人自己找、自己裝各個 MCP。
-- 只有具備權限的人看得到某個下游的工具，也只有他們的呼叫會被轉過去。
+- 只有具備權限的人找得到某個下游的工具，也只有他們的呼叫會被轉過去。
+- 下游（資料來源）會變得很多：client 看到的工具數量不能跟著變多。
 - 下游知道呼叫者是誰（可驗證，不是 gateway 口頭說的），自己決定他能查哪些資料。
 - gateway 與下游之間是一個標準的認證協定，不是自己發明的 header。
 - 使用者端越簡單越好；複雜度留在 gateway 和 Keycloak。
@@ -121,7 +123,8 @@ flowchart LR
 | 用 API key 連 MCP | key 沒有期限，而 MCP 開的是「這個人在別的系統能看的資料」。見[決策 D2](#3-決策紀錄) |
 | gateway 自己當 OAuth 授權伺服器 | 能做，但等於自己維護一套登入。有外部軟體連不上 Keycloak 時再評估（決策 D3） |
 | 動態註冊 client（DCR） | Keycloak 預設等於關閉，打開要處理信任來源與清理。先用預先建立的 client（決策 D5） |
-| 工具搜尋（tool search）式的 meta-tool | 下游少的時候直接列出比較單純。工具數量多到影響模型選擇時再做 |
+| 把每個下游的工具直接列給 client（攤平） | 資料來源會很多，全部列出會佔滿模型的 context、也讓模型選錯。改用 meta-tool（決策 D14） |
+| 語意搜尋（embedding） | 先用關鍵字比對。找不準時再接 gateway 自己的 embedding 模型（[Q11](#14-未決問題)） |
 | 本機（stdio）的 MCP | 下游全部是 remote MCP |
 | resources、prompts、sampling、伺服器主動推送（SSE） | 先只做 tools，而且無狀態 |
 | 計費、額度 | MCP 呼叫不經過模型，不計費。之後要限流再加（階段 3） |
@@ -133,19 +136,20 @@ flowchart LR
 
 | # | 問題 | 決定 | 否決的做法 | 理由 |
 |---|---|---|---|---|
-| D1 | 使用者面對幾個 MCP？ | **一個**：gateway 的 `/mcp`，把有權限的下游工具攤平成 `<server>__<tool>` | 每個人自己挑下游、各自設定 | 設定一次；權限與紀錄集中 |
+| D1 | 使用者面對幾個 MCP？ | **一個**：gateway 的 `/mcp`。下游的工具怎麼給 client 見 D14 | 每個人自己挑下游、各自設定 | 設定一次；權限與紀錄集中 |
 | D2 | 使用者用什麼驗證？ | **Keycloak access token** | gateway 的 API key | 已全面轉 Keycloak；token 短效、帶角色、離職即失效；key 沒期限，外洩就等於那個人在所有下游的資料 |
 | D3 | 誰是授權伺服器？ | **A：Keycloak**。gateway 只驗證 token（resource server） | B：gateway 包一層，自己當授權伺服器再轉給 Keycloak | A 是標準做法、gateway 不保管任何登入狀態；B 多一套要維護的登入與 token。B 只在「client 連不到 Keycloak」時才有價值 |
 | D4 | 一個 client 一個 client id？ | **所有 MCP client 共用一個**公開 client `mcp-cli` | Claude Code、Claude Desktop 各一個 | 使用者兩邊的設定一樣；client id 只代表「哪一類程式」，不代表人。loopback 轉址 Keycloak 不比對 port，所以共用可行 |
 | D5 | client 怎麼註冊？ | **預先建立**，把 client id 寫在設定裡發給使用者 | 動態註冊（DCR）；CIMD | Keycloak 的匿名 DCR 預設不可用（要設信任來源、有 200 個上限、強制同意畫面、不會自動清理）；CIMD 是實驗功能 |
 | D6 | `mcp-cli` 和 `gateway-mcp` 為什麼分開？ | **兩個 client**：`mcp-cli` 給人登入（公開、沒有密鑰），`gateway-mcp` 代表 gateway 這個資源（機密、有密鑰、沒有人用它登入） | 共用一個；或直接用網頁登入的 `llm_gateway` | 換 token 的一方必須是機密 client，而且必須在 token 1 的 `aud` 裡；裝在每個人電腦上的程式不能有密鑰。也因此 MCP 的 token 打不開 dashboard，反之亦然 |
-| D7 | 權限定義在哪裡？ | **沿用各應用程式在 Keycloak 既有的 client role**：token 裡有 `resource_access.app-a.roles` 就看得到 App A | gateway 自己一張「誰能用哪個 MCP」的表 | 不必維護第二份權限；應用程式的管理者照原本的方式給角色。是 N + M 個設定，不是 N × M |
+| D7 | 權限定義在哪裡？ | **沿用各應用程式在 Keycloak 既有的 client role**：token 裡有 `resource_access.app-a.roles` 就找得到、叫得動 App A 的工具 | gateway 自己一張「誰能用哪個 MCP」的表 | 不必維護第二份權限；應用程式的管理者照原本的方式給角色。是 N + M 個設定，不是 N × M |
 | D8 | gateway 怎麼向下游證明「這是誰」？ | **Keycloak token exchange（RFC 8693）**：換一張 `aud` = 該應用程式的 token | (a) 把使用者的 token 原樣轉過去；(b) gateway 自己簽一張 JWT；(c) `X-On-Behalf-Of` 之類的 header | (a) 是 MCP 規格明文禁止的 token passthrough；(b) 下游得多信任一把 gateway 的金鑰，而它們本來就在驗 Keycloak 的 token；(c) 只是 gateway 的一句話，無法驗證 |
 | D9 | 下游的 MCP 放哪裡？ | **各自獨立的 process**，gateway 只導流和管控 | 掛在 gateway 的 process 裡 | 各團隊自己部署、自己掛掉不影響別人；gateway 不載入別人的程式 |
 | D10 | 程式放哪裡？ | **同一個 gateway process**，自己的 router、自己的 nginx location，預設關閉 | 另開一個服務 | beta 階段共用帳號、登入檢查、部署；之後流量大再拆 |
 | D11 | `X-On-Behalf-Of` 用在 MCP 嗎？ | **不用**。它只給模型 API | 讓網頁後端用 service account key + header 連 MCP | 那個 header 是「應用程式說這是誰」，適合記帳，不適合開資料。網頁後端改帶使用者自己的 Keycloak token |
 | D12 | 有狀態還是無狀態？ | **無狀態**：每個 POST 一個 JSON 回應，不發 session id | 有 session、SSE 串流 | gateway 多個 worker，session 需要黏著路由。代價見[第 9 節](#9-下游-mcp-的契約) |
 | D13 | 誰能用 MCP？ | **和 gateway 一致**：要有網頁登入 client（`llm_gateway`）的 `read` 角色（`admin` 也算），從 token 1 讀；沒有就 403，不建帳號 | 只要 token 有效就進得來，能看到什麼由各應用程式的角色決定 | MCP 是 gateway 的一個入口，不該是繞過 gateway 使用權限的路；沒有權限的人也不會因為連過一次就在 Users 表多一個帳號。代價：`mcp` scope 要多帶 `llm_gateway` 的角色，而且 `aud` 仍然不能有 `llm_gateway`（[第 5 節](#5-keycloak-裡有什麼)） |
+| D14 | 下游的工具怎麼給 client？（2026-12-06 改） | **meta-tool**：client 只看得到 gateway 自己的固定幾個工具，`gateway__search_tools`（找）和 `gateway__call_tool`（呼叫）。下游的工具仍然叫 `<server>__<tool>`，但只出現在搜尋結果和 `call_tool` 的參數裡 | 攤平：把有權限的下游工具全部列在 `tools/list`（原本的決定）；依賴 client 自己的延後載入（有些 client 有，例如 Claude Code，但自己寫的網頁和外面的軟體不一定有） | 資料來源會變得非常多，攤平會讓每個對話一開始就帶著幾百個工具的說明。代價要知道：每次使用多一輪（先找再叫）；client 不再替模型檢查參數格式，填錯要靠下游回錯誤；client 的權限提示只看得到「呼叫 gateway」，分不出是哪個工具（[Q12](#14-未決問題)）；找不找得到取決於搜尋的品質與下游的說明文字 |
 
 ## 4. 角色與名詞
 
@@ -378,7 +382,18 @@ sequenceDiagram
 
 和其他入口的差別（[牽動的規則](#13--牽動規則)）：這裡**不查 IP 白名單、不計入錯誤 key 的鎖定**。兩者都是針對 API key 的防護；簽過的 token 猜不出來，而一間辦公室同時有幾個人的 token 過期會讓整個出口 IP 被鎖。
 
-### 7.3 列出工具（階段 2）
+### 7.3 找工具（階段 2）
+
+client 的 `tools/list` 永遠只有 gateway 自己的工具，和後面接了幾個資料來源無關：
+
+| 工具 | 做什麼 | 回什麼 |
+|---|---|---|
+| `gateway__search_tools`（`query`、選填 `source`、`limit`） | 在**這個人用得到的**資料來源裡找工具 | 最多 `limit` 個（預設 5、上限 10）：工具全名 `<server>__<tool>`、來自哪個資料來源、說明、參數格式（inputSchema） |
+| `gateway__list_sources` | 這個人用得到哪些資料來源 | 代號、名稱、管理者寫的一行說明、工具數 |
+| `gateway__call_tool`（`name`、`arguments`） | 呼叫一個找到的工具（[7.4](#74-呼叫工具階段-2)） | 下游的結果，原樣 |
+| `gateway__whoami`、`gateway__exchange_check` | 診斷用（可關） | 見[第 10 節](#已經有的階段-1) |
+
+**模型怎麼知道後面有什麼資料來源**：寫在 `gateway__search_tools` 的說明裡，而且是**這個人自己的**清單（每個資料來源一行：名稱與管理者寫的說明）。資料來源多到放不下時（超過約 20 個）只列數量，請模型先呼叫 `gateway__list_sources`。這份說明只來自管理者登記時寫的文字，不來自下游。
 
 ```mermaid
 sequenceDiagram
@@ -390,27 +405,34 @@ sequenceDiagram
     participant X as App B 的 MCP
 
     C->>G: tools/list（token 1）
-    G->>G: 讀 token 1 的 resource_access<br/>→ 有角色：app-a、app-c<br/>→ 沒有：app-b
-    Note over G: 只處理「已登記的下游」∩「這個人有角色的」
+    G->>G: 讀 token 1 的 resource_access<br/>→ 有角色：app-a、app-c
+    G-->>C: gateway__search_tools（說明裡列著 App A、App C）<br/>gateway__list_sources、gateway__call_tool
 
-    alt 工具清單在快取裡
+    Note over C: 模型需要查訂單
+    C->>G: gateway__search_tools<br/>query=「訂單 查詢」（token 1）
+    G->>G: 可以找的範圍 =「已登記的下游」∩「這個人有角色的」
+
+    alt App A 的工具目錄在快取裡
         G->>G: 直接用快取
     else 不在
         G->>K: token exchange（audience=app-a）
         K-->>G: token 2
         G->>A: tools/list（token 2）
-        A-->>G: search、get_record
+        A-->>G: search_orders、get_customer ...
         G->>G: 存進快取（每個下游一份）
     end
 
-    Note over G,X: App B：這個人沒有角色<br/>不換 token、不連線、不出現在清單裡
+    Note over G,X: App B：這個人沒有角色<br/>不換 token、不連線、不在搜尋範圍裡
 
-    G-->>C: app-a__search、app-a__get_record、<br/>app-c__...、gateway__whoami
+    G->>G: 在範圍內比對名稱、說明、關鍵字
+    G-->>C: app-a__search_orders<br/>說明 + 參數格式
 ```
 
-- 工具名稱加上下游的前綴 `<server>__<tool>`，避免兩個下游都有 `search` 而撞名；呼叫時 gateway 依前綴知道要轉給誰。
-- 工具清單**每個下游快取一份**，所以下游必須對所有人回同一份清單（[契約](#9-下游-mcp-的契約)）。能看到清單不代表能查到資料：資料權限由下游用 token 2 判斷。
-- 下游掛掉或逾時：該下游的工具暫時不出現，其他下游照常。
+- 工具全名是 `<server>__<tool>`，避免兩個下游都有 `search` 而撞名；呼叫時 gateway 依前綴知道要轉給誰。
+- **搜尋範圍只有這個人有角色的資料來源**：沒有權限的下游不會出現在結果裡，也不會出現在說明或 `list_sources` 裡。能找到工具不代表能查到資料：資料權限由下游用 token 2 判斷。
+- 工具目錄**每個下游快取一份**，所以下游必須對所有人回同一份清單（[契約](#9-下游-mcp-的契約)）。第一次搜尋時還沒抓過的下游會平行去抓（有並行上限與短逾時），來不及的這次不列入，結果裡會註明還有幾個資料來源沒載入。
+- 比對先用關鍵字（工具名稱、說明、資料來源的名稱與管理者填的關鍵字）。中文問題對英文說明會找不準，所以登記時可以填中英關鍵字；還是不夠時改用語意搜尋（[Q11](#14-未決問題)）。
+- 下游掛掉或逾時：它的工具暫時找不到，其他資料來源照常。
 
 ### 7.4 呼叫工具（階段 2）
 
@@ -422,28 +444,30 @@ sequenceDiagram
     participant K as Keycloak
     participant A as App A 的 MCP
 
-    C->>G: tools/call app-a__search（token 1）
-    G->>G: 前綴 app-a → 下游 App A<br/>再查一次：token 1 有 app-a 的角色？
+    C->>G: tools/call gateway__call_tool<br/>name=app-a__search_orders<br/>arguments={...}（token 1）
+    G->>G: 前綴 app-a → 下游 App A<br/>再查一次：token 1 有 app-a 的角色？<br/>這個工具在 App A 的目錄裡？
 
-    alt 沒有角色
-        G-->>C: 錯誤：Unknown tool
+    alt 沒有角色，或沒有這個工具
+        G-->>C: 工具錯誤：Unknown tool（請先搜尋）
     else 有
         opt 這個人 × App A 的 token 2 不在快取或快過期
             G->>K: POST token 端點<br/>grant_type=token-exchange<br/>client=gateway-mcp + 密鑰<br/>subject_token=token 1<br/>audience=app-a
             K->>K: gateway-mcp 在 token 1 的 aud 裡？<br/>這個人還啟用、session 還在？<br/>他在 app-a 有角色？
             K-->>G: token 2（aud=app-a）
         end
-        G->>A: tools/call search（Bearer token 2）
-        A->>A: 照平常驗 Keycloak token<br/>→ 這是 wang、角色 viewer<br/>→ 只查他能看的資料
+        G->>A: tools/call search_orders（Bearer token 2）
+        A->>A: 照平常驗 Keycloak token<br/>→ 這是 wang、角色 viewer<br/>→ 檢查參數，只查他能看的資料
         A-->>G: 結果
-        G->>G: 記錄：誰、哪個工具、成功與否、耗時<br/>（不記參數與結果）
-        G-->>C: 結果
+        G->>G: 記錄：誰、哪個下游的哪個工具、成功與否、耗時<br/>（不記參數與結果）
+        G-->>C: 結果（原樣）
     end
 ```
 
-- 沒有權限的工具回「不存在」而不是「沒有權限」：和 `/v1/models` 隱藏雲端模型同一個原則，不洩漏有哪些下游。
+- 沒有權限的工具回「不存在」而不是「沒有權限」：和 `/v1/models` 隱藏雲端模型同一個原則，不洩漏有哪些下游。它是**工具的錯誤結果**（`isError`），不是協定錯誤，模型看得到並且可以重新搜尋。
+- 參數由下游檢查：gateway 只確認 `arguments` 是一個物件，原樣轉過去；填錯時下游的錯誤訊息原樣回給模型。client 不知道裡面那個工具的參數格式，所以不會替模型把關。
+- 紀錄裡寫的是裡面那個工具（`app-a__search_orders`），不是 `gateway__call_tool`；gateway 不認得的名稱記成 `unknown`，不照 client 送來的字寫。
 - token 2 快取在 worker 的記憶體裡（每人 × 每個下游），不寫資料庫、不寫 log。
-- Keycloak 拒絕交換（例如角色剛被拿掉）：回工具錯誤，並把該下游從這個人的清單拿掉。
+- Keycloak 拒絕交換（例如角色剛被拿掉）：回工具錯誤，之後的搜尋也不再包含該下游。
 
 ### 7.5 token 的一生：續期、權限變更、離職
 
@@ -462,8 +486,8 @@ sequenceDiagram
     Note over C,A: 管理者拿掉 wang 在 app-a 的角色
     C->>K: 下一次續期
     K-->>C: token 1 不再有 app-a
-    C->>G: tools/list
-    G-->>C: 清單裡沒有 app-a 的工具了
+    C->>G: gateway__search_tools / gateway__call_tool
+    G-->>C: 搜尋不到 app-a 的工具，呼叫回 Unknown tool
     Note over G: 最長延遲 = 一張 access token 的期限<br/>（token 2 不會比 token 1 活得久）
 
     Note over C,A: wang 離職：Keycloak 帳號停用
@@ -493,9 +517,11 @@ sequenceDiagram
 | nginx 沒有 `/mcp` 的 location | 302 到登入頁（不是 gateway 回的） | client 顯示連不上。補 nginx 設定 |
 | 這個人沒有 gateway 的 `read` 角色 | 403 `Insufficient scope: 'read' required.` | 登入成功但連不上。先申請 gateway 的使用權限（和開 dashboard 同一個） |
 | token 1 的 `aud` 含 `llm_gateway` | 403，log 有一行 error 說明 | 每個人都連不上：Keycloak 設定有誤，把 `mcp-cli` 的 `roles` scope 拿掉 |
-| 這個人沒有任何下游的角色 | 200，清單只有診斷工具（或空的） | 連得上，但沒有工具。去申請該應用程式的角色 |
-| 呼叫了沒有權限的工具 | JSON-RPC 錯誤 `Unknown tool` | 模型會改用別的做法 |
-| 下游掛了 | 該下游的工具不出現；呼叫中則回工具錯誤 | 其他工具照常 |
+| 這個人沒有任何下游的角色 | 200，搜尋沒有結果，`list_sources` 是空的 | 連得上，但找不到工具。去申請該應用程式的角色 |
+| 呼叫了沒有權限或不存在的工具 | 工具錯誤 `Unknown tool` | 模型會重新搜尋或改用別的做法 |
+| 參數填錯 | 下游的錯誤，原樣當成工具錯誤回去 | 模型看到錯誤後重填 |
+| 搜尋找不到該有的工具 | 200，結果是空的或不相關 | 換關鍵字；常發生的話是該資料來源的說明或關鍵字要補（管理者） |
+| 下游掛了 | 該下游的工具暫時找不到；呼叫中則回工具錯誤 | 其他資料來源照常 |
 | Keycloak 掛了 | 已登入的人：token 1 驗證照常（金鑰有快取），新的交換失敗 → 工具錯誤 | 已快取 token 2 的工具可用到它過期；無法新登入 |
 | MCP gateway 沒開 | 404 | 連不上 |
 
@@ -562,13 +588,13 @@ sequenceDiagram
 
     U->>W: 「幫我查上週的報告」
     W->>M: tools/list（wang 的 Keycloak token）
-    M-->>W: wang 看得到的工具
+    M-->>W: gateway 的固定幾個工具（找、呼叫）
 
     W->>V: chat/completions + 工具清單<br/>service account key + X-On-Behalf-Of: wang
     Note over V: 記在 wang 的帳上、扣 wang 的額度
-    V-->>W: 模型：我要呼叫 app-a__search
+    V-->>W: 模型：先找工具，再呼叫 app-a__search
 
-    W->>M: tools/call app-a__search（wang 的 Keycloak token）
+    W->>M: tools/call gateway__call_tool<br/>name=app-a__search（wang 的 Keycloak token）
     Note over M: 以 wang 的身分換 token 2、轉給 App A
     M-->>W: wang 能看的資料
 
@@ -589,9 +615,11 @@ sequenceDiagram
 | 2 | **用 Keycloak 的 access token 驗證**：簽章、issuer、期限，以及 `aud` 包含自己的 client id | 和它的網頁 API 同一套。**不能**要求 `azp` 等於自己：token 2 的 `azp` 是 `gateway-mcp` |
 | 3 | **從 token 讀使用者與角色，自己決定資料權限** | gateway 只知道「他在這個應用程式有角色」，不知道他能看哪幾筆 |
 | 4 | **無狀態**：不依賴 `Mcp-Session-Id`，每個請求自己完整 | gateway 多個 worker，同一個人的兩個請求可能從不同 worker 出去 |
-| 5 | **只提供 tools**，而且 `tools/list` **對所有人回同一份** | gateway 每個下游快取一份清單。因人而異的是資料，不是工具清單 |
+| 5 | **只提供 tools**，而且 `tools/list` **對所有人回同一份** | gateway 每個下游快取一份工具目錄來搜尋。因人而異的是資料，不是工具清單 |
 | 6 | **只接受 gateway 的連線**（網路層限制來源，或檢查 `azp=gateway-mcp`） | 否則使用者可以繞過 gateway 的管控直接連 |
-| 7 | 工具的說明文字由該團隊負責，上線前給 gateway 的管理者看過 | 工具說明會進到每個使用者的模型 context，是 prompt injection 的入口 |
+| 7 | 工具的說明文字由該團隊負責，上線前給 gateway 的管理者看過。**說明要寫給搜尋看**：第一句說這個工具查什麼資料、什麼時候該用它，帶上使用者會用的詞（中英都寫） | 模型是靠搜尋找到工具的，說明寫得含糊就找不到。說明會出現在搜尋結果裡、進到模型的 context，也是 prompt injection 的入口 |
+| 9 | **自己檢查參數**，錯誤訊息要說清楚哪個欄位不對 | 經過 `gateway__call_tool` 之後，client 不會替模型檢查參數格式；模型靠錯誤訊息修正 |
+| 10 | 工具名稱穩定，改名或下架前先通知 | 模型可能用對話裡較早找到的名稱再呼叫一次 |
 | 8 | 回應時間有上限（建議 60 秒內） | beta 沒有串流進度；長時間的工具之後再看 |
 
 第 4、5 點是 beta 的簡化。應用程式做不到時（例如工具清單必須因人而異）要回來改 gateway 的快取設計，不是硬接（[Q4](#14-未決問題)）。
@@ -611,7 +639,7 @@ flowchart TB
         svc["mcp_gateway<br/>handle：initialize / ping / tools/list / tools/call<br/>exchange：token 1 換 token 2<br/>診斷工具"]
 
         reg["下游登記<br/>config.toml [mcp_servers.*]"]
-        cache["快取（每個 worker）<br/>工具清單：每個下游<br/>token 2：每人 × 每個下游"]
+        cache["快取（每個 worker）<br/>工具目錄：每個下游<br/>token 2：每人 × 每個下游"]
         fwd["轉發<br/>httpx client → 下游"]
         aud["稽核 / 指標 / 管理頁"]
     end
@@ -678,12 +706,15 @@ flowchart TB
 url      = "https://app-a.company.com/mcp"
 audience = "app-a"        # 它的 Keycloak client id：token 2 的 aud，也是看角色的地方
 title    = "App A 知識庫"
+description = "客戶、訂單與出貨紀錄。查某個客戶的訂單或出貨狀態時用。"   # 一行：模型靠它知道這裡有什麼
+keywords = ["訂單", "出貨", "order", "shipment"]                        # 選填：補搜尋用的詞
 enabled  = true
-# roles = ["viewer", "editor"]   # 選填：只有這些角色看得到。不填 = 在該 client 有任何角色
+# roles = ["viewer", "editor"]   # 選填：只有這些角色找得到、叫得動。不填 = 在該 client 有任何角色
 # timeout_s = 60
 ```
 
 - 代號（`app-a`）就是工具名稱的前綴，要短、只能是英數與 `-`。
+- `title` 和 `description` 會出現在 `gateway__search_tools` 的說明與 `gateway__list_sources` 裡，是模型判斷「該去哪裡找」的依據。只由管理者寫，要求必填。
 - URL 只能由管理者設定，gateway 不會連使用者給的位址。
 - 密鑰不在這裡：gateway 對下游的憑證就是 token 2。
 
@@ -691,10 +722,12 @@ enabled  = true
 
 | 快取 | key | 多久 | 失效 |
 |---|---|---|---|
-| 工具清單 | 下游 | 幾分鐘 | 到期重抓；管理者改設定時清掉 |
+| 工具目錄（搜尋用） | 下游 | 約 10 分鐘；過期後先回舊的、背景重抓 | 管理者改設定時清掉 |
 | token 2 | 帳號 × 下游 | 到它過期前 30 秒 | 交換被拒時刪掉 |
 
-**記錄**：每次工具呼叫一筆（誰、經過哪個 client、哪個下游的哪個工具、成功與否、耗時、時間）。**不記參數與結果**：那是使用者的查詢內容與應用程式的資料。放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。
+**搜尋**：在 worker 的記憶體裡對快取的工具目錄做關鍵字比對，不連資料庫、不連下游（目錄已在快取時）。範圍永遠先用這個人的角色篩過。
+
+**記錄**：每次工具呼叫一筆（誰、經過哪個 client、哪個下游的哪個工具、成功與否、耗時、時間）。搜尋不逐筆記錄（只有計數），查詢的文字不寫進 log。**不記參數與結果**：那是使用者的查詢內容與應用程式的資料。放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。
 
 ## 11. 安全考量
 
@@ -707,7 +740,9 @@ enabled  = true
 | **沒有 gateway 使用權限的人經由 MCP 進來** | 和 dashboard 同一個條件：要有 `llm_gateway` 的 `read`。先檢查、後建帳號 |
 | **API key 外洩** | 打不開 MCP：這個入口不收 key |
 | **繞過 gateway 直接連下游** | 下游只接受 gateway 的連線（契約第 6 點）；token 1 的 `aud` 不含下游，直接拿去也會被拒 |
-| **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游 |
+| **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游。client 的 `tools/list` 裡只有 gateway 自己和管理者寫的文字；下游的說明只在搜尋結果裡出現 |
+| **一次同意就全部放行**：client 的權限提示只看得到 `gateway__call_tool` | 使用者按一次「永遠允許」，之後任何下游的任何工具都不再詢問。唯讀的資料查詢可以接受；有寫入型的工具時要分開（[Q12](#14-未決問題)） |
+| **用搜尋打聽有哪些系統** | 搜尋、`list_sources`、說明文字的範圍都先用這個人的角色篩過；沒有權限的下游不會以任何形式出現 |
 | **工具結果裡的 prompt injection** | gateway 不檢查內容（guardrail 只看地端的模型流量）。靠 client 的權限設定與下游的資料品質；之後視需要再評估 |
 | **撞名 / 冒名**：兩個下游有同名工具 | 一律加前綴；`gateway__` 保留給 gateway 自己 |
 | **SSRF**：讓 gateway 去連任意位址 | 下游位址只來自管理者的設定，不來自請求 |
@@ -746,7 +781,7 @@ flowchart TB
         b1 --> b2 --> b3 --> b4
     end
     subgraph s2["階段 2：第一個下游"]
-        c1["下游登記、列工具、轉發、快取"]
+        c1["下游登記、找工具（meta-tool）、轉發、快取"]
         c2["接第一個應用程式"]
         c3["兩個權限不同的人，查到不同資料"]
         c1 --> c2 --> c3
@@ -970,28 +1005,36 @@ sequenceDiagram
 | 8a | **應該失敗**：沒有 `llm_gateway` `read` 角色的人 | 403 `Insufficient scope: 'read' required.`，Users 表**沒有**出現他 |
 | 9 | 現有功能 | dashboard、模型 API、`/auth/api-key` 都和之前一樣 |
 
-### 階段 2　第一個下游
+### 階段 2　第一個下游（meta-tool）
 
 **做什麼**
 
-- 下游登記（`config.toml` 的 `[mcp_servers.*]`，啟動時檢查代號不重複、不叫 `gateway`）。
-- `tools/list`：登記的下游 ∩ 這個人有角色的 → 各自的工具清單（快取）→ 加前綴合併。
-- `tools/call`：依前綴找下游 → 取得 token 2（快取）→ 轉發 → 回傳。
+- 下游登記（`config.toml` 的 `[mcp_servers.*]`，啟動時檢查代號不重複、不叫 `gateway`，`title` 與 `description` 必填）。
+- `tools/list`：只有 gateway 自己的工具。`gateway__search_tools` 的說明帶著這個人用得到的資料來源（太多時只列數量）。
+- `gateway__list_sources`、`gateway__search_tools`：登記的下游 ∩ 這個人有角色的 → 各自的工具目錄（快取）→ 關鍵字比對 → 回工具全名、說明、參數格式。
+- `gateway__call_tool`：依前綴找下游 → 再查一次角色 → 取得 token 2（快取）→ 轉發 → 原樣回傳。
+- `initialize` 的 `instructions`：一段固定的使用說明（先搜尋、再呼叫；找不到就換關鍵字）。
 - 下游用的 httpx client（獨立的連線池與逾時，不和模型的共用）。
 - 下游失敗的處理：逾時、非 200、交換被拒，各自回什麼。
-- 測試：假的下游（和現有測試用假的 vLLM 一樣），涵蓋過濾、前綴、快取、token 不外洩、token 1 絕不出現在對下游的請求裡。
+- 測試：假的下游（和現有測試用假的 vLLM 一樣），涵蓋搜尋範圍只含有角色的下游、前綴、快取、token 不外洩、token 1 絕不出現在對下游的請求裡、紀錄寫的是裡面的工具名稱。
 
 **通過條件**
 
 | # | 檢查 | 預期 |
 |---|---|---|
-| 1 | 有角色的人 | 看得到該下游的工具，呼叫成功 |
-| 2 | 沒有角色的人 | 清單裡沒有；硬呼叫回 `Unknown tool`；下游的 log 沒有任何來自他的請求 |
+| 1 | 有角色的人 | 搜尋得到該下游的工具，呼叫成功 |
+| 2 | 沒有角色的人 | 搜尋結果、`list_sources`、說明文字裡都沒有它；硬呼叫回 `Unknown tool`；下游的 log 沒有任何來自他的請求 |
 | 3 | 兩個資料權限不同的人查同一個工具 | 各自只查到自己能看的（這是下游的責任，但要驗） |
 | 4 | 下游收到的 token | `aud` 是它自己，`azp=gateway-mcp`；從來不是 token 1 |
-| 5 | 把下游關掉 | 其他工具照常，該下游的工具消失或回錯誤，gateway 不受影響 |
-| 6 | 拿掉某人的角色 | 一張 token 的期限內，他的清單裡就沒有了 |
+| 5 | 把下游關掉 | 其他資料來源照常，該下游的工具找不到或回錯誤，gateway 不受影響 |
+| 6 | 拿掉某人的角色 | 一張 token 的期限內，他就搜尋不到、也呼叫不了 |
 | 7 | 從 SSH 的 Linux 主機用 Claude Code 連 | 複製貼上網址後登入成功 |
+| 8 | **模型真的會用**：在 Claude Code 用平常的問法問 10 個需要查資料的問題（不提工具名稱） | 至少 9 個自己走完「搜尋 → 呼叫」並拿到對的工具。沒過就先改說明文字、關鍵字或搜尋方式，不往下走 |
+| 9 | 中文問題找英文說明的工具 | 找得到（靠關鍵字，或已改用語意搜尋） |
+| 10 | 模型把參數填錯 | 下游的錯誤訊息回到模型，下一輪修正後成功 |
+| 11 | `tools/list` 的大小 | 和登記了幾個下游無關（資料來源很多時說明只列數量） |
+
+第 8 點是這個做法最大的風險：meta-tool 的成敗在模型找不找得到，所以要在只有一個下游時就用真的 client 驗，不要等接了十個才發現。
 
 ### 階段 3　管理與稽核
 
@@ -1008,14 +1051,15 @@ sequenceDiagram
 
 - 自己寫的網頁當 client（`mcp` scope 指給它的 Keycloak client，`MCP_ALLOWED_CLIENTS` 加上它）。
 - Claude Desktop（確認部署模式後）。
-- 更多下游；工具層級的角色限制（`roles = [...]`）。
+- 更多下游；工具層級的角色限制（`roles = [...]`）；資料來源多了之後看搜尋的命中情形。
 - 把 `/mcp` 的版本承諾定下來（從 beta 進到 `api_versions` 的清單）。
 
 ### 之後（有需要才做）
 
 | 項目 | 觸發條件 |
 |---|---|
-| 工具搜尋（meta-tool） | 工具總數多到影響模型選擇（經驗上數十個以上） |
+| 語意搜尋（用 gateway 自己的 embedding 模型） | 關鍵字比對找不準（階段 2 的第 8、9 點沒過，或上線後常找不到） |
+| 把常用的工具直接列在 `tools/list`（釘選） | 某幾個工具人人每天用，多一輪搜尋成了負擔 |
 | 動態註冊（DCR）或 CIMD | 要支援的外部軟體只會動態註冊 |
 | gateway 當授權伺服器（方案 B） | 有 client 連不到 Keycloak，或 Keycloak 無法配合某個 client 的要求 |
 | service account 用 MCP | 有排程或無人的程式要用工具 |
@@ -1056,6 +1100,9 @@ sequenceDiagram
 | Q8 | refresh token / SSO session 要多久？要不要 `offline_access`？ | 使用者多久要重新登入一次 | realm 的 SSO Session Idle / Max。有 Kerberos 時重新登入也是無感的，不必為此拉長 |
 | Q9 | 工具呼叫紀錄保存多久、誰能看？ | 階段 3 | 治理決定；和 `usage_logs` 的保存期限一起看 |
 | Q10 | 第一個要接的下游是哪一個？ | 階段 2 | 建議選資料權限有差異、團隊願意配合的 |
+| Q11 | 搜尋用關鍵字就夠，還是要語意搜尋？ | 階段 2 的第 8、9 點 | 先做關鍵字，用真的問題量；不夠再接 gateway 的 embedding 模型（多一個相依：搜尋會打地端模型） |
+| Q12 | 下游會有**寫入型**的工具嗎（建立、修改、刪除）？ | 階段 2 的工具設計 | 有的話建議分成兩個呼叫工具（唯讀一個、寫入一個），讓 client 的權限提示分得出來；全部是查詢就一個 |
+| Q13 | 工具目錄用誰的身分去抓？ | 資料來源很多時第一次搜尋的速度 | 先用搜尋者自己的 token 2（不必給 gateway 額外權限）。太慢再考慮讓 `gateway-mcp` 用自己的身分定期抓，那需要每個應用程式多給它一個只能列工具的權限 |
 
 ## 15. 來源與確認程度
 

@@ -536,7 +536,7 @@
 
 ## 主題：MCP gateway
 
-**目標**：同仁的 MCP client（Claude Code、Claude Desktop、自己寫的聊天網頁）只連 gateway 的一個端點；gateway 依這個人在 Keycloak 的角色決定他看得到哪些下游 MCP，並讓下游知道他是誰、套用自己的資料權限。gateway 只做導流和管控。
+**目標**：同仁的 MCP client（Claude Code、Claude Desktop、自己寫的聊天網頁）只連 gateway 的一個端點；gateway 依這個人在 Keycloak 的角色決定他用得到哪些下游 MCP（資料來源），並讓下游知道他是誰、套用自己的資料權限。gateway 只做導流和管控。
 
 完整的設計、流程圖、決策紀錄、分階段步驟與通過條件在 **[design/mcp-gateway.md](design/mcp-gateway.md)**。
 
@@ -545,8 +545,8 @@
 - **現況**：有最小的端點，預設關閉（`MCP_GATEWAY_ENABLED`，而且登入要已經是 Keycloak）。`POST /mcp` 只收 Keycloak 發給 MCP audience 的 access token，而且這個人要有 gateway 的 `read` 角色（和 dashboard 同一個條件；沒有就 403、不建帳號），回應 MCP 的 `initialize` / `tools/list` / `tools/call`；只有兩個診斷工具（`gateway__whoami`、`gateway__exchange_check`），用來從真的 client 驗證 Keycloak 的設定。還沒有接任何下游。程式：`app/routers/mcp_api.py`、`app/services/mcp_gateway.py`；行為說明在 [architecture.md](architecture.md#mcp-gateway-appservicesmcp_gatewaypy)。
 - **缺口**：下游登記與轉發、工具清單與 token 的快取、管理頁、呼叫紀錄、指標、限流都還沒有；Keycloak 那邊的 client 與 scope 還沒建、還沒對著真的環境驗證。
 - **方向**：設計檔的五個階段。0：Keycloak 設定與驗證（不寫程式，只用管理介面和 `curl`）→ 1：gateway 最小端點（程式已完成，待部署驗證）→ 2：第一個下游 → 3：管理與稽核 → 4：擴大。每個階段有通過條件，沒過不進下一個。
-- **決定（2026-12-06）**：使用者用 Keycloak token（不用 API key）；Keycloak 是授權伺服器，gateway 只驗證；所有 MCP client 共用一個預先建立的公開 client；權限沿用各應用程式既有的 Keycloak client role；gateway 向 Keycloak 換一張給該應用程式的 token（RFC 8693）再轉給下游，使用者的 token 不轉；下游是各自獨立的 process；`X-On-Behalf-Of` 只用在模型 API；能用 MCP 的人和能用 gateway 的人一致（要有網頁登入 client 的 `read`）。各項的理由與被否決的做法見設計檔第 3 節。
-- **下一步**：階段 0（設計檔第 12 節有逐步指令與九項檢查）。另有十個待回答的問題（設計檔第 14 節），第一個是各應用程式驗證 token 時看的是 `aud` 還是 `azp`。
+- **決定（2026-12-06）**：使用者用 Keycloak token（不用 API key）；Keycloak 是授權伺服器，gateway 只驗證；所有 MCP client 共用一個預先建立的公開 client；權限沿用各應用程式既有的 Keycloak client role；gateway 向 Keycloak 換一張給該應用程式的 token（RFC 8693）再轉給下游，使用者的 token 不轉；下游是各自獨立的 process；`X-On-Behalf-Of` 只用在模型 API；下游的工具不直接列給 client，而是由 gateway 的「找工具」和「呼叫工具」兩個 meta-tool 提供（資料來源會很多，client 看到的工具數不能跟著變多）；能用 MCP 的人和能用 gateway 的人一致（要有網頁登入 client 的 `read`）。各項的理由與被否決的做法見設計檔第 3 節。
+- **下一步**：階段 0（設計檔第 12 節有逐步指令與九項檢查）。另有十三個待回答的問題（設計檔第 14 節），第一個是各應用程式驗證 token 時看的是 `aud` 還是 `azp`。
 - **⚠ 牽動規則**：多了一個收 Keycloak token 的入口（不同的 audience）、一個不經過 `get_current_user` / `get_account_user` 的 API 路由（不查 IP 白名單、不計入錯誤 key 的鎖定）。已寫進 CLAUDE.md 的 *MCP gateway* 一節；對照表在設計檔第 13 節。
 
 ---
