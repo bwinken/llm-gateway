@@ -299,7 +299,21 @@ MCP client ──POST /mcp, Bearer <token>────▶ mcp_api.get_mcp_caller
 
 **The protocol, stateless** (`mcp_gateway.handle`). One JSON-RPC 2.0 message per POST, one JSON answer (never an event stream), `202` for a notification, no `Mcp-Session-Id`, no batches, `GET /mcp` a 405. Stateless on purpose: the gateway runs several workers, and a session held by one would need sticky routing. `initialize` answers the revision the client asked for when it is one of `PROTOCOL_VERSIONS`, else the newest, and offers `tools` only. A tool is named `<server>__<tool>`; `gateway` is the gateway's own.
 
-**The two diagnostic tools** (`MCP_DIAGNOSTIC_TOOLS`, on unless set false) exist so the whole chain can be seen from a real client before any application is connected:
+**What a client is listed: three tools, however many data sources there are** (meta-tools; `tools_for`). The tools of a data source are never entries of `tools/list`: they are found and then called through the gateway's own.
+
+| Tool | What it does |
+|---|---|
+| `gateway__search_tools` (`query`, optional `source`, `limit` 1 to 10, default 5) | The tools of the caller's sources that answer the words, best first, each with its name, source, description and `inputSchema`: everything a model needs to call it. With a `source` and no `query`, that source's tools. A source the caller may not use is answered like one that does not exist |
+| `gateway__list_sources` | The caller's sources: id, title, description, number of tools |
+| `gateway__call_tool` (`name`, `arguments`) | Runs a tool of the caller's catalogue and returns its result as it is. A name that is not there (or not the caller's) and arguments the tool refuses are a tool result with `isError` (`unknown_tool`, `invalid_arguments`), never a JSON-RPC error, so a model reads it and searches again or corrects itself |
+
+- Everything that finds, names or calls a tool starts from two functions, `sources_for(caller)` and `catalog_for(caller)`: the one place a later phase puts "the registered applications the person holds a role in". Today they give one source, the gateway's own (`gateway`), holding the two diagnostic tools.
+- A model is told the caller's sources before it searches, in the search tool's description and in `initialize`'s `instructions` (`sources_text`): one line a source, or only the count once they are more than 20 or the text passes 3,000 characters, so both stay within the 4,096 characters a client keeps and the list does not grow with the sources (`test_the_list_does_not_grow_with_the_sources`).
+- The search is by keywords, in memory (`search`, `_terms`, `_score`): ASCII words as they are, a run of CJK characters as its pairs; a tool's own name, title and description count more than its source's title, description and keywords, so a source's words find the source and the tool's own words pick the tool.
+- Why not the client's own deferred loading (Claude Code's tool search): that needs the model API to expand `tool_reference` blocks, and for an on-prem model this gateway hands every tool to the model in full (`anthropic_adapter`), so a long list costs its whole length on every request; other clients have no such thing at all.
+- `gateway__call_tool` writes the one log line of a call, under the name of the tool that ran (`unknown` for a name the gateway does not have); a search is logged by its tool's name, never by what was asked.
+
+**The two diagnostic tools** (`MCP_DIAGNOSTIC_TOOLS`, on unless set false: off leaves the three tools with nothing to find) are the gateway's own data source, and exist so the whole chain (sign-in, find, call) can be seen from a real client before any application is connected:
 
 | Tool | What it shows |
 |---|---|
@@ -310,7 +324,7 @@ Neither returns a token, and the exchange calls nothing in the application. `mcp
 
 **What it shares with the rest of the gateway, switched on.** One short database session per request, in `get_mcp_caller` (a read; a write only on a person's first use or when their name or department changed), from the shared pool like every API auth, and released before a tool runs. The realm's signing keys, read at most every 30 s, as for the web sign-in. Nothing else: no periodic job, no table of its own, no lock, no connection held, and the calls to Keycloak's token endpoint are on their own threads. A body is read with its 1 MB limit, not checked after (the proxy in front allows the model API's far larger bodies). The one lasting effect outside MCP is the account a first sign-in creates: it appears in the admin's Users table with the default limits. Only a person who holds the gateway's `read` role gets one, the same person a first visit to the dashboard would have provisioned.
 
-**What it does not do yet.** No downstream server is registered or forwarded to, nothing is cached, nothing is written to the audit log, and there is no admin page: phases 2 and later in the design. Nothing is billed, and a tool call logs the user, the signing-in client, the tool's name and whether it succeeded, never its arguments or result.
+**What it does not do yet.** No downstream server is registered or forwarded to (the catalogue holds the gateway's own two tools), nothing is cached, nothing is written to the audit log, and there is no admin page: phases 2 and later in the design. Nothing is billed, and a tool call logs the user, the signing-in client, the tool's name and whether it succeeded, never its arguments or result.
 
 `tests/test_mcp_gateway.py`.
 

@@ -82,8 +82,19 @@ def _call(client, method: str, params: dict | None = None, **kwargs):
     return client.post("/mcp", json=_rpc(method, params), headers=_bearer(), **kwargs)
 
 
+META = ("gateway__search_tools", "gateway__list_sources", "gateway__call_tool")
+
+
+def _through(name: str, arguments: dict | None = None) -> dict:
+    """The ``tools/call`` params for a tool: one a client is listed is called
+    as it is, any other through ``gateway__call_tool``, as a client must."""
+    if name in META:
+        return {"name": name, "arguments": arguments or {}}
+    return {"name": "gateway__call_tool", "arguments": {"name": name, "arguments": arguments or {}}}
+
+
 def _tool(client, name: str, arguments: dict | None = None) -> dict:
-    r = _call(client, "tools/call", {"name": name, "arguments": arguments or {}})
+    r = _call(client, "tools/call", _through(name, arguments))
     assert r.status_code == 200, r.text
     return r.json()["result"]
 
@@ -360,25 +371,151 @@ class TestMessages:
         r = client.post("/mcp", content=chunks(), headers=_bearer())
         assert r.status_code == 413
 
-    def test_the_tools_are_named_server_then_tool(self, client, mcp_env):
+    def test_an_unknown_tool_is_not_logged_under_the_name_sent(self, client, mcp_env):
+        with patch.object(mcp_gateway, "logger") as log:
+            body = _call(client, "tools/call", {"name": "x\ninjected", "arguments": {}}).json()
+            inner = _tool(client, "y\ninjected")
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
+        assert inner["isError"] is True
+        logged = json.dumps([c.args for c in log.info.call_args_list])
+        assert "injected" not in logged and logged.count("tool=unknown") == 2
+
+
+class TestMetaTools:
+    """A client is listed the gateway's own three tools, however many data
+    sources there are: it finds a source's tool and calls it through them."""
+
+    def test_a_client_is_listed_the_three_and_no_sources_tool(self, client, mcp_env):
         tools = _call(client, "tools/list").json()["result"]["tools"]
-        assert [t["name"] for t in tools] == ["gateway__whoami", "gateway__exchange_check"]
+        assert [t["name"] for t in tools] == list(META)
         for tool in tools:
             assert tool["description"] and tool["inputSchema"]["type"] == "object"
             # A client's tool name is at most 64 characters, prefix included.
             assert len(tool["name"]) <= 40
+            # What a client keeps of a description.
+            assert len(tool["description"]) < 4096
+        assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
+
+    def test_the_list_does_not_grow_with_the_sources(self, client, mcp_env):
+        before = _call(client, "tools/list").json()["result"]["tools"]
+        many = [mcp_gateway.Source(id=f"app-{n}", title=f"App {n}", description="x" * 300) for n in range(200)]
+        with patch.object(mcp_gateway, "sources_for", return_value=many):
+            after = _call(client, "tools/list").json()["result"]["tools"]
+            told = _call(client, "initialize", {}).json()["result"]["instructions"]
+        assert [t["name"] for t in after] == [t["name"] for t in before]
+        search = after[0]["description"]
+        assert "200 data sources" in search and "app-7" not in search and len(search) < 4096
+        assert "200 data sources" in told and len(told) < 4096
+
+    def test_the_model_is_told_its_sources_before_it_searches(self, client, mcp_env):
+        search = _call(client, "tools/list").json()["result"]["tools"][0]["description"]
+        told = _call(client, "initialize", {}).json()["result"]["instructions"]
+        for text in (search, told):
+            assert "- gateway: Gateway diagnostics" in text
+        assert "gateway__search_tools" in told and "gateway__call_tool" in told
+
+    def test_the_sources(self, client, mcp_env):
+        result = _tool(client, "gateway__list_sources")
+        assert result["isError"] is False
+        (source,) = result["structuredContent"]["sources"]
+        assert source["id"] == "gateway" and source["tools"] == 2 and source["description"]
+
+    @pytest.mark.parametrize("query, first", [
+        ("who am i", "gateway__whoami"),
+        ("exchange token for an application", "gateway__exchange_check"),
+        ("WHOAMI", "gateway__whoami"),
+    ])
+    def test_a_search_finds_the_tool_by_what_it_does(self, client, mcp_env, query, first):
+        found = _tool(client, "gateway__search_tools", {"query": query})["structuredContent"]
+        assert found["tools"][0]["name"] == first
+        tool = found["tools"][0]
+        # Everything a model needs to call it, in the result itself.
+        assert tool["source"] == "gateway" and tool["description"] and tool["inputSchema"]["type"] == "object"
+        assert "gateway__call_tool" in found["hint"]
+
+    def test_a_question_in_chinese_finds_by_the_sources_keywords(self, client, mcp_env):
+        found = _tool(client, "gateway__search_tools", {"query": "檢查我的登入身分"})["structuredContent"]
+        assert {t["name"] for t in found["tools"]} == {"gateway__whoami", "gateway__exchange_check"}
+        assert mcp_gateway._terms("查詢訂單 orders") == ["orders", "查詢", "詢訂", "訂單"]
+
+    def test_nothing_found_says_what_to_try(self, client, mcp_env):
+        result = _tool(client, "gateway__search_tools", {"query": "payroll spreadsheets"})
+        assert result["isError"] is False
+        assert result["structuredContent"]["tools"] == [] and result["structuredContent"]["matches"] == 0
+        assert "gateway__list_sources" in result["structuredContent"]["hint"]
+
+    def test_one_sources_tools_and_no_more_than_asked(self, client, mcp_env):
+        listed = _tool(client, "gateway__search_tools", {"source": "gateway"})["structuredContent"]
+        assert [t["name"] for t in listed["tools"]] == ["gateway__exchange_check", "gateway__whoami"]
+        one = _tool(client, "gateway__search_tools", {"source": "gateway", "limit": 1})["structuredContent"]
+        assert len(one["tools"]) == 1 and one["matches"] == 2 and "More tools matched" in one["hint"]
+
+    def test_a_source_that_is_not_the_callers_is_as_one_that_does_not_exist(self, client, mcp_env):
+        # A search must not tell which systems there are.
+        hidden = mcp_gateway.Tool(
+            name="app-b__read", title="Read", description="Read App B", input_schema={"type": "object"},
+            run=mcp_gateway._whoami, source="app-b",
+        )
+        with patch.object(mcp_gateway, "DIAGNOSTIC_TOOLS", mcp_gateway.DIAGNOSTIC_TOOLS + (hidden,)):
+            not_mine = _tool(client, "gateway__search_tools", {"query": "read", "source": "app-b"})
+            no_such = _tool(client, "gateway__search_tools", {"query": "read", "source": "nowhere"})
+            everywhere = _tool(client, "gateway__search_tools", {"query": "read app b"})
+            called = _tool(client, "app-b__read")
+        assert not_mine["isError"] is True and not_mine["structuredContent"] == no_such["structuredContent"]
+        assert "app-b__read" not in json.dumps(everywhere)
+        assert called["isError"] is True and called["structuredContent"]["error"] == "unknown_tool"
+
+    @pytest.mark.parametrize("arguments", [
+        {}, {"query": "  "}, {"query": 7}, {"query": "x" * 201}, {"query": "a", "limit": 0},
+        {"query": "a", "limit": 11}, {"query": "a", "limit": True}, {"query": "a", "source": 3},
+    ])
+    def test_a_search_that_cannot_be_made(self, client, mcp_env, arguments):
+        body = _call(client, "tools/call", {"name": "gateway__search_tools", "arguments": arguments}).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
+
+    def test_a_found_tool_is_called_through_the_call_tool(self, client, mcp_env):
+        result = _tool(client, "gateway__whoami")
+        assert result["isError"] is False and result["structuredContent"]["username"] == "alice"
+
+    def test_a_sources_tool_is_not_called_by_its_own_name(self, client, mcp_env):
+        # It is not in the list a client was given, so it is no tool there.
+        body = _call(client, "tools/call", {"name": "gateway__whoami", "arguments": {}}).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
+
+    def test_a_tool_that_is_not_there_is_a_result_the_model_can_read(self, client, mcp_env):
+        for name in ("app-a__search", "gateway__call_tool", "gateway__search_tools", ""):
+            result = _tool(client, "gateway__call_tool", {"name": name})
+            assert result["isError"] is True, name
+            assert result["structuredContent"]["error"] == "unknown_tool"
+            assert "gateway__search_tools" in result["structuredContent"]["message"]
+
+    def test_arguments_the_tool_refuses_come_back_as_its_error(self, client, mcp_env):
+        result = _tool(client, "gateway__exchange_check", {})
+        assert result["isError"] is True and result["structuredContent"]["error"] == "invalid_arguments"
+        assert "audience" in result["structuredContent"]["message"]
+
+    @pytest.mark.parametrize("arguments", [{}, {"name": 7}, {"name": "gateway__whoami", "arguments": []}])
+    def test_a_call_that_names_no_tool(self, client, mcp_env, arguments):
+        body = _call(client, "tools/call", {"name": "gateway__call_tool", "arguments": arguments}).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
+
+    def test_the_log_names_the_tool_that_ran_once(self, client, mcp_env):
+        with patch.object(mcp_gateway, "logger") as log:
+            _tool(client, "gateway__whoami")
+            _tool(client, "gateway__search_tools", {"query": "secret question"})
+        lines = [" ".join(str(a) for a in c.args) for c in log.info.call_args_list]
+        assert len(lines) == 2
+        assert "gateway__whoami" in lines[0] and "gateway__call_tool" not in lines[0]
+        # A search is logged by its name, never by what was asked.
+        assert "gateway__search_tools" in lines[1] and "secret" not in json.dumps(lines)
 
     def test_the_diagnostic_tools_can_be_taken_out(self, client, mcp_env):
         mcp_env.setenv("MCP_DIAGNOSTIC_TOOLS", "off")
-        assert _call(client, "tools/list").json()["result"]["tools"] == []
-        body = _call(client, "tools/call", {"name": "gateway__whoami"}).json()
-        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
-
-    def test_an_unknown_tool_is_not_logged_under_the_name_sent(self, client, mcp_env):
-        with patch.object(mcp_gateway, "logger") as log:
-            body = _call(client, "tools/call", {"name": "x\ninjected", "arguments": {}}).json()
-        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
-        assert "injected" not in json.dumps([c.args for c in log.info.call_args_list])
+        assert [t["name"] for t in _call(client, "tools/list").json()["result"]["tools"]] == list(META)
+        assert _tool(client, "gateway__list_sources")["structuredContent"] == {"sources": []}
+        assert _tool(client, "gateway__search_tools", {"query": "who am i"})["structuredContent"]["tools"] == []
+        assert _tool(client, "gateway__whoami")["structuredContent"]["error"] == "unknown_tool"
+        assert "No data source" in _call(client, "initialize", {}).json()["result"]["instructions"]
 
 
 class TestWhoami:
@@ -397,7 +534,7 @@ class TestWhoami:
         token = _token()
         with patch.object(mcp_gateway, "logger") as log:
             r = client.post(
-                "/mcp", json=_rpc("tools/call", {"name": "gateway__whoami", "arguments": {}}), headers=_bearer(token),
+                "/mcp", json=_rpc("tools/call", _through("gateway__whoami")), headers=_bearer(token),
             )
         assert token not in r.text
         assert token not in json.dumps([[str(a) for a in c.args] for c in log.method_calls])
@@ -419,7 +556,7 @@ class TestExchangeCheck:
         with _keycloak_answers(200, {"access_token": _exchanged(), "expires_in": 300}) as post:
             client.post(
                 "/mcp", headers=_bearer(token),
-                json=_rpc("tools/call", {"name": "gateway__exchange_check", "arguments": {"audience": "app-a"}}),
+                json=_rpc("tools/call", _through("gateway__exchange_check", {"audience": "app-a"})),
             )
         url, data, ca_file = post.call_args.args
         assert url == f"{ISSUER}/protocol/openid-connect/token" and ca_file == ""
@@ -481,8 +618,9 @@ class TestExchangeCheck:
     @pytest.mark.parametrize("arguments", [{}, {"audience": ""}, {"audience": 7}, {"audience": "x" * 201}])
     def test_the_audience_must_be_named(self, client, mcp_env, arguments):
         with patch.object(mcp_gateway, "_post_token") as post:
-            body = _call(client, "tools/call", {"name": "gateway__exchange_check", "arguments": arguments}).json()
-        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS and not post.called
+            result = _tool(client, "gateway__exchange_check", arguments)
+        assert result["isError"] is True and result["structuredContent"]["error"] == "invalid_arguments"
+        assert not post.called
 
     def test_the_token_endpoint_follows_the_address_the_keys_are_read_at(self, mcp_env):
         mcp_env.setenv("KEYCLOAK_JWKS_URL", "http://keycloak.internal:8080/realms/company/protocol/openid-connect/certs")

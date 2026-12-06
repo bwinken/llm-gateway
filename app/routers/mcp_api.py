@@ -159,8 +159,16 @@ async def mcp_endpoint(
     |---|---|
     | `initialize` | The protocol revision (`2025-11-25`, `2025-06-18` or `2025-03-26`; the newest when the client asks for another), `capabilities.tools`, `serverInfo` |
     | `ping` | `{}` |
-    | `tools/list` | The tools the caller may use, each named `<server>__<tool>` |
+    | `tools/list` | The gateway's own three tools, the same however many data sources are behind it |
     | `tools/call` | The tool's result: `content`, `structuredContent`, `isError` |
+
+    The three tools (meta-tools): a data source's tools are not listed, they are found and then called.
+
+    | Tool | Arguments | Result |
+    |---|---|---|
+    | `gateway__search_tools` | `query` (at most 200 characters), `source` (optional), `limit` (1 to 10, default 5) | Up to `limit` tools of the caller's data sources, best first: `name` (`<source>__<tool>`), `source`, `title`, `description`, `inputSchema`; `matches`, `hint` |
+    | `gateway__list_sources` | none | The data sources the caller may use: `id`, `title`, `description`, `tools` |
+    | `gateway__call_tool` | `name` (as the search returned it), `arguments` (per that tool's `inputSchema`) | That tool's own result |
 
     **Response.** `200` with one JSON-RPC response (`application/json`, never an event stream), or
     `202` with no body for a notification. A protocol error is a `200` whose body is a JSON-RPC
@@ -169,9 +177,15 @@ async def mcp_endpoint(
     **Limits and things to know**
 
     - Beta: it may change or go without notice, and is not part of the `v1` promise.
-    - Only the gateway's own diagnostic tools are served so far: `gateway__whoami` (what the gateway
-      read from the sign-in) and `gateway__exchange_check` (whether Keycloak gives the gateway a
-      token an application accepts for the caller). Neither shows a token.
+    - One data source so far, the gateway's own (`gateway`), with two diagnostic tools:
+      `gateway__whoami` (what the gateway read from the sign-in) and `gateway__exchange_check`
+      (whether Keycloak gives the gateway a token an application accepts for the caller). Neither
+      shows a token. Like every source's tools they are found with `gateway__search_tools` and
+      called through `gateway__call_tool`, not by their own name.
+    - The search is by keywords, over the tools of the sources the caller may use and no others; its
+      description and the `initialize` instructions name those sources (the count, when they are many).
+    - A tool that is not there, or arguments it refuses, come back from `gateway__call_tool` as a
+      tool result with `isError`, not as a JSON-RPC error: a model reads it and tries again.
     - Stateless: no `Mcp-Session-Id`, no server-sent events (`GET /mcp` is a 405), one message per
       request (no batches), a body of at most 1 MB.
     - Who may use it is who may use the dashboard: the `read` role of the gateway's sign-in client,

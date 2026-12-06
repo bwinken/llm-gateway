@@ -99,8 +99,8 @@ gw:McpGateway a owl:Class ;
         [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ;
     rdfs:label "MCP gateway"@en , "MCP gateway"@zh-TW ;
     skos:altLabel "POST /mcp"@en , "MCP router"@en ;
-    rdfs:comment "Beta, off by default: one MCP endpoint for every MCP client, in front of the MCP servers of other applications. By a Keycloak access token issued for the MCP audience only, of a person who holds the gateway's own read role (who may use the dashboard may use it); so far it serves its own two diagnostic tools and forwards to no application."@en ,
-                 "Beta，預設關閉：給所有 MCP client 的單一 MCP 入口，後面接各應用程式的 MCP server。只收 Keycloak 發給 MCP audience 的 access token，而且這個人要有 gateway 自己的 read 角色（能用 dashboard 的人才能用它）；目前只有自己的兩個診斷工具，還沒有轉發到任何應用程式。"@zh-TW ;
+    rdfs:comment "Beta, off by default: one MCP endpoint for every MCP client, in front of the MCP servers of other applications. By a Keycloak access token issued for the MCP audience only, of a person who holds the gateway's own read role (who may use the dashboard may use it); a client is listed three tools of the gateway's own (find a tool, list the data sources, call a tool that was found), and so far the one data source behind them is its own two diagnostic tools: it forwards to no application."@en ,
+                 "Beta，預設關閉：給所有 MCP client 的單一 MCP 入口，後面接各應用程式的 MCP server。只收 Keycloak 發給 MCP audience 的 access token，而且這個人要有 gateway 自己的 read 角色（能用 dashboard 的人才能用它）；client 看到的固定是 gateway 自己的三個工具（找工具、列資料來源、呼叫找到的工具），後面目前只有它自己的兩個診斷工具這一個資料來源，還沒有轉發到任何應用程式。"@zh-TW ;
     gw:area "surfaces" ;
     gw:setting "MCP_GATEWAY_ENABLED" , "MCP_KEYCLOAK_CLIENT_ID" , "MCP_KEYCLOAK_CLIENT_SECRET" , "MCP_ALLOWED_CLIENTS" , "MCP_PUBLIC_URL" ;
     gw:code "app/routers/mcp_api.py" , "app/services/mcp_gateway.py" , "app/core/keycloak.py" ;

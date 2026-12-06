@@ -11,11 +11,17 @@ nothing behind it yet (no downstream is forwarded to):
 - the MCP messages a client needs to connect and list tools (``initialize``,
   ``ping``, ``tools/list``, ``tools/call``), stateless: no session, one
   answer per POST;
-- two diagnostic tools, so the whole sign-in can be seen from a client:
-  ``gateway__whoami`` (what the gateway read from the token) and
-  ``gateway__exchange_check`` (whether Keycloak exchanges the caller's token
-  for one a named application accepts: RFC 8693, the call the gateway will
-  make before it forwards a tool call).
+- the tools a client is listed, which are the gateway's own and the same few
+  however many data sources are behind it (meta-tools):
+  ``gateway__search_tools`` finds a tool among the sources the caller may
+  use, ``gateway__list_sources`` names those sources, ``gateway__call_tool``
+  calls a tool that was found. A source's tools are never listed themselves;
+- one source so far, the gateway's own two diagnostic tools, so the whole
+  path (sign-in, find, call) can be seen from a client before any
+  application is connected: ``gateway__whoami`` (what the gateway read from
+  the token) and ``gateway__exchange_check`` (whether Keycloak exchanges the
+  caller's token for one a named application accepts: RFC 8693, the call the
+  gateway will make before it forwards a tool call).
 
 Off unless ``MCP_GATEWAY_ENABLED`` is on and sign-in is Keycloak
 (``SSO_PROVIDER=keycloak``): the accounts are the ones the web UI's sign-in
@@ -31,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -62,6 +69,18 @@ _TOKEN_TIMEOUT_S = 10.0
 _EXCHANGE_THREADS = 4
 _exchange_pool = ThreadPoolExecutor(max_workers=_EXCHANGE_THREADS, thread_name_prefix="mcp-exchange")
 _DETAIL_MAX = 300
+
+# Searching. A result carries a tool's whole description and schema, so few
+# are returned: a model that needs more searches again with better words.
+SEARCH_DEFAULT = 5
+SEARCH_MAX = 10
+_QUERY_MAX = 200
+# What a client is told of the caller's sources before it searches (the
+# search tool's description, the server instructions): each within the
+# 4,096 characters a client keeps of either. Past these, the count and
+# ``gateway__list_sources``.
+_SOURCES_LISTED = 20
+_SOURCES_TEXT_MAX = 3000
 _TRUE = frozenset({"1", "true", "on", "yes"})
 _FALSE = frozenset({"0", "false", "off", "no"})
 
@@ -338,9 +357,33 @@ class Tool:
     description: str
     input_schema: dict
     run: Callable[[Caller, dict], Awaitable[tuple[dict, bool]]]
+    # The data source it belongs to. Empty for the tools a client is listed.
+    source: str = ""
+    read_only: bool = True
+    # A tool that writes its own log line (the one that calls another tool).
+    logs_itself: bool = False
+
+
+@dataclass(frozen=True)
+class Source:
+    """A data source: one MCP server behind the gateway, or the gateway
+    itself. Its title, description and keywords are an admin's (or the
+    code's) text: what a model reads to decide where to look."""
+
+    id: str
+    title: str
+    description: str
+    keywords: tuple[str, ...] = ()
 
 
 _NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
+
+OWN_SOURCE = Source(
+    id=OWN_SERVER,
+    title="Gateway diagnostics",
+    description="Checks of your own sign-in to this MCP gateway: who it thinks you are, and whether it can reach an application as you.",
+    keywords=("diagnostic", "sign-in", "login", "identity", "who am i", "token", "roles", "診斷", "登入", "身分", "權限"),
+)
 
 DIAGNOSTIC_TOOLS: tuple[Tool, ...] = (
     Tool(
@@ -352,6 +395,7 @@ DIAGNOSTIC_TOOLS: tuple[Tool, ...] = (
         ),
         input_schema=_NO_ARGUMENTS,
         run=_whoami,
+        source=OWN_SERVER,
     ),
     Tool(
         name=f"{OWN_SERVER}{SEPARATOR}exchange_check",
@@ -371,14 +415,225 @@ DIAGNOSTIC_TOOLS: tuple[Tool, ...] = (
             "additionalProperties": False,
         },
         run=_exchange_check,
+        source=OWN_SERVER,
     ),
 )
 
 
+# ---------------------------------------------------------------------------
+# The catalogue: what can be found and called (never listed to a client)
+# ---------------------------------------------------------------------------
+
+def sources_for(caller: Caller) -> list[Source]:
+    """The data sources this caller may use. Everything that finds, names or
+    calls a tool starts from this list, so a source the caller holds no role
+    in appears nowhere. Until applications are registered: the gateway's own
+    (``MCP_DIAGNOSTIC_TOOLS``)."""
+    return [OWN_SOURCE] if settings()["diagnostics"] else []
+
+
+def catalog_for(caller: Caller) -> list[Tool]:
+    """The tools of the caller's sources: what a search looks through and
+    what ``gateway__call_tool`` may call."""
+    allowed = {source.id for source in sources_for(caller)}
+    return [tool for tool in DIAGNOSTIC_TOOLS if tool.source in allowed]
+
+
+_ASCII_WORD = re.compile(r"[a-z0-9]+")
+_CJK_RUN = re.compile(r"[㐀-鿿豈-﫿]+")
+
+
+def _terms(query: str) -> list[str]:
+    """The words of a query: ASCII words as they are, and each run of CJK
+    characters as its pairs (a run has no spaces to split at), so a Chinese
+    question finds a Chinese description without a dictionary."""
+    text = query.lower()
+    terms = [word for word in _ASCII_WORD.findall(text) if len(word) > 1]
+    for run in _CJK_RUN.findall(text):
+        terms.extend([run] if len(run) < 3 else [run[i:i + 2] for i in range(len(run) - 1)])
+    return list(dict.fromkeys(terms))
+
+
+def _score(terms: list[str], tool: Tool, source: Source | None) -> int:
+    """How well a tool answers the words. What the tool says of itself counts
+    more than what its source says (name, then title, then description): a
+    source's words are true of every tool in it, so they find the source and
+    the tool's own words pick the tool."""
+    name, title, description = tool.name.lower(), tool.title.lower(), tool.description.lower()
+    of_source = " ".join([source.title, source.description, *source.keywords]).lower() if source else ""
+    return sum(
+        4 if term in name else 3 if term in title else 2 if term in description else 1 if term in of_source else 0
+        for term in terms
+    )
+
+
+def search(caller: Caller, query: str, source: str = "", limit: int = SEARCH_DEFAULT) -> dict:
+    """The caller's tools that answer ``query``, best first. With a source
+    and no query: that source's tools. In memory, over the catalogue: no
+    database and no downstream call."""
+    sources = {s.id: s for s in sources_for(caller)}
+    tools = [t for t in catalog_for(caller) if not source or t.source == source]
+    terms = _terms(query)
+    if terms:
+        scored = [(_score(terms, t, sources.get(t.source)), t) for t in tools]
+        ranked = [t for score, t in sorted(scored, key=lambda pair: (-pair[0], pair[1].name)) if score > 0]
+    else:
+        ranked = sorted(tools, key=lambda t: t.name)
+    out: dict[str, Any] = {
+        "tools": [
+            {"name": t.name, "source": t.source, "title": t.title, "description": t.description,
+             "inputSchema": t.input_schema}
+            for t in ranked[:limit]
+        ],
+        "matches": len(ranked),
+    }
+    if not ranked:
+        out["hint"] = (
+            f"No tool matched. Try other words (the kind of data, in English or Chinese), "
+            f"or see what there is with {LIST_SOURCES}."
+        )
+    elif len(ranked) > limit:
+        out["hint"] = "More tools matched than are shown: add a word, or name a source."
+    else:
+        out["hint"] = f"Call one with {CALL_TOOL}: its name, and arguments that follow its inputSchema."
+    return out
+
+
+def sources_text(caller: Caller) -> str:
+    """What a model is told of the caller's sources before it searches: one
+    line each, or only the count when they are many."""
+    sources = sources_for(caller)
+    if not sources:
+        return "No data source is available to you yet."
+    lines = [f"- {s.id}: {s.title}. {s.description}" for s in sources]
+    text = "\n".join(lines)
+    if len(sources) > _SOURCES_LISTED or len(text) > _SOURCES_TEXT_MAX:
+        return f"You can use {len(sources)} data sources: list them with {LIST_SOURCES}."
+    return "Data sources you can use:\n" + text
+
+
+# ---------------------------------------------------------------------------
+# The tools a client is listed (meta-tools): find, name, call
+# ---------------------------------------------------------------------------
+
+SEARCH_TOOLS = f"{OWN_SERVER}{SEPARATOR}search_tools"
+LIST_SOURCES = f"{OWN_SERVER}{SEPARATOR}list_sources"
+CALL_TOOL = f"{OWN_SERVER}{SEPARATOR}call_tool"
+
+
+async def _search_tools(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+    query = arguments.get("query", "")
+    source = arguments.get("source", "")
+    limit = arguments.get("limit", SEARCH_DEFAULT)
+    if not isinstance(query, str) or len(query) > _QUERY_MAX:
+        raise ToolError(f"'query' must be text of at most {_QUERY_MAX} characters.")
+    if not isinstance(source, str) or len(source) > 100:
+        raise ToolError("'source' must be the id of a data source.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= SEARCH_MAX:
+        raise ToolError(f"'limit' must be a number from 1 to {SEARCH_MAX}.")
+    query, source = query.strip(), source.strip()
+    if not query and not source:
+        raise ToolError("Give 'query' (what you are looking for), or 'source' to see one source's tools.")
+    if source and source not in {s.id for s in sources_for(caller)}:
+        # The same answer for a source that does not exist and one the
+        # caller may not use: a search must not tell which systems there are.
+        return {"error": "unknown_source",
+                "message": f"Unknown data source. See yours with {LIST_SOURCES}."}, True
+    return search(caller, query, source, limit), False
+
+
+async def _list_sources(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+    counts: dict[str, int] = {}
+    for tool in catalog_for(caller):
+        counts[tool.source] = counts.get(tool.source, 0) + 1
+    return {"sources": [
+        {"id": s.id, "title": s.title, "description": s.description, "tools": counts.get(s.id, 0)}
+        for s in sources_for(caller)
+    ]}, False
+
+
+async def _call_found_tool(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+    """Call a tool of the caller's catalogue. What goes wrong with the tool
+    asked for is a tool result, never a protocol error: a model reads it and
+    searches again or corrects its arguments."""
+    name = arguments.get("name")
+    inner = arguments.get("arguments")
+    if inner is None:
+        inner = {}
+    if not isinstance(name, str) or not isinstance(inner, dict):
+        raise ToolError("'name' must be a tool's name and 'arguments' an object.")
+    tool = next((t for t in catalog_for(caller) if t.name == name), None)
+    if tool is None:
+        # Not there and not allowed are one answer, and the name the client
+        # sent is its text: not ours to log.
+        logger.info("MCP tool call | user={} client={} tool=unknown", caller.username, caller.client or "-")
+        return {"error": "unknown_tool",
+                "message": f"Unknown tool. Find tools with {SEARCH_TOOLS} and use the name it returns."}, True
+    try:
+        content, is_error = await tool.run(caller, inner)
+    except ToolError as exc:
+        content, is_error = {"error": "invalid_arguments", "message": str(exc)}, True
+    logger.info(
+        "MCP tool call | user={} client={} tool={} ok={}",
+        caller.username, caller.client or "-", tool.name, not is_error,
+    )
+    return content, is_error
+
+
 def tools_for(caller: Caller) -> list[Tool]:
-    """The tools this caller is shown. Until downstream servers are
-    forwarded to, the gateway's own diagnostic ones (``MCP_DIAGNOSTIC_TOOLS``)."""
-    return list(DIAGNOSTIC_TOOLS) if settings()["diagnostics"] else []
+    """The tools this caller is listed: the gateway's own, the same three
+    however many data sources there are. What differs per caller is what the
+    search tool's description says of their sources."""
+    return [
+        Tool(
+            name=SEARCH_TOOLS,
+            title="Find a tool",
+            description=(
+                "Find tools in the company's data sources by what you need (the kind of data, a system's name). "
+                f"Returns each tool's name, description and inputSchema; then call it with {CALL_TOOL}. "
+                "Search before you say something cannot be looked up.\n\n" + sources_text(caller)
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "What you are looking for, in a few words."},
+                    "source": {"type": "string", "description": "Optional: only this data source (its id)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": SEARCH_MAX,
+                              "description": f"How many tools to return (default {SEARCH_DEFAULT})."},
+                },
+                "additionalProperties": False,
+            },
+            run=_search_tools,
+        ),
+        Tool(
+            name=LIST_SOURCES,
+            title="The data sources you can use",
+            description="Lists the data sources you may use, each with its id, what it holds and how many tools it has.",
+            input_schema=_NO_ARGUMENTS,
+            run=_list_sources,
+        ),
+        Tool(
+            name=CALL_TOOL,
+            title="Call a tool that was found",
+            description=(
+                f"Calls a tool by the name {SEARCH_TOOLS} returned, as you. 'arguments' must follow that "
+                "tool's inputSchema. The tool's own result, or its error, comes back as it is."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The tool's full name, for example app-a__search_orders."},
+                    "arguments": {"type": "object", "description": "The tool's arguments, per its inputSchema."},
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+            run=_call_found_tool,
+            # Whether calling it can change anything is whatever can be called.
+            read_only=all(tool.read_only for tool in catalog_for(caller)),
+            logs_itself=True,
+        ),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -393,15 +648,17 @@ def _result(message_id: Any, result: dict) -> dict:
     return {"jsonrpc": "2.0", "id": message_id, "result": result}
 
 
-def _initialize(params: dict) -> dict:
+def _initialize(params: dict, caller: Caller) -> dict:
     asked = params.get("protocolVersion")
     return {
         "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
         "capabilities": {"tools": {"listChanged": False}},
         "serverInfo": {"name": SERVER_NAME, "title": "LLM Gateway MCP (beta)", "version": GATEWAY_VERSION},
         "instructions": (
-            "One endpoint in front of the company's MCP servers. Tools are named <server>__<tool>. "
-            "This is a beta: only the gateway's own diagnostic tools are served so far."
+            "One endpoint in front of the company's data sources (beta). Their tools are not listed: "
+            f"find one with {SEARCH_TOOLS}, then call it with {CALL_TOOL} by the name the search "
+            "returned (<source>__<tool>) and arguments that follow its inputSchema. If nothing "
+            "matches, search again with other words.\n\n" + sources_text(caller)
         ),
     }
 
@@ -412,7 +669,7 @@ def _tool_entry(tool: Tool) -> dict:
         "title": tool.title,
         "description": tool.description,
         "inputSchema": tool.input_schema,
-        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "annotations": {"readOnlyHint": tool.read_only, "openWorldHint": False},
     }
 
 
@@ -429,10 +686,11 @@ async def _call_tool(params: dict, caller: Caller) -> dict:
         logger.info("MCP tool call | user={} client={} tool=unknown", caller.username, caller.client or "-")
         raise ToolError("Unknown tool.")
     content, is_error = await tool.run(caller, arguments)
-    logger.info(
-        "MCP tool call | user={} client={} tool={} ok={}",
-        caller.username, caller.client or "-", tool.name, not is_error,
-    )
+    if not tool.logs_itself:
+        logger.info(
+            "MCP tool call | user={} client={} tool={} ok={}",
+            caller.username, caller.client or "-", tool.name, not is_error,
+        )
     return {
         "content": [{"type": "text", "text": json.dumps(content, ensure_ascii=False, indent=2)}],
         "structuredContent": content,
@@ -461,7 +719,7 @@ async def handle(message: Any, caller: Caller) -> dict | None:
 
     try:
         if method == "initialize":
-            return _result(message_id, _initialize(params))
+            return _result(message_id, _initialize(params, caller))
         if method == "ping":
             return _result(message_id, {})
         if method == "tools/list":

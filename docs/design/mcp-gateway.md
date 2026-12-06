@@ -90,7 +90,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     p0["階段 0<br/>Keycloak 設定與驗證<br/>（不寫程式）"]
-    p1["階段 1<br/>gateway 最小端點<br/>登入 + 診斷工具"]
+    p1["階段 1<br/>gateway 最小端點<br/>登入 + 找工具 / 呼叫工具的外殼"]
     p2["階段 2<br/>第一個下游<br/>找工具、轉發"]
     p3["階段 3<br/>管理、稽核、指標"]
     p4["階段 4<br/>擴大：更多 client 與下游"]
@@ -391,7 +391,7 @@ client 的 `tools/list` 永遠只有 gateway 自己的工具，和後面接了�
 | `gateway__search_tools`（`query`、選填 `source`、`limit`） | 在**這個人用得到的**資料來源裡找工具 | 最多 `limit` 個（預設 5、上限 10）：工具全名 `<server>__<tool>`、來自哪個資料來源、說明、參數格式（inputSchema） |
 | `gateway__list_sources` | 這個人用得到哪些資料來源 | 代號、名稱、管理者寫的一行說明、工具數 |
 | `gateway__call_tool`（`name`、`arguments`） | 呼叫一個找到的工具（[7.4](#74-呼叫工具階段-2)） | 下游的結果，原樣 |
-| `gateway__whoami`、`gateway__exchange_check` | 診斷用（可關） | 見[第 10 節](#已經有的階段-1) |
+| （不在清單裡）`gateway__whoami`、`gateway__exchange_check` | 診斷用（可關）。它們是 gateway 自己這個資料來源（代號 `gateway`）的工具，和下游的工具一樣**要先搜尋、再經 `gateway__call_tool` 呼叫** | 見[第 10 節](#已經有的階段-1) |
 
 **模型怎麼知道後面有什麼資料來源**：寫在 `gateway__search_tools` 的說明裡，而且是**這個人自己的**清單（每個資料來源一行：名稱與管理者寫的說明）。資料來源多到放不下時（超過約 20 個）只列數量，請模型先呼叫 `gateway__list_sources`。這份說明只來自管理者登記時寫的文字，不來自下游。
 
@@ -636,7 +636,7 @@ flowchart TB
         router["mcp_api<br/>get_mcp_caller：驗 token、找帳號<br/>POST /mcp"]
         kcmod["keycloak.decode_for<br/>（和網頁登入共用驗簽）"]
         sync["auth._sync_user<br/>（唯一建立帳號的地方）"]
-        svc["mcp_gateway<br/>handle：initialize / ping / tools/list / tools/call<br/>exchange：token 1 換 token 2<br/>診斷工具"]
+        svc["mcp_gateway<br/>handle：initialize / ping / tools/list / tools/call<br/>meta-tool：找工具、列來源、呼叫工具<br/>exchange：token 1 換 token 2<br/>診斷工具（第一個資料來源）"]
 
         reg["下游登記<br/>config.toml [mcp_servers.*]"]
         cache["快取（每個 worker）<br/>工具目錄：每個下游<br/>token 2：每人 × 每個下游"]
@@ -670,7 +670,7 @@ flowchart TB
 | 檔案 | 內容 |
 |---|---|
 | `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證：token、gateway 的 `read` 角色、帳號） |
-| `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、token exchange、兩個診斷工具。不認得 request 也不認得 router |
+| `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、三個 meta-tool（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）、關鍵字搜尋、token exchange、兩個診斷工具。不認得 request 也不認得 router |
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，差別只在 token 要發給誰 |
 | `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
 | `tests/test_mcp_gateway.py` | 用真的 RS256 簽章測：誰進得來、誰進不來、協定、交換、不外洩 token |
@@ -686,7 +686,11 @@ flowchart TB
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
 | `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`mcp` 是預設 scope 時留空 |
 | `MCP_KEYCLOAK_TOKEN_URL` | 跟著金鑰位址 | Keycloak 的 token 端點 |
-| `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具 |
+| `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具（三個 meta-tool 還在，只是沒有東西可找） |
+
+**meta-tool 的外殼已經在了**（[7.3](#73-找工具階段-2)、[7.4](#74-呼叫工具階段-2) 的三個工具）。現在唯一的資料來源是 gateway 自己（代號 `gateway`，裡面就是兩個診斷工具），所以還沒接任何應用程式就能從真的 client 驗證「模型會不會先搜尋、再呼叫」。階段 2 要補的是真的下游：登記、工具目錄的快取、換 token、轉發；`sources_for` / `catalog_for` 兩個函式是接點，搜尋、列來源、呼叫都從它們取資料，所以權限篩選只有一處。
+
+目前的搜尋：把問題拆成詞（英數照字，中文每兩個字一組），在工具的名稱、標題、說明和所屬資料來源的名稱、說明、關鍵字裡比對；工具自己的字比資料來源的字分數高。全在記憶體裡。
 
 兩個診斷工具是為了在接任何應用程式之前，就能從真的 client 看到整條路通不通：
 
@@ -937,13 +941,13 @@ sequenceDiagram
     G-->>Y: 檢查 1：401 + 去哪裡登入（不是 302）
     Y->>G: POST /mcp（API key）
     G-->>Y: 檢查 2：401
-    Y->>G: gateway__whoami（階段 0 的 token 1）
+    Y->>G: gateway__call_tool → gateway__whoami（階段 0 的 token 1）
     G-->>Y: 檢查 3：帳號、mcp-cli、各應用程式的角色
-    Y->>G: gateway__exchange_check app-a
+    Y->>G: gateway__call_tool → gateway__exchange_check app-a
     G->>K: token exchange（gateway 自己的密鑰）
     K-->>G: token 2
     G-->>Y: 檢查 4：換到了，aud = app-a（不顯示 token）
-    Y->>G: gateway__exchange_check app-b
+    Y->>G: gateway__call_tool → gateway__exchange_check app-b
     G->>K: token exchange
     K--xG: 拒絕
     G-->>Y: 檢查 5：沒換到，附 Keycloak 的原因
@@ -954,8 +958,11 @@ sequenceDiagram
     G-->>CC: 401 + 去哪裡登入
     CC->>K: 開瀏覽器（Kerberos）
     K-->>CC: 檢查 6：不用輸入帳密就拿到 token 1
-    CC->>G: gateway__whoami
-    G-->>CC: 和 curl 看到的一樣
+    Note over Y,CC: 問「gateway 認得我是誰嗎」，不提工具名稱
+    CC->>G: gateway__search_tools
+    G-->>CC: 找到 gateway__whoami
+    CC->>G: gateway__call_tool → gateway__whoami
+    G-->>CC: 檢查 10：和 curl 看到的一樣
     Note over CC,G: 檢查 7：放 10 分鐘再呼叫一次，仍然成功（自己續期了）
 ```
 
@@ -982,13 +989,17 @@ sequenceDiagram
    curl -si -X POST "$GW/mcp" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' | head -12
    # 登入資訊
    curl -s "$GW/.well-known/oauth-protected-resource/mcp" | jq
-   # gateway 認得我是誰
-   rpc '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gateway__whoami","arguments":{}}}' | jq .result.structuredContent
+   # client 看得到的工具：只有三個
+   rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | jq '.result.tools[].name'
+   # 找工具
+   rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway__search_tools","arguments":{"query":"who am i"}}}' | jq '.result.structuredContent.tools[].name'
+   # gateway 認得我是誰（找到的工具一律經 gateway__call_tool 呼叫）
+   rpc '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"gateway__call_tool","arguments":{"name":"gateway__whoami"}}}' | jq .result.structuredContent
    # gateway 換得到給 app-a 的 token
-   rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway__exchange_check","arguments":{"audience":"app-a"}}}' | jq .result.structuredContent
+   rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gateway__call_tool","arguments":{"name":"gateway__exchange_check","arguments":{"audience":"app-a"}}}}' | jq .result.structuredContent
    ```
 
-5. 在一台網域內的機器用 Claude Code 連（[第 8 節](#claude-code-的設定)的設定），`/mcp` 登入，請它呼叫 `gateway__whoami`。
+5. 在一台網域內的機器用 Claude Code 連（[第 8 節](#claude-code-的設定)的設定），`/mcp` 登入。**不要告訴它工具名稱**，用平常的話問（例如「幫我看 gateway 認得我是誰」、「gateway 能不能用我的身分連到 app-a」），看它會不會自己先搜尋、再呼叫。地端模型和雲端模型各試一次。
 
 **通過條件**
 
@@ -1004,16 +1015,17 @@ sequenceDiagram
 | 8 | 第一次用的人 | admin 的 Users 表出現他的帳號 |
 | 8a | **應該失敗**：沒有 `llm_gateway` `read` 角色的人 | 403 `Insufficient scope: 'read' required.`，Users 表**沒有**出現他 |
 | 9 | 現有功能 | dashboard、模型 API、`/auth/api-key` 都和之前一樣 |
+| 10 | **模型會走 meta-tool**：不提工具名稱地問，地端模型與雲端模型各一次 | 自己呼叫 `gateway__search_tools`，再用 `gateway__call_tool` 呼叫找到的工具，拿到和 curl 一樣的結果。做不到的模型先記下來：這決定階段 2 的說明文字要怎麼寫 |
+| 11 | `tools/list` | 只有三個：`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool` |
 
 ### 階段 2　第一個下游（meta-tool）
 
 **做什麼**
 
 - 下游登記（`config.toml` 的 `[mcp_servers.*]`，啟動時檢查代號不重複、不叫 `gateway`，`title` 與 `description` 必填）。
-- `tools/list`：只有 gateway 自己的工具。`gateway__search_tools` 的說明帶著這個人用得到的資料來源（太多時只列數量）。
-- `gateway__list_sources`、`gateway__search_tools`：登記的下游 ∩ 這個人有角色的 → 各自的工具目錄（快取）→ 關鍵字比對 → 回工具全名、說明、參數格式。
+- 三個 meta-tool 的外殼、關鍵字搜尋、`initialize` 的 `instructions` 已經在階段 1 做了（只有 gateway 自己這個資料來源）。這裡接上真的下游：
+- `sources_for`：登記的下游 ∩ 這個人有角色的。`catalog_for`：各自的工具目錄（快取）。搜尋與列來源不用改。
 - `gateway__call_tool`：依前綴找下游 → 再查一次角色 → 取得 token 2（快取）→ 轉發 → 原樣回傳。
-- `initialize` 的 `instructions`：一段固定的使用說明（先搜尋、再呼叫；找不到就換關鍵字）。
 - 下游用的 httpx client（獨立的連線池與逾時，不和模型的共用）。
 - 下游失敗的處理：逾時、非 200、交換被拒，各自回什麼。
 - 測試：假的下游（和現有測試用假的 vLLM 一樣），涵蓋搜尋範圍只含有角色的下游、前綴、快取、token 不外洩、token 1 絕不出現在對下游的請求裡、紀錄寫的是裡面的工具名稱。
