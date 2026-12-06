@@ -13,6 +13,43 @@
 **一句話**：同仁的 MCP client 只連 gateway 的一個端點 `POST /mcp`；gateway 依這個人在 Keycloak 的角色決定他看得到哪些下游 MCP，呼叫工具時向 Keycloak 換一張「給那個應用程式、代表這個人」的 token 再轉過去，下游用它既有的方式驗證身分、套用自己的權限。
 
 ```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 同仁
+    participant C as MCP client<br/>（Claude Code ...）
+    participant G as Gateway<br/>POST /mcp
+    participant K as Keycloak
+    participant A as App A 的 MCP
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over U,K: 一、登入（只有第一次；之後 client 自己續期）
+    U->>C: 設定一次：gateway 的 URL
+    C->>K: 開瀏覽器登入（Kerberos：不用輸入帳密）
+    K-->>C: token 1（給 gateway 的，寫著他是誰、有哪些角色）
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over C,G: 二、看得到哪些工具
+    C->>G: 有哪些工具？（token 1）
+    G->>G: 驗 token 1，看他在哪些應用程式有角色
+    G-->>C: 只列出那些應用程式的工具
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over C,A: 三、呼叫工具
+    C->>G: 呼叫 app-a__search（token 1）
+    G->>K: 拿 token 1 換一張給 App A 的
+    K-->>G: token 2（給 App A 的，同一個人）
+    G->>A: search（token 2）
+    A->>A: 照平常驗 Keycloak token<br/>只查這個人能看的資料
+    A-->>G: 結果
+    G-->>C: 結果
+    end
+```
+
+誰連到誰（同一件事的靜態圖）：
+
+```mermaid
 flowchart LR
     subgraph clients["同仁的 MCP client（先在 Keycloak 登入，拿到 token 1）"]
         cc["Claude Code"]
@@ -203,14 +240,25 @@ flowchart LR
 整個設計就是這兩張 token 的差別。
 
 ```mermaid
-flowchart LR
-    t1["token 1：client 送給 gateway<br/>────────────<br/>azp（誰去要的）: mcp-cli<br/>aud（給誰用的）: gateway-mcp<br/>preferred_username: wang<br/>resource_access:<br/>app-a = viewer<br/>app-c = editor"]
+sequenceDiagram
+    participant C as MCP client
+    participant G as Gateway
+    participant K as Keycloak
+    participant A as App A 的 MCP
 
-    ex{{"Keycloak<br/>token exchange<br/>audience = app-a"}}
+    C->>G: token 1
+    Note over C,G: token 1<br/>azp（誰去要的）= mcp-cli<br/>aud（給誰用的）= gateway-mcp<br/>preferred_username = wang<br/>角色：app-a viewer、app-c editor
 
-    t2["token 2：gateway 送給 App A<br/>────────────<br/>azp: gateway-mcp<br/>aud: app-a<br/>preferred_username: wang<br/>resource_access:<br/>app-a = viewer"]
+    G->>K: 換 token：我是 gateway-mcp（附密鑰）<br/>subject_token = token 1、audience = app-a
+    K->>K: gateway-mcp 在 token 1 的 aud 裡？<br/>wang 還啟用？在 app-a 有角色？
+    K-->>G: token 2
+    Note over G,K: token 2<br/>azp = gateway-mcp<br/>aud = app-a<br/>preferred_username = wang<br/>角色：app-a viewer
 
-    t1 -->|"gateway-mcp + 密鑰"| ex --> t2
+    G->>A: token 2
+    A-->>G: 通過：aud 是我，Keycloak 簽的，這是 wang
+
+    C-xA: 如果有人拿 token 1 直接來
+    A--xC: 拒絕：aud 不是我
 ```
 
 | | token 1 | token 2 |
@@ -267,21 +315,48 @@ sequenceDiagram
 ### 7.2 每個請求，gateway 檢查什麼
 
 ```mermaid
-flowchart LR
-    start(["POST /mcp"]) --> c1["1 開著嗎？<br/>MCP_GATEWAY_ENABLED<br/>且登入是 Keycloak"]
-    c1 -->|"是"| c2["2 有 Bearer token？"]
-    c2 -->|"有"| c3["3 Keycloak 簽的、<br/>沒過期、<br/>是 access token？"]
-    c3 -->|"是"| c4["4 aud 包含<br/>gateway-mcp？"]
-    c4 -->|"是"| c5["5 azp 在<br/>MCP_ALLOWED_CLIENTS？<br/>（沒設定 = 不限）"]
-    c5 -->|"是"| c6["6 帳號不是<br/>service account、<br/>沒被停用？"]
-    c6 -->|"是"| ok(["處理 MCP 訊息"])
+sequenceDiagram
+    participant C as MCP client
+    participant G as Gateway（get_mcp_caller）
+    participant K as Keycloak
+    participant D as gateway 的資料庫
 
-    c1 -.->|"否"| r404["404"]
-    c2 -.->|"沒有"| r401a["401<br/>附上去哪裡登入"]
-    c3 -.->|"否：API key<br/>也落在這裡"| r401b["401<br/>invalid_token"]
-    c4 -.->|"否：網頁登入的<br/>token 落在這裡"| r401b
-    c5 -.->|"否"| r403["403"]
-    c6 -.->|"否"| r403
+    C->>G: POST /mcp
+
+    G->>G: 1 MCP gateway 開著嗎？<br/>（MCP_GATEWAY_ENABLED，且登入是 Keycloak）
+    break 沒開
+        G-->>C: 404
+    end
+
+    G->>G: 2 有 Bearer token？
+    break 沒有
+        G-->>C: 401 + 去哪裡登入（WWW-Authenticate）
+    end
+
+    G-->>K: （金鑰不在快取時才讀一次）
+    G->>G: 3 Keycloak 簽的、沒過期、是 access token？
+    break 不是（API key 落在這裡）
+        G-->>C: 401 invalid_token
+    end
+
+    G->>G: 4 aud 包含 gateway-mcp？
+    break 不包含（網頁登入的 token 落在這裡）
+        G-->>C: 401 invalid_token
+    end
+
+    G->>G: 5 azp 在 MCP_ALLOWED_CLIENTS？（沒設定 = 不限）
+    break 不在
+        G-->>C: 403
+    end
+
+    G->>D: 6 找帳號（第一次來就建立）
+    D-->>G: 帳號
+    break 是 service account 的名字，或已停用
+        G-->>C: 403
+    end
+
+    G->>G: 處理 MCP 訊息
+    G-->>C: 200
 ```
 
 和其他入口的差別（[牽動的規則](#13--牽動規則)）：這裡**不查 IP 白名單、不計入錯誤 key 的鎖定**。兩者都是針對 API key 的防護；簽過的 token 猜不出來，而一間辦公室同時有幾個人的 token 過期會讓整個出口 IP 被鎖。
@@ -455,11 +530,35 @@ claude mcp add --transport http --client-id mcp-cli company https://llm.company.
 MCP 開的是 wang 在別的系統能看的資料，所以要的是 wang 本人登入的證明：他的 Keycloak token。網頁後端本來就有（使用者登入網頁時拿到的），帶過來即可，不需要 service account。兩條路各走各的：
 
 ```mermaid
-flowchart LR
-    web["聊天網頁的後端"]
-    web -->|"模型請求：service account key<br/>+ X-On-Behalf-Of: wang"| v1["/v1/chat/completions<br/>（記在 wang 的帳上）"]
-    web -->|"工具請求：wang 的 Keycloak token"| mcp["/mcp<br/>（以 wang 的身分查資料）"]
+sequenceDiagram
+    actor U as wang
+    participant W as 聊天網頁的後端
+    participant K as Keycloak
+    participant V as Gateway<br/>/v1（模型 API）
+    participant M as Gateway<br/>/mcp
+
+    U->>W: 登入網頁
+    W->>K: 網頁自己的 client（chat-web）
+    K-->>W: wang 的 token（帶 mcp scope → aud 含 gateway-mcp）
+
+    U->>W: 「幫我查上週的報告」
+    W->>M: tools/list（wang 的 Keycloak token）
+    M-->>W: wang 看得到的工具
+
+    W->>V: chat/completions + 工具清單<br/>service account key + X-On-Behalf-Of: wang
+    Note over V: 記在 wang 的帳上、扣 wang 的額度
+    V-->>W: 模型：我要呼叫 app-a__search
+
+    W->>M: tools/call app-a__search（wang 的 Keycloak token）
+    Note over M: 以 wang 的身分換 token 2、轉給 App A
+    M-->>W: wang 能看的資料
+
+    W->>V: chat/completions + 工具結果<br/>service account key + X-On-Behalf-Of: wang
+    V-->>W: 回答
+    W-->>U: 回答
 ```
+
+同一輪對話裡兩種憑證各走各的：**模型請求**用 service account key 加 `X-On-Behalf-Of`（記帳），**工具請求**用 wang 自己的 token（開資料）。
 
 ## 9. 下游 MCP 的契約
 
@@ -650,6 +749,40 @@ flowchart TB
 
 **在哪裡做**：先用一個拋棄式的 Keycloak 26.8.2 container 走一遍（不碰正式環境），再到正式的 realm 做同樣的設定。正式的 Keycloak 版本低於 26.2 時要先升級（standard token exchange 是 26.2 才正式支援）。
 
+**這一步在驗證什麼**（數字對應下面的通過條件）
+
+```mermaid
+sequenceDiagram
+    actor Y as 你（終端機 + 瀏覽器）
+    participant K as Keycloak
+    participant A as App A 既有的 API
+
+    Note over Y,K: 先在管理介面建好 gateway-mcp、mcp scope、mcp-cli（步驟 1 到 5）
+
+    Y->>K: 用 mcp-cli 登入（瀏覽器，PKCE）
+    K-->>Y: code → 換到 token 1
+    Note over Y: 檢查 1、2：azp = mcp-cli、aud 只有 gateway-mcp、角色正確
+
+    Y->>K: curl：以 gateway-mcp 的身分，拿 token 1 換 app-a
+    K-->>Y: token 2
+    Note over Y: 檢查 3、4：azp = gateway-mcp、aud = app-a、只有 app-a 的角色
+
+    Y->>A: 帶 token 2 打一個要登入的端點
+    A-->>Y: 檢查 5：200，認得是這個人
+
+    Y-xA: 帶 token 1
+    A--xY: 檢查 6：應該被拒（aud 不對）
+
+    Y-xK: 換 app-b（這個人沒有角色）
+    K--xY: 檢查 7：應該被拒
+
+    Y-xK: 拿網頁登入的 token 來換
+    K--xY: 檢查 8：應該被拒（gateway-mcp 不在它的 aud）
+
+    Y-xK: 停用這個使用者後再換
+    K--xY: 檢查 9：應該被拒
+```
+
 **步驟**
 
 1. 建 `gateway-mcp`：Client authentication On，所有流程 Off，Capability config 裡 **Standard Token Exchange** On。記下它的密鑰。
@@ -730,6 +863,44 @@ flowchart TB
 **程式**：已在 repo（見[第 10 節](#已經有的階段-1)），預設關閉，對現有功能沒有影響。
 
 **前提**：gateway 的登入已經切到 Keycloak（`SSO_PROVIDER=keycloak`）。還在 AuthCenter 的環境不會開（帳號名稱是由登入的那一方決定的，兩邊各說各話會對不起來）。
+
+**這一步在驗證什麼**（數字對應下面的通過條件）
+
+```mermaid
+sequenceDiagram
+    actor Y as 你
+    participant CC as Claude Code
+    participant N as nginx
+    participant G as Gateway
+    participant K as Keycloak
+
+    Note over Y,G: 先用 curl
+    Y->>N: POST /mcp（沒有 token）
+    N->>G: 原樣轉進來（不經 oauth2-proxy）
+    G-->>Y: 檢查 1：401 + 去哪裡登入（不是 302）
+    Y->>G: POST /mcp（API key）
+    G-->>Y: 檢查 2：401
+    Y->>G: gateway__whoami（階段 0 的 token 1）
+    G-->>Y: 檢查 3：帳號、mcp-cli、各應用程式的角色
+    Y->>G: gateway__exchange_check app-a
+    G->>K: token exchange（gateway 自己的密鑰）
+    K-->>G: token 2
+    G-->>Y: 檢查 4：換到了，aud = app-a（不顯示 token）
+    Y->>G: gateway__exchange_check app-b
+    G->>K: token exchange
+    K--xG: 拒絕
+    G-->>Y: 檢查 5：沒換到，附 Keycloak 的原因
+
+    Note over Y,K: 再用真的 client
+    Y->>CC: /mcp → 登入
+    CC->>G: POST /mcp
+    G-->>CC: 401 + 去哪裡登入
+    CC->>K: 開瀏覽器（Kerberos）
+    K-->>CC: 檢查 6：不用輸入帳密就拿到 token 1
+    CC->>G: gateway__whoami
+    G-->>CC: 和 curl 看到的一樣
+    Note over CC,G: 檢查 7：放 10 分鐘再呼叫一次，仍然成功（自己續期了）
+```
 
 **步驟**
 
