@@ -18,6 +18,13 @@ no user data, no downstream URLs.
     /v1/version  the API versions this gateway serves and the status of
               each (app/core/api_versions.py). No key: a frontend or a tool
               asks before it signs in whether it still fits this gateway.
+    /.well-known/oauth-protected-resource[/mcp]  where an MCP client signs
+              in (RFC 9728), for the MCP gateway (app/services/mcp_gateway.py);
+              404 unless that is switched on. It names the Keycloak realm,
+              which a client must learn before it has any credential.
+
+Every route that takes no credential is in this module, so there is one
+place to read what the gateway tells a stranger.
 
 `/readyz` gates on the database only. The vLLM health cache is reported for
 operators to look at but never fails the probe, for two reasons: it is
@@ -30,7 +37,7 @@ clients still get a real error) into a total one.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
@@ -40,7 +47,7 @@ from app.core.config import APP_TITLE
 from app.core.database import engine
 from app.core.logger import logger
 from app.core.server_state import all_health
-from app.services import metrics
+from app.services import mcp_gateway, metrics
 
 router = APIRouter(tags=["health"])
 
@@ -129,3 +136,45 @@ async def api_version():
     **Errors.** None of its own.
     """
     return api_versions.payload()
+
+
+@router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
+@router.get(
+    "/.well-known/oauth-protected-resource/mcp", summary="Where an MCP client signs in",
+    responses={
+        **api_docs.answers(api_docs.McpResourceMetadata),
+        404: {"description": "The MCP gateway is not switched on at this site."},
+    },
+)
+def mcp_resource_metadata(request: Request):
+    """Which authorization server issues the tokens the MCP endpoint (`POST /mcp`) accepts: what an MCP client reads after its first `401`.
+
+    **Sign-in.** None: a client asks this before it has a credential.
+
+    **Response.** OAuth 2.0 Protected Resource Metadata (RFC 9728).
+
+    | Key | Type | Meaning |
+    |---|---|---|
+    | `resource` | string | The MCP endpoint's address |
+    | `authorization_servers` | array of string | The Keycloak realm to sign in at (one entry) |
+    | `bearer_methods_supported` | array of string | `header`: the token goes in `Authorization: Bearer` |
+    | `resource_name` | string | A name for people |
+    | `scopes_supported` | array of string | The scopes a client may ask for. Absent when the site names none |
+
+    **Limits and things to know**
+
+    - Also served at `/.well-known/oauth-protected-resource`, for a client that looks there first.
+    - It reads no database and names no account, model or key.
+    - `resource` is the site's `MCP_PUBLIC_URL`, else the address the request came to.
+
+    **Errors**
+
+    | Status | When |
+    |---|---|
+    | 404 | The MCP gateway is not switched on |
+    """
+    if not mcp_gateway.is_enabled():
+        raise HTTPException(status_code=404, detail="Not found.")
+    return JSONResponse(
+        mcp_gateway.resource_metadata(str(request.base_url)), headers={"Cache-Control": "max-age=300"},
+    )

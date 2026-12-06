@@ -19,10 +19,20 @@ gw:q.security.credentials a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Which credentials are there, and which surface does each open?"@en ,
         "有哪些憑證？各自能進哪個入口？"@zh-TW ;
-    gw:involves gw:Credential , gw:ApiKey , gw:SsoSignIn , gw:Surface , gw:ModelApi , gw:AccountEndpoints , gw:Dashboard , gw:AdminPanel , gw:KeyForToken ;
+    gw:involves gw:Credential , gw:ApiKey , gw:SsoSignIn , gw:Surface , gw:ModelApi , gw:AccountEndpoints , gw:Dashboard , gw:AdminPanel , gw:KeyForToken , gw:McpGateway ;
     gw:answeredBy "docs/endpoints.md" ;
     gw:caution "The model API takes a key only; a key never opens /dashboard or /admin."@en ,
         "模型 API 只收 key；key 絕對打不開 /dashboard 或 /admin。"@zh-TW .
+
+gw:q.security.mcp a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "What opens the MCP gateway, and what does a token for it open elsewhere?"@en ,
+        "什麼憑證能進 MCP gateway？給它的 token 在別的入口能做什麼？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:SsoSignIn , gw:ApiKey , gw:HealthAndVersion ;
+    gw:answeredAt "POST /mcp" , "GET /.well-known/oauth-protected-resource/mcp" ;
+    gw:answeredBy "docs/design/mcp-gateway.md" ;
+    gw:caution "Only a Keycloak access token whose aud names the MCP audience, and it opens nothing else: the web sign-in's check wants the sign-in client, and a token that names both is refused here. The person must hold the gateway's read role, as on the dashboard, or is a 403 and gets no account. Off unless MCP_GATEWAY_ENABLED is on and sign-in is Keycloak. The person's token is never forwarded to an application: the gateway exchanges it at Keycloak for one that application accepts."@en ,
+        "只有 aud 是 MCP audience 的 Keycloak access token，而且它在別的入口都沒用：網頁登入的檢查要的是登入用的 client，兩個都寫在 aud 的 token 在這裡會被拒絕。這個人要有 gateway 的 read 角色（和 dashboard 一樣），沒有就是 403，也不建帳號。要 MCP_GATEWAY_ENABLED 打開、登入也已經是 Keycloak 才提供。使用者的 token 不會轉給應用程式：gateway 向 Keycloak 換一張該應用程式接受的 token。"@zh-TW .
 
 gw:q.security.allowlist a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
@@ -110,7 +120,7 @@ gw:cq.security.sign-in-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:sparql """
         SELECT ?answer WHERE { ?surface rdfs:subClassOf [ owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
     """ ;
-    gw:expects "Account endpoints" , "Dashboard" , "Admin panel" , "Key for a token" .
+    gw:expects "Account endpoints" , "Dashboard" , "Admin panel" , "Key for a token" , "MCP gateway" .
 
 gw:cq.security.open-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
@@ -121,7 +131,7 @@ gw:cq.security.open-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:sparql """
         SELECT ?answer WHERE { ?route a gw:Route ; gw:onSurface ?surface ; rdfs:label ?answer . FILTER(?surface IN (gw:HealthAndVersion, gw:ApiDocs)) }
     """ ;
-    gw:expects "GET /docs" , "GET /healthz" , "GET /metrics" , "GET /openapi.json" , "GET /readyz" , "GET /v1/version" .
+    gw:expects "GET /docs" , "GET /healthz" , "GET /metrics" , "GET /openapi.json" , "GET /readyz" , "GET /v1/version" , "GET /.well-known/oauth-protected-resource" , "GET /.well-known/oauth-protected-resource/mcp" .
 
 gw:cq.security.only-one-credential a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
@@ -137,4 +147,4 @@ gw:cq.security.only-one-credential a owl:NamedIndividual , gw:CompetencyQuestion
             BIND(CONCAT(?s, ": only ", ?c) AS ?answer)
         }
     """ ;
-    gw:expects "Model API: only API key" , "Dashboard: only SSO sign-in" , "Admin panel: only SSO sign-in" , "Key for a token: only SSO sign-in" .
+    gw:expects "Model API: only API key" , "Dashboard: only SSO sign-in" , "Admin panel: only SSO sign-in" , "Key for a token: only SSO sign-in" , "MCP gateway: only SSO sign-in" .

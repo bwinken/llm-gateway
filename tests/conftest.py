@@ -27,6 +27,8 @@ os.environ["CLIENT_RULE_MAIL_PAUSE_S"] = "0"
 # on: a developer's .env must not put it on the admin page of every test.
 os.environ["OFFBOARDING_MODE"] = ""
 os.environ["UNUSED_KEY_MODE"] = ""
+# The MCP gateway (beta) stays off unless a test turns it on, for the same reason.
+os.environ["MCP_GATEWAY_ENABLED"] = ""
 
 from datetime import datetime, timedelta, timezone
 
@@ -401,7 +403,9 @@ def _build_test_app() -> FastAPI:
         patch("app.core.config.BEDROCK_MODELS", TEST_BEDROCK_MODELS),
         patch("app.core.config.BEDROCK_FALLBACK_MAP", TEST_BEDROCK_FALLBACK_MAP),
     ):
-        from app.routers import account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, v1_api, web_ui
+        from app.routers import (
+            account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui,
+        )
 
     test_app = FastAPI(lifespan=_noop_lifespan)
 
@@ -425,6 +429,7 @@ def _build_test_app() -> FastAPI:
     test_app.include_router(account_api.router)
     test_app.include_router(azure_api.router)
     test_app.include_router(aws_api.router)
+    test_app.include_router(mcp_api.router)
     test_app.include_router(admin.router)
     from app.core import static_assets
     static_assets.mount(test_app)

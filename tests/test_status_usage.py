@@ -137,7 +137,7 @@ class TestDocsGroups:
                     assert refused, where
                     for code in refused:
                         assert operation["responses"][code]["description"], (where, code)
-        assert groups == {"account": 9, "v1": 22, "azure": 10, "aws": 8, "auth": 1, "health": 1, "web": 15}
+        assert groups == {"account": 9, "v1": 22, "azure": 10, "aws": 8, "auth": 1, "mcp": 1, "health": 2, "web": 15}
 
     def test_the_model_api_says_what_any_of_its_routes_can_refuse(self, client):
         paths = client.get("/openapi.json").json()["paths"]

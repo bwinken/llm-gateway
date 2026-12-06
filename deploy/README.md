@@ -22,6 +22,7 @@ Browser / API client → Nginx (:443, TLS)
                ├─ /azure/*             → Gateway               ← API key auth (Azure OpenAI backend)
                ├─ /aws/*               → Gateway               ← API key auth (AWS Bedrock backend)
                ├─ /auth/*              → Gateway               ← AuthCenter token in, API key out (terminal tools)
+               ├─ = /mcp, /.well-known/oauth-protected-resource → Gateway ← MCP gateway (beta, off by default): Keycloak token; a 401, never a redirect
                ├─ /healthz, /readyz    → Gateway               ← no auth (probes)
                ├─ /static/             → files on disk
                └─ /*                   → auth_request → oauth2-proxy validation

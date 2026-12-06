@@ -47,6 +47,7 @@ SURFACE_OF_MODULE = {
     "app.routers.aws_api": "ModelApi",
     "app.routers.account_api": "AccountEndpoints",
     "app.routers.auth_api": "KeyForToken",
+    "app.routers.mcp_api": "McpGateway",
     "app.routers.web_ui": "WelcomePages",
     "app.routers.health_api": "HealthAndVersion",
     "app.routers.dashboard": "Dashboard",
