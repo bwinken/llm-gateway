@@ -31,6 +31,15 @@ gw:q.operations.congestion a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:PeakOverflow , gw:ConcurrencyPool , gw:ConcurrencyLimit , gw:OffPeak ;
     gw:answeredAt "GET /admin" , "POST /admin/overflow" .
 
+gw:q.operations.mcp-preflight a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Is everything the MCP gateway depends on set up, before a real client is tried?"@en ,
+        "在用真的 client 試之前，MCP gateway 需要的設定都對了嗎？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:SsoSignIn ;
+    gw:answeredBy "scripts/mcp_preflight.py" , "docs/design/mcp-gateway.md" ;
+    gw:caution "The script reads only and never calls the endpoint with a token. It covers the settings, the realm, the gateway's client and secret, the Keycloak clients, the endpoint as nginx answers it without a credential, and with --token one person's token by the endpoint's own check (--exchange asks Keycloak for the token an application would be sent). What it could not check is a skip, never an ok."@en ,
+        "這支腳本只讀不寫，也不會帶 token 去打端點。檢查設定、realm、gateway 的 client 與密鑰、Keycloak 上的 client、nginx 沒帶憑證時怎麼回，加上 --token 就用端點自己的檢查看一個人的 token（--exchange 再向 Keycloak 換應用程式會收到的那張）。沒辦法檢查的項目標 skip，不會標 ok。"@zh-TW .
+
 gw:q.operations.jobs a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.operations ;
     rdfs:label "Are the background jobs and the usage rollup running?"@en ,

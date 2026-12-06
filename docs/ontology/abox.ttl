@@ -1095,7 +1095,7 @@ gw:Machine gw:implementedIn gw:mod.app.services.client_events ;
     gw:inTable gw:table.client_events .
 
 gw:McpGateway gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/mcp> ;
-    gw:implementedIn gw:mod.app.core.keycloak , gw:mod.app.routers.mcp_api , gw:mod.app.services.mcp_gateway .
+    gw:implementedIn gw:mod.app.core.keycloak , gw:mod.app.routers.mcp_api , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_preflight .
 
 gw:ModelAlias gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/models> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/models> ;
     gw:implementedIn gw:mod.app.core.config , gw:mod.app.services.model_catalog , gw:mod.app.services.model_order .
@@ -1656,6 +1656,11 @@ gw:mod.app.services.mcp_gateway a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_gateway.py" ;
     rdfs:label "app/services/mcp_gateway.py" .
+
+gw:mod.app.services.mcp_preflight a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_preflight.py" ;
+    rdfs:label "app/services/mcp_preflight.py" .
 
 gw:mod.app.services.metrics a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

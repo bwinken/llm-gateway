@@ -326,7 +326,21 @@ Neither returns a token, and the exchange calls nothing in the application. `mcp
 
 **What it does not do yet.** No downstream server is registered or forwarded to (the catalogue holds the gateway's own two tools), nothing is cached, nothing is written to the audit log, and there is no admin page: phases 2 and later in the design. Nothing is billed, and a tool call logs the user, the signing-in client, the tool's name and whether it succeeded, never its arguments or result.
 
-`tests/test_mcp_gateway.py`.
+**Preflight (`app/services/mcp_preflight.py`, `scripts/mcp_preflight.py`).** A script for the person setting it up, run on the gateway host before a real client is tried and again when one does not get through. It reads and never writes, and nothing of it runs in the gateway. Per check `ok` / `WARN` / `FAIL` / `todo` (not done yet) / `skip` (could not be checked, with the reason), each with what to do; the exit status is 1 only when something failed.
+
+| Area | What is asked | With |
+|---|---|---|
+| settings | The `MCP_*` values; whether the gateway serves the endpoint with them | `mcp_gateway.unavailable_reason` |
+| realm | Where a client finds the authorization server's endpoints (the RFC 8414 address and the two OpenID ones; only the last answering is said, with Claude Code's `oauth.authServerMetadataUrl`), PKCE `S256`, the token-exchange grant, the token endpoint the realm publishes against the one the gateway calls | the realm's published document |
+| secret | Whether Keycloak accepts the gateway's client and secret | `mcp_gateway.exchange` with a made-up subject token: a refusal of the client (401, `invalid_client`) is the secret's, any other refusal means the client was accepted. Nothing can be issued |
+| clients | The audience client (confidential, no sign-in flows, standard token exchange) and each client in `MCP_ALLOWED_CLIENTS` (enabled, standard flow, PKCE and a loopback redirect for a public one, no wildcard redirect, *Full scope allowed* off, the built-in `roles` scope not a default) | the Admin API, with the leaver check's client (`OFFBOARDING_KEYCLOAK_*` plus `view-clients`); a `skip` without it |
+| endpoint | `POST <url>` without a credential is a 401 naming `resource_metadata` (a redirect: nginx sends the path to the web sign-in; a 404: the running gateway does not serve it); the metadata's `resource` is the address people configure and its realm is this one | `--url`, else `MCP_PUBLIC_URL`; redirects not followed. No token is ever sent: a first use would create the person's account |
+| token (`--token FILE`) | Claim by claim (`iss`, `typ`, `aud` with the MCP audience and without the web sign-in's client, `azp`, the username, the gateway's `read` role, the applications' roles, lifetime, expiry), then the endpoint's own verdict, that the web sign-in refuses it, and what account the name finds here | `keycloak.decode_for`, `mcp_gateway.sign_in_refusal`, `keycloak.decode`. The console's *Evaluate* JSON is read claim by claim only (no signature: a `skip`) |
+| exchange (`--exchange <application>`, repeatable) | Whether Keycloak exchanges that token for the application, and what is in the result: `aud` the application alone, `azp` the gateway's client, the same person, their roles there | `mcp_gateway.exchange`, only for a token the gateway lets in. Nothing is sent to the application |
+
+A token, the token it was exchanged for, a secret and Keycloak's response body are in no line. Keycloak's certificate and the web sign-in's client are the [Keycloak preflight](#keycloak-preflight-appservicessso_preflightpy)'s.
+
+`tests/test_mcp_gateway.py`, `tests/test_mcp_preflight.py`.
 
 <!-- Backends -->
 

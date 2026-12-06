@@ -55,11 +55,6 @@ _bearer = HTTPBearer(auto_error=False)
 
 _MAX_BODY_BYTES = 1_000_000
 
-# Who may use the gateway at all, as on the web UI (``get_web_user`` with
-# ``scopes=["read"]``, which ``admin`` also satisfies): a role of the web
-# sign-in's client, which the MCP token must carry too.
-_GATEWAY_ROLES = frozenset({"read", "admin"})
-
 
 def _unauthorized(request: Request, detail: str, *, invalid: bool) -> HTTPException:
     challenge = f'Bearer resource_metadata="{mcp_gateway.metadata_url(str(request.base_url))}"'
@@ -109,14 +104,16 @@ def get_mcp_caller(
     if payload is None:
         raise _unauthorized(request, "Invalid access token.", invalid=True)
     client = payload.get("client") or ""
-    if s["allowed_clients"] and client not in s["allowed_clients"]:
+    # The rules are the service's (``sign_in_refusal``), which the preflight
+    # asks too; here each becomes its answer and its log line.
+    refused = mcp_gateway.sign_in_refusal(payload, s)
+    if refused == mcp_gateway.REFUSED_CLIENT:
         logger.warning("MCP sign-in rejected: client not accepted | user={} client={!r}", payload["sub"], client)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The program that signed you in is not one this gateway accepts.",
         )
-
-    if s["sign_in_client"] in payload["audiences"]:
+    if refused == mcp_gateway.REFUSED_WEB_SIGN_IN:
         logger.error(
             "MCP sign-in rejected: the token's aud also names the web sign-in client '{}' | user={} client={!r}. "
             "Such a token opens the dashboard's data and POST /auth/api-key: take the 'roles' client scope "
@@ -127,7 +124,7 @@ def get_mcp_caller(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This token would also pass as a web sign-in. The realm's set-up for MCP needs correcting.",
         )
-    if not _GATEWAY_ROLES & set(payload["roles"].get(s["sign_in_client"], [])):
+    if refused is not None:
         logger.warning("MCP sign-in rejected: no 'read' role | user={} client={!r}", payload["sub"], client)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: 'read' required.")
 

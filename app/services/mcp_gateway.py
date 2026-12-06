@@ -229,6 +229,39 @@ def caller_from(payload: dict, token: str) -> Caller:
     )
 
 
+# Who may use the gateway at all, as on the web UI (``get_web_user`` with
+# ``scopes=["read"]``, which ``admin`` also satisfies): a role of the web
+# sign-in's client, which the MCP token must carry too.
+GATEWAY_ROLES = frozenset({"read", "admin"})
+
+# Why a token that verified for the MCP audience is still not let in.
+REFUSED_CLIENT = "client"            # signed in by a program MCP_ALLOWED_CLIENTS does not name
+REFUSED_WEB_SIGN_IN = "web_sign_in"  # its aud also names the web sign-in's client
+REFUSED_NO_READ = "no_read"          # the person lacks the gateway's read role
+
+
+def sign_in_refusal(payload: dict, s: dict[str, Any] | None = None) -> str | None:
+    """Why the person a verified token names is not let in, or None.
+    ``payload`` is what ``keycloak.decode_for`` returns. The endpoint's auth
+    and the preflight both ask here, so they cannot disagree.
+
+    Who gets in is who gets into the gateway's web UI: the person holds the
+    ``read`` (or ``admin``) role of the web sign-in's client, read from this
+    token. The token carries those roles and still must not *be* a web
+    sign-in: one whose ``aud`` also names that client would open the
+    dashboard's data and ``POST /auth/api-key`` from wherever an MCP client
+    keeps it, so it is refused whatever its roles say.
+    """
+    s = s or settings()
+    if s["allowed_clients"] and (payload.get("client") or "") not in s["allowed_clients"]:
+        return REFUSED_CLIENT
+    if s["sign_in_client"] in (payload.get("audiences") or ()):
+        return REFUSED_WEB_SIGN_IN
+    if not GATEWAY_ROLES & set((payload.get("roles") or {}).get(s["sign_in_client"], [])):
+        return REFUSED_NO_READ
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Token exchange (RFC 8693)
 # ---------------------------------------------------------------------------

@@ -674,6 +674,8 @@ flowchart TB
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，差別只在 token 要發給誰 |
 | `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
 | `tests/test_mcp_gateway.py` | 用真的 RS256 簽章測：誰進得來、誰進不來、協定、交換、不外洩 token |
+| `app/services/mcp_preflight.py`、`scripts/mcp_preflight.py` | 設定檢查（只讀不寫，不在 gateway 裡執行）：設定、realm、密鑰、Keycloak 上的 client、nginx、一張真的 token、換 token。判斷 token 放不放行用的是端點自己的函式（`mcp_gateway.sign_in_refusal`），兩邊不會說不一樣的話 |
+| `tests/test_mcp_preflight.py` | 每一項檢查的每一種結果；preflight 對一張 token 的判斷和 `POST /mcp` 的一致 |
 
 設定（全部在 `.env`，說明見 `.env.example`）：
 
@@ -915,6 +917,16 @@ sequenceDiagram
 | 8 | **應該失敗**：用網頁登入（`llm_gateway`）拿到的 token 當 subject_token | 被拒：`gateway-mcp` 不在它的 `aud` 裡 |
 | 9 | **應該失敗**：在 Keycloak 停用這個使用者後再換一次 | 被拒 |
 
+**用 preflight 一次看完**：上面第 1 到 4、7、8 點，gateway 主機上的 `scripts/mcp_preflight.py` 可以代勞（它只讀不寫，`MCP_GATEWAY_ENABLED` 還沒開也能跑）。把 token 1 存成檔案（不要貼在命令列上）：
+
+```bash
+umask 077; printf '%s' "$T1" > /tmp/t1.txt
+uv run python scripts/mcp_preflight.py --token /tmp/t1.txt --exchange app-a --exchange app-b
+rm /tmp/t1.txt
+```
+
+它逐項列出 token 1 的 `aud`、`azp`、gateway 的 `read` 角色、各應用程式的角色，用 gateway 自己的檢查判斷放不放行，再以 `gateway-mcp` 的身分向 Keycloak 換 app-a、app-b 的 token 並說明換到的內容（不顯示任何 token）。app-b 那一行應該是 `FAIL`（第 7 點：這個人在 app-b 沒有角色），其餘不該有 `FAIL`。第 5、6 點（應用程式收不收）仍要自己用 `curl` 打應用程式。
+
 第 5 點沒過最常見的原因是應用程式檢查 `azp` 等於自己。那是[Q1](#14-未決問題)，要和應用程式團隊談（改成檢查 `aud`），不是改 gateway。
 
 ### 階段 1　gateway 最小端點（程式已完成，待部署驗證）
@@ -979,7 +991,15 @@ sequenceDiagram
 
 2. nginx 加上範例設定裡的 `location = /mcp` 和 `location ^~ /.well-known/oauth-protected-resource`（只在 443），reload。
 3. 重啟 gateway，log 應該有一行 `MCP gateway (beta): on | audience=gateway-mcp ...`。
-4. 用 `curl` 先驗（沿用階段 0 的 `$T1`）：
+4. 先跑 preflight（只讀不寫；細節見 [docs/architecture.md](../architecture.md#mcp-gateway-appservicesmcp_gatewaypy)）：
+
+   ```bash
+   uv run python scripts/mcp_preflight.py --url https://llm.company.com/mcp
+   ```
+
+   它檢查設定、realm 公布的資訊、`gateway-mcp` 的密鑰 Keycloak 收不收、Keycloak 上兩種 client 的設定（要有離職檢查用的 client 加 `view-clients`，沒有就標 `skip`），以及 nginx：沒帶憑證打 `/mcp` 要是 401 而不是被導去網頁登入，登入資訊裡的位址要和大家設定的位址一樣。有 `FAIL` 先修，再往下。加上 `--token <檔案>` 和 `--exchange app-a` 就連 token 1 和換 token 2 一起檢查（階段 0 的說明）。
+
+5. 用 `curl` 再驗（沿用階段 0 的 `$T1`）：
 
    ```bash
    GW=https://llm.company.com
@@ -999,7 +1019,7 @@ sequenceDiagram
    rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gateway__call_tool","arguments":{"name":"gateway__exchange_check","arguments":{"audience":"app-a"}}}}' | jq .result.structuredContent
    ```
 
-5. 在一台網域內的機器用 Claude Code 連（[第 8 節](#claude-code-的設定)的設定），`/mcp` 登入。**不要告訴它工具名稱**，用平常的話問（例如「幫我看 gateway 認得我是誰」、「gateway 能不能用我的身分連到 app-a」），看它會不會自己先搜尋、再呼叫。地端模型和雲端模型各試一次。
+6. 在一台網域內的機器用 Claude Code 連（[第 8 節](#claude-code-的設定)的設定），`/mcp` 登入。**不要告訴它工具名稱**，用平常的話問（例如「幫我看 gateway 認得我是誰」、「gateway 能不能用我的身分連到 app-a」），看它會不會自己先搜尋、再呼叫。地端模型和雲端模型各試一次。
 
 **通過條件**
 
@@ -1054,7 +1074,7 @@ sequenceDiagram
 - 工具呼叫紀錄（表、保存期限、管理頁查詢與匯出）。
 - Prometheus 指標：每個下游的呼叫數、錯誤數、耗時（label 是下游代號和結果，**不是**使用者、也不是工具名稱以外 client 送來的字串）。
 - 每人的並行上限。
-- `scripts/keycloak_preflight.py` 加上 MCP 的檢查（`gateway-mcp` 存在、開了 token exchange、`mcp` scope 的 mapper）。
+- `scripts/mcp_preflight.py`（已在 repo）加上下游的檢查：每個登記的下游連不連得上、換不換得到它的 token。
 - 開放給幾位同仁試用，收集問題。
 
 **通過條件**：管理者能回答「上週誰透過哪個 client 用了哪個下游、幾次、失敗幾次」；某個下游異常時在管理頁看得出來。
