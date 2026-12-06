@@ -115,7 +115,16 @@ def is_enabled() -> bool:
 
 
 def log_status() -> None:
-    """One line at startup: served or not, and why not when it was asked for."""
+    """One line at startup: served or not, and why not when it was asked for.
+    Called from the lifespan, so it never raises: a beta that is off by
+    default must not be able to stop the gateway from starting."""
+    try:
+        _log_status()
+    except Exception as exc:
+        logger.error("MCP gateway (beta): its settings could not be read ({}); it is not served", type(exc).__name__)
+
+
+def _log_status() -> None:
     s = settings()
     reason = unavailable_reason(s)
     if reason is None:

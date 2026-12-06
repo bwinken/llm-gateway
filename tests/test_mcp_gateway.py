@@ -139,6 +139,12 @@ class TestOffUnlessSwitchedOn:
             mcp_gateway.log_status()  # off and not asked for: nothing to say
         assert not log.error.called and not log.info.called
 
+    def test_settings_that_cannot_be_read_do_not_stop_the_start(self, mcp_env):
+        with patch.object(mcp_gateway, "settings", side_effect=RuntimeError("boom")), \
+                patch.object(mcp_gateway, "logger") as log:
+            mcp_gateway.log_status()  # the lifespan calls this before the database is opened
+        assert log.error.called
+
 
 class TestWhereAClientSignsIn:
     def test_no_token_is_a_401_that_names_the_metadata(self, client, mcp_env):
