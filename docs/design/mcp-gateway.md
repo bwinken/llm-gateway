@@ -1,0 +1,878 @@
+# MCP Gateway 設計（beta）
+
+| | |
+|---|---|
+| **狀態** | 階段 1 的程式已在 repo 裡（預設關閉）；階段 0（Keycloak 驗證）待執行 |
+| **日期** | 2026-12-06 |
+| **Roadmap** | [MCP-1](../roadmap.md#主題mcp-gateway) |
+| **今天程式實際做的事** | [architecture.md 的 MCP gateway 章節](../architecture.md#mcp-gateway-appservicesmcp_gatewaypy)（英文，跟著程式改） |
+| **這份文件** | 為什麼這樣設計、整體怎麼運作、分幾個階段做完。設計會變；變的時候改這裡 |
+
+## 1. 一頁看懂
+
+**一句話**：同仁的 MCP client 只連 gateway 的一個端點 `POST /mcp`；gateway 依這個人在 Keycloak 的角色決定他看得到哪些下游 MCP，呼叫工具時向 Keycloak 換一張「給那個應用程式、代表這個人」的 token 再轉過去，下游用它既有的方式驗證身分、套用自己的權限。
+
+```mermaid
+flowchart LR
+    subgraph clients["同仁的 MCP client（先在 Keycloak 登入，拿到 token 1）"]
+        cc["Claude Code"]
+        cd["Claude Desktop"]
+        web["自己寫的網頁<br/>（類 ChatGPT）"]
+    end
+
+    subgraph gw["LLM Gateway"]
+        mcp["POST /mcp<br/>單一入口：驗證、過濾、轉發、記錄"]
+    end
+
+    kc[("Keycloak<br/>登入、角色、換 token")]
+
+    subgraph down["下游 MCP（各自獨立的 process）"]
+        a["App A 的 MCP"]
+        b["App B 的 MCP"]
+        c["App C 的 MCP"]
+    end
+
+    cc -->|"token 1"| mcp
+    cd -->|"token 1"| mcp
+    web -->|"token 1"| mcp
+    mcp <-->|"token 1 換 token 2"| kc
+    mcp -->|"token 2（給 App A）"| a
+    mcp -->|"token 2（給 App B）"| b
+    mcp -.->|"這個人沒有角色：不顯示、不轉發"| c
+```
+
+三個重點：
+
+1. **使用者只設定一次、只登入一次。** 一個 URL、一個 client id；登入走瀏覽器，Keycloak 已接 Kerberos，網域內的機器不用輸入帳密。
+2. **gateway 不發 token、不存密碼、不自己定義權限。** 登入是 Keycloak 的，權限是各應用程式在 Keycloak 上既有的 client role，資料層級的權限留在下游。gateway 只做「導流和管控」。
+3. **使用者的 token 不會被轉給下游。** gateway 用它向 Keycloak 換一張只給該應用程式的 token（token exchange，RFC 8693）。下游看到的是一張普通的 Keycloak token，寫著這個人是誰。
+
+### 現在做到哪裡
+
+```mermaid
+flowchart LR
+    p0["階段 0<br/>Keycloak 設定與驗證<br/>（不寫程式）"]
+    p1["階段 1<br/>gateway 最小端點<br/>登入 + 診斷工具"]
+    p2["階段 2<br/>第一個下游<br/>列工具、轉發"]
+    p3["階段 3<br/>管理、稽核、指標"]
+    p4["階段 4<br/>擴大：更多 client 與下游"]
+
+    p0 --> p1 --> p2 --> p3 --> p4
+
+    classDef done stroke-width:3px
+    classDef next stroke-dasharray:6 4
+    class p1 done
+    class p0,p2,p3,p4 next
+```
+
+粗框是**程式已經寫好**的部分（階段 1，預設關閉）；虛線是還沒做的。階段 0 不需要 gateway，階段 1 的端點就是為了讓階段 0 之後能用真的 client 驗證整條路。各階段的內容與通過條件在[第 12 節](#12-分階段執行)。
+
+## 2. 目標與非目標
+
+**目標（beta）**
+
+- 所有 MCP client 連同一個端點，不必每個人自己找、自己裝各個 MCP。
+- 只有具備權限的人看得到某個下游的工具，也只有他們的呼叫會被轉過去。
+- 下游知道呼叫者是誰（可驗證，不是 gateway 口頭說的），自己決定他能查哪些資料。
+- gateway 與下游之間是一個標準的認證協定，不是自己發明的 header。
+- 使用者端越簡單越好；複雜度留在 gateway 和 Keycloak。
+
+**非目標（beta 不做）**
+
+| 不做 | 為什麼 / 什麼時候再看 |
+|---|---|
+| 用 API key 連 MCP | key 沒有期限，而 MCP 開的是「這個人在別的系統能看的資料」。見[決策 D2](#3-決策紀錄) |
+| gateway 自己當 OAuth 授權伺服器 | 能做，但等於自己維護一套登入。有外部軟體連不上 Keycloak 時再評估（決策 D3） |
+| 動態註冊 client（DCR） | Keycloak 預設等於關閉，打開要處理信任來源與清理。先用預先建立的 client（決策 D5） |
+| 工具搜尋（tool search）式的 meta-tool | 下游少的時候直接列出比較單純。工具數量多到影響模型選擇時再做 |
+| 本機（stdio）的 MCP | 下游全部是 remote MCP |
+| resources、prompts、sampling、伺服器主動推送（SSE） | 先只做 tools，而且無狀態 |
+| 計費、額度 | MCP 呼叫不經過模型，不計費。之後要限流再加（階段 3） |
+| 沒有人在場的程式（排程、`claude -p`） | 它們跑不了瀏覽器登入。之後用 service account 的 client credentials 另外設計 |
+
+## 3. 決策紀錄
+
+討論過程中每個岔路選了哪一邊、為什麼。**之後要改其中一項，先回來看當初否決另一邊的理由還成不成立。**
+
+| # | 問題 | 決定 | 否決的做法 | 理由 |
+|---|---|---|---|---|
+| D1 | 使用者面對幾個 MCP？ | **一個**：gateway 的 `/mcp`，把有權限的下游工具攤平成 `<server>__<tool>` | 每個人自己挑下游、各自設定 | 設定一次；權限與紀錄集中 |
+| D2 | 使用者用什麼驗證？ | **Keycloak access token** | gateway 的 API key | 已全面轉 Keycloak；token 短效、帶角色、離職即失效；key 沒期限，外洩就等於那個人在所有下游的資料 |
+| D3 | 誰是授權伺服器？ | **A：Keycloak**。gateway 只驗證 token（resource server） | B：gateway 包一層，自己當授權伺服器再轉給 Keycloak | A 是標準做法、gateway 不保管任何登入狀態；B 多一套要維護的登入與 token。B 只在「client 連不到 Keycloak」時才有價值 |
+| D4 | 一個 client 一個 client id？ | **所有 MCP client 共用一個**公開 client `mcp-cli` | Claude Code、Claude Desktop 各一個 | 使用者兩邊的設定一樣；client id 只代表「哪一類程式」，不代表人。loopback 轉址 Keycloak 不比對 port，所以共用可行 |
+| D5 | client 怎麼註冊？ | **預先建立**，把 client id 寫在設定裡發給使用者 | 動態註冊（DCR）；CIMD | Keycloak 的匿名 DCR 預設不可用（要設信任來源、有 200 個上限、強制同意畫面、不會自動清理）；CIMD 是實驗功能 |
+| D6 | `mcp-cli` 和 `gateway-mcp` 為什麼分開？ | **兩個 client**：`mcp-cli` 給人登入（公開、沒有密鑰），`gateway-mcp` 代表 gateway 這個資源（機密、有密鑰、沒有人用它登入） | 共用一個；或直接用網頁登入的 `llm_gateway` | 換 token 的一方必須是機密 client，而且必須在 token 1 的 `aud` 裡；裝在每個人電腦上的程式不能有密鑰。也因此 MCP 的 token 打不開 dashboard，反之亦然 |
+| D7 | 權限定義在哪裡？ | **沿用各應用程式在 Keycloak 既有的 client role**：token 裡有 `resource_access.app-a.roles` 就看得到 App A | gateway 自己一張「誰能用哪個 MCP」的表 | 不必維護第二份權限；應用程式的管理者照原本的方式給角色。是 N + M 個設定，不是 N × M |
+| D8 | gateway 怎麼向下游證明「這是誰」？ | **Keycloak token exchange（RFC 8693）**：換一張 `aud` = 該應用程式的 token | (a) 把使用者的 token 原樣轉過去；(b) gateway 自己簽一張 JWT；(c) `X-On-Behalf-Of` 之類的 header | (a) 是 MCP 規格明文禁止的 token passthrough；(b) 下游得多信任一把 gateway 的金鑰，而它們本來就在驗 Keycloak 的 token；(c) 只是 gateway 的一句話，無法驗證 |
+| D9 | 下游的 MCP 放哪裡？ | **各自獨立的 process**，gateway 只導流和管控 | 掛在 gateway 的 process 裡 | 各團隊自己部署、自己掛掉不影響別人；gateway 不載入別人的程式 |
+| D10 | 程式放哪裡？ | **同一個 gateway process**，自己的 router、自己的 nginx location，預設關閉 | 另開一個服務 | beta 階段共用帳號、登入檢查、部署；之後流量大再拆 |
+| D11 | `X-On-Behalf-Of` 用在 MCP 嗎？ | **不用**。它只給模型 API | 讓網頁後端用 service account key + header 連 MCP | 那個 header 是「應用程式說這是誰」，適合記帳，不適合開資料。網頁後端改帶使用者自己的 Keycloak token |
+| D12 | 有狀態還是無狀態？ | **無狀態**：每個 POST 一個 JSON 回應，不發 session id | 有 session、SSE 串流 | gateway 多個 worker，session 需要黏著路由。代價見[第 9 節](#9-下游-mcp-的契約) |
+
+## 4. 角色與名詞
+
+| 名詞 | 是什麼 | 例子 |
+|---|---|---|
+| **MCP client** | 使用者手上那個會呼叫工具的程式 | Claude Code、Claude Desktop、自己寫的聊天網頁的後端 |
+| **gateway** | 這個 repo。對 client 來說是一個 MCP server；對下游來說是一個 MCP client | `https://llm.company.com/mcp` |
+| **下游 MCP** | 某個應用程式自己開的 remote MCP server | App A 的 `https://app-a.company.com/mcp` |
+| **Keycloak client** | Keycloak 裡的一筆「程式」登記。**不是人**，是「哪個程式來要 token」或「token 是給哪個程式的」 | `mcp-cli`、`gateway-mcp`、`app-a` |
+| **client id** | 那筆登記的名字 | `mcp-cli` |
+| **`azp`** | token 裡的欄位：**誰去要這張 token**（authorized party） | token 1 是 `mcp-cli`；token 2 是 `gateway-mcp` |
+| **`aud`** | token 裡的欄位：**這張 token 是給誰用的**（audience）。收到的人要確認自己在裡面 | token 1 是 `gateway-mcp`；token 2 是 `app-a` |
+| **client role** | 某個人在某個應用程式裡的角色，定義在該應用程式的 Keycloak client 上 | 王小明在 `app-a` 是 `viewer` |
+| **token 1** | 使用者登入後 client 拿到、送給 gateway 的 access token | `azp=mcp-cli`、`aud=gateway-mcp` |
+| **token 2** | gateway 拿 token 1 向 Keycloak 換來、送給下游的 access token | `azp=gateway-mcp`、`aud=app-a` |
+
+## 5. Keycloak 裡有什麼
+
+全部在**同一個 realm**。既有的東西（網頁登入的 `llm_gateway`、各應用程式的 client 與角色）不動；新增三樣：兩個 client、一個 client scope。
+
+```mermaid
+flowchart TB
+    subgraph realm["Keycloak realm（同一個）"]
+        direction TB
+
+        subgraph existing["既有，不動"]
+            lg["llm_gateway<br/>網頁登入（oauth2-proxy）"]
+            appa["app-a<br/>roles: viewer, editor"]
+            appb["app-b<br/>roles: reader"]
+            appc["app-c<br/>roles: editor"]
+        end
+
+        subgraph added["新增"]
+            cli["mcp-cli<br/>公開 client，PKCE<br/>給人登入用"]
+            scope["client scope: mcp<br/>1. 把 gateway-mcp 放進 aud<br/>2. 帶出 app-a/b/c 的角色"]
+            gm["gateway-mcp<br/>機密 client（有密鑰）<br/>開啟 Standard token exchange<br/>沒有人用它登入"]
+        end
+
+        cli -->|"預設帶這個 scope"| scope
+        scope -->|"aud"| gm
+        scope -.->|"角色對應"| appa
+        scope -.->|"角色對應"| appb
+        scope -.->|"角色對應"| appc
+        gm -.->|"可以為這些 client 換 token"| appa
+        gm -.-> appb
+        gm -.-> appc
+    end
+
+    user(["王小明<br/>app-a: viewer<br/>app-c: editor"])
+    user -->|"用它登入"| cli
+```
+
+### 為什麼不會變成 N × M
+
+擔心的是「每個 client × 每個下游都要設定一次」。實際上每樣東西只登記一次：
+
+```mermaid
+flowchart LR
+    subgraph n["N 種 client：各登記一次"]
+        c1["mcp-cli<br/>（Claude Code + Desktop）"]
+        c2["chat-web<br/>（自己寫的網頁）"]
+    end
+    s["client scope: mcp"]
+    subgraph m["M 個下游：各登記一次"]
+        d1["app-a"]
+        d2["app-b"]
+        d3["app-c"]
+    end
+    c1 --> s
+    c2 --> s
+    s --> d1
+    s --> d2
+    s --> d3
+```
+
+- 新增一種 client：建一個 client，把 `mcp` scope 指給它。**不必碰任何下游。**
+- 新增一個下游：把它的角色加進 `mcp` scope 的對應、在 gateway 的設定加一筆。**不必碰任何 client。**
+- 給某人某個下游的權限：在該應用程式的 client 上給他角色，和今天給網頁權限的動作一樣。
+
+### 每個 client 的設定
+
+| Client | 類型 | 重點設定 | 為什麼 |
+|---|---|---|---|
+| `mcp-cli` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `mcp`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `gateway-mcp`（那個 scope 的 audience resolve 會把有角色的應用程式都加進 `aud`，token 1 就能直接拿去打 App A） |
+| `gateway-mcp` | 機密（Client authentication **On**） | 所有登入流程 **Off**；**Standard token exchange On**；保留預設的 `roles` scope；能取得 app-a/b/c 的角色（把 `mcp` scope 也指給它，或在它的 scope 分頁逐一對應） | 它是 token 1 的 audience，也是換 token 的請求者。token 2 的內容是照**這個** client 的 scope 算出來的，所以它要拿得到下游的角色 |
+| `mcp`（client scope） | Default | Mapper 1：Audience → `gateway-mcp`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 app-a/b/c 的角色 | 一個 scope 同時決定「token 是給 gateway 的」和「帶哪些應用程式的角色」 |
+| `app-a` … | 既有 | 不動。**要確認的只有一件事**：它驗證 token 時看的是 `aud` 包含自己（token 2 會符合），而不是 `azp` 等於自己（token 2 的 `azp` 是 `gateway-mcp`，不會符合） | 見[未決問題 Q1](#14-未決問題) |
+
+逐步操作與每一步怎麼驗證在[階段 0](#階段-0keycloak-設定與驗證不寫程式)。
+
+## 6. 兩張 token
+
+整個設計就是這兩張 token 的差別。
+
+```mermaid
+flowchart LR
+    t1["token 1：client 送給 gateway<br/>────────────<br/>azp（誰去要的）: mcp-cli<br/>aud（給誰用的）: gateway-mcp<br/>preferred_username: wang<br/>resource_access:<br/>app-a = viewer<br/>app-c = editor"]
+
+    ex{{"Keycloak<br/>token exchange<br/>audience = app-a"}}
+
+    t2["token 2：gateway 送給 App A<br/>────────────<br/>azp: gateway-mcp<br/>aud: app-a<br/>preferred_username: wang<br/>resource_access:<br/>app-a = viewer"]
+
+    t1 -->|"gateway-mcp + 密鑰"| ex --> t2
+```
+
+| | token 1 | token 2 |
+|---|---|---|
+| 誰拿到 | 使用者的 MCP client | gateway（只在記憶體裡） |
+| 誰去要的（`azp`） | `mcp-cli` | `gateway-mcp` |
+| 給誰用（`aud`） | `gateway-mcp` | `app-a` |
+| 帶哪些角色 | 這個人在所有下游的角色（gateway 用來決定顯示哪些工具） | 只有 `app-a` 的 |
+| 送去 App A 會怎樣 | **被拒絕**：`aud` 不是 `app-a` | 通過：就是一張給 `app-a` 的 Keycloak token |
+| 送去 dashboard / `POST /auth/api-key` | **被拒絕**：那裡要的是發給 `llm_gateway` 的 token | 被拒絕 |
+| 有效多久 | realm 的 access token 期限（預設 5 分鐘），client 用 refresh token 續 | 不超過 token 1 的到期時間 |
+
+**為什麼不直接把 token 1 轉給 App A**（token passthrough）：那樣 App A 收到的是一張「給 gateway 的」token。它如果照規矩檢查 `aud` 就會拒絕；如果不檢查，就代表任何拿到 token 1 的東西（包括其他下游）都能冒用它去打 App A。換一張只給 App A 的，每個下游拿到的 token 都只在它自己那裡有用。
+
+**gateway 需要什麼**：`gateway-mcp` 的密鑰（`MCP_KEYCLOAK_CLIENT_SECRET`，只在 `.env`）。不需要任何簽章金鑰：兩張 token 都是 Keycloak 簽的。
+
+## 7. 流程
+
+### 7.1 第一次連線與登入
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 使用者
+    participant C as MCP client<br/>（Claude Code）
+    participant B as 瀏覽器
+    participant G as Gateway<br/>POST /mcp
+    participant K as Keycloak
+
+    U->>C: 設定一次：URL + client id
+    C->>G: POST /mcp（沒有 token）
+    G-->>C: 401 + WWW-Authenticate<br/>resource_metadata=".../.well-known/oauth-protected-resource/mcp"
+    C->>G: GET /.well-known/oauth-protected-resource/mcp
+    G-->>C: resource=.../mcp<br/>authorization_servers=[Keycloak realm]
+    C->>K: 讀 realm 的 metadata（授權端點、token 端點）
+    C->>B: 開啟授權網址（client_id=mcp-cli、PKCE challenge）
+    B->>K: 登入頁
+    Note over B,K: 網域內的機器：Kerberos 自動完成，<br/>使用者不必輸入帳密
+    K-->>B: 轉回 http://localhost:PORT/callback?code=...
+    B->>C: code（client 在本機開的臨時 port）
+    C->>K: code + PKCE verifier 換 token
+    K-->>C: token 1（access）+ refresh token
+    C->>G: POST /mcp initialize（Bearer token 1）
+    G->>G: 驗簽章、issuer、期限、aud=gateway-mcp<br/>找到或建立帳號，檢查是否停用
+    G-->>C: 200 initialize 結果
+```
+
+使用者實際看到的：設定一次、瀏覽器閃一下（或完全沒感覺）、完成。之後 client 自己用 refresh token 續期。
+
+**gateway 在這段只做兩件事**：回 401 並指路（步驟 3、5），以及驗證 token（步驟 14）。步驟 6 到 12 是 client 和 Keycloak 之間的標準 OAuth，gateway 不經手、不保存任何東西。
+
+> nginx 一定要讓 `/mcp` 的 401 原樣回到 client。落到走 oauth2-proxy 的 `location /` 會變成 302 轉到登入頁，MCP client 不會跟著轉，只會顯示連不上。範例設定見 `deploy/llm-gateway-example.nginx.conf` 的 `location = /mcp`。
+
+### 7.2 每個請求，gateway 檢查什麼
+
+```mermaid
+flowchart LR
+    start(["POST /mcp"]) --> c1["1 開著嗎？<br/>MCP_GATEWAY_ENABLED<br/>且登入是 Keycloak"]
+    c1 -->|"是"| c2["2 有 Bearer token？"]
+    c2 -->|"有"| c3["3 Keycloak 簽的、<br/>沒過期、<br/>是 access token？"]
+    c3 -->|"是"| c4["4 aud 包含<br/>gateway-mcp？"]
+    c4 -->|"是"| c5["5 azp 在<br/>MCP_ALLOWED_CLIENTS？<br/>（沒設定 = 不限）"]
+    c5 -->|"是"| c6["6 帳號不是<br/>service account、<br/>沒被停用？"]
+    c6 -->|"是"| ok(["處理 MCP 訊息"])
+
+    c1 -.->|"否"| r404["404"]
+    c2 -.->|"沒有"| r401a["401<br/>附上去哪裡登入"]
+    c3 -.->|"否：API key<br/>也落在這裡"| r401b["401<br/>invalid_token"]
+    c4 -.->|"否：網頁登入的<br/>token 落在這裡"| r401b
+    c5 -.->|"否"| r403["403"]
+    c6 -.->|"否"| r403
+```
+
+和其他入口的差別（[牽動的規則](#13--牽動規則)）：這裡**不查 IP 白名單、不計入錯誤 key 的鎖定**。兩者都是針對 API key 的防護；簽過的 token 猜不出來，而一間辦公室同時有幾個人的 token 過期會讓整個出口 IP 被鎖。
+
+### 7.3 列出工具（階段 2）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as MCP client
+    participant G as Gateway
+    participant K as Keycloak
+    participant A as App A 的 MCP
+    participant X as App B 的 MCP
+
+    C->>G: tools/list（token 1）
+    G->>G: 讀 token 1 的 resource_access<br/>→ 有角色：app-a、app-c<br/>→ 沒有：app-b
+    Note over G: 只處理「已登記的下游」∩「這個人有角色的」
+
+    alt 工具清單在快取裡
+        G->>G: 直接用快取
+    else 不在
+        G->>K: token exchange（audience=app-a）
+        K-->>G: token 2
+        G->>A: tools/list（token 2）
+        A-->>G: search、get_record
+        G->>G: 存進快取（每個下游一份）
+    end
+
+    Note over G,X: App B：這個人沒有角色<br/>不換 token、不連線、不出現在清單裡
+
+    G-->>C: app-a__search、app-a__get_record、<br/>app-c__...、gateway__whoami
+```
+
+- 工具名稱加上下游的前綴 `<server>__<tool>`，避免兩個下游都有 `search` 而撞名；呼叫時 gateway 依前綴知道要轉給誰。
+- 工具清單**每個下游快取一份**，所以下游必須對所有人回同一份清單（[契約](#9-下游-mcp-的契約)）。能看到清單不代表能查到資料：資料權限由下游用 token 2 判斷。
+- 下游掛掉或逾時：該下游的工具暫時不出現，其他下游照常。
+
+### 7.4 呼叫工具（階段 2）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as MCP client
+    participant G as Gateway
+    participant K as Keycloak
+    participant A as App A 的 MCP
+
+    C->>G: tools/call app-a__search（token 1）
+    G->>G: 前綴 app-a → 下游 App A<br/>再查一次：token 1 有 app-a 的角色？
+
+    alt 沒有角色
+        G-->>C: 錯誤：Unknown tool
+    else 有
+        opt 這個人 × App A 的 token 2 不在快取或快過期
+            G->>K: POST token 端點<br/>grant_type=token-exchange<br/>client=gateway-mcp + 密鑰<br/>subject_token=token 1<br/>audience=app-a
+            K->>K: gateway-mcp 在 token 1 的 aud 裡？<br/>這個人還啟用、session 還在？<br/>他在 app-a 有角色？
+            K-->>G: token 2（aud=app-a）
+        end
+        G->>A: tools/call search（Bearer token 2）
+        A->>A: 照平常驗 Keycloak token<br/>→ 這是 wang、角色 viewer<br/>→ 只查他能看的資料
+        A-->>G: 結果
+        G->>G: 記錄：誰、哪個工具、成功與否、耗時<br/>（不記參數與結果）
+        G-->>C: 結果
+    end
+```
+
+- 沒有權限的工具回「不存在」而不是「沒有權限」：和 `/v1/models` 隱藏雲端模型同一個原則，不洩漏有哪些下游。
+- token 2 快取在 worker 的記憶體裡（每人 × 每個下游），不寫資料庫、不寫 log。
+- Keycloak 拒絕交換（例如角色剛被拿掉）：回工具錯誤，並把該下游從這個人的清單拿掉。
+
+### 7.5 token 的一生：續期、權限變更、離職
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant G as Gateway
+    participant K as Keycloak
+    participant A as App A 的 MCP
+
+    Note over C,A: 平常：token 1 約 5 分鐘到期
+    C->>K: refresh token 換新的 token 1
+    K-->>C: 新的 token 1（角色是當下的）
+    C->>G: 之後的請求帶新的 token 1
+
+    Note over C,A: 管理者拿掉 wang 在 app-a 的角色
+    C->>K: 下一次續期
+    K-->>C: token 1 不再有 app-a
+    C->>G: tools/list
+    G-->>C: 清單裡沒有 app-a 的工具了
+    Note over G: 最長延遲 = 一張 access token 的期限<br/>（token 2 不會比 token 1 活得久）
+
+    Note over C,A: wang 離職：Keycloak 帳號停用
+    C->>K: 續期
+    K-->>C: 拒絕
+    C->>G: 舊的 token 1（還沒過期的幾分鐘內）
+    G->>K: token exchange
+    K-->>G: 拒絕（使用者已停用）
+    Note over G: gateway 的離職檢查（OFFBOARDING_MODE=enforce）<br/>停用帳號後，連 token 1 都直接 403
+```
+
+| 事件 | 多久生效 | 靠什麼 |
+|---|---|---|
+| 拿掉某個下游的角色 | 最長一張 access token 的期限（預設 5 分鐘） | 續期後的 token 1 不帶該角色；token 2 的期限不超過 token 1 |
+| Keycloak 停用帳號 | 新的工具呼叫：立刻（交換被拒）。已換到的 token 2：到它過期 | Keycloak 在續期和交換時都檢查使用者狀態 |
+| gateway 停用帳號 | 立刻 | `get_mcp_caller` 每個請求都查 |
+| 使用者登出 / session 結束 | 續期失敗後 | refresh token 綁在 session 上 |
+
+用 AD 同步進來的使用者要另外確認：AD 的停用狀態有對應到 Keycloak 的 enabled（[Q5](#14-未決問題)）。
+
+### 7.6 出錯時，使用者看到什麼
+
+| 情況 | gateway 回什麼 | 使用者看到 / 該做什麼 |
+|---|---|---|
+| 還沒登入、token 過期且續不了 | 401 + 登入資訊 | client 自動開瀏覽器重新登入 |
+| 設定裡放了 API key | 401 | 連不上。把 key 拿掉，改用登入 |
+| nginx 沒有 `/mcp` 的 location | 302 到登入頁（不是 gateway 回的） | client 顯示連不上。補 nginx 設定 |
+| 這個人沒有任何下游的角色 | 200，清單只有診斷工具（或空的） | 連得上，但沒有工具。去申請該應用程式的角色 |
+| 呼叫了沒有權限的工具 | JSON-RPC 錯誤 `Unknown tool` | 模型會改用別的做法 |
+| 下游掛了 | 該下游的工具不出現；呼叫中則回工具錯誤 | 其他工具照常 |
+| Keycloak 掛了 | 已登入的人：token 1 驗證照常（金鑰有快取），新的交換失敗 → 工具錯誤 | 已快取 token 2 的工具可用到它過期；無法新登入 |
+| MCP gateway 沒開 | 404 | 連不上 |
+
+## 8. 各種 client 怎麼連
+
+| Client | 登入方式 | 使用者要做的事 | 確認程度 |
+|---|---|---|---|
+| **Claude Code**（有瀏覽器的機器） | 內建的 MCP OAuth，預先建立的 client id | 設定一次；第一次用時瀏覽器閃一下 | 依官方文件；階段 1 實測 |
+| **Claude Code**（SSH 進去的 Linux 主機） | 同上，但它印出網址，在自己電腦的瀏覽器開、把轉回來的網址貼回去 | 多一個複製貼上。主機本身不需要 Kerberos ticket：登入發生在自己電腦的瀏覽器 | 依官方文件；階段 2 實測 |
+| **Claude Desktop** | 只有「第三方部署模式」會從使用者的電腦直接連（管理者派送 `managedMcpServers`）；一般的自訂 connector 是從 Anthropic 的雲端連，連不到內網的 gateway | 管理者派送設定，使用者不用做事 | 依官方文件，**未實測**；先確認公司的 Desktop 是不是這個模式（[Q2](#14-未決問題)） |
+| **自己寫的網頁**（類 ChatGPT） | 網頁本來就讓使用者用 Keycloak 登入。把 `mcp` scope 指給網頁的 client，它後端拿到的 token 就帶 `aud=gateway-mcp`，直接帶去打 `/mcp` | 無（和登入網頁是同一次） | 設計；階段 4 |
+| **外面的軟體** | 要支援 MCP 的 OAuth，並且能填預先建立的 client id | 依軟體而定。每種軟體在 Keycloak 建一個 client（N + M 的 N） | 逐一確認（[Q6](#14-未決問題)） |
+| **沒有人在場的程式**（排程、`claude -p`、CI） | beta 不支援：它們跑不了瀏覽器登入 | – | 之後另外設計 |
+
+### Claude Code 的設定
+
+所有人相同，可以放在專案的 `.mcp.json` 或由公司派送：
+
+```json
+{
+  "mcpServers": {
+    "company": {
+      "type": "http",
+      "url": "https://llm.company.com/mcp",
+      "oauth": {
+        "clientId": "mcp-cli"
+      }
+    }
+  }
+}
+```
+
+或用指令：
+
+```bash
+claude mcp add --transport http --client-id mcp-cli company https://llm.company.com/mcp
+```
+
+之後在 Claude Code 裡用 `/mcp` 選這個 server 登入一次。幾個已知的行為（階段 1 要對著實際版本確認）：
+
+- **不要**在設定裡放 `Authorization` header：放了它就不會走 OAuth。
+- Keycloak 26.4 以上有 RFC 8414 的 metadata，不需要 `oauth.authServerMetadataUrl`；較舊的版本要用它指到 realm 的 `.well-known/openid-configuration`。
+- callback 的 port 不必固定：`mcp-cli` 登記的是不含 port 的 `http://localhost/callback`，Keycloak 對 loopback 位址不比對 port。要固定也可以（`oauth.callbackPort`）。
+- access token 只有 5 分鐘時，需要 Claude Code 2.1.336 以上（修正了每次請求前都重新續期的問題）。這個版本門檻可以放進 client rules 的 `CC003`。
+- 工具在 Claude Code 裡顯示為 `mcp__company__app-a__search`；模型可用的工具名稱最長 64 個字元，所以下游的代號要短。
+
+### 為什麼網頁後端不用 `X-On-Behalf-Of`
+
+`X-On-Behalf-Of` 是模型 API 的機制：應用程式用自己的 service account key，加一個 header 說「這是替 wang 送的」，gateway 就記在 wang 的帳上。那是**應用程式的一句話**，適合記帳，不適合拿來開資料。
+
+MCP 開的是 wang 在別的系統能看的資料，所以要的是 wang 本人登入的證明：他的 Keycloak token。網頁後端本來就有（使用者登入網頁時拿到的），帶過來即可，不需要 service account。兩條路各走各的：
+
+```mermaid
+flowchart LR
+    web["聊天網頁的後端"]
+    web -->|"模型請求：service account key<br/>+ X-On-Behalf-Of: wang"| v1["/v1/chat/completions<br/>（記在 wang 的帳上）"]
+    web -->|"工具請求：wang 的 Keycloak token"| mcp["/mcp<br/>（以 wang 的身分查資料）"]
+```
+
+## 9. 下游 MCP 的契約
+
+要接上 gateway 的應用程式，它的 MCP server 需要符合這幾點。這是給應用程式團隊看的清單。
+
+| # | 要求 | 為什麼 |
+|---|---|---|
+| 1 | **Remote MCP，Streamable HTTP**，自己獨立的 process | gateway 只導流，不載入別人的程式 |
+| 2 | **用 Keycloak 的 access token 驗證**：簽章、issuer、期限，以及 `aud` 包含自己的 client id | 和它的網頁 API 同一套。**不能**要求 `azp` 等於自己：token 2 的 `azp` 是 `gateway-mcp` |
+| 3 | **從 token 讀使用者與角色，自己決定資料權限** | gateway 只知道「他在這個應用程式有角色」，不知道他能看哪幾筆 |
+| 4 | **無狀態**：不依賴 `Mcp-Session-Id`，每個請求自己完整 | gateway 多個 worker，同一個人的兩個請求可能從不同 worker 出去 |
+| 5 | **只提供 tools**，而且 `tools/list` **對所有人回同一份** | gateway 每個下游快取一份清單。因人而異的是資料，不是工具清單 |
+| 6 | **只接受 gateway 的連線**（網路層限制來源，或檢查 `azp=gateway-mcp`） | 否則使用者可以繞過 gateway 的管控直接連 |
+| 7 | 工具的說明文字由該團隊負責，上線前給 gateway 的管理者看過 | 工具說明會進到每個使用者的模型 context，是 prompt injection 的入口 |
+| 8 | 回應時間有上限（建議 60 秒內） | beta 沒有串流進度；長時間的工具之後再看 |
+
+第 4、5 點是 beta 的簡化。應用程式做不到時（例如工具清單必須因人而異）要回來改 gateway 的快取設計，不是硬接（[Q4](#14-未決問題)）。
+
+## 10. Gateway 內部
+
+```mermaid
+flowchart TB
+    nginx["nginx<br/>location = /mcp<br/>location ^~ /.well-known/oauth-protected-resource"]
+
+    subgraph gwp["gateway process"]
+        direction TB
+        health["health_api<br/>GET /.well-known/oauth-protected-resource[/mcp]<br/>（不需憑證）"]
+        router["mcp_api<br/>get_mcp_caller：驗 token、找帳號<br/>POST /mcp"]
+        kcmod["keycloak.decode_for<br/>（和網頁登入共用驗簽）"]
+        sync["auth._sync_user<br/>（唯一建立帳號的地方）"]
+        svc["mcp_gateway<br/>handle：initialize / ping / tools/list / tools/call<br/>exchange：token 1 換 token 2<br/>診斷工具"]
+
+        reg["下游登記<br/>config.toml [mcp_servers.*]"]
+        cache["快取（每個 worker）<br/>工具清單：每個下游<br/>token 2：每人 × 每個下游"]
+        fwd["轉發<br/>httpx client → 下游"]
+        aud["稽核 / 指標 / 管理頁"]
+    end
+
+    kc[("Keycloak")]
+    ds["下游 MCP"]
+
+    nginx --> health
+    nginx --> router
+    router --> kcmod
+    router --> sync
+    router --> svc
+    kcmod -.->|"讀簽章金鑰（有快取）"| kc
+    svc -->|"token exchange"| kc
+    svc --> reg
+    svc --> cache
+    svc --> fwd --> ds
+    svc --> aud
+
+    classDef planned stroke-dasharray:6 4
+    class reg,cache,fwd,aud,ds planned
+```
+
+實線是**現在已經在 repo 裡**的；虛線是階段 2 之後。
+
+### 已經有的（階段 1）
+
+| 檔案 | 內容 |
+|---|---|
+| `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證） |
+| `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、token exchange、兩個診斷工具。不認得 request 也不認得 router |
+| `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，差別只在 token 要發給誰 |
+| `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
+| `tests/test_mcp_gateway.py` | 用真的 RS256 簽章測：誰進得來、誰進不來、協定、交換、不外洩 token |
+
+設定（全部在 `.env`，說明見 `.env.example`）：
+
+| 變數 | 預設 | 用途 |
+|---|---|---|
+| `MCP_GATEWAY_ENABLED` | 關 | 總開關。還要 `SSO_PROVIDER=keycloak` 才會真的開 |
+| `MCP_KEYCLOAK_CLIENT_ID` | `gateway-mcp` | token 1 必須帶的 audience；換 token 時 gateway 的身分 |
+| `MCP_KEYCLOAK_CLIENT_SECRET` | 無 | 上面那個 client 的密鑰。沒設：連得上，但換不了 token |
+| `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `mcp-cli,chat-web`） |
+| `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
+| `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`mcp` 是預設 scope 時留空 |
+| `MCP_KEYCLOAK_TOKEN_URL` | 跟著金鑰位址 | Keycloak 的 token 端點 |
+| `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具 |
+
+兩個診斷工具是為了在接任何應用程式之前，就能從真的 client 看到整條路通不通：
+
+| 工具 | 看什麼 | 對應到哪個驗證 |
+|---|---|---|
+| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、各應用程式的角色、剩餘秒數 | 登入、`mcp` scope 的兩個 mapper |
+| `gateway__exchange_check`（`audience`） | Keycloak 肯不肯為這個人換一張給該應用程式的 token；成功時顯示 token 2 的 `azp`、`aud`、角色 | `gateway-mcp` 的 token exchange 設定 |
+
+兩個都不會顯示 token 本身，`exchange_check` 也不會去連應用程式。
+
+### 還沒有的（階段 2 之後的方向，不是定案）
+
+**下游登記**放 `config.toml`，和模型同一個檔案、同一個管理頁的讀寫方式：
+
+```toml
+[mcp_servers.app-a]
+url      = "https://app-a.company.com/mcp"
+audience = "app-a"        # 它的 Keycloak client id：token 2 的 aud，也是看角色的地方
+title    = "App A 知識庫"
+enabled  = true
+# roles = ["viewer", "editor"]   # 選填：只有這些角色看得到。不填 = 在該 client 有任何角色
+# timeout_s = 60
+```
+
+- 代號（`app-a`）就是工具名稱的前綴，要短、只能是英數與 `-`。
+- URL 只能由管理者設定，gateway 不會連使用者給的位址。
+- 密鑰不在這裡：gateway 對下游的憑證就是 token 2。
+
+**快取**：兩個都在 worker 的記憶體裡，和 IP 白名單、overflow 的 snapshot 同一個模式。
+
+| 快取 | key | 多久 | 失效 |
+|---|---|---|---|
+| 工具清單 | 下游 | 幾分鐘 | 到期重抓；管理者改設定時清掉 |
+| token 2 | 帳號 × 下游 | 到它過期前 30 秒 | 交換被拒時刪掉 |
+
+**記錄**：每次工具呼叫一筆（誰、經過哪個 client、哪個下游的哪個工具、成功與否、耗時、時間）。**不記參數與結果**：那是使用者的查詢內容與應用程式的資料。放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。
+
+## 11. 安全考量
+
+| 風險 | 怎麼處理 |
+|---|---|
+| **token passthrough**：把使用者的 token 轉給下游 | 不轉。每個下游拿到的是 `aud` 只有它自己的 token 2 |
+| **token 外洩**（token 1 留在使用者電腦上） | 短效（5 分鐘）；只能用在 `/mcp`（dashboard、`/auth/api-key`、模型 API 都拒絕）；`mcp-cli` 沒有密鑰可偷 |
+| **`gateway-mcp` 密鑰外洩** | 只在 gateway 的 `.env`；演練用的環境複本會把 `MCP_*` 濾掉。拿到密鑰還需要一張有效的 token 1 才能換 token（它不能憑空指定使用者） |
+| **API key 外洩** | 打不開 MCP：這個入口不收 key |
+| **繞過 gateway 直接連下游** | 下游只接受 gateway 的連線（契約第 6 點）；token 1 的 `aud` 不含下游，直接拿去也會被拒 |
+| **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游 |
+| **工具結果裡的 prompt injection** | gateway 不檢查內容（guardrail 只看地端的模型流量）。靠 client 的權限設定與下游的資料品質；之後視需要再評估 |
+| **撞名 / 冒名**：兩個下游有同名工具 | 一律加前綴；`gateway__` 保留給 gateway 自己 |
+| **SSRF**：讓 gateway 去連任意位址 | 下游位址只來自管理者的設定，不來自請求 |
+| **confused deputy**（OAuth proxy 的經典問題） | gateway 不是 OAuth proxy：它不代 client 向 Keycloak 註冊、不轉送授權碼。同意與轉址檢查都是 Keycloak 自己做 |
+| **瀏覽器裡的惡意網頁打 `/mcp`** | 這個入口不認 cookie，只認 header 裡的 token；CORS 不允許帶憑證 |
+| **log 外洩資料** | 不記 token、不記工具的參數與結果；不認得的工具名稱不照 client 送來的字寫進 log |
+| **離職者** | Keycloak 停用 → 續期與交換都失敗；gateway 的離職檢查停用帳號後直接 403 |
+| **濫用 / 打爆下游** | beta 沒有限流。階段 3 加（每人的並行數，沿用 concurrency 的做法） |
+
+Keycloak 方面要注意的設定（讀 26.8.2 的文件與原始碼整理；階段 0 逐項確認）：
+
+- 實驗功能 `resource-indicators`、`cimd` **保持關閉**；不要套用 `oauth-2-1-for-public-client` 這個 client policy profile（它會強制 DPoP、拒絕 `localhost` 轉址）。
+- Standard token exchange 自 26.2 起正式支援；請求者必須是機密 client，而且必須在 subject token 的 `aud` 裡。
+- 使用者在目標應用程式沒有角色時，交換回 400（`Requested audience not available`）。
+- 撤銷 token 1 不會連帶撤銷已換出的 token 2，所以 token 2 的期限要短（它不超過 token 1 的到期時間）。
+
+## 12. 分階段執行
+
+每個階段有**通過條件**，沒通過不進下一個。
+
+```mermaid
+flowchart TB
+    subgraph s0["階段 0：Keycloak 設定與驗證（不寫程式）"]
+        a1["建 mcp-cli、gateway-mcp、mcp scope"]
+        a2["手動走一次登入，檢查 token 1"]
+        a3["curl 換 token 2，檢查內容"]
+        a4["三個應該失敗的情況都失敗"]
+        a1 --> a2 --> a3 --> a4
+    end
+    subgraph s1["階段 1：gateway 最小端點（程式已完成）"]
+        b1["部署、開啟 MCP_GATEWAY_ENABLED、補 nginx"]
+        b2["curl 驗 401 與登入資訊"]
+        b3["Claude Code 連上、登入"]
+        b4["whoami 與 exchange_check 正確"]
+        b1 --> b2 --> b3 --> b4
+    end
+    subgraph s2["階段 2：第一個下游"]
+        c1["下游登記、列工具、轉發、快取"]
+        c2["接第一個應用程式"]
+        c3["兩個權限不同的人，查到不同資料"]
+        c1 --> c2 --> c3
+    end
+    subgraph s3["階段 3：管理與稽核"]
+        d1["管理頁、呼叫紀錄、指標、限流"]
+        d2["幾位同仁試用"]
+        d1 --> d2
+    end
+    subgraph s4["階段 4：擴大"]
+        e1["網頁 client、Claude Desktop、更多下游"]
+    end
+    s0 -->|"gate：token 2 被 App A 接受"| s1
+    s1 -->|"gate：從真的 client 看到正確的身分與角色"| s2
+    s2 -->|"gate：權限隔離成立"| s3
+    s3 -->|"gate：管理者能回答誰用了什麼"| s4
+```
+
+### 階段 0　Keycloak 設定與驗證（不寫程式）
+
+**目的**：在動任何 gateway 的設定之前，確認 Keycloak 真的發得出這兩張 token，而且應用程式收。這一步錯了後面全錯，而它只需要 Keycloak 的管理介面和 `curl`。
+
+**在哪裡做**：先用一個拋棄式的 Keycloak 26.8.2 container 走一遍（不碰正式環境），再到正式的 realm 做同樣的設定。正式的 Keycloak 版本低於 26.2 時要先升級（standard token exchange 是 26.2 才正式支援）。
+
+**步驟**
+
+1. 建 `gateway-mcp`：Client authentication On，所有流程 Off，Capability config 裡 **Standard Token Exchange** On。記下它的密鑰。
+2. 建 client scope `mcp`（類型 Default）：
+   - Mapper：Audience，Included Client Audience = `gateway-mcp`，Add to access token On。
+   - Mapper：User Client Role，Token Claim Name = `resource_access.${client_id}.roles`，Multivalued On，Add to access token On。
+   - Scope 分頁：加入 `app-a`、`app-b`、`app-c` 的角色。
+3. 建 `mcp-cli`：Client authentication Off，只開 Standard flow，Valid redirect URIs `http://localhost/callback` 和 `http://127.0.0.1/callback`，PKCE Method `S256`，Consent Off。Client scopes：加入 `mcp`（Default），**移除 `roles`**。Dedicated scope 的 Full scope allowed Off。
+4. 讓 `gateway-mcp` 拿得到下游的角色：把 `mcp` scope 也加給它（Default），保留它預設的 `roles` scope。
+5. 用 `mcp-cli` 的 **Client scopes → Evaluate**，選一個測試使用者，看 Generated access token：`aud` 應該只有 `gateway-mcp`，`resource_access` 只有他有角色的應用程式。
+6. 手動走一次登入拿真的 token 1：
+
+   ```bash
+   KC=https://keycloak.company.com/realms/company
+   REDIRECT=http://localhost:53280/callback
+   VERIFIER=$(openssl rand -hex 48)
+   CHALLENGE=$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+   echo "$KC/protocol/openid-connect/auth?client_id=mcp-cli&response_type=code&scope=openid&redirect_uri=$REDIRECT&code_challenge=$CHALLENGE&code_challenge_method=S256"
+   ```
+
+   在瀏覽器開印出來的網址並登入。瀏覽器最後會停在 `http://localhost:53280/callback?...&code=XXXX`（頁面打不開是正常的，沒有東西在聽那個 port）。把網址裡的 `code` 複製出來：
+
+   ```bash
+   CODE='貼上 code'
+   T1=$(curl -s "$KC/protocol/openid-connect/token" \
+         -d grant_type=authorization_code -d client_id=mcp-cli \
+         --data-urlencode "code=$CODE" --data-urlencode "redirect_uri=$REDIRECT" \
+         --data-urlencode "code_verifier=$VERIFIER" | jq -r .access_token)
+
+   # 看 token 的內容（不驗簽，只是看）
+   peek() { python3 -c 'import sys,json,base64; p=sys.argv[1].split(".")[1]; print(json.dumps(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4))), indent=2, ensure_ascii=False))' "$1"; }
+   peek "$T1" | jq '{azp, aud, preferred_username, resource_access}'
+   ```
+
+7. 換 token 2：
+
+   ```bash
+   read -rs GATEWAY_MCP_SECRET    # 貼上 gateway-mcp 的密鑰，不會顯示也不會進 shell 歷史
+   exchange() {
+     curl -s "$KC/protocol/openid-connect/token" \
+       -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+       -d client_id=gateway-mcp --data-urlencode "client_secret=$GATEWAY_MCP_SECRET" \
+       --data-urlencode "subject_token=$1" \
+       -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+       -d requested_token_type=urn:ietf:params:oauth:token-type:access_token \
+       -d audience="$2"
+   }
+   T2=$(exchange "$T1" app-a | jq -r .access_token)
+   peek "$T2" | jq '{azp, aud, preferred_username, resource_access}'
+   ```
+
+8. 拿 token 2 去打 App A 既有的 API（任何一個需要登入的端點），確認它收：
+
+   ```bash
+   curl -si https://app-a.company.com/api/whoami -H "Authorization: Bearer $T2" | head -20
+   ```
+
+**通過條件**
+
+| # | 檢查 | 預期 |
+|---|---|---|
+| 1 | token 1 的 `azp` / `aud` | `mcp-cli` / 只有 `gateway-mcp` |
+| 2 | token 1 的 `resource_access` | 只有這個人有角色的應用程式，角色正確 |
+| 3 | token 2 的 `azp` / `aud` | `gateway-mcp` / `app-a` |
+| 4 | token 2 的 `resource_access` | 只有 `app-a` |
+| 5 | App A 收 token 2 | 200，而且認得是這個人 |
+| 6 | **應該失敗**：App A 收 token 1 | 401 / 403（`aud` 不對）。如果通過，代表 App A 沒檢查 `aud`，要先修 |
+| 7 | **應該失敗**：`exchange "$T1" app-b`（這個人在 app-b 沒有角色） | 400，`Requested audience not available` |
+| 8 | **應該失敗**：用網頁登入（`llm_gateway`）拿到的 token 當 subject_token | 被拒：`gateway-mcp` 不在它的 `aud` 裡 |
+| 9 | **應該失敗**：在 Keycloak 停用這個使用者後再換一次 | 被拒 |
+
+第 5 點沒過最常見的原因是應用程式檢查 `azp` 等於自己。那是[Q1](#14-未決問題)，要和應用程式團隊談（改成檢查 `aud`），不是改 gateway。
+
+### 階段 1　gateway 最小端點（程式已完成，待部署驗證）
+
+**目的**：確認真的 MCP client 走得完整條登入，gateway 讀到的身分和角色正確，gateway 自己換得到 token 2。
+
+**程式**：已在 repo（見[第 10 節](#已經有的階段-1)），預設關閉，對現有功能沒有影響。
+
+**前提**：gateway 的登入已經切到 Keycloak（`SSO_PROVIDER=keycloak`）。還在 AuthCenter 的環境不會開（帳號名稱是由登入的那一方決定的，兩邊各說各話會對不起來）。
+
+**步驟**
+
+1. `.env` 加上：
+
+   ```
+   MCP_GATEWAY_ENABLED=true
+   MCP_KEYCLOAK_CLIENT_SECRET=<gateway-mcp 的密鑰>
+   MCP_ALLOWED_CLIENTS=mcp-cli
+   MCP_PUBLIC_URL=https://llm.company.com/mcp
+   ```
+
+2. nginx 加上範例設定裡的 `location = /mcp` 和 `location ^~ /.well-known/oauth-protected-resource`（只在 443），reload。
+3. 重啟 gateway，log 應該有一行 `MCP gateway (beta): on | audience=gateway-mcp ...`。
+4. 用 `curl` 先驗（沿用階段 0 的 `$T1`）：
+
+   ```bash
+   GW=https://llm.company.com
+   rpc() { curl -s -X POST "$GW/mcp" -H "Authorization: Bearer $T1" -H 'Content-Type: application/json' -d "$1"; }
+
+   # 沒帶 token：要是 401，而且有 WWW-Authenticate
+   curl -si -X POST "$GW/mcp" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' | head -12
+   # 登入資訊
+   curl -s "$GW/.well-known/oauth-protected-resource/mcp" | jq
+   # gateway 認得我是誰
+   rpc '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gateway__whoami","arguments":{}}}' | jq .result.structuredContent
+   # gateway 換得到給 app-a 的 token
+   rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway__exchange_check","arguments":{"audience":"app-a"}}}' | jq .result.structuredContent
+   ```
+
+5. 在一台網域內的機器用 Claude Code 連（[第 8 節](#claude-code-的設定)的設定），`/mcp` 登入，請它呼叫 `gateway__whoami`。
+
+**通過條件**
+
+| # | 檢查 | 預期 |
+|---|---|---|
+| 1 | 沒帶 token 打 `/mcp` | 401（不是 302），header 有 `resource_metadata` |
+| 2 | 帶 API key 打 `/mcp` | 401 |
+| 3 | `whoami` | 帳號、`signed_in_through=mcp-cli`、角色和 Keycloak 上的一致 |
+| 4 | `exchange_check app-a` | `exchanged: true`、`issued_to: gateway-mcp`、`token_audiences: ["app-a"]`、角色正確 |
+| 5 | `exchange_check app-b`（沒有角色） | `exchanged: false`，附 Keycloak 的原因 |
+| 6 | Claude Code 登入 | 瀏覽器開啟後自動完成（Kerberos），不用輸入帳密 |
+| 7 | 放 10 分鐘後再呼叫一次 | 仍然成功（client 自己續期了） |
+| 8 | 第一次用的人 | admin 的 Users 表出現他的帳號 |
+| 9 | 現有功能 | dashboard、模型 API、`/auth/api-key` 都和之前一樣 |
+
+### 階段 2　第一個下游
+
+**做什麼**
+
+- 下游登記（`config.toml` 的 `[mcp_servers.*]`，啟動時檢查代號不重複、不叫 `gateway`）。
+- `tools/list`：登記的下游 ∩ 這個人有角色的 → 各自的工具清單（快取）→ 加前綴合併。
+- `tools/call`：依前綴找下游 → 取得 token 2（快取）→ 轉發 → 回傳。
+- 下游用的 httpx client（獨立的連線池與逾時，不和模型的共用）。
+- 下游失敗的處理：逾時、非 200、交換被拒，各自回什麼。
+- 測試：假的下游（和現有測試用假的 vLLM 一樣），涵蓋過濾、前綴、快取、token 不外洩、token 1 絕不出現在對下游的請求裡。
+
+**通過條件**
+
+| # | 檢查 | 預期 |
+|---|---|---|
+| 1 | 有角色的人 | 看得到該下游的工具，呼叫成功 |
+| 2 | 沒有角色的人 | 清單裡沒有；硬呼叫回 `Unknown tool`；下游的 log 沒有任何來自他的請求 |
+| 3 | 兩個資料權限不同的人查同一個工具 | 各自只查到自己能看的（這是下游的責任，但要驗） |
+| 4 | 下游收到的 token | `aud` 是它自己，`azp=gateway-mcp`；從來不是 token 1 |
+| 5 | 把下游關掉 | 其他工具照常，該下游的工具消失或回錯誤，gateway 不受影響 |
+| 6 | 拿掉某人的角色 | 一張 token 的期限內，他的清單裡就沒有了 |
+| 7 | 從 SSH 的 Linux 主機用 Claude Code 連 | 複製貼上網址後登入成功 |
+
+### 階段 3　管理與稽核
+
+- 管理頁：下游清單（狀態、最近的錯誤、工具數）、開關、測試連線；*Guide* 頁的說明。
+- 工具呼叫紀錄（表、保存期限、管理頁查詢與匯出）。
+- Prometheus 指標：每個下游的呼叫數、錯誤數、耗時（label 是下游代號和結果，**不是**使用者、也不是工具名稱以外 client 送來的字串）。
+- 每人的並行上限。
+- `scripts/keycloak_preflight.py` 加上 MCP 的檢查（`gateway-mcp` 存在、開了 token exchange、`mcp` scope 的 mapper）。
+- 開放給幾位同仁試用，收集問題。
+
+**通過條件**：管理者能回答「上週誰透過哪個 client 用了哪個下游、幾次、失敗幾次」；某個下游異常時在管理頁看得出來。
+
+### 階段 4　擴大
+
+- 自己寫的網頁當 client（`mcp` scope 指給它的 Keycloak client，`MCP_ALLOWED_CLIENTS` 加上它）。
+- Claude Desktop（確認部署模式後）。
+- 更多下游；工具層級的角色限制（`roles = [...]`）。
+- 把 `/mcp` 的版本承諾定下來（從 beta 進到 `api_versions` 的清單）。
+
+### 之後（有需要才做）
+
+| 項目 | 觸發條件 |
+|---|---|
+| 工具搜尋（meta-tool） | 工具總數多到影響模型選擇（經驗上數十個以上） |
+| 動態註冊（DCR）或 CIMD | 要支援的外部軟體只會動態註冊 |
+| gateway 當授權伺服器（方案 B） | 有 client 連不到 Keycloak，或 Keycloak 無法配合某個 client 的要求 |
+| service account 用 MCP | 有排程或無人的程式要用工具 |
+| 串流進度、長時間工具 | 有下游的工具超過 60 秒 |
+| 工具結果的內容檢查 | 發生過經由工具結果的 prompt injection，或資安要求 |
+
+## 13. ⚠ 牽動規則
+
+這個功能動到 [CLAUDE.md](../../CLAUDE.md) *Rules* 裡的幾條。階段 1 已經照下面的方式處理並寫進 CLAUDE.md 的 *MCP gateway* 一節；之後的階段動工前先看一次。
+
+| 既有的規則 | 這裡怎麼處理 |
+|---|---|
+| 「除了 `POST /auth/api-key`，只有帳號端點收 SSO token」 | 多了第三個收 Keycloak token 的入口，但它收的是**另一個 audience** 的 token。網頁登入的 token 打不開 `/mcp`，反過來也一樣；有測試釘住 |
+| 「token 的檢查只有 `auth._decode_jwt` 一個」 | 那一條不變：網頁、帳號端點、`/auth/api-key` 仍然只走它。`keycloak.decode_for` 是另一個 audience 的檢查，驗簽的部分和 `decode` 是同一個函式，沒有第二套金鑰處理 |
+| 「每條 API 路由都經過 `get_current_user` / `get_account_user`（才會查 IP 白名單）」 | `/mcp` 不走這兩個，也**不查 IP 白名單**：白名單管的是 API key，而這裡不收 key（和帳號端點的 SSO 登入同一個理由） |
+| 「錯誤 key 的鎖定」 | 不計入：簽過的 token 猜不出來，過期的 token 不該鎖住整個辦公室 |
+| 「帳號只在 `auth._sync_user` 建立」 | 照舊。`/mcp` 的第一次登入經過它建立帳號，service account 的名字一樣被拒 |
+| 「不需要 key 的路由在 `health_api`」 | 兩條登入資訊路由放在那裡；`/v1` 底下仍然只有 `/v1/version` 一條 |
+| 「client 送來的字串不進 Prometheus label、不決定任何事」 | 工具名稱只有在 gateway 認得時才寫進 log；之後的指標 label 只用下游代號 |
+| 「有對外作用的新設定要加進 `ENV_STRIP_RE`」 | `MCP_*` 已加入，演練環境不會拿到 `gateway-mcp` 的密鑰 |
+| 「會破壞相容的改動是新版本」 | `/mcp` 是 beta，**不在 `v1` 的承諾內**，穩定之後才進 `api_versions` |
+| 「記錄與副作用不能讓請求失敗」 | 階段 3 的呼叫紀錄與指標照同樣的原則包起來 |
+
+## 14. 未決問題
+
+需要你或應用程式團隊回答；都不擋階段 0，但各自擋著後面某一步。
+
+| # | 問題 | 擋住哪裡 | 怎麼確認 |
+|---|---|---|---|
+| Q1 | App A / B / C 驗證 token 時檢查的是 `aud` 包含自己，還是 `azp` 等於自己？ | 階段 0 的第 5 點 | 階段 0 步驟 8 直接試；或看它們驗 JWT 的程式 |
+| Q2 | 公司的 Claude Desktop 是第三方部署模式（指向 gateway）嗎？ | 階段 4 的 Desktop | 看派送的設定有沒有 `inferenceProvider` |
+| Q3 | 「在應用程式有角色」就等於「可以讓 AI agent 代他查那個應用程式」嗎？還是要另一個專門的角色（例如 `mcp-user`）？ | 階段 2 的過濾規則 | 治理決定。要另一個角色的話，用登記裡的 `roles = [...]` |
+| Q4 | 下游做得到無狀態、只有 tools、對所有人同一份工具清單嗎？ | 階段 2 的快取設計 | 問第一個要接的應用程式團隊 |
+| Q5 | Keycloak 的使用者是從 AD 同步的嗎？AD 停用有對應到 Keycloak 的 enabled 嗎？ | 離職生效時間 | 在 Keycloak 停用一個測試用的 AD 帳號後跑階段 0 的第 9 點 |
+| Q6 | 要支援哪些外面的軟體？它們能填預先建立的 client id 嗎？ | 階段 4 | 逐一查它們的 MCP 設定 |
+| Q7 | Linux 主機上的使用者平常有 Kerberos ticket 嗎（`klist`）？ | 只影響體驗 | 沒有也能用：登入發生在自己電腦的瀏覽器 |
+| Q8 | refresh token / SSO session 要多久？要不要 `offline_access`？ | 使用者多久要重新登入一次 | realm 的 SSO Session Idle / Max。有 Kerberos 時重新登入也是無感的，不必為此拉長 |
+| Q9 | 工具呼叫紀錄保存多久、誰能看？ | 階段 3 | 治理決定；和 `usage_logs` 的保存期限一起看 |
+| Q10 | 第一個要接的下游是哪一個？ | 階段 2 | 建議選資料權限有差異、團隊願意配合的 |
+
+## 15. 來源與確認程度
+
+| 內容 | 來源 | 確認程度 |
+|---|---|---|
+| MCP 的傳輸與授權（401 + `resource_metadata`、token 必須驗 audience、禁止 token passthrough） | [MCP 規格：Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)、[Transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) | 規格 |
+| 登入資訊的格式 | [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) | 規格；gateway 的實作有測試 |
+| token exchange 的請求格式 | [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693) | 規格；gateway 送出的參數有測試 |
+| Claude Code 的 MCP OAuth（`oauth.clientId`、`--client-id`、callback、無瀏覽器時的流程、5 分鐘 token 的修正版本） | [Claude Code 文件：MCP](https://code.claude.com/docs/en/mcp) | 讀文件，**未實測** → 階段 1 |
+| Claude Desktop 的連線位置與第三方部署模式 | Anthropic 的支援文件 | 讀文件，**未實測** → Q2 |
+| Keycloak：standard token exchange、audience 過濾、loopback 轉址不比對 port、DCR 的限制、實驗功能 | Keycloak 26.8.2 的文件與原始碼 | 讀文件與程式，**未實測** → 階段 0 |
+| gateway 端的行為（誰進得來、協定、交換、不外洩） | `tests/test_mcp_gateway.py` | 測試通過（對假的 Keycloak 回應） |
+| gateway ↔ 真的 Keycloak ↔ 真的 client | – | **未驗證** → 階段 0、1 |
+
+標示「未實測」的每一項，在對應階段的通過條件裡都有一列。那一列沒過，就回來改這份文件。

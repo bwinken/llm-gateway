@@ -3,7 +3,7 @@ FastAPI application entry point.
 
 Lifespan: DB init, global httpx client, background health checks.
 Middleware: CORS + cross-site request guard (app/core/browser_security.py).
-Router mounting: health_api, web_ui, dashboard, auth_api, v1_api, account_api, azure_api, aws_api, admin.
+Router mounting: health_api, web_ui, dashboard, auth_api, v1_api, account_api, azure_api, aws_api, mcp_api, admin.
 """
 
 from __future__ import annotations
@@ -24,8 +24,10 @@ from app.core.database import init_db
 from app.core.logger import logger
 from app.core.server_state import close_client, init_client
 from app.core import static_assets
-from app.routers import account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, v1_api, web_ui
-from app.services import metrics
+from app.routers import (
+    account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui,
+)
+from app.services import mcp_gateway, metrics
 from app.services.health import health_check_loop
 
 _templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -43,6 +45,8 @@ async def lifespan(app: FastAPI):
     # A wrong SSO_PROVIDER or a Keycloak without its issuer stops the start.
     from app.core.auth import check_sso_settings
     check_sso_settings()
+    # The MCP gateway (beta): says whether it is served. Never stops the start.
+    mcp_gateway.log_status()
     init_db()
     await init_client()
 
@@ -133,8 +137,12 @@ OPENAPI_TAGS = [
     {"name": "azure", "description": "Azure OpenAI only (`/azure/v1`). Needs Azure access."},
     {"name": "aws", "description": "AWS Bedrock only (`/aws/v1`). Needs AWS access."},
     {"name": "auth", "description": "Sign-in for a terminal tool: an SSO token for the account's API key."},
+    {"name": "mcp", "description": "The MCP gateway (beta): one MCP endpoint (`POST /mcp`) for coding agents and "
+     "desktop apps, in front of the MCP servers of other applications. Signs in with a Keycloak access token issued "
+     "for the gateway's MCP audience; no API key opens it. Off unless `MCP_GATEWAY_ENABLED` is on."},
     {"name": "health", "description": "Liveness, readiness and metrics, and the API versions the gateway serves "
-     "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway)."},
+     "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway), and where "
+     "an MCP client signs in."},
     {"name": "web", "description": "The dashboard: its page, what only a signed-in person may do (a key in full, "
      "regenerating one, the scripts), `/` (a redirect to it) and the setup page. SSO only. The dashboard's data as JSON is the "
      "`account` group."},
@@ -210,6 +218,7 @@ app.include_router(v1_api.router)
 app.include_router(account_api.router)
 app.include_router(azure_api.router)
 app.include_router(aws_api.router)
+app.include_router(mcp_api.router)
 app.include_router(admin.router)
 # The pages' stylesheet, Chart.js and fonts (app/core/static_assets.py).
 static_assets.mount(app)

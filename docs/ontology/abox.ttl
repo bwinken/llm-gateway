@@ -69,6 +69,18 @@
     gw:concurrencyLimited false ;
     rdfs:label "POST tokenize" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/.well-known/oauth-protected-resource/mcp> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.health_api ;
+    gw:onSurface gw:HealthAndVersion ;
+    gw:path "/.well-known/oauth-protected-resource/mcp" ;
+    rdfs:label "GET /.well-known/oauth-protected-resource/mcp" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/.well-known/oauth-protected-resource> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.health_api ;
+    gw:onSurface gw:HealthAndVersion ;
+    gw:path "/.well-known/oauth-protected-resource" ;
+    rdfs:label "GET /.well-known/oauth-protected-resource" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.web_ui ;
     gw:onSurface gw:WelcomePages ;
@@ -824,6 +836,12 @@
     gw:path "/embeddings" ;
     rdfs:label "POST /embeddings" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/mcp> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.mcp_api ;
+    gw:onSurface gw:McpGateway ;
+    gw:path "/mcp" ;
+    rdfs:label "POST /mcp" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
@@ -1075,6 +1093,9 @@ gw:LocalDay gw:implementedIn gw:mod.app.core.timeutil .
 
 gw:Machine gw:implementedIn gw:mod.app.services.client_events ;
     gw:inTable gw:table.client_events .
+
+gw:McpGateway gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/mcp> ;
+    gw:implementedIn gw:mod.app.core.keycloak , gw:mod.app.routers.mcp_api , gw:mod.app.services.mcp_gateway .
 
 gw:ModelAlias gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/models> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/models> ;
     gw:implementedIn gw:mod.app.core.config , gw:mod.app.services.model_catalog , gw:mod.app.services.model_order .
@@ -1471,6 +1492,11 @@ gw:mod.app.routers.health_api a gw:Module , owl:NamedIndividual ;
     gw:path "app/routers/health_api.py" ;
     rdfs:label "app/routers/health_api.py" .
 
+gw:mod.app.routers.mcp_api a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers ;
+    gw:path "app/routers/mcp_api.py" ;
+    rdfs:label "app/routers/mcp_api.py" .
+
 gw:mod.app.routers.v1_api a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers ;
     gw:path "app/routers/v1_api.py" ;
@@ -1625,6 +1651,11 @@ gw:mod.app.services.mailer a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mailer.py" ;
     rdfs:label "app/services/mailer.py" .
+
+gw:mod.app.services.mcp_gateway a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_gateway.py" ;
+    rdfs:label "app/services/mcp_gateway.py" .
 
 gw:mod.app.services.metrics a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

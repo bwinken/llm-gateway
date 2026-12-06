@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-11-23，共 **142** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-06，共 **145** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -11,7 +11,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | 類別 | 條數 | 處理 |
 |---|---|---|
 | 已刪除 | 10 | `GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 3 | `GET /v1/version`，以及 dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`） |
+| 新增 | 6 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），以及 MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`） |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -55,12 +55,16 @@ grep -cE '"(GET|POST|PATCH) /admin/(users(/[0-9]+)?|api/anomalies|api/audit-log)
 
 `GET /v1/version` 是新的：回傳這台 gateway 支援的 API 版本與各自的狀態（`stable` / `deprecated` / `nightly`）。清單在 `app/core/api_versions.py`。其餘三條給 nginx、load balancer、Prometheus 用。
 
+兩條 `/.well-known/oauth-protected-resource` 是 MCP gateway 的登入資訊（RFC 9728）：MCP client 收到 `POST /mcp` 的 401 之後來這裡問「要去哪裡登入」，答案是 Keycloak realm 的位址，所以不需要憑證，也不含任何帳號或站內資訊。兩條回一樣的內容（規格的路徑是帶 `/mcp` 的那一條，另一條給只問根路徑的 client）。MCP gateway 關閉時（預設）兩條都是 404。
+
 | 端點 | Handler |
 |---|---|
 | `GET /healthz` | `health_api.healthz` |
 | `GET /readyz` | `health_api.readyz` |
 | `GET /metrics` | `health_api.prometheus_metrics` |
 | `GET /v1/version` | `health_api.api_version` |
+| `GET /.well-known/oauth-protected-resource/mcp` | `health_api.mcp_resource_metadata` |
+| `GET /.well-known/oauth-protected-resource` | `health_api.mcp_resource_metadata` |
 
 ### Dashboard 上只給登入者的 API（SSO）
 
@@ -117,6 +121,14 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 | 端點 | Handler |
 |---|---|
 | `POST /auth/api-key` | `auth_api.api_key_for_token` |
+
+### MCP gateway（beta；Keycloak token）
+
+給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 MCP 這個 audience（預設 `gateway-mcp`）的 access token：API key、網頁登入的 token 都是 401，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。目前只有兩個診斷用的工具（`gateway__whoami`、`gateway__exchange_check`），用來驗證 Keycloak 的設定；下游 MCP 還沒接。beta，不在 `v1` 的「只增不改」承諾內。設計與分階段計畫見 [design/mcp-gateway.md](design/mcp-gateway.md)。
+
+| 端點 | Handler |
+|---|---|
+| `POST /mcp` | `mcp_api.mcp_endpoint` |
 
 ## 模型 API（API key）
 

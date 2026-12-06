@@ -6,7 +6,7 @@ The concepts themselves (what a service account, a tier, a stand-in or a notice 
 
 ## Contents
 
-- **Request path**: [Request flow](#request-flow) · [Unified `/v1/*` dispatch](#unified-v1-dispatch) · [Authentication](#authentication) · [Service accounts](#service-accounts) · [Acting for a user (`X-On-Behalf-Of`)](#acting-for-a-user-x-on-behalf-of) · [Account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices`, `/v1/settings`)](#account-endpoints-v1me-v1status-v1usage-v1service-accounts-v1notices-v1settings) · [Dashboard (`app/routers/dashboard`)](#dashboard-approutersdashboard) · [API versions (`GET /v1/version`)](#api-versions-get-v1version)
+- **Request path**: [Request flow](#request-flow) · [Unified `/v1/*` dispatch](#unified-v1-dispatch) · [Authentication](#authentication) · [Service accounts](#service-accounts) · [Acting for a user (`X-On-Behalf-Of`)](#acting-for-a-user-x-on-behalf-of) · [Account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices`, `/v1/settings`)](#account-endpoints-v1me-v1status-v1usage-v1service-accounts-v1notices-v1settings) · [Dashboard (`app/routers/dashboard`)](#dashboard-approutersdashboard) · [API versions (`GET /v1/version`)](#api-versions-get-v1version) · [MCP gateway (`app/services/mcp_gateway.py`)](#mcp-gateway-appservicesmcp_gatewaypy)
 - **Backends**: [vLLM proxy (`app/services/vllm_proxy.py`)](#vllm-proxy-appservicesvllm_proxypy) · [Azure OpenAI proxy (`app/services/azure_proxy.py`)](#azure-openai-proxy-appservicesazure_proxypy) · [AWS Bedrock proxy (`app/services/bedrock_proxy.py`)](#aws-bedrock-proxy-appservicesbedrock_proxypy) · [Rate-limit fallback (`app/services/rate_limit_fallback.py`)](#rate-limit-fallback-appservicesrate_limit_fallbackpy)
 - **Protocol translation**: [Anthropic Messages API (`app/services/anthropic_adapter.py`)](#anthropic-messages-api-appservicesanthropic_adapterpy) · [Client rules (`app/services/client_checks.py`, `client_rules.py`, `mailer.py`)](#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy) · [Model changes (`app/services/model_changes.py`)](#model-changes-appservicesmodel_changespy) · [Client events (`app/services/client_events.py`)](#client-events-appservicesclient_eventspy) · [Responses adapter (`app/services/responses_adapter.py`)](#responses-adapter-appservicesresponses_adapterpy) · [Reasoning-effort compatibility (`app/services/reasoning_effort.py`)](#reasoning-effort-compatibility-appservicesreasoning_effortpy)
 - **Content policy**: [Guardrail (`app/services/guardrail.py`)](#guardrail-appservicesguardrailpy) · [API IP allowlist (`app/services/ip_allowlist.py`)](#api-ip-allowlist-appservicesip_allowlistpy) · [People who left or moved (`app/services/offboarding.py`)](#people-who-left-or-moved-appservicesoffboardingpy) · [Unused API keys (`app/services/unused_keys.py`)](#unused-api-keys-appservicesunused_keyspy) · [Keycloak preflight (`app/services/sso_preflight.py`)](#keycloak-preflight-appservicessso_preflightpy)
@@ -269,6 +269,46 @@ A version may also carry a `note`. `gateway` is the gateway's own release (also 
 **Why it is public and where it lives.** It is the one route under `/v1` without a key. It is in `health_api.py` with the other unauthenticated routes, not in `v1_api.py` or `account_api.py`, where every route authenticates (and so passes the IP allowlist). The nginx example's `location /v1/` already reaches it.
 
 `tests/test_api_version.py`.
+
+## MCP gateway (`app/services/mcp_gateway.py`)
+
+**Beta, off by default.** One MCP endpoint (`POST /mcp`, Streamable HTTP) for every MCP client, meant to stand in front of the MCP servers of other applications: a person connects once, sees the tools of the applications they have a role in, and each application is called with a token that names that person. The design (why Keycloak tokens and not API keys, why a token exchange, how each client connects), the diagrams and the phases are in [design/mcp-gateway.md](design/mcp-gateway.md). This section is what the code does **today**, which is phase 1 of that plan: the sign-in and the protocol, with no downstream forwarded to yet.
+
+```
+MCP client ──POST /mcp, no token──────────▶ 401 + WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"
+MCP client ──GET that address─────────────▶ {"resource": "…/mcp", "authorization_servers": ["<the Keycloak realm>"]}
+MCP client ──signs the person in at Keycloak (its own client, PKCE)──▶ access token, aud = gateway-mcp
+MCP client ──POST /mcp, Bearer <token>────▶ mcp_api.get_mcp_caller: keycloak.decode_for → auth._sync_user → Caller
+                                           → mcp_gateway.handle: initialize / ping / tools/list / tools/call
+```
+
+**Switched on by two things.** `MCP_GATEWAY_ENABLED=true` **and** `SSO_PROVIDER=keycloak` with the realm set (`mcp_gateway.unavailable_reason`). While either is missing `POST /mcp` and the metadata routes are a 404, as if they did not exist; a setting that asks for it where it cannot work is one error line at startup (`log_status`) and never stops the start. It needs Keycloak as the sign-in because the accounts are the ones the web sign-in makes, under the same usernames: with AuthCenter still signing people in, a Keycloak token for MCP would name accounts by another provider's word.
+
+**Sign-in: a Keycloak access token for the MCP audience, and nothing else** (`mcp_api.get_mcp_caller`).
+- The token is checked by `keycloak.decode_for(token, audience)`: the realm's signature, the issuer, the expiry and `typ: Bearer` exactly as the web sign-in's check (`keycloak._verified_claims`, shared by both), and then `audience` (`MCP_KEYCLOAK_CLIENT_ID`, default `gateway-mcp`) must be in the token's `aud`. Being the `azp` is not enough here: the client that signs a person in (`mcp-cli`) and the audience the token is for are deliberately two Keycloak clients, and a token a client got for itself names it in `azp` only.
+- The two checks do not overlap. `keycloak.decode` (the web UI, the account endpoints, `POST /auth/api-key`) wants a token issued for the sign-in client (`KEYCLOAK_CLIENT_ID`); `decode_for` wants one for the MCP audience. So a token on a desk for MCP opens MCP and nothing else, and the web sign-in's token does not open MCP (`test_the_web_sign_ins_token_is_not_an_mcp_token`, `test_and_an_mcp_token_is_not_a_web_sign_in`, `test_the_other_surfaces_do_not_take_an_mcp_token`).
+- An API key is a 401 here. A key is long-lived and guards a budget; what this endpoint will open is the data a person may read in other applications.
+- `MCP_ALLOWED_CLIENTS` (comma-separated `azp` values; empty = any client whose token has the audience) is a 403 for a token another program obtained.
+- The account is found or created by `auth._sync_user`, the web UI's own function (so a service account's name is a 403 and a first use provisions the person as a first visit to the dashboard does); a disabled account is a 403. Its own short-lived session, like every API auth.
+- No IP allowlist and no failed-auth throttle: both are about API keys. A signed token cannot be guessed, and counting expired tokens would lock an office's address (the same reasoning as a sign-in on the account endpoints).
+- An unauthenticated request is a **401, never a redirect**, with `WWW-Authenticate: Bearer resource_metadata="…"`: that header is how an MCP client finds where to sign in (RFC 9728). So the path needs an nginx `location /mcp` of its own with no oauth2-proxy in front, like `/auth/`.
+
+**Where a client signs in** (`GET /.well-known/oauth-protected-resource/mcp`, and the same answer without the `/mcp` suffix; `health_api.mcp_resource_metadata`). The endpoint's address (`MCP_PUBLIC_URL`, else the request's origin) and the realm as its authorization server, plus `scopes_supported` when `MCP_SCOPES` is set. No credential, by definition: it is asked before a sign-in exists. It lives in `health_api` with the other routes that take none, and says nothing about accounts, keys or the site. The gateway is a resource server only: it serves no authorization-server metadata, registers no clients and issues no tokens; all of that is Keycloak's.
+
+**The protocol, stateless** (`mcp_gateway.handle`). One JSON-RPC 2.0 message per POST, one JSON answer (never an event stream), `202` for a notification, no `Mcp-Session-Id`, no batches, `GET /mcp` a 405. Stateless on purpose: the gateway runs several workers, and a session held by one would need sticky routing. `initialize` answers the revision the client asked for when it is one of `PROTOCOL_VERSIONS`, else the newest, and offers `tools` only. A tool is named `<server>__<tool>`; `gateway` is the gateway's own.
+
+**The two diagnostic tools** (`MCP_DIAGNOSTIC_TOOLS`, on unless set false) exist so the whole chain can be seen from a real client before any application is connected:
+
+| Tool | What it shows |
+|---|---|
+| `gateway__whoami` | What the gateway read from the token: username, the program that signed the person in (`azp`), the audiences, the person's roles per Keycloak client, seconds left |
+| `gateway__exchange_check` (`audience`) | Whether Keycloak exchanges the caller's token for one the named application accepts (RFC 8693 standard token exchange, as the client `MCP_KEYCLOAK_CLIENT_ID` with `MCP_KEYCLOAK_CLIENT_SECRET`): who it was issued to, its audiences, the person's roles in that application, or Keycloak's `error` / `error_description` |
+
+Neither returns a token, and the exchange calls nothing in the application. `mcp_gateway.exchange` is the call the gateway will make before it forwards a tool call: blocking (run with `asyncio.to_thread`), never raising, the token endpoint beside the key set (`KEYCLOAK_JWKS_URL` → `…/token`, so an internal address for Keycloak serves both; `MCP_KEYCLOAK_TOKEN_URL` overrides), trusting `KEYCLOAK_CA_FILE`. A failure to reach Keycloak is reported by its exception type only.
+
+**What it does not do yet.** No downstream server is registered or forwarded to, nothing is cached, nothing is written to the audit log, and there is no admin page: phases 2 and later in the design. Nothing is billed, and a tool call logs the user, the signing-in client, the tool's name and whether it succeeded, never its arguments or result.
+
+`tests/test_mcp_gateway.py`.
 
 <!-- Backends -->
 
@@ -725,7 +765,7 @@ The gateway runs its periodic work itself; nothing is installed in systemd or cr
 
 ## Health probes (`app/routers/health_api.py`)
 
-Unauthenticated routes, mounted first in `app/main.py` (the probes and `/metrics` with `include_in_schema=False`; `GET /v1/version` is in `/docs`, see [API versions](#api-versions-get-v1version)):
+Unauthenticated routes, mounted first in `app/main.py` (the probes and `/metrics` with `include_in_schema=False`; `GET /v1/version` is in `/docs`, see [API versions](#api-versions-get-v1version); the two `/.well-known/oauth-protected-resource` routes are the MCP gateway's sign-in metadata, a 404 while it is off, see [MCP gateway](#mcp-gateway-appservicesmcp_gatewaypy)):
 
 | Path | Meaning | Codes |
 |---|---|---|

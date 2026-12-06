@@ -131,6 +131,16 @@ class Versions(TypedDict):
     versions: list[VersionEntry]
 
 
+# ── GET /.well-known/oauth-protected-resource/mcp ──
+
+class McpResourceMetadata(TypedDict):
+    resource: Annotated[str, Field(description="The MCP endpoint's address.")]
+    authorization_servers: Annotated[list[str], Field(description="The Keycloak realm to sign in at.")]
+    bearer_methods_supported: list[str]
+    resource_name: str
+    scopes_supported: NotRequired[list[str]]
+
+
 # ── POST /auth/api-key, and what the dashboard answers a signed-in person ──
 
 class ApiKeyForToken(TypedDict):

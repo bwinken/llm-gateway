@@ -125,6 +125,13 @@ AWS Bedrock only, for accounts with AWS access.
 |---|---|
 | `POST /auth/api-key` | Trade an SSO access token for the account's API key: how a terminal tool signs in. Takes the token, not an API key |
 
+### `mcp` (beta)
+
+| Endpoint | What it is for |
+|---|---|
+| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the MCP audience, not an API key. Off unless `MCP_GATEWAY_ENABLED=true`; so far it serves two diagnostic tools for testing the Keycloak set-up. Design and phases: [docs/design/mcp-gateway.md](docs/design/mcp-gateway.md) |
+| `GET /.well-known/oauth-protected-resource/mcp` | Where an MCP client signs in (the Keycloak realm). No credential |
+
 ### `health`
 
 No key needed. Only `GET /v1/version` is listed in `/docs`.
@@ -224,6 +231,7 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 |---|---|---|
 | An API key, a dashboard and usage figures per user; SSO sign-in to the web UI | Always on | `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH` |
 | Sign-in for terminal tools (`POST /auth/api-key`: an AuthCenter token for the account's key) | Always on (needs its nginx location) | the same `AUTH_*` |
+| MCP gateway, beta (`POST /mcp`: one MCP endpoint, by Keycloak token; [design](docs/design/mcp-gateway.md)) | `.env`, with sign-in on Keycloak (needs its nginx locations) | `MCP_GATEWAY_ENABLED`, `MCP_KEYCLOAK_CLIENT_ID`, `MCP_KEYCLOAK_CLIENT_SECRET` |
 | Service accounts for programs, with owners who see them on their dashboard | **Admin → Users** | – |
 | Account endpoints for tools: `/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices` (and `POST /v1/notices/resolved` to report a fix), `/v1/settings` | Always on | – |
 | Client setup offered to tools (`/v1/settings`) | **Admin → Clients → Client setup** | – |
@@ -331,6 +339,12 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | | `OFFBOARDING_KEYCLOAK_CA_FILE` | optional (`KEYCLOAK_CA_FILE`) | CA bundle for a Keycloak certificate from an internal CA |
 | | `OFFBOARDING_KEYCLOAK_ORG_ATTR` | optional (not set) | The user attribute holding the org code: with it, a person who changed department is updated without waiting for their next sign-in |
 | | `OFFBOARDING_INTERVAL_S`, `OFFBOARDING_MAX_PER_RUN` | optional (`3600`, `20`) | Seconds between checks; above this many accounts due at once, a check changes none |
+| **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | Serve `POST /mcp` and its sign-in metadata |
+| | `MCP_KEYCLOAK_CLIENT_ID` | optional (`gateway-mcp`) | The Keycloak client that stands for the endpoint: the audience a caller's token must carry |
+| | `MCP_KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | That client's secret; without it people can connect but no token is exchanged |
+| | `MCP_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
+| | `MCP_PUBLIC_URL`, `MCP_SCOPES` | optional (from the request; none) | The endpoint's public address and the scopes named in its sign-in metadata |
+| | `MCP_KEYCLOAK_TOKEN_URL`, `MCP_DIAGNOSTIC_TOOLS` | optional (beside the signing keys; `true`) | Keycloak's token endpoint; `false` removes the two diagnostic tools |
 
 ### Optional
 

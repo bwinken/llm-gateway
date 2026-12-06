@@ -1,0 +1,506 @@
+"""The MCP gateway (beta): ``POST /mcp`` (app/routers/mcp_api.py), what it
+answers (app/services/mcp_gateway.py), the sign-in metadata, and the token
+check for its audience (``keycloak.decode_for``).
+
+Tokens here are really signed (RS256) and really verified; only the HTTP
+read of the realm's key set, and the call to Keycloak's token endpoint, are
+replaced."""
+
+from __future__ import annotations
+
+import ast
+import json
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import jwt as pyjwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlmodel import select
+
+from app.core import keycloak
+from app.models.schema import User
+from app.services import mcp_gateway
+
+from .conftest import auth_header
+
+ISSUER = "https://sso.example.test/realms/company"
+SIGN_IN_CLIENT = "llm_gateway"   # the web sign-in's client: its tokens must not open MCP
+AUDIENCE = "gateway-mcp"         # the MCP gateway's own
+CLI = "mcp-cli"                  # the program that signs a person in
+
+_REALM_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+_JWK = {
+    **pyjwt.algorithms.RSAAlgorithm.to_jwk(_REALM_KEY.public_key(), as_dict=True),
+    "kid": "realm-1", "alg": "RS256", "use": "sig",
+}
+
+
+def _claims(**over) -> dict:
+    now = int(time.time())
+    claims = {
+        "iss": ISSUER,
+        "exp": now + 300,
+        "iat": now,
+        "typ": "Bearer",
+        "azp": CLI,
+        "aud": AUDIENCE,
+        "sub": "f3b0c1de-0000-4000-8000-000000000001",
+        "preferred_username": "alice",
+        "name": "Alice Chen",
+        "org_code": "RD-7",
+        "resource_access": {"app-a": {"roles": ["viewer"]}, "app-c": {"roles": ["editor"]}},
+    }
+    claims.update(over)
+    return {k: v for k, v in claims.items() if v is not None}
+
+
+def _token(key=_REALM_KEY, **over) -> str:
+    return pyjwt.encode(_claims(**over), key, algorithm="RS256", headers={"kid": "realm-1"})
+
+
+def _bearer(token: str | None = None) -> dict:
+    return {"Authorization": f"Bearer {token or _token()}"}
+
+
+def _rpc(method: str, params: dict | None = None, message_id: int | str = 1) -> dict:
+    message = {"jsonrpc": "2.0", "id": message_id, "method": method}
+    if params is not None:
+        message["params"] = params
+    return message
+
+
+def _call(client, method: str, params: dict | None = None, **kwargs):
+    return client.post("/mcp", json=_rpc(method, params), headers=_bearer(), **kwargs)
+
+
+def _tool(client, name: str, arguments: dict | None = None) -> dict:
+    r = _call(client, "tools/call", {"name": name, "arguments": arguments or {}})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+@pytest.fixture
+def mcp_env(monkeypatch):
+    """Keycloak as the sign-in, the MCP gateway switched on, the realm's keys served."""
+    for name in (
+        "KEYCLOAK_JWKS_URL", "KEYCLOAK_USERNAME_CLAIM", "KEYCLOAK_ORG_CLAIM", "KEYCLOAK_CA_FILE",
+        "MCP_KEYCLOAK_CLIENT_ID", "MCP_KEYCLOAK_TOKEN_URL", "MCP_ALLOWED_CLIENTS", "MCP_PUBLIC_URL",
+        "MCP_SCOPES", "MCP_DIAGNOSTIC_TOOLS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
+    monkeypatch.setenv("KEYCLOAK_ISSUER_URL", ISSUER)
+    monkeypatch.setenv("KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
+    monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
+    monkeypatch.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "s3cret-of-the-gateway")
+    keycloak.reset_keys()
+    with patch.object(keycloak, "_fetch_jwks", return_value={"keys": [_JWK]}):
+        yield monkeypatch
+    keycloak.reset_keys()
+
+
+class TestOffUnlessSwitchedOn:
+    PATHS = ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]
+
+    def test_off_by_default(self, client, test_user):
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
+        assert client.post("/mcp", json=_rpc("ping"), headers=auth_header()).status_code == 404
+        for path in self.PATHS:
+            assert client.get(path).status_code == 404
+
+    @pytest.mark.parametrize("value", ["", "0", "off", "ture", "enable"])
+    def test_a_typo_never_turns_it_on(self, client, mcp_env, value):
+        mcp_env.setenv("MCP_GATEWAY_ENABLED", value)
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
+
+    def test_not_while_sign_in_is_another_providers(self, client, mcp_env):
+        # The accounts are the ones the web sign-in makes: one provider names them.
+        mcp_env.setenv("SSO_PROVIDER", "authcenter")
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
+        assert client.get(self.PATHS[0]).status_code == 404
+        assert "SSO_PROVIDER" in mcp_gateway.unavailable_reason()
+
+    def test_not_without_the_realm(self, client, mcp_env):
+        mcp_env.setenv("KEYCLOAK_ISSUER_URL", "")
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
+
+    def test_a_setting_that_cannot_work_is_said_at_startup_and_stops_nothing(self, mcp_env):
+        mcp_env.setenv("SSO_PROVIDER", "authcenter")
+        with patch.object(mcp_gateway, "logger") as log:
+            mcp_gateway.log_status()
+        assert log.error.called and not log.info.called
+        mcp_env.setenv("MCP_GATEWAY_ENABLED", "")
+        with patch.object(mcp_gateway, "logger") as log:
+            mcp_gateway.log_status()  # off and not asked for: nothing to say
+        assert not log.error.called and not log.info.called
+
+
+class TestWhereAClientSignsIn:
+    def test_no_token_is_a_401_that_names_the_metadata(self, client, mcp_env):
+        r = client.post("/mcp", json=_rpc("initialize"))
+        assert r.status_code == 401
+        # Never a redirect: an MCP client does not follow one.
+        assert r.headers["www-authenticate"] == (
+            'Bearer resource_metadata="http://testserver/.well-known/oauth-protected-resource/mcp"'
+        )
+
+    @pytest.mark.parametrize("path", TestOffUnlessSwitchedOn.PATHS)
+    def test_the_metadata_needs_no_credential_and_names_the_realm(self, client, mcp_env, path):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert r.json() == {
+            "resource": "http://testserver/mcp",
+            "authorization_servers": [ISSUER],
+            "bearer_methods_supported": ["header"],
+            "resource_name": "LLM Gateway MCP",
+        }
+
+    def test_the_public_address_and_the_scopes_are_settings(self, client, mcp_env):
+        mcp_env.setenv("MCP_PUBLIC_URL", "https://llm.example.test/mcp/")
+        mcp_env.setenv("MCP_SCOPES", "mcp offline_access")
+        body = client.get("/.well-known/oauth-protected-resource/mcp").json()
+        assert body["resource"] == "https://llm.example.test/mcp"
+        assert body["scopes_supported"] == ["mcp", "offline_access"]
+        r = client.post("/mcp", json=_rpc("initialize"))
+        assert 'resource_metadata="https://llm.example.test/.well-known/oauth-protected-resource/mcp"' in (
+            r.headers["www-authenticate"]
+        )
+
+    def test_it_says_nothing_about_accounts_or_keys(self, client, mcp_env, test_user):
+        text = client.get("/.well-known/oauth-protected-resource/mcp").text
+        assert test_user.username not in text and "sk-" not in text and "s3cret" not in text
+
+
+class TestSignIn:
+    def test_a_token_for_the_mcp_audience_opens_it(self, client, mcp_env):
+        r = _call(client, "ping")
+        assert r.status_code == 200 and r.json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+    def test_the_audience_may_be_one_of_several(self, client, mcp_env):
+        r = client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(aud=["account", AUDIENCE])))
+        assert r.status_code == 200
+
+    def test_an_api_key_opens_nothing_here(self, client, mcp_env, test_user):
+        r = client.post("/mcp", json=_rpc("ping"), headers=auth_header())
+        assert r.status_code == 401
+        assert 'error="invalid_token"' in r.headers["www-authenticate"]
+        assert client.post("/mcp", json=_rpc("ping"), headers={"x-api-key": test_user.api_key}).status_code == 401
+
+    def test_the_web_sign_ins_token_is_not_an_mcp_token(self, client, mcp_env):
+        # It opens the dashboard's data and POST /auth/api-key; it must not open this.
+        web = _token(azp=SIGN_IN_CLIENT, aud="account", resource_access={SIGN_IN_CLIENT: {"roles": ["read", "admin"]}})
+        assert keycloak.decode(web)["sub"] == "alice"
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(web)).status_code == 401
+
+    def test_and_an_mcp_token_is_not_a_web_sign_in(self, mcp_env):
+        assert keycloak.decode(_token()) is None
+
+    def test_being_the_azp_is_not_enough(self, client, mcp_env):
+        # A token a client got for itself names the client in azp, not in aud.
+        own = _token(azp=AUDIENCE, aud="account")
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(own)).status_code == 401
+
+    @pytest.mark.parametrize("over", [
+        {"exp": int(time.time()) - 60},
+        {"iss": "https://elsewhere.example.test/realms/company"},
+        {"typ": "ID"},
+        {"preferred_username": None},
+        {"aud": None},
+    ])
+    def test_what_is_refused(self, client, mcp_env, over):
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(**over))).status_code == 401
+
+    def test_signed_by_someone_else(self, client, mcp_env):
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(key=_OTHER_KEY))).status_code == 401
+
+    def test_only_the_programs_named_may_bring_a_person(self, client, mcp_env):
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", "mcp-cli, chat-web")
+        assert _call(client, "ping").status_code == 200
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(azp="chat-web"))).status_code == 200
+        r = client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(azp="something-else")))
+        assert r.status_code == 403
+
+    def test_a_first_use_creates_the_account_as_a_first_visit_does(self, client, mcp_env, db_session):
+        assert _call(client, "ping").status_code == 200
+        user = db_session.exec(select(User).where(User.username == "alice")).one()
+        assert user.display_name == "Alice Chen" and user.org_code == "RD-7" and not user.is_service_account
+
+    def test_a_token_without_the_department_does_not_empty_it(self, client, mcp_env, db_session):
+        db_session.add(User(username="alice", api_key="sk-alice", org_code="RD-7", daily_limit_usd=10))
+        db_session.commit()
+        r = client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(org_code=None, name=None)))
+        assert r.status_code == 200
+        db_session.expire_all()
+        assert db_session.exec(select(User).where(User.username == "alice")).one().org_code == "RD-7"
+
+    def test_a_disabled_account_is_refused(self, client, mcp_env, db_session):
+        db_session.add(User(username="alice", api_key="sk-alice", daily_limit_usd=10, is_disabled=True))
+        db_session.commit()
+        r = _call(client, "ping")
+        assert r.status_code == 403 and "disabled" in r.json()["detail"].lower()
+
+    def test_nobody_is_a_service_account(self, client, mcp_env, db_session):
+        db_session.add(User(username="alice", api_key="sk-app", daily_limit_usd=10, is_service_account=True))
+        db_session.commit()
+        assert _call(client, "ping").status_code == 403
+
+    def test_nothing_is_billed_and_no_key_use_is_stamped(self, client, mcp_env, db_session):
+        from app.models.schema import UsageLog
+
+        _tool(client, "gateway__whoami")
+        assert db_session.exec(select(UsageLog)).all() == []
+        assert db_session.exec(select(User).where(User.username == "alice")).one().api_key_last_used_at is None
+
+
+class TestMessages:
+    def test_initialize_offers_tools_and_no_session(self, client, mcp_env):
+        r = _call(client, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}})
+        result = r.json()["result"]
+        assert result["protocolVersion"] == "2025-06-18"
+        assert result["capabilities"] == {"tools": {"listChanged": False}}
+        assert result["serverInfo"]["name"] == "llm-gateway"
+        # Stateless: no session to keep on one of several workers.
+        assert "mcp-session-id" not in r.headers
+        assert r.headers["content-type"].startswith("application/json")
+
+    def test_a_revision_it_does_not_know_is_answered_with_its_newest(self, client, mcp_env):
+        result = _call(client, "initialize", {"protocolVersion": "2099-01-01"}).json()["result"]
+        assert result["protocolVersion"] == mcp_gateway.PROTOCOL_VERSIONS[0]
+
+    def test_a_notification_gets_no_body(self, client, mcp_env):
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=_bearer())
+        assert r.status_code == 202 and r.content == b""
+
+    def test_the_stream_of_server_messages_is_not_offered(self, client, mcp_env):
+        assert client.get("/mcp", headers=_bearer()).status_code == 405
+        assert client.delete("/mcp", headers=_bearer()).status_code == 405
+
+    def test_an_unknown_method(self, client, mcp_env):
+        body = _call(client, "resources/list").json()
+        assert body["error"]["code"] == mcp_gateway.METHOD_NOT_FOUND and body["id"] == 1
+
+    def test_a_body_that_is_not_json(self, client, mcp_env):
+        r = client.post("/mcp", content=b"{not json", headers={**_bearer(), "Content-Type": "application/json"})
+        assert r.status_code == 400 and r.json()["error"]["code"] == mcp_gateway.PARSE_ERROR
+
+    @pytest.mark.parametrize("message", [
+        [{"jsonrpc": "2.0", "id": 1, "method": "ping"}],
+        {"id": 1, "method": "ping"},
+        "ping",
+        {"jsonrpc": "2.0", "id": {"a": 1}, "method": "ping"},
+    ])
+    def test_what_is_not_one_message(self, client, mcp_env, message):
+        body = client.post("/mcp", json=message, headers=_bearer()).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_REQUEST
+
+    def test_params_must_be_an_object(self, client, mcp_env):
+        body = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": ["x"]}, headers=_bearer(),
+        ).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS and body["id"] == 7
+
+    def test_too_large_a_body(self, client, mcp_env):
+        r = client.post("/mcp", json=_rpc("ping", {"pad": "x" * 1_000_001}), headers=_bearer())
+        assert r.status_code == 413
+
+    def test_the_tools_are_named_server_then_tool(self, client, mcp_env):
+        tools = _call(client, "tools/list").json()["result"]["tools"]
+        assert [t["name"] for t in tools] == ["gateway__whoami", "gateway__exchange_check"]
+        for tool in tools:
+            assert tool["description"] and tool["inputSchema"]["type"] == "object"
+            # A client's tool name is at most 64 characters, prefix included.
+            assert len(tool["name"]) <= 40
+
+    def test_the_diagnostic_tools_can_be_taken_out(self, client, mcp_env):
+        mcp_env.setenv("MCP_DIAGNOSTIC_TOOLS", "off")
+        assert _call(client, "tools/list").json()["result"]["tools"] == []
+        body = _call(client, "tools/call", {"name": "gateway__whoami"}).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
+
+    def test_an_unknown_tool_is_not_logged_under_the_name_sent(self, client, mcp_env):
+        with patch.object(mcp_gateway, "logger") as log:
+            body = _call(client, "tools/call", {"name": "x\ninjected", "arguments": {}}).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS
+        assert "injected" not in json.dumps([c.args for c in log.info.call_args_list])
+
+
+class TestWhoami:
+    def test_what_the_gateway_read_from_the_sign_in(self, client, mcp_env):
+        result = _tool(client, "gateway__whoami")
+        seen = result["structuredContent"]
+        assert result["isError"] is False
+        assert seen["username"] == "alice" and seen["signed_in_through"] == CLI
+        assert seen["token_audiences"] == [AUDIENCE] and seen["gateway_audience"] == AUDIENCE
+        assert seen["roles"] == {"app-a": ["viewer"], "app-c": ["editor"]}
+        assert 0 < seen["token_expires_in_s"] <= 300
+        assert json.loads(result["content"][0]["text"]) == seen
+
+    def test_the_token_is_never_part_of_an_answer_or_a_log_line(self, client, mcp_env):
+        token = _token()
+        with patch.object(mcp_gateway, "logger") as log:
+            r = client.post(
+                "/mcp", json=_rpc("tools/call", {"name": "gateway__whoami", "arguments": {}}), headers=_bearer(token),
+            )
+        assert token not in r.text
+        assert token not in json.dumps([[str(a) for a in c.args] for c in log.method_calls])
+        assert token not in repr(mcp_gateway.caller_from({"sub": "alice"}, token))
+
+
+def _exchanged(**over) -> str:
+    """What Keycloak gives back: a token for the application, asked for by the gateway."""
+    return _token(azp=AUDIENCE, aud="app-a", resource_access={"app-a": {"roles": ["viewer"]}}, **over)
+
+
+def _keycloak_answers(status: int, body: dict):
+    return patch.object(mcp_gateway, "_post_token", return_value=httpx.Response(status, json=body))
+
+
+class TestExchangeCheck:
+    def test_the_request_is_rfc_8693_as_the_gateways_own_client(self, client, mcp_env):
+        token = _token()
+        with _keycloak_answers(200, {"access_token": _exchanged(), "expires_in": 300}) as post:
+            client.post(
+                "/mcp", headers=_bearer(token),
+                json=_rpc("tools/call", {"name": "gateway__exchange_check", "arguments": {"audience": "app-a"}}),
+            )
+        url, data, ca_file = post.call_args.args
+        assert url == f"{ISSUER}/protocol/openid-connect/token" and ca_file == ""
+        assert data == {
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "client_id": AUDIENCE,
+            "client_secret": "s3cret-of-the-gateway",
+            "subject_token": token,
+            "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
+            "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+            "audience": "app-a",
+        }
+
+    def test_what_the_application_would_be_shown(self, client, mcp_env):
+        second = _exchanged()
+        with _keycloak_answers(200, {"access_token": second, "expires_in": 300}):
+            result = _tool(client, "gateway__exchange_check", {"audience": "app-a"})
+        seen = result["structuredContent"]
+        assert result["isError"] is False
+        assert seen["exchanged"] is True and seen["username"] == "alice"
+        assert seen["issued_to"] == AUDIENCE and seen["token_audiences"] == ["app-a"]
+        assert seen["roles"] == ["viewer"]
+        # Neither token leaves the gateway, and neither does its secret.
+        text = json.dumps(result)
+        assert second not in text and "s3cret" not in text and "access_token" not in text
+
+    def test_a_refusal_is_keycloaks_two_fields_and_nothing_else(self, client, mcp_env):
+        refusal = {"error": "invalid_request", "error_description": "Requested audience not available: app-b",
+                   "debug": "internal-host-17"}
+        with _keycloak_answers(400, refusal):
+            result = _tool(client, "gateway__exchange_check", {"audience": "app-b"})
+        assert result["isError"] is True
+        assert result["structuredContent"] == {
+            "exchanged": False, "audience": "app-b", "error": "invalid_request",
+            "error_description": "Requested audience not available: app-b",
+        }
+
+    def test_keycloak_unreachable_names_the_kind_of_failure_only(self, client, mcp_env):
+        boom = httpx.ConnectError("connection refused to https://keycloak.internal:8443")
+        with patch.object(mcp_gateway, "_post_token", side_effect=boom):
+            result = _tool(client, "gateway__exchange_check", {"audience": "app-a"})
+        seen = result["structuredContent"]
+        assert result["isError"] is True and seen["error"] == "unreachable"
+        assert "ConnectError" in seen["error_description"] and "keycloak.internal" not in json.dumps(result)
+
+    def test_a_reply_that_is_no_token(self, client, mcp_env):
+        with patch.object(mcp_gateway, "_post_token", return_value=httpx.Response(502, text="<html>bad gateway</html>")):
+            result = _tool(client, "gateway__exchange_check", {"audience": "app-a"})
+        assert result["isError"] is True and result["structuredContent"]["error"] == "http_502"
+        assert "html" not in json.dumps(result)
+
+    def test_without_the_secret_it_says_so_and_asks_nobody(self, client, mcp_env):
+        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "")
+        with patch.object(mcp_gateway, "_post_token") as post:
+            result = _tool(client, "gateway__exchange_check", {"audience": "app-a"})
+        assert not post.called
+        assert result["isError"] is True and result["structuredContent"]["error"] == "not_configured"
+
+    @pytest.mark.parametrize("arguments", [{}, {"audience": ""}, {"audience": 7}, {"audience": "x" * 201}])
+    def test_the_audience_must_be_named(self, client, mcp_env, arguments):
+        with patch.object(mcp_gateway, "_post_token") as post:
+            body = _call(client, "tools/call", {"name": "gateway__exchange_check", "arguments": arguments}).json()
+        assert body["error"]["code"] == mcp_gateway.INVALID_PARAMS and not post.called
+
+    def test_the_token_endpoint_follows_the_address_the_keys_are_read_at(self, mcp_env):
+        mcp_env.setenv("KEYCLOAK_JWKS_URL", "http://keycloak.internal:8080/realms/company/protocol/openid-connect/certs")
+        assert mcp_gateway.settings()["token_url"] == (
+            "http://keycloak.internal:8080/realms/company/protocol/openid-connect/token"
+        )
+        mcp_env.setenv("MCP_KEYCLOAK_TOKEN_URL", "https://other.example.test/token")
+        assert mcp_gateway.settings()["token_url"] == "https://other.example.test/token"
+
+    def test_the_call_to_keycloak_is_made_off_the_event_loop(self, client, mcp_env):
+        seen = {}
+
+        def post(url, data, ca_file):
+            seen["on_loop"] = keycloak._on_event_loop()
+            return httpx.Response(200, json={"access_token": _exchanged(), "expires_in": 300})
+
+        with patch.object(mcp_gateway, "_post_token", side_effect=post):
+            _tool(client, "gateway__exchange_check", {"audience": "app-a"})
+        assert seen == {"on_loop": False}
+
+
+class TestWiring:
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def _imports(self, relative: str) -> set[str]:
+        tree = ast.parse((self.ROOT / relative).read_text(encoding="utf-8"))
+        names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names |= {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names |= {node.module} | {f"{node.module}.{alias.name}" for alias in node.names}
+        return names
+
+    def test_the_service_knows_no_request_no_router_and_no_billing(self):
+        imports = self._imports("app/services/mcp_gateway.py")
+        assert not any(name.startswith(("fastapi", "starlette", "app.routers")) for name in imports)
+        assert "app.services.billing" not in imports and "app.core.deps" not in imports
+
+    def test_the_route_signs_in_by_token_and_by_nothing_else(self):
+        from fastapi.routing import iter_route_contexts
+
+        from app.core import deps
+        from app.main import app
+        from app.routers import mcp_api
+
+        def calls(dependant) -> set:
+            return {dependant.call} | {c for d in dependant.dependencies for c in calls(d)}
+
+        found = {
+            context.path: calls(context.dependant)
+            for context in iter_route_contexts(app.routes) if context.path == "/mcp"
+        }
+        assert list(found) == ["/mcp"]
+        assert mcp_api.get_mcp_caller in found["/mcp"]
+        # No key opens it: neither of the two API-key dependencies is on the route.
+        assert not found["/mcp"] & {deps.get_current_user, deps.get_account_user}
+
+    def test_the_other_surfaces_do_not_take_an_mcp_token(self, client, mcp_env, test_user):
+        token = _token()
+        assert client.get("/v1/models", headers=_bearer(token)).status_code == 401
+        assert client.get("/v1/me", headers=_bearer(token)).status_code == 401
+        assert client.post("/auth/api-key", headers=_bearer(token)).status_code == 401
+
+    def test_every_route_without_a_credential_is_in_the_one_module(self):
+        from fastapi.routing import iter_route_contexts
+
+        from app.main import app
+
+        homes = {
+            context.path: context.route.endpoint.__module__
+            for context in iter_route_contexts(app.routes) if "well-known" in context.path
+        }
+        assert len(homes) == 2 and set(homes.values()) == {"app.routers.health_api"}

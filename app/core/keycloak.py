@@ -33,6 +33,16 @@ something else, and must not open the gateway's admin pages.
 The account is the username, as with AuthCenter, so existing accounts are
 found again after the switch as long as Keycloak knows people by the same
 usernames. Keycloak's own ``sub`` is a UUID and is not used.
+
+``decode_for`` is the same check for a token issued for another audience of
+the same realm: the MCP gateway's (``app/routers/mcp_api.py``). Signature,
+issuer, expiry and type are verified by the one function both share
+(``_verified_claims``); what differs is who the token must be for. There the
+audience must be named in ``aud`` (being the ``azp`` is not enough: the
+client that signs a person in and the audience are two clients), and the
+answer keeps every client's roles, because which applications the person
+has a role in is what the MCP gateway routes by. The two do not overlap: a
+token for one audience is refused by the other check.
 """
 
 from __future__ import annotations
@@ -204,19 +214,14 @@ def _text(value: Any) -> str:
 
 
 def _issued_for(claims: dict, client_id: str) -> bool:
-    aud = claims.get("aud")
-    audiences = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
-    return client_id in audiences or claims.get("azp") == client_id
+    return client_id in _audiences(claims) or claims.get("azp") == client_id
 
 
-def decode(token: str) -> dict | None:
-    """Verify a Keycloak access token. Returns the payload in AuthCenter's
-    shape (``sub``, ``scopes``, ``display_name``, ``org_code``) or None."""
-    s = settings()
-    if not s["issuer"]:
-        logger.error("SSO_PROVIDER=keycloak but KEYCLOAK_ISSUER_URL is not set: every sign-in is refused")
-        return None
-
+def _verified_claims(token: str, s: dict[str, str]) -> dict | None:
+    """The claims of a token the realm signed: signature, issuer, expiry,
+    and that it is an access token. Who it was issued for is the caller's
+    question (``decode``: this gateway's sign-in client; ``decode_for``:
+    another audience of the same realm)."""
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as e:
@@ -237,8 +242,8 @@ def decode(token: str) -> dict | None:
             algorithms=[key.algorithm_name],
             issuer=s["issuer"],
             leeway=_LEEWAY_S,
-            # The audience is checked below: Keycloak names its own client
-            # in ``azp``, which PyJWT's audience check does not read.
+            # The audience is checked by the caller: Keycloak names its own
+            # client in ``azp``, which PyJWT's audience check does not read.
             options={"verify_aud": False, "require": ["exp", "iss"]},
         )
     except jwt.ExpiredSignatureError:
@@ -254,6 +259,37 @@ def decode(token: str) -> dict | None:
     if claims.get("typ") != "Bearer":
         logger.warning("JWT validation failed: not an access token (typ={!r})", claims.get("typ"))
         return None
+    return claims
+
+
+def _audiences(claims: dict) -> list[str]:
+    aud = claims.get("aud")
+    values = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
+    return [a for a in values if isinstance(a, str)]
+
+
+def _client_roles(claims: dict) -> dict[str, list[str]]:
+    """``resource_access`` as client -> its roles, whatever shape arrived."""
+    access = claims.get("resource_access")
+    out: dict[str, list[str]] = {}
+    for client, entry in (access.items() if isinstance(access, dict) else ()):
+        roles = entry.get("roles") if isinstance(entry, dict) else None
+        if isinstance(client, str) and isinstance(roles, list):
+            out[client] = [r for r in roles if isinstance(r, str)]
+    return out
+
+
+def decode(token: str) -> dict | None:
+    """Verify a Keycloak access token. Returns the payload in AuthCenter's
+    shape (``sub``, ``scopes``, ``display_name``, ``org_code``) or None."""
+    s = settings()
+    if not s["issuer"]:
+        logger.error("SSO_PROVIDER=keycloak but KEYCLOAK_ISSUER_URL is not set: every sign-in is refused")
+        return None
+
+    claims = _verified_claims(token, s)
+    if claims is None:
+        return None
     if not _issued_for(claims, s["client_id"]):
         logger.warning("JWT audience mismatch")
         return None
@@ -262,12 +298,51 @@ def decode(token: str) -> dict | None:
         logger.warning("JWT validation failed: no '{}' claim to name the account", s["username_claim"])
         return None
 
-    access = claims.get("resource_access")
-    client = access.get(s["client_id"]) if isinstance(access, dict) else None
-    roles = client.get("roles") if isinstance(client, dict) else None
     return {
         "sub": username,
-        "scopes": [r for r in roles if isinstance(r, str)] if isinstance(roles, list) else [],
+        "scopes": _client_roles(claims).get(s["client_id"], []),
         "display_name": _text(claims.get("name")),
         "org_code": _text(claims.get(s["org_claim"])),
+    }
+
+
+def decode_for(token: str, audience: str) -> dict | None:
+    """Verify an access token of the same realm that was issued for another
+    audience than the gateway's sign-in client: the MCP gateway's
+    (``app/services/mcp_gateway.py``). The signature, the keys, the issuer
+    and the expiry are checked by the code ``decode`` uses; what differs is
+    who the token is for and what is read from it.
+
+    ``audience`` must be in the token's ``aud``. The ``azp`` is not enough
+    here: Keycloak exchanges a token only for a client named in its ``aud``,
+    and a token a client obtained for itself is no person's.
+
+    Returns ``sub`` (the username), ``display_name``, ``org_code``,
+    ``client`` (the ``azp``: the program that signed the person in),
+    ``audiences``, ``roles`` (client -> the person's roles there, as the
+    token carries them) and ``expires_at`` (epoch seconds), or None.
+    """
+    s = settings()
+    if not s["issuer"] or not audience:
+        return None
+    claims = _verified_claims(token, s)
+    if claims is None:
+        return None
+    audiences = _audiences(claims)
+    if audience not in audiences:
+        logger.warning("JWT audience mismatch: not issued for '{}'", audience)
+        return None
+    username = _text(claims.get(s["username_claim"]))
+    if not username:
+        logger.warning("JWT validation failed: no '{}' claim to name the account", s["username_claim"])
+        return None
+    exp = claims.get("exp")
+    return {
+        "sub": username,
+        "display_name": _text(claims.get("name")),
+        "org_code": _text(claims.get(s["org_claim"])),
+        "client": _text(claims.get("azp")),
+        "audiences": audiences,
+        "roles": _client_roles(claims),
+        "expires_at": int(exp) if isinstance(exp, (int, float)) else 0,
     }
