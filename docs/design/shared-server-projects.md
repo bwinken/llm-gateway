@@ -13,15 +13,20 @@
 **一句話**：project 就是一個目錄 `/proj/<project code>`。同仁在這個目錄底下啟動 Claude Code 時，一個 wrapper 從路徑認出是哪個 project，把這個人的 Claude Code 狀態放進這個 project 的目錄（不放在 `$HOME`），並在每個送往 gateway 的請求加上 `X-Project: <project code>`。人是誰由 gateway 用 API key 認，project 是 wrapper 說的。
 
 ```mermaid
+%%{init: {"sequence": {"mirrorActors": false}}}%%
 sequenceDiagram
     autonumber
-    actor U as alice（ssh）
-    participant W as wrapper<br/>/usr/local/bin/claude
-    participant C as Claude Code<br/>（真正的 binary）
-    participant H as apiKeyHelper
-    participant G as LLM Gateway
-    participant B as 模型<br/>（vLLM / Azure / AWS）
-    participant R as usage_logs<br/>Langfuse
+    box rgba(59, 130, 246, 0.10) 共用 Linux server
+        actor U as alice（ssh）
+        participant W as wrapper<br/>/usr/local/bin/claude
+        participant C as Claude Code<br/>（真正的 binary）
+        participant H as apiKeyHelper
+    end
+    box rgba(16, 185, 129, 0.10) gateway 這一邊
+        participant G as LLM Gateway
+        participant B as 模型<br/>（vLLM / Azure / AWS）
+        participant R as usage_logs<br/>Langfuse
+    end
 
     rect rgba(128, 128, 128, 0.12)
     Note over U,C: 一、啟動（每次開 Claude Code）
@@ -48,33 +53,52 @@ sequenceDiagram
 誰連到誰、東西放在哪（同一件事的靜態圖）：
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart LR
     subgraph srv["共用 Linux server"]
-        subgraph sys["root 管的"]
-            ms["/etc/claude-code/<br/>managed-settings.json"]
-            w["/usr/local/bin/claude（wrapper）<br/>/usr/local/bin/cc"]
-            real["/opt/claude-code/bin/claude<br/>（真正的 binary）"]
+        direction LR
+        subgraph sys["root 管的（使用者改不了）"]
+            w("/usr/local/bin/claude<br/>wrapper，另有 cc")
+            real("/opt/claude-code/bin/claude<br/>真正的 binary")
+            ms[/"/etc/claude-code/<br/>managed-settings.json"/]
         end
+        home[("~alice<br/>API key、.gitconfig、.ssh<br/>個人 skills")]
         subgraph proj["/proj/acme01（group proj-acme01）"]
-            work["work/alice/<br/>她自己的 git clone"]
-            state[".claude-state/alice/<br/>對話、記憶、設定、tmp"]
-            shared["shared-sessions/<br/>明確分享出來的對話"]
+            state[(".claude-state/alice/<br/>對話、記憶、設定、tmp")]
+            work[("work/alice/<br/>她自己的 git clone")]
+            shared[("shared-sessions/<br/>明確分享出來的對話")]
         end
-        home["~alice<br/>API key、.gitconfig、.ssh<br/>個人 skills"]
     end
-    gl["GitLab<br/>（程式碼的唯一來源）"]
-    gw["LLM Gateway"]
-    lf["Langfuse"]
+    gw("LLM Gateway")
+    lf[("usage_logs<br/>Langfuse")]
+    gl("GitLab<br/>程式碼的唯一來源")
 
-    w --> real
-    ms -.-> real
-    real --> state
-    real --> work
+    w -- "exec" --> real
+    ms -. "鎖定的設定" .-> real
     home -. "key" .-> real
-    real -- "個人 key + X-Project" --> gw
-    work <--> gl
+    real -- "對話寫進" --> state
+    real -- "改程式" --> work
+    state -. "cc share" .-> shared
+    real == "個人 key + X-Project" ==> gw
     gw --> lf
+    work <-- "push / fetch" --> gl
+
+    classDef root fill:#64748b26,stroke:#64748b,stroke-width:1.5px
+    classDef proj fill:#3b82f626,stroke:#3b82f6,stroke-width:1.5px
+    classDef home fill:#f59e0b26,stroke:#f59e0b,stroke-width:1.5px
+    classDef gw fill:#10b98126,stroke:#10b981,stroke-width:1.5px
+    classDef git fill:#8b5cf626,stroke:#8b5cf6,stroke-width:1.5px
+    class w,real,ms root
+    class state,work,shared proj
+    class home home
+    class gw,lf gw
+    class gl git
+    style srv fill:#94a3b80d,stroke:#94a3b8,stroke-dasharray:6 4
+    style sys fill:#64748b12,stroke:#64748b
+    style proj fill:#3b82f612,stroke:#3b82f6
 ```
+
+顏色：灰＝root 管的，藍＝project 目錄，橘＝個人的 home，綠＝gateway 這一邊，紫＝GitLab。粗線是送往 gateway 的模型請求。
 
 ### 現在做到哪裡
 
@@ -180,23 +204,25 @@ flowchart LR
 一個 project 可以有好幾個 repo；每個人在自己的 `work/<user>/` 底下各 clone 一份，一個任務開一個 worktree。
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-    gl["GitLab group：acme01<br/>repo：api、web、infra<br/>issue、milestone、MR 都在這裡"]
+    gl("GitLab group：acme01<br/>repo：api、web、infra<br/>issue、milestone、MR")
 
     subgraph p["/proj/acme01"]
-        ref["reference/<br/>main 的唯讀副本（CI 同步）"]
+        direction TB
+        ref[("reference/<br/>main 的唯讀副本（CI 同步）")]
         subgraph wa["work/alice/"]
-            a1["api/　（main）"]
-            a2["api/.claude/worktrees/123-rate-limit/<br/>任務 #123 的 worktree"]
-            a3["web/"]
+            a1("api/　（main）")
+            a2("api/.claude/worktrees/123-rate-limit/<br/>任務 123 的 worktree")
+            a3("web/")
         end
         subgraph wb["work/bob/"]
-            b1["api/"]
-            b2["api/.claude/worktrees/130-login-fix/"]
+            b1("api/")
+            b2("api/.claude/worktrees/130-login-fix/")
         end
-        sa[".claude-state/alice/<br/>每個啟動目錄一組對話"]
-        sb[".claude-state/bob/"]
-        sh["shared-sessions/"]
+        sa[(".claude-state/alice/<br/>每個啟動目錄一組對話")]
+        sb[(".claude-state/bob/")]
+        sh[("shared-sessions/")]
     end
 
     gl -- "CI 同步" --> ref
@@ -207,7 +233,23 @@ flowchart TB
     a2 -. "對話寫進" .-> sa
     b2 -. "對話寫進" .-> sb
     sa -. "cc share" .-> sh
+
+    classDef git fill:#8b5cf626,stroke:#8b5cf6,stroke-width:1.5px
+    classDef code fill:#3b82f626,stroke:#3b82f6,stroke-width:1.5px
+    classDef state fill:#f59e0b26,stroke:#f59e0b,stroke-width:1.5px
+    classDef shared fill:#10b98126,stroke:#10b981,stroke-width:1.5px
+    classDef ro fill:#64748b26,stroke:#64748b,stroke-width:1.5px
+    class gl git
+    class a1,a2,a3,b1,b2 code
+    class sa,sb state
+    class sh shared
+    class ref ro
+    style p fill:#94a3b80d,stroke:#94a3b8,stroke-dasharray:6 4
+    style wa fill:#3b82f612,stroke:#3b82f6
+    style wb fill:#3b82f612,stroke:#3b82f6
 ```
+
+顏色：紫＝GitLab，藍＝每個人自己的 clone 與 worktree，橘＝每個人的 Claude Code 狀態，綠＝明確分享出來的對話，灰＝唯讀副本。
 
 **repo 裡面**建議長這樣。團隊共用的 Claude Code 設定都在 repo 裡，跟著程式碼一起走 MR：
 
@@ -492,20 +534,25 @@ gateway 已經有現成的機制可以零改動地做到 project 歸戶：每個
 | 其他 project 的人 | 什麼都看不到 |
 
 ```mermaid
+%%{init: {"sequence": {"mirrorActors": false}}}%%
 sequenceDiagram
     autonumber
-    actor A as alice
-    participant S as /proj/acme01
-    actor Bo as bob（同 project）
-    actor Le as lead / 稽核
-    participant G as Gateway<br/>usage_logs、Langfuse
+    box rgba(59, 130, 246, 0.10) project 成員與 project 目錄
+        actor A as alice
+        participant S as /proj/acme01
+        actor Bo as bob（同 project）
+    end
+    box rgba(16, 185, 129, 0.10) 查看與稽核
+        actor Le as lead / 稽核
+        participant G as Gateway<br/>usage_logs、Langfuse
+    end
 
     rect rgba(128, 128, 128, 0.12)
     Note over A,Bo: 分享（明確的動作）
     A->>S: cc sessions → 找到 session id
     A->>S: cc share 5692c74c<br/>複製到 shared-sessions/alice-20270210-5692c74c.jsonl
     Bo->>S: claude --resume /proj/acme01/shared-sessions/alice-….jsonl
-    Note over Bo,S: bob 從那份紀錄接著做；<br/>之後的對話寫進 bob 自己的狀態目錄
+    Note over S,Bo: bob 從那份紀錄接著做；<br/>之後的對話寫進 bob 自己的狀態目錄
     end
 
     rect rgba(128, 128, 128, 0.12)
@@ -593,14 +640,19 @@ client rule 的違規（`CC001` 等）是按帳號記錄、每小時至多一次
 ### 11.2 一個任務從頭到尾
 
 ```mermaid
+%%{init: {"sequence": {"mirrorActors": false}}}%%
 sequenceDiagram
     autonumber
     actor L as lead
-    participant GL as GitLab
-    actor A as alice
-    participant CA as alice 的 Claude Code<br/>（她的 worktree）
-    actor Bo as bob（reviewer）
-    participant R as reference/
+    box rgba(139, 92, 246, 0.10) 程式碼的唯一來源
+        participant GL as GitLab
+    end
+    box rgba(59, 130, 246, 0.10) 共用 Linux server：/proj/acme01
+        actor A as alice
+        participant CA as alice 的 Claude Code<br/>（她的 worktree）
+        actor Bo as bob（reviewer）
+        participant R as reference/
+    end
 
     rect rgba(128, 128, 128, 0.12)
     Note over L,A: 一、分派
@@ -608,7 +660,7 @@ sequenceDiagram
     end
 
     rect rgba(128, 128, 128, 0.12)
-    Note over A,CA: 二、動工（都在 alice 自己的 clone）
+    Note over GL,CA: 二、動工（都在 alice 自己的 clone）
     A->>GL: git fetch
     A->>CA: cc acme01/api<br/>claude --worktree 123-rate-limit
     CA->>CA: 讀 CLAUDE.md、.claude/<br/>改程式、跑測試
@@ -851,18 +903,32 @@ alice      acme01     pid=5802    procs=1   rss=   163MB cpu=    0.7s idle=  0.0
 **不因為開很久就終止，只終止閒置很久的。** 閒置的 session 大約佔 200 ~ 400 MB、不用 CPU，也不佔 gateway；而終止的代價很低，因為對話是邊做邊寫進檔案的，`claude --continue` 接得回來。
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TD
-    s["每天一次：cc-scan 列出所有 session"] --> m{"擁有者還是這個 project 的成員？"}
-    m -- "不是" --> k["終止"]
-    m -- "是" --> a{"對話檔超過 N 天沒更新？"}
-    a -- "否" --> keep["留著"]
-    a -- "是" --> b{"和上一次掃描相比<br/>行程樹的 CPU 時間有增加？"}
-    b -- "有" --> keep2["留著：對話沒動，<br/>但它在跑長時間的工作"]
-    b -- "沒有" --> k
-    k --> t["SIGTERM<br/>30 秒後清掉行程樹裡還在的"]
-    t --> n["在狀態目錄留一個記號"]
-    n --> w["這個人下次啟動時 wrapper 告知：<br/>上次的 session 因閒置被結束，<br/>用 claude --continue 接回"]
+    s(["每天一次：cc-scan 列出所有 session"]) --> m{{"擁有者還是這個 project 的成員？"}}
+    m -- "是" --> a{{"對話檔超過 N 天沒更新？"}}
+    m -- "不是" --> k
+    a -- "否" --> keep("留著")
+    a -- "是" --> b{{"和上一次掃描相比，<br/>行程樹的 CPU 時間有增加？"}}
+    b -- "有" --> keep2("留著：對話沒動，<br/>但它在跑長時間的工作")
+    b -- "沒有" --> k("終止")
+    k --> t("SIGTERM<br/>30 秒後清掉行程樹裡還在的")
+    t --> n("在狀態目錄留一個記號")
+    n --> w("這個人下次啟動時 wrapper 告知：<br/>上次的 session 因閒置被結束，<br/>用 claude --continue 接回")
+
+    classDef step fill:#64748b26,stroke:#64748b,stroke-width:1.5px
+    classDef ask fill:#3b82f626,stroke:#3b82f6,stroke-width:1.5px
+    classDef keep fill:#10b98126,stroke:#10b981,stroke-width:1.5px
+    classDef stop fill:#ef444426,stroke:#ef4444,stroke-width:1.5px
+    classDef tell fill:#f59e0b26,stroke:#f59e0b,stroke-width:1.5px
+    class s step
+    class m,a,b ask
+    class keep,keep2 keep
+    class k,t,n stop
+    class w tell
 ```
+
+顏色：藍＝判斷，綠＝留著，紅＝終止，橘＝告知本人。
 
 | 規則 | 理由 |
 |---|---|
