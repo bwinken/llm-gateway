@@ -432,6 +432,9 @@ def page_context(session: Session, user: User) -> dict:
         today_cache=cache_shares(
             today["total_input_tokens"], today["cached_tokens"], today["cache_write_tokens"],
         ),
+        # The month's counts behind those shares (both parts of my_input).
+        month_cached_tokens=summary["cached_tokens"],
+        month_cache_write_tokens=summary["cache_write_tokens"],
         usage_percent=round(usage_percent(today_cost, user.daily_limit_usd), 1),
         budget_state=budget_state(user.daily_limit_usd, today_cost),
         budget_remaining=round(max(user.daily_limit_usd - today_cost, 0.0), 4),

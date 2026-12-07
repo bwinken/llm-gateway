@@ -87,6 +87,7 @@
 | 24 | CMP-2 | 下游金鑰加密存放 | 動到設定的讀寫 |
 | 25 | CMP-4 | 設定變更歷史（含舊值、可回滾） | 動到設定的讀寫；和 CMP-2 一起設計 |
 | – | MCP-1 | MCP gateway（beta）：單一 MCP 入口，分階段做 | 獨立於上面的順序，照自己的階段與通過條件走：[design/mcp-gateway.md](design/mcp-gateway.md) |
+| – | PRJ-1 ~ PRJ-3 | 共用 Linux server 上的 Claude Code，以 project 為單位：狀態放在 project 目錄、流量歸到 project | 獨立於上面的順序；server 端不改 gateway，gateway 端分階段：[design/shared-server-projects.md](design/shared-server-projects.md) |
 
 公司對雲端資料有規定，所以 GRD-2、GRD-1 是階段 3 的第一順位。如果內稽或資安單位先問到這一塊，可以提前到階段 2 之前。
 
@@ -548,6 +549,36 @@
 - **決定（2026-12-06）**：使用者用 Keycloak token（不用 API key）；Keycloak 是授權伺服器，gateway 只驗證；所有 MCP client 共用一個預先建立的公開 client；權限沿用各應用程式既有的 Keycloak client role；gateway 向 Keycloak 換一張給該應用程式的 token（RFC 8693）再轉給下游，使用者的 token 不轉；下游是各自獨立的 process；`X-On-Behalf-Of` 只用在模型 API；下游的工具不直接列給 client，而是由 gateway 的「找工具」和「呼叫工具」兩個 meta-tool 提供（資料來源會很多，client 看到的工具數不能跟著變多）；能用 MCP 的人和能用 gateway 的人一致（要有網頁登入 client 的 `read`）。各項的理由與被否決的做法見設計檔第 3 節。
 - **下一步**：階段 0（設計檔第 12 節有逐步指令與九項檢查）。另有十三個待回答的問題（設計檔第 14 節），第一個是各應用程式驗證 token 時看的是 `aud` 還是 `azp`。
 - **⚠ 牽動規則**：多了一個收 Keycloak token 的入口（不同的 audience）、一個不經過 `get_current_user` / `get_account_user` 的 API 路由（不查 IP 白名單、不計入錯誤 key 的鎖定）。已寫進 CLAUDE.md 的 *MCP gateway* 一節；對照表在設計檔第 13 節。
+
+---
+
+## 主題：共用 Linux server 上的 Claude Code（以 project 為單位）
+
+**目標**：多人用 ssh 登入同一台 Linux server 跑 Claude Code 時，每個人的狀態（對話、記憶、暫存）放在所屬 project 的目錄 `/proj/<project code>` 底下而不是 `$HOME`，彼此看不到對方的對話，gateway 看得出每個請求屬於哪個 project。
+
+完整的設計、流程圖、決策紀錄、實測結果與測試清單在 **[design/shared-server-projects.md](design/shared-server-projects.md)**。
+
+### PRJ-1　server 端：wrapper、managed settings、project 目錄 — 階段 1 · 未開始
+
+- **現況**：只有設計。gateway 這邊不需要任何改動就能上線；歸戶仍然只到人。
+- **缺口**：wrapper（從路徑認出 project、設 `CLAUDE_CONFIG_DIR`、帶 `X-Project`）、`cc` 指令、建立 project 的腳本、managed settings 都還沒寫；每個人的資源上限、閒置 session 的掃描與回收也還沒有（設計檔第 12 節）；gateway 給個人的 client rule 修補腳本在這種 server 上沒有作用（那裡不讀 `~/.claude/settings.json`），要改由 managed settings 一次修掉。
+- **方向**：設計檔第 4 ~ 7 節；先在測試機照第 13 節的清單驗證（殘留寫入、header 優先序、ACL、資源上限與閒置回收），再讓一個真的 project 試用。
+- **決定（2026-12-07）**：project 由路徑決定（`/proj/<code>`）；每人一個狀態目錄，在 `/proj/<code>/.claude/users/<user>/`，歸本人所有，可以自己加 skill、plugin；project 這一層的 `.claude/` 只有 root 與 lead 能寫；入口是 wrapper；要帶 `X-Project`；對話預設只有本人看得到，分享要明確做；Claude 在 project 以外可讀、不可寫；先寫設計，約兩個月後測試時再實作。
+- **防護**：設計檔開頭列了十一層（檔案權限、wrapper、個人狀態目錄、Claude Code 的鎖定、gateway 認人、gateway 認 project 與成員、只走地端模型、guardrail、Git review、紀錄、資源上限），各自擋什麼、今天有沒有。
+- **下一步**：設計檔第 14 節的未決問題，前幾個是 project 的成員誰是來源（gateway 的名單、Unix group 還是 Keycloak）、名單讀不到時放行還是拒絕。
+
+### PRJ-2　gateway 讀 `X-Project`：Langfuse 標籤 — 階段 2 · 未開始
+
+- **現況**：gateway 不讀 `X-Project`；Langfuse 的紀錄只有帳號，看不出 project。另外 gateway 讀的 session 是 `x-session-id`，Claude Code 送的是 `x-claude-code-session-id`，所以 Langfuse 的 session 和 server 上的對話檔對不起來。
+- **方向**：把 `X-Project`（限制成短代號）送到 Langfuse 當 tag，`x-claude-code-session-id` 當 session id。只動觀測，不碰計費。可以依 project 篩選請求與 guardrail 判定。
+- **⚠ 牽動規則**：目前 client 自己的標籤（`X-Gateway-Tags`）只從代表使用者的 service account 讀；這裡要從個人的 key 讀一個。project 永遠不能是 Prometheus 的 label。
+
+### PRJ-3　用量依 project 歸戶 — 階段 3 · 未開始
+
+- **現況**：`usage_logs` 與 `usage_daily` 沒有 project；報表只到人與部門。
+- **方向**：加一個 project 維度（做法同 `via_user_id`），admin 報表與匯出依 project。另外登記這台 server 的位址、核准的 project 與各自的成員：從那裡來的請求必須帶核准名單上的 `X-Project`、帳號是那個 project 的成員才放行，而且只由地端模型處理，不送 Azure / AWS、不溢流（**2026-12-07 決定要做**；設計檔 8.2、8.4、10.5 的階段 3，不依賴報表；「只走地端」只需要登記位址，要在 server 正式開放前做好）。guardrail 之後改成擋（`block`），時間未定。project 預算、綁定 project 的憑證是再之後的事（設計檔 10.5 的階段 4）。
+- **和 BIL-1 的關係**：project 的費用和成本中心是同一個維度還是兩個，還沒決定（設計檔第 14 節第 16 題）。
+- **⚠ 牽動規則**：`usage_daily` 的鍵與 `aggregate` 的維度；依 client 送來的值拒絕請求會是第一個例外，範圍只限登記的位址；依來源位址隱藏雲端模型是新的一種過濾（設計檔第 14 節）。
 
 ---
 

@@ -313,6 +313,18 @@ class TestOnThePages:
         assert "Cache hit" in body and "Prompt cache" in body
         assert "40.0%" in body and "w 10.0%" in body     # test-llm's row
         assert "20.0%" in body                            # the card: 40 of 200
+        # The same shares as bars, the written part beside the read part.
+        assert '<span class="gw-cache-read" style="width:40.0%"></span>' in body
+        assert '<span class="gw-cache-write" style="width:10.0%"></span>' in body
+        assert '<span class="gw-cache-read" style="width:20.0%"></span>' in body
+        # The counts behind the month's shares.
+        tile = body[body.index('id="month-cache"'):body.index('id="dashPanels"')]
+        tile = "".join(tile.split())
+        assert "Read<b>40</b>" in tile and "Written<b>10</b>" in tile
+        # test-vlm reported no counts: a dash and no bar, never a 0 % hit.
+        row = body[body.index('text-t1">test-vlm</code>'):]
+        row = row[:row.index("</tr>")]
+        assert '<span class="text-t4">–</span>' in row and "gw-cache-cell" not in row
 
     def test_the_admin_page(self, client, db_session, admin_user, test_user):
         from tests.conftest import web_auth_header

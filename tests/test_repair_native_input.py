@@ -237,8 +237,11 @@ class TestTheRollupFollows:
     ):
         from app.services import usage_rollup
 
-        day = local_today() - timedelta(days=1)
-        usage_rollup.advance(db_session)
+        today = local_today()
+        day = today - timedelta(days=1)
+        # A day is rolled 15 minutes after it ended: say it is noon, or this
+        # fails whenever it is run in the first minutes after local midnight.
+        usage_rollup.advance(db_session, now=datetime(today.year, today.month, today.day, 12, tzinfo=LOCAL_TZ))
         plans = _run(repair, db_session, before_and_after)
         days = sorted({d for plan in plans for d in plan.days})
         assert days == [day]
