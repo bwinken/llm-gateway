@@ -5,3 +5,13 @@
 # drill sent to check a wrong key gets 401. Never a credential. The script now
 # uses the documented placeholder instead; this commit stays in the history.
 45512991ba5f48a4043041a8f22445b32f1e9f5b:deploy/migration-drill/5-verify.sh:curl-auth-header:119
+
+# The first commit's README: five curl examples sent the placeholder
+# "gw-admin-key-change-me" as the key. It was the documented stand-in for the
+# bootstrap admin key of that day (DEFAULT_ADMIN_KEY, removed 2026-03-11),
+# never a key anyone was issued. The docs now write sk-your-api-key.
+cd81f971fcc02e157e99b002f7374d8d91628350:README.md:curl-auth-header:103
+cd81f971fcc02e157e99b002f7374d8d91628350:README.md:curl-auth-header:115
+cd81f971fcc02e157e99b002f7374d8d91628350:README.md:curl-auth-header:128
+cd81f971fcc02e157e99b002f7374d8d91628350:README.md:curl-auth-header:140
+cd81f971fcc02e157e99b002f7374d8d91628350:README.md:curl-auth-header:153
