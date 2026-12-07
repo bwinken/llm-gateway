@@ -1,11 +1,11 @@
 [project]
 name = "llm-gateway"
-version = "0.4.8"
+version = "0.4.9"
 description = "OpenAI-compatible reverse proxy gateway for vLLM clusters"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi[standard]>=0.162.7",
+    "fastapi[standard]>=0.165.1",
     "httpx>=0.29.0",
     "sqlmodel>=0.0.50",
     "psycopg2-binary>=2.9.9",
