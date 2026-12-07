@@ -5,12 +5,90 @@
 | **狀態** | 設計。**還沒有任何程式**：server 端的腳本沒寫，gateway 也還不讀 `X-Project`。預計 2027-02 前後開始測試 |
 | **日期** | 2026-12-07 |
 | **Roadmap** | [PRJ-1 ~ PRJ-3](../roadmap.md#主題共用-linux-server-上的-claude-code以-project-為單位) |
-| **這份文件** | 多人用 ssh 登入同一台 Linux server 跑 Claude Code 時，狀態放哪裡、怎麼限制在 project 內、流量怎麼歸到 project、gateway 能配合到什麼程度；團隊怎麼用 Git 協作；server 的資源怎麼分配、閒置的 session 怎麼回收。設計會變；變的時候改這裡 |
+| **這份文件** | 多人用 ssh 登入同一台 Linux server 跑 Claude Code 時，有哪幾層防護、狀態放哪裡、怎麼限制在 project 內、流量怎麼歸到 project、gateway 能配合到什麼程度；團隊怎麼用 Git 協作；server 的資源怎麼分配、閒置的 session 怎麼回收。設計會變；變的時候改這裡 |
 | **確認程度** | 每一項事實是「實測」、「官方文件」還是「未確認」，列在[第 15 節](#15-來源與確認程度)。實測是在 Claude Code 2.1.337 上做的，部署前要在當時的版本重做 |
 
 ## 1. 一頁看懂
 
 **一句話**：project 就是一個目錄 `/proj/<project code>`。同仁在這個目錄底下啟動 Claude Code 時，一個 wrapper 從路徑認出是哪個 project，把這個人的 Claude Code 狀態放進這個 project 的目錄（不放在 `$HOME`），並在每個送往 gateway 的請求加上 `X-Project: <project code>`。人是誰由 gateway 用 API key 認，project 是 wrapper 說的。
+
+### 防護有好幾層
+
+沒有哪一層單獨擋得住所有事。每一層擋的東西不同，管的對象也不同：有的管人，有的管 Claude。一個請求從同仁的終端機到模型，依序經過：
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart TB
+    u(["同仁（ssh）"])
+    subgraph srv["共用 Linux server"]
+        direction LR
+        l1("① 檔案權限<br/>Unix group、ACL") --> l2("② wrapper<br/>只在 /proj/acme01/ 底下啟動") --> l3("③ 個人的狀態目錄<br/>.claude/users/alice/") --> l4("④ Claude Code 的鎖定<br/>權限確認、sandbox")
+    end
+    subgraph gws["gateway"]
+        direction LR
+        l5("⑤ 認人<br/>個人 key、IP 白名單、上限") --> l6("⑥ 認 project<br/>X-Project 在核准名單上") --> l7("⑦ guardrail<br/>審查送給模型的內容")
+    end
+    m("模型")
+    gl("GitLab<br/>⑧ 經過 review 才進 main")
+    rec[("⑨ 紀錄<br/>usage_logs、Langfuse")]
+
+    u --> srv
+    srv == "模型請求" ==> gws
+    gws --> m
+    srv -. "git push" .-> gl
+    gws -.-> rec
+
+    classDef have fill:#10b98126,stroke:#10b981,stroke-width:1.5px
+    classDef design fill:#f59e0b26,stroke:#f59e0b,stroke-width:1.5px
+    classDef todo fill:#ef444414,stroke:#ef4444,stroke-width:1.5px,stroke-dasharray:5 4
+    classDef plain fill:#64748b26,stroke:#64748b,stroke-width:1.5px
+    class l5,l7,rec have
+    class l1,l2,l3,l4,gl design
+    class l6 todo
+    class u,m plain
+    style srv fill:#94a3b80d,stroke:#94a3b8,stroke-dasharray:6 4
+    style gws fill:#10b98112,stroke:#10b981
+```
+
+顏色：綠＝gateway 今天就有，橘＝設計好了、還沒部署，紅虛線＝還沒做。⑩ 資源上限與閒置回收不在請求的路上，沒有畫。
+
+| # | 層 | 擋什麼 | 管的是 | 今天的狀態 |
+|---|---|---|---|---|
+| 1 | **檔案權限**：Unix group 與 ACL（[4.2](#42-權限與-acl)） | 不是成員的人讀不到這個 project 的任何東西；成員之間讀不到彼此的對話 | 人和 Claude 都管。**唯一的硬邊界** | 設計完成，權限行為實測過 |
+| 2 | **入口**：wrapper（[第 6 節](#6-wrapper)） | 不在 `/proj/<code>/` 底下就不啟動；狀態一定落在 project 內；每個請求都帶 `X-Project` | 照正常方式用的人。不是安全邊界，繞得過 | 核心片段實測過，腳本沒寫 |
+| 3 | **每人一個狀態目錄**：`.claude/users/<user>/`（[第 4 節](#4-目錄階層什麼東西放在哪裡)） | 每個人的對話、記憶、暫存檔各自分開，歸本人所有。project 這一層的 `.claude/` 只有 root 與 lead 能寫，別人沒辦法藉它對全 project 的 Claude 下指示 | 人 | 實測過 |
+| 4 | **Claude Code 的鎖定**：managed settings、權限確認、sandbox（[第 7 節](#7-限制在-project-內)） | Claude 的**操作**：不能略過權限確認；project 以外可讀不可寫；讀不到 home 裡的金鑰 | Claude。人自己在 shell 裡做什麼，這一層不管 | 有草稿，沒在實機跑過 |
+| 5 | **gateway 認人**：個人 API key、IP 白名單、每日上限、併發上限（[10.1](#101-今天就有的不用改-gateway)） | 沒有帳號、已停用、不在允許位址的請求；一個人的用量失控 | 人 | 今天就有 |
+| 6 | **gateway 認 project**：`X-Project` 必須在核准名單上（[8.2](#82-這個值可以信到什麼程度)） | 從這台 server 來、卻沒帶 project，或帶了未核准的 project 的請求 | 繞過 wrapper 的人 | **沒做**（gateway 階段 3） |
+| 7 | **guardrail**：gateway 用 Qwen3Guard 審查送給模型的內容 | 不當的**指令**（每個請求最新的那一則使用者訊息） | 人打的字 | 今天就有，但**預設只記錄、不擋**，而且只看地端模型的流量 |
+| 8 | **Git 的 review**（[第 11 節](#11-協作用-git-管理專案)） | Claude 改的程式要經過人看過的 MR 才進 main；會影響所有人的檔案要 lead approve | 產出 | 在 GitLab 設定；沒做 |
+| 9 | **紀錄**：gateway 的 `usage_logs`、Langfuse、異常掃描（[第 9 節](#9-多人同時使用對話的可見性與分享)） | 不擋，但事後查得到：誰、何時、哪個模型、多少 token、guardrail 的判定 | 人 | 今天就有，只到人；到 project 要階段 1 |
+| 10 | **資源上限與閒置回收**（[第 12 節](#12-資源配置與-session-管理)） | 一個人把整台機器拖垮 | 人 | 設計完成，沒在實機套用過 |
+
+**擔心的事，對到哪幾層：**
+
+| 擔心的事 | 靠哪一層 |
+|---|---|
+| 別的 project 的人看到這個 project 的東西 | 1 |
+| 隊友看到我的對話 | 1、3 |
+| 有人在共用的地方放指示或程式，影響所有人的 Claude | 3（project 的 `.claude/`）、8（repo 裡的 `.claude/`、`.mcp.json`、`CLAUDE.md`） |
+| Claude 去讀寫 project 以外的東西 | 1（別的 project）、4（其餘） |
+| Claude 做了不該做的操作（刪檔、亂改、亂 push） | 4、8 |
+| 有人對模型下不當的指令 | 7、9 |
+| 繞過 wrapper、用量記錯 project | 6 |
+| 帳號外流、離職的人還在用 | 5 |
+
+**還沒蓋到的**（第 14 節有對應的未決問題）：
+
+- **guardrail 管的是指令，不是操作。** 它看的是送給模型的文字，不看 Claude 接下來用工具做了什麼；「擋不當操作」靠的是第 4 層。另外它今天的預設是 `monitor`（記錄判定，不拒絕），要擋得把動作改成 `block`；它只審查由地端模型處理的請求，送往 Azure / AWS 的與尖峰時溢流到雲端的都不審查；審查逾時或出錯時放行。這些是整個 gateway 的設定，不能只對這台 server 開。
+- **內容會不會送到雲端模型，是帳號的權限，不是 project 的。** 這台 server 連不到外面，但 gateway 連得到：有雲端權限的人選了雲端模型、或他的帳號在尖峰時被溢流到雲端，project 的內容就送出去了。今天沒有辦法規定「這個 project 只能用地端模型」，只能逐一關掉成員帳號的雲端權限與溢流（那會連他在別的 project 也一起關）。
+- **核准名單證明的是 project 存在，不是這個人屬於它。** 繞過 wrapper 的人可以填另一個核准過的 project code。後果有限（錢仍算在他自己頭上，他也讀不到那個 project 的檔案），但用量會標錯。要連成員資格都驗，名單的每一筆得同時寫「誰可以用」（8.2）。
+- **個人加的 plugin、MCP、hook 是在自己帳號底下執行的程式。** 開放個人自己加（5.5）的同時，來源要不要限制還沒定。
+- **lead 直接改 project 的 `.claude/` 不經過 review**（4.4）。
+- **第 4 層只管 Claude。** 使用者本人在 shell 裡讀得到的東西，Claude Code 的設定擋不了他；擋人的是第 1 層。
+- **模型自己的拒絕不算一層。** 模型多半會拒絕明顯不當的要求，但那不是可以設定、也不是可以稽核的控制。
+
+### 流程與位置
 
 ```mermaid
 %%{init: {"sequence": {"mirrorActors": false}}}%%
@@ -31,7 +109,7 @@ sequenceDiagram
     rect rgba(128, 128, 128, 0.12)
     Note over U,C: 一、啟動（每次開 Claude Code）
     U->>W: cc acme01<br/>（或在 /proj/acme01/... 底下打 claude）
-    W->>W: 從路徑取出 project code = acme01<br/>第一次：建 .claude-state/alice
+    W->>W: 從路徑取出 project code = acme01<br/>第一次：建 .claude/users/alice
     W->>C: exec，帶上<br/>CLAUDE_CONFIG_DIR、CLAUDE_CODE_TMPDIR<br/>--settings：X-Project: acme01
     C->>C: 讀 managed settings（gateway 位址、apiKeyHelper、鎖定）<br/>讀 repo 裡的 CLAUDE.md、.claude/
     end
@@ -46,7 +124,7 @@ sequenceDiagram
     B-->>G: 回應
     G-->>C: 回應
     G->>R: 今天：記在 alice 名下，不知道 project<br/>之後：帶上 project（階段 1 標籤、階段 2 報表）
-    C->>C: 對話寫進<br/>.claude-state/alice/projects/…/session.jsonl
+    C->>C: 對話寫進<br/>.claude/users/alice/projects/…/session.jsonl
     end
 ```
 
@@ -62,11 +140,11 @@ flowchart LR
             real("/opt/claude-code/bin/claude<br/>真正的 binary")
             ms[/"/etc/claude-code/<br/>managed-settings.json"/]
         end
-        home[("~alice<br/>API key、.gitconfig、.ssh<br/>個人 skills")]
+        home[("~alice<br/>API key、.gitconfig、.ssh")]
         subgraph proj["/proj/acme01（group proj-acme01）"]
-            state[(".claude-state/alice/<br/>對話、記憶、設定、tmp")]
+            state[(".claude/users/alice/<br/>對話、記憶、設定、tmp<br/>她自己加的 skill、plugin")]
             work[("work/alice/<br/>她自己的 git clone")]
-            shared[("shared-sessions/<br/>明確分享出來的對話")]
+            shared[(".claude/shared/<br/>明確分享出來的對話")]
         end
     end
     gw("LLM Gateway")
@@ -107,6 +185,8 @@ flowchart LR
 | 目錄階層、wrapper、managed settings 的設計 | 這份文件；wrapper 的核心片段實測過（[第 6 節](#6-wrapper)） |
 | server 端的腳本（wrapper、`cc`、建立 project 的腳本） | 沒寫 |
 | gateway 讀 `X-Project` | 沒做；今天送了也沒有作用 |
+| gateway 依核准名單放行（防護的第 6 層） | 沒做 |
+| Claude Code 的鎖定：sandbox、project 以外可讀不可寫（第 4 層） | 有草稿，沒在實機跑過 |
 | 用量歸到 project（報表） | 沒做 |
 
 ## 2. 目標與非目標
@@ -133,18 +213,21 @@ flowchart LR
 | # | 決策 | 狀態 | 理由 |
 |---|---|---|---|
 | D1 | project 由路徑決定：`/proj/<code>`，取 `/proj/` 後的第一段。不用標記檔 | 已定（2026-12-07） | 路徑固定時標記檔是多餘的；`/proj` 底下只有 root 能建目錄，所以這一段不會是使用者自己造的 |
-| D2 | 狀態在 `/proj/<code>/.claude-state/<user>/`，每人一個 | 已定 | 共用一個目錄會讓多人同時寫同一個 `.claude.json`，也會共用憑證 |
+| D2 | 狀態在 `/proj/<code>/.claude/users/<user>/`，每人一個 | 已定（目錄名稱 2026-12-07 改定） | 共用一個目錄會讓多人同時寫同一個 `.claude.json`，也會共用憑證。名稱跟著 Claude Code 自己的習慣：它就是這個人在這個 project 的 `~/.claude` |
 | D3 | 入口是 `/usr/local/bin/claude` wrapper，真正的 binary 在 `/opt/claude-code/bin/`；不在 project 內就拒絕啟動 | 已定 | `CLAUDE_CONFIG_DIR` 必須在啟動前設好，settings 裡設不了 |
 | D4 | wrapper 加 `X-Project`，用 `--settings` 帶 | 已定要 `X-Project`；帶法是建議 | 只 `export` 會被使用者自己的 settings 蓋掉（實測） |
 | D5 | 不送 `X-User` | 建議 | gateway 用 API key 認人；`X-User` 是第二個、自稱的身分，還可能和 key 對不上 |
 | D6 | 每個人用自己的 API key（不是 project 共用一把 key 加 `X-On-Behalf-Of`） | 建議 | 見[第 8.3 節](#83-為什麼不是project-共用一把-key) |
-| D7 | key 不放在 `.claude-state/` 裡 | 建議 | 那個目錄會開給 lead 與稽核 group 讀 |
-| D8 | 邊界分三層：Unix group（硬）、managed settings（鎖定）、bubblewrap（可選） | 建議；要不要 bubblewrap 未定 | 見[第 7 節](#7-限制在-project-內) |
+| D7 | key 不放在 `.claude/users/` 裡 | 建議 | 那個目錄會開給 lead 與稽核 group 讀 |
+| D8 | project 的邊界分三層：Unix group（硬）、Claude Code 的鎖定（managed settings、sandbox）、bubblewrap（可選） | 建議；要不要 bubblewrap 未定 | 見[第 7 節](#7-限制在-project-內) |
 | D9 | 對話預設只有本人看得到；lead / 稽核 group 唯讀；分享要明確做（`cc share`） | 已定 | |
 | D10 | GitLab 是唯一來源；每人自己 clone，不共用 `.git` | 已定 | 共用 repo 的 worktree 會有權限、gc、rebase 互相影響的問題 |
 | D12 | 一個任務 = 一個 issue = 一個 branch = 一個 worktree；交接以 branch 與 MR 為主，分享的對話只當參考；會影響所有人的檔案（`.claude/`、`.mcp.json`、`CLAUDE.md`）要 lead approve | 建議 | 見[第 11 節](#11-協作用-git-管理專案) |
 | D13 | 資源上限設在人（systemd user slice），不設在 project；只終止閒置的 session，不因為開很久就終止；互動的 session 不進排程系統 | 建議 | 見[第 12 節](#12-資源配置與-session-管理) |
 | D11 | 先寫設計，測試時再實作 | 已定（2026-12-07） | 兩個月沒人測的程式會過期；gateway 那一半沒有 client 送 header 也只是空轉 |
+| D14 | gateway 認 `X-Project`：project code 在核准名單上才放行 | 已定要做（2026-12-07）；範圍、名單由誰維護未定 | 讓「不經 wrapper」沒有意義，標籤也不會是亂填的。範圍建議只限從這台 server 的位址來的請求，否則其他不送這個 header 的使用者全部會被拒絕（[8.2](#82-這個值可以信到什麼程度)） |
+| D15 | project 這一層的 `.claude/` 只有 root 與 lead 能寫；底下每個人的子目錄歸本人，可以自己加 skill、plugin | 已定（2026-12-07） | `.claude/` 裡的指示會進到全 project 每個人的 session（[4.4](#44-project-這一層的-claude誰能寫)）；個人的目錄只影響自己 |
+| D16 | Claude 在 project 以外：可讀、不可寫；放金鑰的路徑連讀都不行 | 建議 | 讀不到系統的標頭檔、工具、`reference/` 就沒辦法工作；寫到 project 以外沒有正當需要（[7.2](#72-project-以外可讀不可寫)） |
 
 ## 4. 目錄階層：什麼東西放在哪裡
 
@@ -155,19 +238,25 @@ flowchart LR
     ├── work/                       root:proj-acme01  3770   setgid + sticky：每人只能動自己的
     │   └── alice/                  alice:proj-acme01 2750   她的 clone；多個任務在自己的 clone 裡開 worktree
     │       └── <repo>/                                      在這裡啟動 Claude Code
-    ├── shared-sessions/            root:proj-acme01  3770   明確分享出來的對話
-    └── .claude-state/              root:proj-acme01  3770   + default ACL（見 4.2）
-        └── alice/                  alice             0750   + ACL：group 無權限，lead / 稽核 group 唯讀
-            ├── .claude.json                                 Claude Code 自己的狀態檔
-            ├── settings.json                                她在這個 project 的「user settings」
-            ├── projects/<cwd>/<session-id>.jsonl            對話紀錄
-            ├── projects/<cwd>/<session-id>/subagents/       子代理的對話
-            ├── projects/<cwd>/memory/                       自動記憶
-            ├── backups/  sessions/  plugins/  shell-snapshots/  file-history/  plans/
-            └── tmp/                                         CLAUDE_CODE_TMPDIR
+    └── .claude/                    root:proj-acme01  3750   + ACL：lead group 可寫。成員只能進入，不能在這一層建東西（見 4.2、4.4）
+        ├── CLAUDE.md               lead                     （可選）這個 project 底下每一個 session 都會讀
+        ├── rules/*.md              lead                     （可選）同上
+        ├── shared/                 root:proj-acme01  3770   明確分享出來的對話
+        └── users/                  root:proj-acme01  3770   + default ACL（見 4.2）
+            └── alice/              alice             0750   她在這個 project 的「~/.claude」；group 無權限，lead / 稽核 group 唯讀
+                ├── .claude.json                             Claude Code 自己的狀態檔
+                ├── settings.json                            她在這個 project 的「user settings」
+                ├── skills/  agents/  commands/  plugins/    她自己加的（見 5.5）
+                ├── projects/<cwd>/<session-id>.jsonl        對話紀錄
+                ├── projects/<cwd>/<session-id>/subagents/   子代理的對話
+                ├── projects/<cwd>/memory/                   自動記憶
+                ├── backups/  sessions/  shell-snapshots/  file-history/  plans/
+                └── tmp/                                     CLAUDE_CODE_TMPDIR
 ```
 
 `<cwd>` 是啟動目錄把非英數字元換成 `-`，例如 `-proj-acme01-work-alice-repo`。
+
+下面把 `.claude/users/<user>/` 叫做這個人的**狀態目錄**。名字跟著 Claude Code 自己的習慣走：它就是這個人在這個 project 的 `~/.claude`，裡面的子目錄（`skills/`、`projects/`、`settings.json` …）和平常在 home 底下的一模一樣。
 
 ### 4.1 什麼放在哪
 
@@ -176,19 +265,21 @@ flowchart LR
 | 程式碼 | `work/<user>/<repo>/`，來源是 GitLab | 同 project 的成員唯讀（2750）；要更嚴就改 2700 |
 | 團隊共用的 Claude Code 設定：`CLAUDE.md`、`.claude/settings.json`、skills、agents、commands、`.mcp.json` | commit 進 repo | 所有 clone 的人；改動走 MR |
 | 個人在這個 clone 的設定：`.claude/settings.local.json` | repo 目錄內，列入 `.gitignore` | 本人 |
-| Claude Code 的狀態（對話、記憶、plans、暫存） | `.claude-state/<user>/` | 本人；lead / 稽核 group 唯讀 |
-| 這個人在這個 project 的偏好（`settings.json`） | `.claude-state/<user>/settings.json` | 本人 |
+| Claude Code 的狀態（對話、記憶、plans、暫存） | `.claude/users/<user>/` | 本人；lead / 稽核 group 唯讀 |
+| 這個人在這個 project 的偏好（`settings.json`） | `.claude/users/<user>/settings.json` | 本人 |
 | API key | 本人的 home，`0600`（例如 `~/.config/llm-gateway/api-key`） | 本人 |
 | `.gitconfig`、`.ssh` | 本人的 home | 本人 |
-| 個人 skills / agents / commands | 本人的 home（`~/.claude/`），wrapper 連進狀態目錄（[5.5](#55-個人的-skillmcp)） | 本人 |
+| 個人的 skills / agents / commands / plugins | `.claude/users/<user>/` 底下，和平常放在 `~/.claude/` 的位置相同（[5.5](#55-個人的-skillpluginmcp)） | 本人；lead / 稽核 group 唯讀 |
+| 整個 project 都要遵守的指示（可選） | `.claude/CLAUDE.md`、`.claude/rules/*.md`（[4.4](#44-project-這一層的-claude誰能寫)） | 成員唯讀；root 與 lead 寫 |
 | 全機設定 | `/etc/claude-code/managed-settings.json`（另可有 `managed-settings.d/*.json`、`managed-mcp.json`） | 所有人唯讀，root 改 |
-| 分享出來的對話 | `shared-sessions/` | 同 project 的成員 |
+| 分享出來的對話 | `.claude/shared/` | 同 project 的成員 |
 
 ### 4.2 權限與 ACL
 
-- **`work/`、`shared-sessions/`、`.claude-state/` 是 `3770`**：setgid 讓新建的東西屬於 project 的 group，sticky 讓人只能刪改自己建的項目（實測：別的成員 `mv` 不動 alice 的狀態目錄）。
-- **`.claude-state/` 上有 default ACL**：`d:u::rwx, d:g::---, d:o::---, d:g:<lead group>:r-x, d:m::r-x`。底下新建的東西因此自動帶有「project 一般成員沒有權限、lead group 可讀」的 ACL。稽核 group 同樣加一條。lead / 稽核 group 若不在 project group 裡，`/proj/<code>` 和 `.claude-state/` 本身也要各加一條 `r-x` 的 ACL 才走得進去。
-- **wrapper 用 `mkdir -m 0750` 建個人狀態目錄。** 用 `0700` 的話 ACL 的 mask 會變成 `---`，lead group 的條目就失效了。
+- **`.claude/` 是 `3750`，加一條 `g:<lead group>:rwx` 的 ACL**：成員走得進去、不能在這一層建或刪東西；lead 可以放 `CLAUDE.md` 與 `rules/`。sticky 讓 lead 也刪不掉、改不了名 root 建的 `users/` 與 `shared/`（實測）。為什麼這一層不能讓成員寫，見 [4.4](#44-project-這一層的-claude誰能寫)。
+- **`work/`、`.claude/shared/`、`.claude/users/` 是 `3770`**：setgid 讓新建的東西屬於 project 的 group，sticky 讓人只能刪改自己建的項目（實測：別的成員 `mv` 不動 alice 的狀態目錄）。
+- **`.claude/users/` 上有 default ACL**：`d:u::rwx, d:g::---, d:o::---, d:g:<lead group>:r-x, d:m::r-x`。底下新建的東西因此自動帶有「project 一般成員沒有權限、lead group 可讀」的 ACL。稽核 group 同樣加一條。`.claude/users/` 本身也要一條 `g:<lead group>:r-x`（實測用的就是這樣）；lead / 稽核 group 若不在 project group 裡，`/proj/<code>` 與 `.claude/` 也要各加一條才走得進去。
+- **wrapper 用 `mkdir -m 0750` 建個人狀態目錄。** 用 `0700` 的話 ACL 的 mask 會變成 `---`，lead group 的條目就失效了。目錄的擁有者是本人，所以裡面要加什麼（skill、plugin、設定）都是他自己的事；lead 讀得到、寫不進去（實測）。
 
 **一個會踩到的地方（實測）**：Claude Code 建對話檔用 `0600`、建 `projects/` 用 `0700`。在有 default ACL 的目錄下，這會把 mask 設成 `---`，於是 lead group 雖然有 ACL 條目，實際上讀不到（`getfacl` 顯示 `#effective:---`）。檔案擁有者補一次 `chmod g+rX` 就恢復，而且因為擁有 group 的條目是 `---`，一般成員仍然讀不到。所以「700 + ACL 唯讀」不是被動成立的，要有人主動補：
 
@@ -220,9 +311,9 @@ flowchart TB
             b1("api/")
             b2("api/.claude/worktrees/130-login-fix/")
         end
-        sa[(".claude-state/alice/<br/>每個啟動目錄一組對話")]
-        sb[(".claude-state/bob/")]
-        sh[("shared-sessions/")]
+        sa[(".claude/users/alice/<br/>每個啟動目錄一組對話")]
+        sb[(".claude/users/bob/")]
+        sh[(".claude/shared/")]
     end
 
     gl -- "CI 同步" --> ref
@@ -273,9 +364,30 @@ flowchart TB
 | 內容 | 放在 | 為什麼 |
 |---|---|---|
 | 所有人都該知道的規則與做法 | `CLAUDE.md`（大的 repo 可以在子目錄再放一份） | Claude Code 每次啟動都會讀；改它要走 MR |
-| Claude 在某個人的對話裡學到的事 | 那個人的自動記憶（`.claude-state/<user>/projects/<cwd>/memory/`） | 只有他自己的 Claude 看得到。**要讓全隊受益，就把它寫進 `CLAUDE.md` 發 MR** |
+| Claude 在某個人的對話裡學到的事 | 那個人的自動記憶（`.claude/users/<user>/projects/<cwd>/memory/`） | 只有他自己的 Claude 看得到。**要讓全隊受益，就把它寫進 `CLAUDE.md` 發 MR** |
 | 任務的計畫、設計 | `docs/design/` 或 issue | Claude Code 的 plan 檔在個人的狀態目錄，別人看不到，也會被清掉 |
 | 跨 repo 的工作 | 在主要的 repo 啟動，用 `claude --add-dir ../web` 加上另一個 | 從 `work/<user>/` 這一層啟動讀不到任何 repo 的 `CLAUDE.md` |
+
+### 4.4 project 這一層的 `.claude/`：誰能寫
+
+`.claude` 是 Claude Code 自己會去讀的名字。它從啟動目錄一路往上找，每一層的 `CLAUDE.md`、`.claude/CLAUDE.md`、`.claude/rules/*.md` 都會載入。所以 `/proj/acme01/.claude/` 不只是放狀態的地方，放在裡面的指示會進到**這個 project 底下每個人的每一個 session**。
+
+實測（2.1.337，`-p` 模式，三種啟動位置各送一個請求，看送出去的 prompt 裡有沒有）：
+
+| project 根目錄的 | 在底下的 git repo（含子目錄）啟動 | 在底下不是 git 的目錄啟動 |
+|---|---|---|
+| `CLAUDE.md`、`.claude/CLAUDE.md`、`.claude/rules/*.md` | 會載入 | 會載入 |
+| `.claude/skills/` | 不會 | 會 |
+| `.claude/settings.json`（`env`、hooks） | 不會 | 不會 |
+| `.claude/users/<別人>/` 底下的任何東西 | 不會 | 不會 |
+
+由此訂出這一層的規則：
+
+- **只有 root 與 lead 能寫 `.claude/`。** 能寫這一層的人，等於能對全 project 的 Claude 下指示。所以它是 `3750` 加 lead 的寫入 ACL，不是 `3770`；`users/` 與 `shared/` 由 root 建好，成員只能在 `users/` 底下建自己的目錄。
+- **lead 可以用它放整個 project 都要遵守的事**（`CLAUDE.md`、`rules/`）：例如「這個 project 的資料不得貼到 issue」、「重的工作用排程送出」。跨 repo 都適用的規則放這裡，比每個 repo 的 `CLAUDE.md` 各寫一次好維護。
+- **代價是它不走 MR。** lead 直接改檔，沒有 review、沒有版本紀錄。要保留紀錄的話，內容放在 GitLab 的一個 repo（例如 `acme01/project-rules`），由 CI 以一個專用帳號同步進 `.claude/`，lead 也不直接寫；做法和 `reference/` 相同。兩種都可以，**未定**（第 14 節）。
+- **不要拿它發設定。** 這一層的 `settings.json` 不會被套用。全機的設定在 managed settings，repo 的設定在 repo 裡。
+- **skills 只在非 git 的目錄才會被找到**，所以 project 共用的 skill 仍然放進 repo（[4.3](#43-一個-project-的建議架構)），不放這裡。
 
 ## 5. Claude Code 的設定
 
@@ -285,8 +397,8 @@ flowchart TB
 
 | 變數 | 值 | 作用 |
 |---|---|---|
-| `CLAUDE_CONFIG_DIR` | `/proj/<code>/.claude-state/<user>` | 原本在 `~/.claude/` 與 `~/.claude.json` 的東西全部改到這裡 |
-| `CLAUDE_CODE_TMPDIR` | `/proj/<code>/.claude-state/<user>/tmp` | 原本在 `/tmp/claude-<uid>/` 的暫存、scratchpad、貼上的圖片 |
+| `CLAUDE_CONFIG_DIR` | `/proj/<code>/.claude/users/<user>` | 原本在 `~/.claude/` 與 `~/.claude.json` 的東西全部改到這裡 |
+| `CLAUDE_CODE_TMPDIR` | `/proj/<code>/.claude/users/<user>/tmp` | 原本在 `/tmp/claude-<uid>/` 的暫存、scratchpad、貼上的圖片 |
 
 實測（2.1.337，`-p` 模式送一個請求）：狀態目錄裡出現 `.claude.json`、`backups/`、`projects/<cwd>/<session>.jsonl`、`projects/<cwd>/memory/`、`sessions/`、`plugins/`、`tmp/`，`$HOME` 底下沒有任何新檔案。互動模式還沒測。
 
@@ -310,7 +422,7 @@ Claude Code 的設定有優先順序（官方文件）：**managed > 命令列�
 | managed | `/etc/claude-code/managed-settings.json` | root | 全機都一樣、不讓人改的：gateway 位址、apiKeyHelper、關掉對外連線、鎖定 |
 | 命令列 | wrapper 傳的 `--settings` | wrapper | 每次啟動才算得出來的：`X-Project` |
 | repo | `<repo>/.claude/settings.json`（commit）、`settings.local.json`（不 commit） | 團隊 / 本人 | 這個 repo 的權限規則、hooks、MCP |
-| user | `.claude-state/<user>/settings.json` | 本人 | 個人偏好 |
+| user | `.claude/users/<user>/settings.json` | 本人 | 個人偏好 |
 
 兩個實測到的行為，決定了東西要放哪一層：
 
@@ -354,32 +466,44 @@ Claude Code 的設定有優先順序（官方文件）：**managed > 命令列�
 還沒放進去、要決定的：
 
 - **預設模型**（`ANTHROPIC_MODEL` 等）：放在 managed 就是全機固定。值可以從 gateway 的 `GET /v1/settings` 取（admin 在 *Client setup* 維護的那一份），但那個端點的值會依帳號的雲端權限不同，而 managed settings 全機只有一份。
-- **`allowManagedPermissionRulesOnly`、`allowManagedHooksOnly`、`allowManagedMcpServersOnly`**：要不要禁止使用者與 repo 自己加權限規則、hooks、MCP。越鎖越安全，也越不方便。
-- **`sandbox`**：見[第 7 節](#7-限制在-project-內)。
+- **sandbox 與「project 以外可讀不可寫」**：草稿在 [7.2](#72-project-以外可讀不可寫)，採用後併進上面這一份。
+- **`allowManagedHooksOnly`、`allowManagedMcpServersOnly`**：要不要禁止使用者與 repo 自己加 hooks、MCP。越鎖越安全，也越不方便。`allowManagedPermissionRulesOnly` 不能開（7.2）。
+- **`strictKnownMarketplaces`**：個人可以自己裝 plugin（5.5），來源限定在內部的 GitLab，例如 `[{"source": "hostPattern", "hostPattern": "^gitlab\\.example\\.internal$"}]`。
+- **`permissions.disableAutoMode`**：要不要連自動模式都關掉。不關的話，自動模式的審查由 Claude Code 自己做（上面的 `CLAUDE_CODE_AUTO_MODE_SERVER=0`）。
 - **`apiKeyHelper` 不能和 `forceLoginMethod` 併用**（官方文件：啟動時會拒絕）。
 
 ### 5.4 使用者自己的 settings.json
 
-設了 `CLAUDE_CONFIG_DIR` 之後，**`~/.claude/settings.json` 完全不會被讀**。使用者的 user settings 變成 `/proj/<code>/.claude-state/<user>/settings.json`，也就是「這個人在這個 project」一份。`/config` 改的也是這一份。
+設了 `CLAUDE_CONFIG_DIR` 之後，**`~/.claude/settings.json` 完全不會被讀**。使用者的 user settings 變成 `/proj/<code>/.claude/users/<user>/settings.json`，也就是「這個人在這個 project」一份。`/config` 改的也是這一份。
 
 | | |
 |---|---|
 | 適合放 | 主題、偏好的模型、statusLine、個人的權限 allow 規則、個人 hooks（後兩者在 managed 沒鎖的前提下） |
 | 放了沒用 | gateway 位址、key、`X-Project`：managed 與 `--settings` 的優先序都比它高 |
-| 要知道 | 每個 project 各一份，換 project 要重設；第一次進一個新的 project 會重跑一次首次啟動的引導（沒有官方支援的略過方法） |
+| 要知道 | 每個 project 各一份，換 project 要重設；第一次進一個新的 project 會重跑一次首次啟動的引導（沒有官方支援的略過方法）。lead / 稽核 group 讀得到這個檔案 |
 
 **只影響自己這個 clone 的設定**（例如某個 repo 特別的 allow 規則）照舊放 `<repo>/.claude/settings.local.json`，不受這個設計影響。
 
-### 5.5 個人的 skill、MCP
+### 5.5 個人的 skill、plugin、MCP
 
-同樣因為 `CLAUDE_CONFIG_DIR`：放在 `~/.claude/skills`、`~/.claude/agents`、`~/.claude/commands`、`~/.claude/CLAUDE.md` 的個人內容，以及記在 `~/.claude.json` 的 user 範圍 MCP，在 project 裡**都看不到**。每個「project × 人」的狀態目錄一開始是空的。
+狀態目錄就是這個人在這個 project 的 `~/.claude`，擁有者是他自己。平常放在 `~/.claude/skills`、`~/.claude/agents`、`~/.claude/commands`、`~/.claude/CLAUDE.md` 的東西，在這裡放進 `.claude/users/<user>/` 底下同名的位置就會生效；`/plugin` 裝的東西也落在這裡的 `plugins/`。
 
-| 種類 | 建議 | 理由 |
+實測（2.1.337，`-p` 模式）：alice 在 `users/alice/skills/my-own-skill/SKILL.md` 放一個 skill，她的 session 看得到，bob 的 session 看不到；bob 讀不到也改不了那個目錄，lead 讀得到、寫不進去。
+
+反過來，**home 底下的 `~/.claude/` 在 project 裡完全不會被讀**。每個「project × 人」的狀態目錄一開始是空的。
+
+| 種類 | 放哪裡 | 要知道的 |
 |---|---|---|
 | 團隊共用的 skill、agent、command、MCP | commit 進 repo（`.claude/`、`.mcp.json`） | 所有人都有，改動經過 MR |
-| 個人的 skill、agent、command、`CLAUDE.md` | wrapper 把狀態目錄裡的對應項目連到 `~/.claude/` 底下，跟著人走 | 只是提示文字，風險低；每個 project 重裝一次沒有意義。**還沒實測** |
-| 個人的 MCP | 不跟著走；要用就進 repo 的 `.mcp.json`，或由 managed settings 的 `allowedMcpServers` / `managed-mcp.json` 提供 | MCP 是會碰資料的程式，它的輸出會進入 project 的對話紀錄 |
-| 個人的 `settings.json` | 不連，每個 project 一份 | 連了之後 `/config` 會寫回 home |
+| 個人的 skill、agent、command、`CLAUDE.md` | 自己的狀態目錄 | **每個 project 各一份**：在 acme01 加的，到 beta02 沒有。要帶著走，`cc` 可以提供一個指令從 home 複製過來（未做）；用 symlink 連回 home 也許可行，沒測過 |
+| 個人的 plugin | 自己的狀態目錄的 `plugins/`，用 `/plugin` 安裝 | 這台 server 連不到外面，來源只能是內部 GitLab 上的 marketplace 或本機目錄。**plugin 可以帶 hooks 與 MCP server，裝了就是在自己的帳號底下執行別人寫的程式。** 建議用 managed settings 的 `strictKnownMarketplaces` 限定來源。安裝流程還沒測 |
+| 個人的 MCP | 記在狀態目錄的 `.claude.json`（user 範圍），或 repo 的 `.mcp.json` | MCP 是會碰資料的程式，輸出會進到 project 的對話紀錄。要不要用 `allowManagedMcpServersOnly` 限制成核准的清單，**未定** |
+| 個人的 `settings.json` | 自己的狀態目錄 | 每個 project 一份（5.4） |
+
+兩件隨之而來的事：
+
+- **lead 與稽核 group 讀得到每個人加了什麼。** 這是刻意的：個人加的 skill、hook、plugin 都會影響這個人的 Claude 在 project 裡做什麼。
+- **個人加的東西只影響自己。** 別人的 session 不會載入它（4.4 的實測），所以不需要 review；要給全隊用就進 repo。
 
 ## 6. wrapper
 
@@ -404,7 +528,7 @@ esac
 # 這個值會進 HTTP header 和 JSON，只收簡單的代號
 [[ $code =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "bad project code: $code"
 
-state=$BASE/$code/.claude-state/$user
+state=$BASE/$code/.claude/users/$user          # users/ 由建立 project 的腳本建好
 if [ ! -d "$state" ]; then
   mkdir -m 0750 "$state" 2>/dev/null || die "not a member of $code"
 fi
@@ -421,7 +545,8 @@ exec "$REAL" --settings "{\"env\":{\"ANTHROPIC_CUSTOM_HEADERS\":\"X-Project: $co
 
 - 使用者自己也傳 `--settings` 時會怎樣（沒測）。
 - 之後要再加自訂 header 時，要和 `X-Project` 寫在同一個值裡，用 `\n` 分隔；整個 `ANTHROPIC_CUSTOM_HEADERS` 只有一個。
-- 個人 skills 的連結（5.5）、可選的 `HOME` 轉向（5.1）、可選的 bubblewrap（7.3）、可選的每個 session 一個 cgroup（12.4）。
+- 依目前的 project 產生的 sandbox 與權限規則（7.2），和 `X-Project` 放在同一個 `--settings` 裡。
+- 可選的 `HOME` 轉向（5.1）、可選的 bubblewrap（7.3）、可選的每個 session 一個 cgroup（12.4）。
 - 啟動時告知上次的 session 被閒置回收或因記憶體上限被終止（12.3、12.6）。
 - OpenTelemetry：如果之後有內部的 collector，`OTEL_RESOURCE_ATTRIBUTES=project=<code>` 也由 wrapper 設（逗號分隔的 `key=value`，不能有空白）。沒有 collector 就不用設。
 
@@ -435,35 +560,111 @@ exec "$REAL" --settings "{\"env\":{\"ANTHROPIC_CUSTOM_HEADERS\":\"X-Project: $co
 | `cc <code>[/<子目錄>]` | `cd` 到 `/proj/<code>/work/<user>/`（第一次會建），底下只有一個 clone 就直接進去，然後啟動 `claude`；其餘參數原樣傳給它 |
 | `cc where` | 印出目前的 project、狀態目錄、帳號 |
 | `cc sessions` | 列出自己在這個 project 的對話（時間、session id、啟動目錄），以及哪些還開著 |
-| `cc share <session-id>` | 把那一場對話複製到 `shared-sessions/`（見第 9 節） |
+| `cc share <session-id>` | 把那一場對話複製到 `.claude/shared/`（見第 9 節） |
 
 怎麼知道自己在哪個 project：看路徑（`/proj/<code>/...`）、`cc where`，另外可以讓 wrapper 匯出 `CC_PROJECT` 給 statusLine 顯示。
 
 ### 6.3 建立 project 的腳本
 
-root 執行，可以重跑（重跑等於修正權限）：建 group（或用既有的，例如 SSSD 來的）、建第 4 節的目錄與權限、設 ACL、印出「把人加進 group」的指令。不負責 clone、也不負責 `reference/` 的同步排程。
+root 執行，可以重跑（重跑等於修正權限）：建 group（或用既有的，例如 SSSD 來的）、建第 4 節的目錄與權限（含 `.claude/`、`.claude/users/`、`.claude/shared/`）、設 ACL、印出「把人加進 group」的指令。階段 3 之後，project code 還要登記到 gateway 的核准名單（[8.2](#82-這個值可以信到什麼程度)）。不負責 clone、也不負責 `reference/` 的同步排程。
 
 ## 7. 限制在 project 內
 
-先講結論：**Claude Code 是用使用者的身分在跑，使用者讀得到的，它最後都讀得到。** 所以第一層是檔案權限，不是 Claude Code 的設定。
+先講結論：**Claude Code 是用使用者的身分在跑，使用者讀得到的，它最後都讀得到。** 所以 project 與 project 之間的邊界是檔案權限，不是 Claude Code 的設定。Claude Code 的設定管的是另一件事：Claude 自己動手時能碰到哪裡。
 
 | 層 | 擋什麼 | 強度 |
 |---|---|---|
-| 1. Unix group | 不是 project Y 成員的人，在任何地方都讀不到 Y | 硬邊界，不需要任何設定 |
-| 2. managed settings | 不讓人關掉權限確認；（選用）內建 sandbox 限制 Bash 的可寫範圍 | 對 Claude Code 的工具有效，繞得過 wrapper 就繞得過 |
+| 1. Unix group | 不是 project Y 成員的人，在任何地方都讀不到 Y | 硬邊界，不需要任何 Claude Code 的設定 |
+| 2. Claude Code 的鎖定（managed settings、sandbox） | Claude 的操作：不能略過權限確認；project 以外可讀不可寫；讀不到 home 裡的金鑰 | 對這台機器上每一個 Claude Code 都有效，不經 wrapper 也一樣（managed settings 是 binary 自己去讀的）。管的是 Claude，不是人 |
 | 3. bubblewrap（選用） | 同時是 X 和 Y 成員的人，在 X 裡開的 Claude Code 完全看不到 Y | 對整個行程樹有效，包含 Read、Bash、MCP |
 
-### 7.1 為什麼不寫成 permission 規則
+### 7.1 managed settings 鎖得到什麼、鎖不到什麼
 
-managed settings 的 `permissions.deny` 做不好「只能讀目前的 project」：
+Claude Code 有兩套各管一半的機制（官方文件）：
 
-- **deny 永遠贏過 allow**，寫不出「禁止 `/proj/**`，但目前的 project 除外」；managed settings 又是全機一份，不知道「目前」是哪一個。
-- **讀工作目錄以外的檔案，預設是詢問**，使用者按同意就過了。
-- 能做到的是由 wrapper 依目前的 project 產生一串「其他每個 project 都 deny」的規則用 `--settings` 帶進去。可行，但 project 一多就很長，而且只管得到 Read / Edit 這些工具。
+| 機制 | 管哪些工具 | 怎麼擋 |
+|---|---|---|
+| 權限規則（`permissions`） | Read、Edit、Write、Grep、Glob 這些內建的檔案工具；Bash 裡它認得出來的指令（`cat`、`head`、`sed`、重導向）也算 | 執行前判斷。自己開檔的程式（一支 Python 腳本、`grep -r`）不在範圍內 |
+| sandbox | Bash 跑出來的指令與它們的子行程 | 作業系統層級，不管模型選了什麼指令都擋得住。Linux 上需要 `bubblewrap` 與 `socat`。**不管 Read / Edit 這些工具** |
 
-### 7.2 內建 sandbox 管到哪
+所以要兩套一起設，才沒有洞。
 
-官方文件：`sandbox` 只限制 Bash（與 Monitor）跑出來的指令，Read / Edit / Write 走的是 permission 規則。Linux 上需要 `bubblewrap` 和 `socat`。所以它適合用來限制「指令能寫哪裡、能連哪裡」，不能單獨當成 project 的邊界。
+**做得到的**：以「工作目錄」為界。官方文件有兩個開關，`permissions.blockWritesOutsideWorkingDirectories`（2.1.314 起）與 `permissions.blockReadsOutsideWorkingDirectories`（2.1.257 起），讓檔案工具在工作目錄以外直接拒絕，任何權限模式都一樣。因為是相對於工作目錄，全機一份的 managed settings 就寫得出來，不需要知道現在是哪個 project。
+
+**做不到的**：以「目前的 project」為界。deny 規則永遠贏過 allow，寫不出「禁止 `/proj/**`，但目前的 project 除外」；managed settings 又不知道「目前」是哪一個。別的 project 要靠第 1 層（不是成員就讀不到）與第 3 層（同時是兩邊成員的人）。
+
+要注意「工作目錄」是啟動 Claude Code 的那個目錄（某個 repo、某個 worktree），**比 project 小**。同一個 project 的另一個 repo、`reference/` 都在工作目錄以外。
+
+### 7.2 project 以外：可讀、不可寫
+
+三種做法：
+
+| | Claude 在工作目錄以外 | 代價 |
+|---|---|---|
+| A. 不限制（Claude Code 的預設） | 讀：照權限模式，問過就可以；寫：問過就可以 | 使用者按同意就過了 |
+| **B. 可讀、不可寫（建議）** | 讀得到，放金鑰的路徑除外；寫不進去 | 很小：正常工作不需要寫到 project 以外 |
+| C. 連讀都不行 | 檔案工具讀不到工作目錄以外的任何東西 | 大，而且擋不乾淨（見下） |
+
+建議 B，理由：
+
+- **讀是工作需要的。** 系統的標頭檔與函式庫、裝在 `/opt` 的工具與它們的文件、`reference/`、同一個 project 的另一個 repo、編譯錯誤指到的檔案，都在工作目錄以外。全部擋掉之後，每一樣都要另外用 `--add-dir` 或 `additionalDirectories` 加回來。
+- **C 擋不乾淨。** `blockReadsOutsideWorkingDirectories` 管的是檔案工具；Bash 裡的 `cat`、一支腳本照樣讀得到，除非 sandbox 再逐一 `denyRead`。結果是變難用，但沒有變成邊界。
+- **真正要擋的讀取只有兩種，各有更準的做法**：別的 project（第 1 層，不是成員本來就讀不到），以及金鑰（列出路徑，權限規則與 sandbox 各 deny 一次）。
+- **使用者本人本來就讀得到。** 不讓 Claude 讀他讀得到的原始碼，擋的是便利，不是外洩。
+- **寫到 project 以外沒有正當需要。** 例外是工具自己的快取（`~/.cache`、`~/.npm` …），用 `allowWrite` 列出來。
+
+如果某些 project 的要求是「Claude 連看都不能看別處的原始碼」，那是 C 加上 sandbox 的 `denyRead`，或直接用 7.3 的 bubblewrap；建議只對那些 project 做，不要當成全機的預設。
+
+**設定草稿**（鍵名與語法來自官方文件，2.1.337 的 binary 裡都有這些鍵；**行為還沒測**，測試機沒有接真的模型）。全機一份，加進 5.3 的 managed settings：
+
+```json
+{
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "blockWritesOutsideWorkingDirectories": true,
+    "deny": [
+      "Read(~/.config/llm-gateway/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.netrc)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": ["~/.config/llm-gateway"],
+      "allowWrite": ["~/.cache", "~/.npm"]
+    },
+    "network": {
+      "allowedDomains": ["llm-gateway.example.internal", "gitlab.example.internal"]
+    }
+  }
+}
+```
+
+| 項目 | 作用 |
+|---|---|
+| `blockWritesOutsideWorkingDirectories` | Write、Edit 在工作目錄以外直接拒絕，不是詢問 |
+| `permissions.deny` 的 `Read(...)` | 檔案工具與認得出來的指令讀不到金鑰。對同一個路徑也擋 Edit 與 Write |
+| `sandbox.enabled` | Bash 的指令只能寫工作目錄、暫存目錄與 `allowWrite` 列的路徑；讀取預設是整台機器，`denyRead` 列的除外 |
+| `failIfUnavailable` | sandbox 起不來（沒裝 bubblewrap）就不啟動，而不是默默地不設防 |
+| `allowUnsandboxedCommands: false` | 被 sandbox 擋下的指令，Claude 不能改用「不進 sandbox」重跑 |
+| `denyRead` 只列 gateway 的 key | key 是 apiKeyHelper 讀的，它不在 sandbox 裡。`~/.ssh` 不能列在這裡：Claude 跑的 `git push` 要靠 ssh 讀它 |
+| `network.allowedDomains` | sandbox 裡的指令預設連不到任何主機，要列出 gateway 與 GitLab |
+
+路徑的寫法兩邊不同（官方文件）：sandbox 的路徑 `/x` 是絕對路徑；權限規則裡 `//x` 才是絕對路徑，`/x` 是相對於設定檔的來源。`~/x` 兩邊都是 home。
+
+依目前 project 才決定得了的部分，由 wrapper 放進 `--settings`（和 `X-Project` 同一個 JSON）：例如把 `/proj/<code>/reference` 列進 `permissions.additionalDirectories`，或把狀態目錄的 `tmp/` 列進 `sandbox.filesystem.allowWrite`。所以 **managed settings 不能開 `allowManagedPermissionRulesOnly`**：它會連 `--settings` 帶的規則一起丟掉。
+
+測試時要確認的（第 13 節）：
+
+- 自動記憶與 plan 檔寫在狀態目錄，那裡在工作目錄以外：開了 `blockWritesOutsideWorkingDirectories` 之後還寫不寫得進去。
+- `CLAUDE_CODE_TMPDIR` 指到狀態目錄之後，sandbox 認不認它是暫存目錄。
+- sandbox 裡的 `git push` / `git fetch`（ssh）過不過得去；不行的話用 `sandbox.excludedCommands` 讓 git 的網路指令在 sandbox 外面跑。
+- 使用者在自己的 `settings.json` 寫 `sandbox.enabled: false` 或 `sandbox.filesystem.disabled: true` 有沒有作用（應該沒有：managed 的優先序最高）。
+- `Read(~/.ssh/**)` 的缺口：自己開檔的腳本不在權限規則的範圍內。要補上就改用 ssh-agent，讓私鑰不以檔案的形式留在 server 上。
 
 ### 7.3 bubblewrap：只掛目前的 project
 
@@ -496,12 +697,27 @@ exec bwrap --bind / / --dev /dev --proc /proc \
 
 `X-Project` 是 client 說的。繞過 wrapper 直接跑真正的 binary，就可以不帶或亂帶。差別在於後果很小：人是 API key 認的，錢還是算在他自己頭上；他能做到的只是把自己的用量標錯 project。
 
-gateway 可以分級收緊（第 10 節的階段 1 ~ 3）：
+所以 gateway 要認這個 header（D14，已定要做）：**從這台 server 來的請求必須帶 `X-Project`，而且 project code 在核准名單上，才放行。** 這是第 10.5 節的階段 3。分級來看：
 
-1. 當標籤收，限制成短代號。
-2. 來自這台 server 位址的請求必須帶 `X-Project`，否則拒絕。繞過 wrapper 就沒有意義了。
-3. 值必須是登記過的 project。
-4. （長期）確認這個人是那個 project 的成員：gateway 要知道成員名單（Keycloak group），或改成 apiKeyHelper 換發綁定 project 的憑證。後者牽涉「模型 API 只收 API key」這條規則。
+| 級 | gateway 做什麼 | 擋得住 | 狀態 |
+|---|---|---|---|
+| 1 | 當標籤收，限制成短代號 | 什麼都不擋，只是看得到 | 階段 1，沒做 |
+| 2 | 來自這台 server 位址的請求必須帶 `X-Project`，否則拒絕 | 不經 wrapper、不帶 project 的請求 | 階段 3，沒做 |
+| 3 | 值必須在核准名單上 | 亂填的 project code | 階段 3，沒做 |
+| 4 | 這個人必須是那個 project 的成員 | 填別人的 project | 見下 |
+
+做的時候要訂清楚的幾件事：
+
+- **範圍只限登記過的位址**（這台 server，以及之後跑批次 agent 的節點）。其他地方的 Claude Code（個人電腦）與所有不是 Claude Code 的 client 都不送這個 header；不限範圍的話它們全部會被拒絕。
+- **從這台 server 出去的每一種請求都要帶**，包含有人在上面直接用 curl 或 SDK 呼叫 gateway。那正是這一級的用意：這台機器上的用量都要說得出是哪個 project。
+- **拒絕時要說得出原因**：403，訊息寫明「這個位址來的請求要帶核准的 project」，並指向 `cc`。
+- **名單怎麼到 gateway**：管理頁上登記，或由建立 project 的腳本呼叫 admin API。和 IP 白名單一樣放在每個 worker 的快照裡，請求路徑上不查資料庫。名單讀不到時放行還是拒絕，要明訂。
+- **它是「client 送來的文字不能用來拒絕請求」這條規則的第一個例外**，動工時要在 [CLAUDE.md](../../CLAUDE.md) 寫明範圍（第 14 節）。
+
+**核准名單不驗成員資格。** 第 3 級證明 project 存在，不證明這個人屬於它。要到第 4 級有兩條路：
+
+- 名單的每一筆同時寫「誰可以用」：帳號或部門，和 IP 白名單的規則是同一個形狀（位址 × 誰 × 期間）。改動小，但成員名單就有兩份（server 上的 Unix group、gateway 上的名單），要有一邊同步到另一邊。
+- gateway 自己知道成員（Keycloak 的 group），或改由 apiKeyHelper 換發綁定 project 的憑證。後者牽涉「模型 API 只收 API key」這條規則，是階段 4。
 
 ### 8.3 為什麼不是「project 共用一把 key」
 
@@ -529,7 +745,7 @@ gateway 已經有現成的機制可以零改動地做到 project 歸戶：每個
 | 誰 | 看得到 |
 |---|---|
 | 本人 | 自己的全部 |
-| 同 project 的成員 | 看不到別人的狀態目錄；只看得到 `shared-sessions/` |
+| 同 project 的成員 | 看不到別人的狀態目錄；只看得到 `.claude/shared/` |
 | lead / 稽核 group | 每個人的 `projects/`（對話、記憶）唯讀；`tmp/`、`.claude.json` 讀不到 |
 | 其他 project 的人 | 什麼都看不到 |
 
@@ -550,14 +766,14 @@ sequenceDiagram
     rect rgba(128, 128, 128, 0.12)
     Note over A,Bo: 分享（明確的動作）
     A->>S: cc sessions → 找到 session id
-    A->>S: cc share 5692c74c<br/>複製到 shared-sessions/alice-20270210-5692c74c.jsonl
-    Bo->>S: claude --resume /proj/acme01/shared-sessions/alice-….jsonl
+    A->>S: cc share 5692c74c<br/>複製到 .claude/shared/alice-20270210-5692c74c.jsonl
+    Bo->>S: claude --resume /proj/acme01/.claude/shared/alice-….jsonl
     Note over S,Bo: bob 從那份紀錄接著做；<br/>之後的對話寫進 bob 自己的狀態目錄
     end
 
     rect rgba(128, 128, 128, 0.12)
     Note over S,G: 查看與稽核
-    Le->>S: 唯讀 .claude-state/alice/projects/…<br/>（看得到，但這份檔案 alice 可以刪改）
+    Le->>S: 唯讀 .claude/users/alice/projects/…<br/>（看得到，但這份檔案 alice 可以刪改）
     Le->>G: 以 gateway 的紀錄為準：<br/>誰、何時、哪個模型、多少 token、guardrail 判定<br/>（之後：哪個 project）
     Note over S,G: 兩邊用 session id 對起來
     end
@@ -612,7 +828,7 @@ apiKeyHelper 要回答三件事，目前都還沒定：
 
 1. **第一次**：key 從哪來。最簡單是使用者從 dashboard 複製一次，存成 home 底下 `0600` 的檔案。要自動化的話，`POST /auth/api-key` 收 SSO 的 access token，在純 ssh 的環境要先解決 token 怎麼拿（device flow）。
 2. **key 被換掉之後**：`UNUSED_KEY_MODE=enforce` 會換掉 90 天沒用的 key，使用者自己也可能在 dashboard 重新產生。舊 key 會是 401，helper 要有重新取得的路徑，而不是一直送舊的。
-3. **不能放在哪**：不在 `.claude-state/`（第 3 節 D7）；如果 wrapper 轉向了 `HOME`，helper 要用帳號資料庫查真正的 home，不能靠 `$HOME`。
+3. **不能放在哪**：不在 `.claude/users/`（第 3 節 D7）；如果 wrapper 轉向了 `HOME`，helper 要用帳號資料庫查真正的 home，不能靠 `$HOME`。
 
 ### 10.5 gateway 的階段
 
@@ -621,8 +837,10 @@ apiKeyHelper 要回答三件事，目前都還沒定：
 | 0 | 不改 | server 端可以先上線；歸戶仍然只到人 | – |
 | 1 | 讀 `X-Project`（限制成短代號），送到 Langfuse 當 tag（`project:<code>`）；同時把 `x-claude-code-session-id` 當成 session id | 在 Langfuse 依 project 篩選請求與 guardrail 判定；session 對得起來 | 小，只動觀測，不碰計費 |
 | 2 | `usage_logs` 與 `usage_daily` 加 project 維度；admin 報表與匯出依 project | 每個 project 的 token 與費用，數字和帳一致 | 中：migration、rollup 的鍵、報表 |
-| 3 | 登記這台 server 的位址；從那裡來的請求必須帶 `X-Project`，且值是登記過的 project | 繞過 wrapper 沒有意義；標籤不會是亂填的 | 中：要有 project 的登記與管理頁 |
+| 3 | 登記這台 server 的位址與核准的 project；從那裡來的請求必須帶 `X-Project`，且值在核准名單上，否則 403（D14，已定要做） | 繞過 wrapper 沒有意義；標籤不會是亂填的 | 中：要有 project 的登記與管理頁 |
 | 4 | project 成為實體：成員、預算、綁定 project 的憑證 | project 預算；成員資格可驗證 | 大；牽涉「模型 API 只收 key」 |
+
+階段 3 不依賴階段 2：核准名單只需要讀 header（階段 1）和一份登記，可以排在用量報表之前。它上線的那一刻，這台 server 上所有不經 wrapper 的用法都會被拒絕，所以要在 server 端的 wrapper 穩定之後才開。
 
 階段 1 之所以要先做：guardrail 的判定只存在 Langfuse，而 Langfuse 是抽樣的、不是帳。「違規落在哪個 project」屬於階段 1；「費用歸到 project」一定要到階段 2，不能用 Langfuse 的數字代替。
 
@@ -810,7 +1028,7 @@ CPUWeight=100
 
 ### 12.4 同一個人同時在不同 project：分得出來
 
-分得出來（實測）。每個 Claude Code 行程的環境裡都有 wrapper 設的 `CLAUDE_CONFIG_DIR=/proj/<code>/.claude-state/<user>`，root 讀 `/proc/<pid>/environ` 就知道它屬於哪個 project；`/proc/<pid>/cwd` 是它在哪個目錄啟動的。一般使用者讀不到別人的 `environ`，所以只有 root 看得到全貌。
+分得出來（實測）。每個 Claude Code 行程的環境裡都有 wrapper 設的 `CLAUDE_CONFIG_DIR=/proj/<code>/.claude/users/<user>`，root 讀 `/proc/<pid>/environ` 就知道它屬於哪個 project；`/proc/<pid>/cwd` 是它在哪個目錄啟動的。一般使用者讀不到別人的 `environ`，所以只有 root 看得到全貌。
 
 | 想分辨的 | 從哪裡看 |
 |---|---|
@@ -869,7 +1087,7 @@ now = time.time()
 for pid, (ppid, _, _) in sorted(procs.items()):
     try:
         cfg = environ(pid).get(b"CLAUDE_CONFIG_DIR", b"").decode()
-        if not cfg.startswith(BASE + "/") or "/.claude-state/" not in cfg:
+        if not cfg.startswith(BASE + "/") or "/.claude/users/" not in cfg:
             continue
         if environ(ppid).get(b"CLAUDE_CONFIG_DIR", b"").decode() == cfg:
             continue                 # a child of the session (a tool it runs), not the session
@@ -944,11 +1162,11 @@ flowchart TD
 
 ### 12.7 磁碟
 
-會長大的東西：每人每個 repo 一份 clone 與 build 產物、`.claude-state/` 裡的對話紀錄與檔案歷史、`tmp/`。
+會長大的東西：每人每個 repo 一份 clone 與 build 產物、`.claude/users/` 裡的對話紀錄與檔案歷史、`tmp/`。
 
 - **配額設在 project**（`/proj/<code>` 一個上限）比設在人直覺：project 用多少是 lead 要管的事。做法依檔案系統而定（XFS 的 project quota；ext4 的 project quota 要另外啟用）。**未定**，和 `/proj` 放在哪裡一起決定。
 - **對話紀錄**由 `cleanupPeriodDays` 自動清（5.3）。
-- **每週一份用量報表**（每個 project、每個人的 `work/` 與 `.claude-state/` 各多大）給 lead，比硬擋有用。
+- **每週一份用量報表**（每個 project、每個人的 `work/` 與 `.claude/users/` 各多大）給 lead，比硬擋有用。
 
 ### 12.8 重的工作與排程系統
 
@@ -995,7 +1213,9 @@ flowchart TD
 - [ ] **project 外**：在 `/proj` 以外、在 `/proj` 本身、在不是成員的 project 裡啟動，都被拒絕，訊息看得懂。
 - [ ] **apiKeyHelper**：key 用哪個 header 送出（gateway 兩種都收）；多久重新執行一次；key 被換掉後的行為；輸出有沒有被寫到磁碟。
 - [ ] **首次啟動**：一個人第一次進新的 project 時看到什麼、要按幾次。
-- [ ] **個人 skills 的連結**：連過去之後 Claude Code 讀得到，而且不會把東西寫回 home。
+- [ ] **project 的 `.claude/`**：lead 放的 `CLAUDE.md` 與 `rules/` 在每個人的 session 生效；一般成員寫不進這一層；互動模式下的行為和 4.4 的表一致。
+- [ ] **個人的 skill 與 plugin**：在自己的狀態目錄加的 skill 互動模式下也看得到、別人看不到；從內部 GitLab 的 marketplace 裝一個 plugin，落在自己的 `plugins/`；`strictKnownMarketplaces` 擋得住別的來源。
+- [ ] **project 以外可讀不可寫**（7.2）：Edit 與 Bash 都寫不到工作目錄以外；讀得到系統檔案與 `reference/`；讀不到 gateway 的 key；自動記憶、plan 檔、暫存檔照常寫得進狀態目錄；sandbox 裡 `git push` 過得去；使用者自己的 settings 關不掉 sandbox。
 - [ ] **分享**：`cc share` 後另一個人 `claude --resume <路徑>` 接得起來，新的對話寫在他自己的狀態目錄。
 - [ ] **worktree**：兩個 worktree 各跑一個 Claude Code，互不干擾；worktree 刪掉後對話還找得到。
 - [ ] **交接**：照 11.4 交一個做到一半的任務，接手的人只靠 branch 與 MR 說明接得起來。
@@ -1011,6 +1231,8 @@ flowchart TD
 
 照 10.5 的階段。階段 1 可以和 S2 同時做，這樣 S3 試用時 Langfuse 就有 project。每個階段動工前先處理第 14 節對應的規則。
 
+階段 3（核准名單）的通過條件：從登記的位址來、帶核准的 project：放行；不帶、或帶名單上沒有的：403，訊息看得懂；從其他位址來的請求，帶不帶都和今天一樣；名單改了之後各 worker 多久跟上。
+
 ## 14. ⚠ 牽動規則與未決問題
 
 **會動到 [CLAUDE.md](../../CLAUDE.md) 的規則**（動工前先決定）：
@@ -1019,27 +1241,32 @@ flowchart TD
 |---|---|
 | `X-Gateway-Tags` 只從「代表使用者的 service account」讀，別的 key 送的完全不讀 | 階段 1 要從**個人的 key** 讀一個標籤。要嘛新增 `X-Project` 這一條專屬規則，要嘛放寬原規則；是擁有者的決定 |
 | Prometheus 的 label 不帶 client 送來的字串 | project 永遠不是 label；要看數字去 `usage_logs` |
-| client 送來的文字不能用來路由、限制、拒絕 | 階段 3 會依 `X-Project` 拒絕請求，這是第一個例外，要明寫範圍（只針對登記的位址） |
+| client 送來的文字不能用來路由、限制、拒絕 | 階段 3 會依 `X-Project` 拒絕請求（D14，已定要做），這是第一個例外，要明寫範圍（只針對登記的位址） |
 | `usage_daily` 的鍵、`aggregate` 的維度 | 階段 2 加一個維度，做法同 `via_user_id`；「彙總前後數字一致」的測試要涵蓋 |
 | 模型 API 只收 API key | 階段 4 的「綁定 project 的憑證」如果是 token，就是改這一條 |
 | gateway 不放 client 端工具的腳本與安裝程式 | server 端的腳本放哪裡：這個 repo 的 `setup/`（和 Windows 安裝程式並列），還是管這台 server 的另一個 repo |
 
 **未決問題**
 
-1. project 在 gateway 要做到哪一層：標籤（階段 1）、報表（階段 2），還是預算（階段 4）？
-2. 同時屬於多個 project 的人要不要硬隔離（bubblewrap）？取決於 project 之間有沒有保密需求。
-3. 個人的 skills 要不要跟著人走（5.5 的建議是要）？
-4. `work/<user>/` 要不要讓同 project 的成員讀（目前寫 2750）？
-5. apiKeyHelper 第一次怎麼拿到 key、key 被換掉後怎麼辦（10.4）？
-6. 預設模型放在 managed（全機固定）還是讓每個人自己設？
-7. 對話保存幾天（`cleanupPeriodDays`），和 CMP-6 的資料保存政策怎麼對齊？
-8. `reference/` 要不要、由誰同步？
-9. `/proj` 放在本機磁碟還是 NFS（影響 ACL，4.2）？
-10. 階段 3 的 project 登記由誰維護：gateway 的管理頁，還是從 server 上的目錄同步？
-11. project 的費用和部門的費用（roadmap BIL-1 的成本中心）是什麼關係：一個 project 屬於一個成本中心，還是兩個獨立的維度？
-12. 每個人的資源上限訂多少（12.3 的數字是起點）？閒置幾天回收（12.6 的 N）？
-13. 公司有沒有現成的排程系統可以接（12.8）？
-14. 磁碟配額設在 project 還是人、用哪一種機制（12.7）？
+1. project 在 gateway 除了核准名單（D14）之外還要做到哪裡：報表（階段 2）、預算（階段 4）？核准名單要排在報表之前還是之後？
+2. 核准名單由誰維護：gateway 的管理頁，還是從 server 上的目錄同步？要不要同時寫「誰可以用」，讓 gateway 驗得了成員資格（8.2）？名單讀不到時放行還是拒絕？
+3. Claude 在 project 以外可讀不可寫（7.2 的 B）是否採用？有沒有 project 需要連讀都不行？
+4. 同時屬於多個 project 的人要不要硬隔離（bubblewrap）？取決於 project 之間有沒有保密需求。
+5. **需要保密的 project 能不能規定只用地端模型？** 今天雲端模型與尖峰溢流是帳號的權限，不是 project 的；要做就是 gateway 在 project 上多一個屬性，屬於階段 3 之後。
+6. guardrail 的動作要不要從 `monitor` 改成 `block`？它是整個 gateway 的設定，改了會影響所有地端流量。
+7. 個人自己加的 plugin、MCP、hook 鎖到什麼程度（5.3、5.5）：只限內部的 marketplace？MCP 只能用核准的？
+8. project 的 `.claude/` 由 lead 直接改，還是內容放 GitLab、由 CI 同步進去（4.4）？
+9. 個人的 skills 每個 project 各一份（目前的設計），要不要提供從 home 帶過來的指令（5.5）？
+10. `work/<user>/` 要不要讓同 project 的成員讀（目前寫 2750）？
+11. apiKeyHelper 第一次怎麼拿到 key、key 被換掉後怎麼辦（10.4）？
+12. 預設模型放在 managed（全機固定）還是讓每個人自己設？
+13. 對話保存幾天（`cleanupPeriodDays`），和 CMP-6 的資料保存政策怎麼對齊？
+14. `reference/` 要不要、由誰同步？
+15. `/proj` 放在本機磁碟還是 NFS（影響 ACL，4.2）？
+16. project 的費用和部門的費用（roadmap BIL-1 的成本中心）是什麼關係：一個 project 屬於一個成本中心，還是兩個獨立的維度？
+17. 每個人的資源上限訂多少（12.3 的數字是起點）？閒置幾天回收（12.6 的 N）？
+18. 公司有沒有現成的排程系統可以接（12.8）？
+19. 磁碟配額設在 project 還是人、用哪一種機制（12.7）？
 
 ## 15. 來源與確認程度
 
@@ -1057,6 +1284,10 @@ flowchart TD
 - 第 12.5 節的掃描腳本：以 root 執行，列出同一個使用者在兩個 project 的三個 session，project、工作目錄、session id 各自正確；以一般使用者執行看不到別人的。對其中一個送 SIGTERM，只有它結束。
 - `<狀態目錄>/sessions/<pid>.json` 存在，內容有 `pid`、`sessionId`、`cwd`、`status`、`updatedAt`。
 - gateway 的程式：只讀 `x-title` 與 `x-session-id`（`app/services/observability.py`），沒有任何地方讀 `X-Project`。
+- 啟動目錄上層的 `.claude/`：4.4 的表（git repo、repo 的子目錄、非 git 的目錄各送一個請求，看送出的 prompt 裡有沒有各個檔案的標記字串；上層 `settings.json` 的 `env` 沒有變成 header、它的 SessionStart hook 沒有執行）。
+- `.claude/` 設 `3750` 加 `g:<lead>:rwx`、`users/` 與 `shared/` 設 `3770`、`users/` 加 default ACL：lead 建得了 `.claude/CLAUDE.md` 與 `rules/`，一般成員建不了、也改不了 lead 的檔案；成員在 `users/` 建得了自己的目錄；別的成員讀不到、寫不進、改不了名；lead 讀得到、寫不進；lead 改不了 `users/` 的名字、刪不掉 `shared/`。
+- 狀態目錄設在 `.claude/users/<user>` 可以正常運作；放在 `users/alice/skills/` 的 skill 出現在 alice 的請求裡，不在 bob 的請求裡。
+- 2.1.337 的 binary 裡有 7.2 草稿用到的每一個鍵名（只比對了字串，沒有驗證行為）。
 
 **官方文件**（code.claude.com/docs，2026-12-07 查閱；沒有在實機上逐條驗證）
 
@@ -1064,6 +1295,8 @@ flowchart TD
 - 設定的優先序；settings 的 `env` 會蓋掉 shell 的同名變數。
 - managed settings 的路徑（含 `managed-settings.d/`、`managed-mcp.json`）與第 5.3 節用到的鍵名。
 - `sandbox` 只限制 Bash 與 Monitor；Linux 需要 bubblewrap 與 socat；巢狀時的 `enableWeakerNestedSandbox`。
+- sandbox 的預設：讀得到整台機器（含 `~/.ssh` 這類金鑰），只能寫工作目錄、暫存目錄與另外加的目錄，網路預設連不到任何主機；`sandbox.filesystem.*`、`sandbox.network.allowedDomains`、`failIfUnavailable`、`allowUnsandboxedCommands` 的意思；`denyRead` 不管 Read 工具。
+- `permissions.blockReadsOutsideWorkingDirectories`（2.1.257 起）、`blockWritesOutsideWorkingDirectories`（2.1.314 起）；Read / Edit 的 deny 規則管得到哪些 Bash 指令、管不到哪些；權限規則與 sandbox 的路徑寫法不同；`allowManagedPermissionRulesOnly` 會丟掉 `--settings` 帶的規則；`strictKnownMarketplaces` 的形狀。
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`、`DISABLE_UPDATES` 的範圍；`cleanupPeriodDays` 的預設、最小值與刪除範圍。
 - `claude --resume <絕對路徑>`；對話目錄的命名規則；子代理對話的位置。
 - `~/.config/git/ignore`、`~/.config/anthropic` 會被寫入。
@@ -1074,7 +1307,9 @@ flowchart TD
 - `apiKeyHelper` 的輸出用哪個 header 送、會不會落到磁碟（文件沒寫）。
 - 略過首次啟動引導的方法（文件沒有）。
 - 互動模式下 `$HOME` 的殘留寫入。
-- 個人 skills 用 symlink 連進狀態目錄是否可行。
+- 第 7.2 節的整份設定（sandbox、`blockWritesOutsideWorkingDirectories`、deny 規則）：測試機沒有接真的模型，工具的行為測不了。
+- plugin 的安裝（離線、內部 marketplace）；互動模式下 4.4 與 5.5 的行為。
+- 個人 skills 用 symlink 連回 home 是否可行。
 - 在 bubblewrap 裡跑 Claude Code。
 - 用 `claude --resume` 接續別人分享的對話時，舊路徑造成的問題（11.4）。
 - NFS 上的 ACL 行為。
