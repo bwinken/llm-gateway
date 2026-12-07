@@ -26,11 +26,11 @@ flowchart TB
     end
     subgraph gws["gateway"]
         direction LR
-        l5("⑤ 認人<br/>個人 key、IP 白名單、上限") --> l6("⑥ 認 project<br/>X-Project 在核准名單上") --> l7("⑦ guardrail<br/>審查送給模型的內容")
+        l5("⑤ 認人<br/>個人 key、IP 白名單、上限") --> l6("⑥ 認 project<br/>在核准名單上，而且是成員") --> l7("⑦ 只走地端模型<br/>不送雲端、不溢流") --> l8("⑧ guardrail<br/>審查送給模型的內容")
     end
-    m("模型")
-    gl("GitLab<br/>⑧ 經過 review 才進 main")
-    rec[("⑨ 紀錄<br/>usage_logs、Langfuse")]
+    m("地端模型")
+    gl("GitLab<br/>⑨ 經過 review 才進 main")
+    rec[("⑩ 紀錄<br/>usage_logs、Langfuse")]
 
     u --> srv
     srv == "模型請求" ==> gws
@@ -42,15 +42,15 @@ flowchart TB
     classDef design fill:#f59e0b26,stroke:#f59e0b,stroke-width:1.5px
     classDef todo fill:#ef444414,stroke:#ef4444,stroke-width:1.5px,stroke-dasharray:5 4
     classDef plain fill:#64748b26,stroke:#64748b,stroke-width:1.5px
-    class l5,l7,rec have
+    class l5,l8,rec have
     class l1,l2,l3,l4,gl design
-    class l6 todo
+    class l6,l7 todo
     class u,m plain
     style srv fill:#94a3b80d,stroke:#94a3b8,stroke-dasharray:6 4
     style gws fill:#10b98112,stroke:#10b981
 ```
 
-顏色：綠＝gateway 今天就有，橘＝設計好了、還沒部署，紅虛線＝還沒做。⑩ 資源上限與閒置回收不在請求的路上，沒有畫。
+顏色：綠＝gateway 今天就有，橘＝設計好了、還沒部署，紅虛線＝已定要做、還沒做。⑪ 資源上限與閒置回收不在請求的路上，沒有畫。
 
 | # | 層 | 擋什麼 | 管的是 | 今天的狀態 |
 |---|---|---|---|---|
@@ -59,11 +59,12 @@ flowchart TB
 | 3 | **每人一個狀態目錄**：`.claude/users/<user>/`（[第 4 節](#4-目錄階層什麼東西放在哪裡)） | 每個人的對話、記憶、暫存檔各自分開，歸本人所有。project 這一層的 `.claude/` 只有 root 與 lead 能寫，別人沒辦法藉它對全 project 的 Claude 下指示 | 人 | 實測過 |
 | 4 | **Claude Code 的鎖定**：managed settings、權限確認、sandbox（[第 7 節](#7-限制在-project-內)） | Claude 的**操作**：不能略過權限確認；project 以外可讀不可寫；讀不到 home 裡的金鑰 | Claude。人自己在 shell 裡做什麼，這一層不管 | 有草稿，沒在實機跑過 |
 | 5 | **gateway 認人**：個人 API key、IP 白名單、每日上限、併發上限（[10.1](#101-今天就有的不用改-gateway)） | 沒有帳號、已停用、不在允許位址的請求；一個人的用量失控 | 人 | 今天就有 |
-| 6 | **gateway 認 project**：`X-Project` 必須在核准名單上（[8.2](#82-這個值可以信到什麼程度)） | 從這台 server 來、卻沒帶 project，或帶了未核准的 project 的請求 | 繞過 wrapper 的人 | **沒做**（gateway 階段 3） |
-| 7 | **guardrail**：gateway 用 Qwen3Guard 審查送給模型的內容 | 不當的**指令**（每個請求最新的那一則使用者訊息） | 人打的字 | 今天就有，但**預設只記錄、不擋**，而且只看地端模型的流量 |
-| 8 | **Git 的 review**（[第 11 節](#11-協作用-git-管理專案)） | Claude 改的程式要經過人看過的 MR 才進 main；會影響所有人的檔案要 lead approve | 產出 | 在 GitLab 設定；沒做 |
-| 9 | **紀錄**：gateway 的 `usage_logs`、Langfuse、異常掃描（[第 9 節](#9-多人同時使用對話的可見性與分享)） | 不擋，但事後查得到：誰、何時、哪個模型、多少 token、guardrail 的判定 | 人 | 今天就有，只到人；到 project 要階段 1 |
-| 10 | **資源上限與閒置回收**（[第 12 節](#12-資源配置與-session-管理)） | 一個人把整台機器拖垮 | 人 | 設計完成，沒在實機套用過 |
+| 6 | **gateway 認 project**：`X-Project` 必須在核准名單上，而且這個人是那個 project 的成員（[8.2](#82-這個值可以信到什麼程度)） | 從這台 server 來、卻沒帶 project、帶了未核准的 project，或帶了自己不屬於的 project 的請求 | 繞過 wrapper 的人 | **沒做**，已定要做（gateway 階段 3） |
+| 7 | **只走地端模型**：從這台 server 來的請求不送 Azure / AWS，也不溢流到雲端（[8.4](#84-從這台-server-來的請求只走地端模型)） | project 的內容送到公司外面的模型 | 內容的去向 | **沒做**，已定要做。在那之前只能逐一關掉帳號的雲端權限 |
+| 8 | **guardrail**：gateway 用 Qwen3Guard 審查送給模型的內容 | 不當的**指令**（每個請求最新的那一則使用者訊息） | 人打的字 | 今天就有，但**目前只記錄、不擋**；已定之後改成擋 |
+| 9 | **Git 的 review**（[第 11 節](#11-協作用-git-管理專案)） | Claude 改的程式要經過人看過的 MR 才進 main；會影響所有人的檔案要 lead approve | 產出 | 在 GitLab 設定；沒做 |
+| 10 | **紀錄**：gateway 的 `usage_logs`、Langfuse、異常掃描（[第 9 節](#9-多人同時使用對話的可見性與分享)） | 不擋，但事後查得到：誰、何時、哪個模型、多少 token、guardrail 的判定 | 人 | 今天就有，只到人；到 project 要階段 1 |
+| 11 | **資源上限與閒置回收**（[第 12 節](#12-資源配置與-session-管理)） | 一個人把整台機器拖垮 | 人 | 設計完成，沒在實機套用過 |
 
 **擔心的事，對到哪幾層：**
 
@@ -71,18 +72,19 @@ flowchart TB
 |---|---|
 | 別的 project 的人看到這個 project 的東西 | 1 |
 | 隊友看到我的對話 | 1、3 |
-| 有人在共用的地方放指示或程式，影響所有人的 Claude | 3（project 的 `.claude/`）、8（repo 裡的 `.claude/`、`.mcp.json`、`CLAUDE.md`） |
+| project 的內容送到公司外面 | 7；另外這台 server 本身連不到外面 |
+| 有人在共用的地方放指示或程式，影響所有人的 Claude | 3（project 的 `.claude/`）、9（repo 裡的 `.claude/`、`.mcp.json`、`CLAUDE.md`） |
 | Claude 去讀寫 project 以外的東西 | 1（別的 project）、4（其餘） |
-| Claude 做了不該做的操作（刪檔、亂改、亂 push） | 4、8 |
-| 有人對模型下不當的指令 | 7、9 |
-| 繞過 wrapper、用量記錯 project | 6 |
+| Claude 做了不該做的操作（刪檔、亂改、亂 push） | 4、9 |
+| 有人對模型下不當的指令 | 8、10 |
+| 繞過 wrapper、把用量記到別的 project | 6 |
 | 帳號外流、離職的人還在用 | 5 |
 
-**還沒蓋到的**（第 14 節有對應的未決問題）：
+**還沒蓋到的、要知道的**（第 14 節有對應的未決問題）：
 
-- **guardrail 管的是指令，不是操作。** 它看的是送給模型的文字，不看 Claude 接下來用工具做了什麼；「擋不當操作」靠的是第 4 層。另外它今天的預設是 `monitor`（記錄判定，不拒絕），要擋得把動作改成 `block`；它只審查由地端模型處理的請求，送往 Azure / AWS 的與尖峰時溢流到雲端的都不審查；審查逾時或出錯時放行。這些是整個 gateway 的設定，不能只對這台 server 開。
-- **內容會不會送到雲端模型，是帳號的權限，不是 project 的。** 這台 server 連不到外面，但 gateway 連得到：有雲端權限的人選了雲端模型、或他的帳號在尖峰時被溢流到雲端，project 的內容就送出去了。今天沒有辦法規定「這個 project 只能用地端模型」，只能逐一關掉成員帳號的雲端權限與溢流（那會連他在別的 project 也一起關）。
-- **核准名單證明的是 project 存在，不是這個人屬於它。** 繞過 wrapper 的人可以填另一個核准過的 project code。後果有限（錢仍算在他自己頭上，他也讀不到那個 project 的檔案），但用量會標錯。要連成員資格都驗，名單的每一筆得同時寫「誰可以用」（8.2）。
+- **guardrail 管的是指令，不是操作。** 它看的是送給模型的文字，不看 Claude 接下來用工具做了什麼；「擋不當操作」靠的是第 4 層。它今天的動作是 `monitor`（記錄判定，不拒絕），已定之後改成 `block`；那是整個 gateway 的設定，改了會影響所有地端流量。改成 `block` 之後，審查逾時或出錯時仍然放行（刻意的：guardrail 壞掉不能讓所有人停工）。它只審查由地端模型處理的請求，所以第 7 層做好之後，這台 server 的請求才全部在它的範圍內。
+- **第 6、7 層都還沒做。** 在那之前：`X-Project` 送了沒有作用；有雲端權限的人從這台 server 選雲端模型、或帳號在尖峰時被溢流，內容還是會送出去。上線前若 gateway 還沒跟上，要先逐一關掉這些帳號的 Azure、AWS 與 Overflow（那會連他們在別處的使用一起關）。
+- **成員名單會有兩份**：server 上的 Unix group（決定讀不讀得到檔案）與 gateway 上 project 的成員（決定請求放不放行）。要定哪一邊是來源、另一邊怎麼跟上（8.2）。
 - **個人加的 plugin、MCP、hook 是在自己帳號底下執行的程式。** 開放個人自己加（5.5）的同時，來源要不要限制還沒定。
 - **lead 直接改 project 的 `.claude/` 不經過 review**（4.4）。
 - **第 4 層只管 Claude。** 使用者本人在 shell 裡讀得到的東西，Claude Code 的設定擋不了他；擋人的是第 1 層。
@@ -102,7 +104,7 @@ sequenceDiagram
     end
     box rgba(16, 185, 129, 0.10) gateway 這一邊
         participant G as LLM Gateway
-        participant B as 模型<br/>（vLLM / Azure / AWS）
+        participant B as 地端模型<br/>（vLLM）
         participant R as usage_logs<br/>Langfuse
     end
 
@@ -120,7 +122,7 @@ sequenceDiagram
     H-->>C: alice 的 API key（放在她的 home，不在 project 裡）
     C->>G: POST /v1/messages<br/>x-api-key、X-Project: acme01<br/>x-claude-code-session-id
     G->>G: 今天就做：key → 帳號、IP 白名單<br/>每日上限、併發、client rules
-    G->>B: 轉發
+    G->>B: 轉發（之後：從這台 server 來的只走地端）
     B-->>G: 回應
     G-->>C: 回應
     G->>R: 今天：記在 alice 名下，不知道 project<br/>之後：帶上 project（階段 1 標籤、階段 2 報表）
@@ -185,8 +187,9 @@ flowchart LR
 | 目錄階層、wrapper、managed settings 的設計 | 這份文件；wrapper 的核心片段實測過（[第 6 節](#6-wrapper)） |
 | server 端的腳本（wrapper、`cc`、建立 project 的腳本） | 沒寫 |
 | gateway 讀 `X-Project` | 沒做；今天送了也沒有作用 |
-| gateway 依核准名單放行（防護的第 6 層） | 沒做 |
-| Claude Code 的鎖定：sandbox、project 以外可讀不可寫（第 4 層） | 有草稿，沒在實機跑過 |
+| gateway 依核准名單與成員放行（防護的第 6 層） | 沒做；已定要做 |
+| gateway 讓這台 server 的請求只走地端模型（第 7 層） | 沒做；已定要做 |
+| Claude Code 的鎖定：sandbox、project 以外可讀不可寫（第 4 層） | 已定；有草稿，沒在實機跑過 |
 | 用量歸到 project（報表） | 沒做 |
 
 ## 2. 目標與非目標
@@ -225,9 +228,11 @@ flowchart LR
 | D12 | 一個任務 = 一個 issue = 一個 branch = 一個 worktree；交接以 branch 與 MR 為主，分享的對話只當參考；會影響所有人的檔案（`.claude/`、`.mcp.json`、`CLAUDE.md`）要 lead approve | 建議 | 見[第 11 節](#11-協作用-git-管理專案) |
 | D13 | 資源上限設在人（systemd user slice），不設在 project；只終止閒置的 session，不因為開很久就終止；互動的 session 不進排程系統 | 建議 | 見[第 12 節](#12-資源配置與-session-管理) |
 | D11 | 先寫設計，測試時再實作 | 已定（2026-12-07） | 兩個月沒人測的程式會過期；gateway 那一半沒有 client 送 header 也只是空轉 |
-| D14 | gateway 認 `X-Project`：project code 在核准名單上才放行 | 已定要做（2026-12-07）；範圍、名單由誰維護未定 | 讓「不經 wrapper」沒有意義，標籤也不會是亂填的。範圍建議只限從這台 server 的位址來的請求，否則其他不送這個 header 的使用者全部會被拒絕（[8.2](#82-這個值可以信到什麼程度)） |
+| D14 | gateway 認 `X-Project`：project code 在核准名單上，**而且這個人是那個 project 的成員**，才放行 | 已定（2026-12-07）；名單由誰維護、和 Unix group 怎麼同步未定 | 讓「不經 wrapper」沒有意義，標籤不會是亂填的，也填不了別人的 project。範圍只限從這台 server 的位址來的請求，否則其他不送這個 header 的使用者全部會被拒絕（[8.2](#82-這個值可以信到什麼程度)） |
 | D15 | project 這一層的 `.claude/` 只有 root 與 lead 能寫；底下每個人的子目錄歸本人，可以自己加 skill、plugin | 已定（2026-12-07） | `.claude/` 裡的指示會進到全 project 每個人的 session（[4.4](#44-project-這一層的-claude誰能寫)）；個人的目錄只影響自己 |
-| D16 | Claude 在 project 以外：可讀、不可寫；放金鑰的路徑連讀都不行 | 建議 | 讀不到系統的標頭檔、工具、`reference/` 就沒辦法工作；寫到 project 以外沒有正當需要（[7.2](#72-project-以外可讀不可寫)） |
+| D16 | Claude 在 project 以外：可讀、不可寫；放金鑰的路徑連讀都不行 | 已定（2026-12-07） | 讀不到系統的標頭檔、工具、`reference/` 就沒辦法工作；寫到 project 以外沒有正當需要（[7.2](#72-project-以外可讀不可寫)） |
+| D17 | 內容全走地端：從這台 server 來的請求只由地端模型處理，不送 Azure / AWS，不溢流到雲端 | 已定（2026-12-07） | 這台 server 連不到外面，但 gateway 連得到；要由 gateway 依來源位址擋（[8.4](#84-從這台-server-來的請求只走地端模型)） |
+| D18 | guardrail 之後改成擋（`block`） | 已定方向（2026-12-07）；時間未定 | 今天是 `monitor`，只記錄。它是整個 gateway 的設定，不是這台 server 專屬的 |
 
 ## 4. 目錄階層：什麼東西放在哪裡
 
@@ -465,7 +470,7 @@ Claude Code 的設定有優先順序（官方文件）：**managed > 命令列�
 
 還沒放進去、要決定的：
 
-- **預設模型**（`ANTHROPIC_MODEL` 等）：放在 managed 就是全機固定。值可以從 gateway 的 `GET /v1/settings` 取（admin 在 *Client setup* 維護的那一份），但那個端點的值會依帳號的雲端權限不同，而 managed settings 全機只有一份。
+- **預設模型**（`ANTHROPIC_MODEL` 等）：放在 managed 就是全機固定。要填地端模型的 alias（D17：這台 server 只走地端）。值可以從 gateway 的 `GET /v1/settings` 取（admin 在 *Client setup* 維護的那一份），但那個端點的值會依帳號的雲端權限不同，而 managed settings 全機只有一份。
 - **sandbox 與「project 以外可讀不可寫」**：草稿在 [7.2](#72-project-以外可讀不可寫)，採用後併進上面這一份。
 - **`allowManagedHooksOnly`、`allowManagedMcpServersOnly`**：要不要禁止使用者與 repo 自己加 hooks、MCP。越鎖越安全，也越不方便。`allowManagedPermissionRulesOnly` 不能開（7.2）。
 - **`strictKnownMarketplaces`**：個人可以自己裝 plugin（5.5），來源限定在內部的 GitLab，例如 `[{"source": "hostPattern", "hostPattern": "^gitlab\\.example\\.internal$"}]`。
@@ -602,10 +607,10 @@ Claude Code 有兩套各管一半的機制（官方文件）：
 | | Claude 在工作目錄以外 | 代價 |
 |---|---|---|
 | A. 不限制（Claude Code 的預設） | 讀：照權限模式，問過就可以；寫：問過就可以 | 使用者按同意就過了 |
-| **B. 可讀、不可寫（建議）** | 讀得到，放金鑰的路徑除外；寫不進去 | 很小：正常工作不需要寫到 project 以外 |
+| **B. 可讀、不可寫（已定，D16）** | 讀得到，放金鑰的路徑除外；寫不進去 | 很小：正常工作不需要寫到 project 以外 |
 | C. 連讀都不行 | 檔案工具讀不到工作目錄以外的任何東西 | 大，而且擋不乾淨（見下） |
 
-建議 B，理由：
+採用 B，理由：
 
 - **讀是工作需要的。** 系統的標頭檔與函式庫、裝在 `/opt` 的工具與它們的文件、`reference/`、同一個 project 的另一個 repo、編譯錯誤指到的檔案，都在工作目錄以外。全部擋掉之後，每一樣都要另外用 `--add-dir` 或 `additionalDirectories` 加回來。
 - **C 擋不乾淨。** `blockReadsOutsideWorkingDirectories` 管的是檔案工具；Bash 裡的 `cat`、一支腳本照樣讀得到，除非 sandbox 再逐一 `denyRead`。結果是變難用，但沒有變成邊界。
@@ -695,29 +700,46 @@ exec bwrap --bind / / --dev /dev --proc /proc \
 
 ### 8.2 這個值可以信到什麼程度
 
-`X-Project` 是 client 說的。繞過 wrapper 直接跑真正的 binary，就可以不帶或亂帶。差別在於後果很小：人是 API key 認的，錢還是算在他自己頭上；他能做到的只是把自己的用量標錯 project。
+`X-Project` 是 client 說的。繞過 wrapper 直接跑真正的 binary，就可以不帶或亂帶。在 gateway 開始檢查之前，後果是：人是 API key 認的，錢還是算在他自己頭上；他能做到的只是把自己的用量標錯 project。
 
-所以 gateway 要認這個 header（D14，已定要做）：**從這台 server 來的請求必須帶 `X-Project`，而且 project code 在核准名單上，才放行。** 這是第 10.5 節的階段 3。分級來看：
+所以 gateway 要認這個 header（D14，已定）：**從這台 server 來的請求必須帶 `X-Project`，project code 在核准名單上，而且這個人是那個 project 的成員，才放行。** 這是第 10.5 節的階段 3。分級來看：
 
 | 級 | gateway 做什麼 | 擋得住 | 狀態 |
 |---|---|---|---|
 | 1 | 當標籤收，限制成短代號 | 什麼都不擋，只是看得到 | 階段 1，沒做 |
 | 2 | 來自這台 server 位址的請求必須帶 `X-Project`，否則拒絕 | 不經 wrapper、不帶 project 的請求 | 階段 3，沒做 |
 | 3 | 值必須在核准名單上 | 亂填的 project code | 階段 3，沒做 |
-| 4 | 這個人必須是那個 project 的成員 | 填別人的 project | 見下 |
+| 4 | 這個人必須是那個 project 的成員 | 填一個核准過、但自己不屬於的 project | 階段 3，沒做 |
+
+**核准名單長什麼樣**：一個 project 一筆，裡面有 project code、是否啟用，以及**成員**。成員的寫法和 IP 白名單的規則相同：帳號名稱，或部門代碼（整個部門都算）。存的是帳號名稱而不是 id，所以刪帳號不會動到名單；新增時檢查名稱存在。把人加進 project、移出 project，就是改這一筆的成員。
+
+gateway 對每個從登記位址來的請求做的判斷：
+
+| `X-Project` | 這個帳號 | 結果 |
+|---|---|---|
+| 沒帶 | – | 403：這個位址來的請求要帶 project |
+| 帶了，名單上沒有或已停用 | – | 403：project 未核准 |
+| 帶了，名單上有 | 不是成員 | 403：你不是這個 project 的成員 |
+| 帶了，名單上有 | 是成員 | 放行 |
 
 做的時候要訂清楚的幾件事：
 
 - **範圍只限登記過的位址**（這台 server，以及之後跑批次 agent 的節點）。其他地方的 Claude Code（個人電腦）與所有不是 Claude Code 的 client 都不送這個 header；不限範圍的話它們全部會被拒絕。
-- **從這台 server 出去的每一種請求都要帶**，包含有人在上面直接用 curl 或 SDK 呼叫 gateway。那正是這一級的用意：這台機器上的用量都要說得出是哪個 project。
-- **拒絕時要說得出原因**：403，訊息寫明「這個位址來的請求要帶核准的 project」，並指向 `cc`。
-- **名單怎麼到 gateway**：管理頁上登記，或由建立 project 的腳本呼叫 admin API。和 IP 白名單一樣放在每個 worker 的快照裡，請求路徑上不查資料庫。名單讀不到時放行還是拒絕，要明訂。
+- **從這台 server 出去的每一種請求都要帶**，包含有人在上面直接用 curl 或 SDK 呼叫 gateway。那正是用意：這台機器上的用量都要說得出是哪個 project。
+- **拒絕時要說得出原因**：訊息分得出上表的三種情況，並指向 `cc`。
+- **請求路徑上不查資料庫**：名單和 IP 白名單一樣放在每個 worker 的快照裡，改了之後各 worker 在幾秒內跟上。名單讀不到時放行還是拒絕，要明訂。
+- **帳號端點不檢查**（`/v1/me` 等）：它們不呼叫模型，`cc status` 這類工具要在還沒進 project 時也能問額度。
 - **它是「client 送來的文字不能用來拒絕請求」這條規則的第一個例外**，動工時要在 [CLAUDE.md](../../CLAUDE.md) 寫明範圍（第 14 節）。
 
-**核准名單不驗成員資格。** 第 3 級證明 project 存在，不證明這個人屬於它。要到第 4 級有兩條路：
+**成員名單會有兩份，要定誰是來源。** server 上的 Unix group 決定一個人讀不讀得到 project 的檔案；gateway 上的成員決定他的請求放不放行。兩邊不一致時的後果：只在 Unix group 的人進得了目錄、啟動得了 Claude Code，但每個請求都是 403；只在 gateway 名單的人什麼都做不了（wrapper 建不了狀態目錄）。兩種都不會漏東西，只是擋人。做法有三種，**未定**（第 14 節）：
 
-- 名單的每一筆同時寫「誰可以用」：帳號或部門，和 IP 白名單的規則是同一個形狀（位址 × 誰 × 期間）。改動小，但成員名單就有兩份（server 上的 Unix group、gateway 上的名單），要有一邊同步到另一邊。
-- gateway 自己知道成員（Keycloak 的 group），或改由 apiKeyHelper 換發綁定 project 的憑證。後者牽涉「模型 API 只收 API key」這條規則，是階段 4。
+| 來源 | 另一邊怎麼跟上 | 適合 |
+|---|---|---|
+| gateway 的名單 | server 上 root 的排程定時向 gateway 取成員，調整 Unix group | 成員由 gateway 管理者或 lead 在管理頁上維護；有現成的稽核紀錄 |
+| Unix group | 建立 project 的腳本與一支排程把 group 的成員推到 gateway 的 admin API | 成員由 server 管理者維護 |
+| Keycloak 的 group | server 經 SSSD 對應成 Unix group；gateway 的名單寫部門或 group 代碼 | 公司已經用 Keycloak 管 group |
+
+有了成員之後順帶得到的：`cc` 可以向 gateway 問「我屬於哪些 project」，階段 2 的報表也知道一個 project 有哪些人。
 
 ### 8.3 為什麼不是「project 共用一把 key」
 
@@ -729,10 +751,36 @@ gateway 已經有現成的機制可以零改動地做到 project 歸戶：每個
 |---|---|---|
 | gateway 改動 | 要（階段 1 起） | 不用 |
 | 人 | 驗證過的 | 自稱 |
-| project | 自稱 | 驗證過的 |
-| 填錯的後果 | 自己的用量標錯 project | 別人的額度被花掉 |
+| project | 自稱；階段 3 之後 gateway 會對照核准名單與成員（8.2），填不了自己不屬於的 | 驗證過的 |
+| 填錯的後果 | 自己的用量標到自己所屬的另一個 project | 別人的額度被花掉 |
 
-如果之後兩者都要可信：在 server 上放一個本機代理持有 service account 的 key，依連線的 uid 填 `X-On-Behalf-Of`；或走 8.2 的第 4 級。
+階段 3 之後剩下的自稱空間：同時屬於兩個 project 的人，可以把在 A 做的事標成 B。要連這一點都收掉，就是階段 4 的綁定 project 的憑證。
+
+### 8.4 從這台 server 來的請求只走地端模型
+
+已定（D17）：這台 server 上的內容不送到公司外面的模型。這台機器本身連不到外面，但 gateway 連得到 Azure 與 AWS，所以要由 gateway 來擋。
+
+| 請求 | 今天 | 做好之後（從登記的位址來的請求） |
+|---|---|---|
+| `/v1/*`，指定雲端模型，帳號有雲端權限 | 送到 Azure / AWS | 和沒有雲端權限的帳號一樣：由地端的替代模型處理，回應帶 `X-Model-Fallback` |
+| `/v1/*`，指定地端模型，帳號正被尖峰溢流到雲端 | 送到雲端 | 留在地端 |
+| `/azure/v1/*`、`/aws/v1/*` | 有權限就送 | 403 |
+| `GET /v1/models` | 列出帳號看得到的模型，含雲端 | 只列地端模型，Claude Code 的 `/model` 選單不會出現雲端模型 |
+
+- **認的是來源位址**（gateway 自己看到的連線位址），不是 `X-Project`。位址不是 client 說的，不帶 header 也一樣生效。登記的位址和 8.2 用的是同一份。
+- **帳號的雲端權限不變。** 同一個人在自己的電腦上照舊可以用雲端模型；被擋的是「從這台 server 送出去」。
+- **範圍是整台 server、所有 project。** 之後若有 project 要例外，在核准名單的那一筆加一個屬性；現在不做。
+
+隨之而來的：
+
+- 這台 server 的每個請求都在 guardrail 的審查範圍內（guardrail 只看地端流量）。
+- 能用的就是地端有的模型，Claude Code 在這台 server 上的表現取決於它們。managed settings 的預設模型要填地端的 alias（5.3）。
+- 尖峰時沒有雲端可以分流：這台 server 的人和其他人一起排地端的隊。
+- 併發上限算在 local 那一池。
+
+gateway 要動的地方：`/v1` 的分派（`v1_api` 的 `_route_to_azure`、`_route_to_bedrock`、`_overflow_plan`；併發池的判斷用的是同一組函式，會跟著變）、`/azure` 與 `/aws` 的權限檢查、模型清單。牽動的規則在第 14 節。
+
+**在 gateway 做好之前**沒有對應的開關：只能逐一關掉會用這台 server 的帳號的 Azure、AWS 與 Overflow，那會連他們在別處的使用一起關。所以這一項要排在 server 正式開放之前。
 
 ## 9. 多人同時使用、對話的可見性與分享
 
@@ -837,10 +885,10 @@ apiKeyHelper 要回答三件事，目前都還沒定：
 | 0 | 不改 | server 端可以先上線；歸戶仍然只到人 | – |
 | 1 | 讀 `X-Project`（限制成短代號），送到 Langfuse 當 tag（`project:<code>`）；同時把 `x-claude-code-session-id` 當成 session id | 在 Langfuse 依 project 篩選請求與 guardrail 判定；session 對得起來 | 小，只動觀測，不碰計費 |
 | 2 | `usage_logs` 與 `usage_daily` 加 project 維度；admin 報表與匯出依 project | 每個 project 的 token 與費用，數字和帳一致 | 中：migration、rollup 的鍵、報表 |
-| 3 | 登記這台 server 的位址與核准的 project；從那裡來的請求必須帶 `X-Project`，且值在核准名單上，否則 403（D14，已定要做） | 繞過 wrapper 沒有意義；標籤不會是亂填的 | 中：要有 project 的登記與管理頁 |
-| 4 | project 成為實體：成員、預算、綁定 project 的憑證 | project 預算；成員資格可驗證 | 大；牽涉「模型 API 只收 key」 |
+| 3 | 登記這台 server 的位址、核准的 project 與各自的成員。從那裡來的請求：必須帶 `X-Project`、值在核准名單上、帳號是成員，否則 403（D14）；只走地端模型（D17） | 繞過 wrapper 沒有意義；標籤不會是亂填的，也填不了別人的；內容不送到雲端 | 中：project 與成員的登記、管理頁、分派與模型清單 |
+| 4 | project 的預算、綁定 project 的憑證 | project 預算；project 不再是 client 說的 | 大；牽涉「模型 API 只收 key」 |
 
-階段 3 不依賴階段 2：核准名單只需要讀 header（階段 1）和一份登記，可以排在用量報表之前。它上線的那一刻，這台 server 上所有不經 wrapper 的用法都會被拒絕，所以要在 server 端的 wrapper 穩定之後才開。
+階段 3 不依賴階段 2：它只需要讀 header（階段 1）和一份登記，可以排在用量報表之前。其中「只走地端」連 header 都不需要，只要登記位址，可以最先做，而且應該在 server 正式開放之前做好（8.4）。核准名單上線的那一刻，這台 server 上所有不經 wrapper 的用法都會被拒絕，所以要在 server 端的 wrapper 穩定之後才開。
 
 階段 1 之所以要先做：guardrail 的判定只存在 Langfuse，而 Langfuse 是抽樣的、不是帳。「違規落在哪個 project」屬於階段 1；「費用歸到 project」一定要到階段 2，不能用 Langfuse 的數字代替。
 
@@ -1231,7 +1279,10 @@ flowchart TD
 
 照 10.5 的階段。階段 1 可以和 S2 同時做，這樣 S3 試用時 Langfuse 就有 project。每個階段動工前先處理第 14 節對應的規則。
 
-階段 3（核准名單）的通過條件：從登記的位址來、帶核准的 project：放行；不帶、或帶名單上沒有的：403，訊息看得懂；從其他位址來的請求，帶不帶都和今天一樣；名單改了之後各 worker 多久跟上。
+階段 3 的通過條件：
+
+- **核准名單與成員**：8.2 那張表的四種情況各如所列，三種 403 的訊息分得出來；從其他位址來的請求，帶不帶 header 都和今天一樣；把人加進、移出 project 之後各 worker 多久跟上；帳號端點不受影響。
+- **只走地端**：8.4 那張表的四種請求各如所列；有雲端權限的帳號從別的位址來仍然用得到雲端；被溢流的帳號從這台 server 來的請求留在地端，而且算在 local 的併發池；這些請求都經過 guardrail。
 
 ## 14. ⚠ 牽動規則與未決問題
 
@@ -1241,19 +1292,22 @@ flowchart TD
 |---|---|
 | `X-Gateway-Tags` 只從「代表使用者的 service account」讀，別的 key 送的完全不讀 | 階段 1 要從**個人的 key** 讀一個標籤。要嘛新增 `X-Project` 這一條專屬規則，要嘛放寬原規則；是擁有者的決定 |
 | Prometheus 的 label 不帶 client 送來的字串 | project 永遠不是 label；要看數字去 `usage_logs` |
-| client 送來的文字不能用來路由、限制、拒絕 | 階段 3 會依 `X-Project` 拒絕請求（D14，已定要做），這是第一個例外，要明寫範圍（只針對登記的位址） |
+| client 送來的文字不能用來路由、限制、拒絕 | 階段 3 會依 `X-Project` 拒絕請求（D14），這是第一個例外，要明寫範圍（只針對登記的位址） |
+| 雲端模型用「不列出、要了就改由地端處理」來隱藏，不用錯誤；模型清單不依帳號或應用程式另外過濾 | D17 依**來源位址**把雲端模型藏起來、把 `/azure`、`/aws` 擋成 403。是新的一種過濾，要寫成規則 |
+| 尖峰溢流以帳號為單位，請求路徑上不逐一決定 | D17 讓被溢流的帳號從這台 server 來的請求留在地端。依據是位址，不是負載；同一場對話不會因此來回換邊（它一直在地端） |
+| `/v1` 的 dispatch 規則要同時進併發池的 resolver | D17 的判斷要放在兩邊共用的函式裡 |
 | `usage_daily` 的鍵、`aggregate` 的維度 | 階段 2 加一個維度，做法同 `via_user_id`；「彙總前後數字一致」的測試要涵蓋 |
 | 模型 API 只收 API key | 階段 4 的「綁定 project 的憑證」如果是 token，就是改這一條 |
 | gateway 不放 client 端工具的腳本與安裝程式 | server 端的腳本放哪裡：這個 repo 的 `setup/`（和 Windows 安裝程式並列），還是管這台 server 的另一個 repo |
 
 **未決問題**
 
-1. project 在 gateway 除了核准名單（D14）之外還要做到哪裡：報表（階段 2）、預算（階段 4）？核准名單要排在報表之前還是之後？
-2. 核准名單由誰維護：gateway 的管理頁，還是從 server 上的目錄同步？要不要同時寫「誰可以用」，讓 gateway 驗得了成員資格（8.2）？名單讀不到時放行還是拒絕？
-3. Claude 在 project 以外可讀不可寫（7.2 的 B）是否採用？有沒有 project 需要連讀都不行？
-4. 同時屬於多個 project 的人要不要硬隔離（bubblewrap）？取決於 project 之間有沒有保密需求。
-5. **需要保密的 project 能不能規定只用地端模型？** 今天雲端模型與尖峰溢流是帳號的權限，不是 project 的；要做就是 gateway 在 project 上多一個屬性，屬於階段 3 之後。
-6. guardrail 的動作要不要從 `monitor` 改成 `block`？它是整個 gateway 的設定，改了會影響所有地端流量。
+1. project 的成員誰是來源：gateway 的名單、server 上的 Unix group，還是 Keycloak 的 group（8.2）？由誰維護：gateway 管理者、lead，還是 server 管理者？
+2. 核准名單讀不到時，從這台 server 來的請求放行還是拒絕？
+3. project 在 gateway 除了核准名單與成員之外還要做到哪裡：報表（階段 2）、預算（階段 4）？
+4. guardrail 什麼時候改成 `block`（D18）？它是整個 gateway 的設定，改之前要看過 `monitor` 累積的判定有多少誤判。
+5. 從這台 server 指定雲端模型時，是照現有做法改由地端處理（8.4 的寫法），還是直接拒絕讓使用者知道？
+6. 同時屬於多個 project 的人要不要硬隔離（bubblewrap）？取決於 project 之間有沒有保密需求。
 7. 個人自己加的 plugin、MCP、hook 鎖到什麼程度（5.3、5.5）：只限內部的 marketplace？MCP 只能用核准的？
 8. project 的 `.claude/` 由 lead 直接改，還是內容放 GitLab、由 CI 同步進去（4.4）？
 9. 個人的 skills 每個 project 各一份（目前的設計），要不要提供從 home 帶過來的指令（5.5）？
