@@ -561,10 +561,10 @@
 ### PRJ-1　server 端：wrapper、managed settings、project 目錄 — 階段 1 · 未開始
 
 - **現況**：只有設計。gateway 這邊不需要任何改動就能上線；歸戶仍然只到人。
-- **缺口**：wrapper（從路徑認出 project、設 `CLAUDE_CONFIG_DIR`、帶 `X-Project`）、`cc` 指令、建立 project 的腳本、managed settings 都還沒寫；gateway 給個人的 client rule 修補腳本在這種 server 上沒有作用（那裡不讀 `~/.claude/settings.json`），要改由 managed settings 一次修掉。
-- **方向**：設計檔第 4 ~ 7 節；先在測試機照第 12 節的清單驗證（殘留寫入、header 優先序、ACL），再讓一個真的 project 試用。
+- **缺口**：wrapper（從路徑認出 project、設 `CLAUDE_CONFIG_DIR`、帶 `X-Project`）、`cc` 指令、建立 project 的腳本、managed settings 都還沒寫；每個人的資源上限、閒置 session 的掃描與回收也還沒有（設計檔第 12 節）；gateway 給個人的 client rule 修補腳本在這種 server 上沒有作用（那裡不讀 `~/.claude/settings.json`），要改由 managed settings 一次修掉。
+- **方向**：設計檔第 4 ~ 7 節；先在測試機照第 13 節的清單驗證（殘留寫入、header 優先序、ACL、資源上限與閒置回收），再讓一個真的 project 試用。
 - **決定（2026-12-07）**：project 由路徑決定（`/proj/<code>`）；每人一個狀態目錄；入口是 wrapper；要帶 `X-Project`；對話預設只有本人看得到，分享要明確做；先寫設計，約兩個月後測試時再實作。
-- **下一步**：設計檔第 13 節的未決問題，第一個是 project 在 gateway 要做到標籤、報表還是預算。
+- **下一步**：設計檔第 14 節的未決問題，第一個是 project 在 gateway 要做到標籤、報表還是預算。
 
 ### PRJ-2　gateway 讀 `X-Project`：Langfuse 標籤 — 階段 2 · 未開始
 
@@ -576,7 +576,7 @@
 
 - **現況**：`usage_logs` 與 `usage_daily` 沒有 project；報表只到人與部門。
 - **方向**：加一個 project 維度（做法同 `via_user_id`），admin 報表與匯出依 project；之後視需要登記 project 與這台 server 的位址，從那裡來的請求必須帶登記過的 `X-Project`。project 預算、綁定 project 的憑證是再之後的事（設計檔 10.5 的階段 4）。
-- **和 BIL-1 的關係**：project 的費用和成本中心是同一個維度還是兩個，還沒決定（設計檔第 13 節第 11 題）。
+- **和 BIL-1 的關係**：project 的費用和成本中心是同一個維度還是兩個，還沒決定（設計檔第 14 節第 11 題）。
 - **⚠ 牽動規則**：`usage_daily` 的鍵與 `aggregate` 的維度；依 client 送來的值拒絕請求會是第一個例外。
 
 ---

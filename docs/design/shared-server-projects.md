@@ -5,8 +5,8 @@
 | **狀態** | 設計。**還沒有任何程式**：server 端的腳本沒寫，gateway 也還不讀 `X-Project`。預計 2027-02 前後開始測試 |
 | **日期** | 2026-12-07 |
 | **Roadmap** | [PRJ-1 ~ PRJ-3](../roadmap.md#主題共用-linux-server-上的-claude-code以-project-為單位) |
-| **這份文件** | 多人用 ssh 登入同一台 Linux server 跑 Claude Code 時，狀態放哪裡、怎麼限制在 project 內、流量怎麼歸到 project、gateway 能配合到什麼程度。設計會變；變的時候改這裡 |
-| **確認程度** | 每一項事實是「實測」、「官方文件」還是「未確認」，列在[第 14 節](#14-來源與確認程度)。實測是在 Claude Code 2.1.337 上做的，部署前要在當時的版本重做 |
+| **這份文件** | 多人用 ssh 登入同一台 Linux server 跑 Claude Code 時，狀態放哪裡、怎麼限制在 project 內、流量怎麼歸到 project、gateway 能配合到什麼程度；團隊怎麼用 Git 協作；server 的資源怎麼分配、閒置的 session 怎麼回收。設計會變；變的時候改這裡 |
+| **確認程度** | 每一項事實是「實測」、「官方文件」還是「未確認」，列在[第 15 節](#15-來源與確認程度)。實測是在 Claude Code 2.1.337 上做的，部署前要在當時的版本重做 |
 
 ## 1. 一頁看懂
 
@@ -119,6 +119,7 @@ flowchart LR
 | D9 | 對話預設只有本人看得到；lead / 稽核 group 唯讀；分享要明確做（`cc share`） | 已定 | |
 | D10 | GitLab 是唯一來源；每人自己 clone，不共用 `.git` | 已定 | 共用 repo 的 worktree 會有權限、gc、rebase 互相影響的問題 |
 | D12 | 一個任務 = 一個 issue = 一個 branch = 一個 worktree；交接以 branch 與 MR 為主，分享的對話只當參考；會影響所有人的檔案（`.claude/`、`.mcp.json`、`CLAUDE.md`）要 lead approve | 建議 | 見[第 11 節](#11-協作用-git-管理專案) |
+| D13 | 資源上限設在人（systemd user slice），不設在 project；只終止閒置的 session，不因為開很久就終止；互動的 session 不進排程系統 | 建議 | 見[第 12 節](#12-資源配置與-session-管理) |
 | D11 | 先寫設計，測試時再實作 | 已定（2026-12-07） | 兩個月沒人測的程式會過期；gateway 那一半沒有 client 送 header 也只是空轉 |
 
 ## 4. 目錄階層：什麼東西放在哪裡
@@ -378,7 +379,8 @@ exec "$REAL" --settings "{\"env\":{\"ANTHROPIC_CUSTOM_HEADERS\":\"X-Project: $co
 
 - 使用者自己也傳 `--settings` 時會怎樣（沒測）。
 - 之後要再加自訂 header 時，要和 `X-Project` 寫在同一個值裡，用 `\n` 分隔；整個 `ANTHROPIC_CUSTOM_HEADERS` 只有一個。
-- 個人 skills 的連結（5.5）、可選的 `HOME` 轉向（5.1）、可選的 bubblewrap（7.3）。
+- 個人 skills 的連結（5.5）、可選的 `HOME` 轉向（5.1）、可選的 bubblewrap（7.3）、可選的每個 session 一個 cgroup（12.4）。
+- 啟動時告知上次的 session 被閒置回收或因記憶體上限被終止（12.3、12.6）。
 - OpenTelemetry：如果之後有內部的 collector，`OTEL_RESOURCE_ATTRIBUTES=project=<code>` 也由 wrapper 設（逗號分隔的 `key=value`，不能有空白）。沒有 collector 就不用設。
 
 ### 6.2 `cc`
@@ -390,7 +392,7 @@ exec "$REAL" --settings "{\"env\":{\"ANTHROPIC_CUSTOM_HEADERS\":\"X-Project: $co
 | `cc` | 列出這個人進得去的 project（對 `/proj/*/work` 有寫入權的；Keycloak 的 group 經 SSSD 對應成 Unix group 時也適用） |
 | `cc <code>[/<子目錄>]` | `cd` 到 `/proj/<code>/work/<user>/`（第一次會建），底下只有一個 clone 就直接進去，然後啟動 `claude`；其餘參數原樣傳給它 |
 | `cc where` | 印出目前的 project、狀態目錄、帳號 |
-| `cc sessions` | 列出自己在這個 project 的對話（時間、session id、啟動目錄） |
+| `cc sessions` | 列出自己在這個 project 的對話（時間、session id、啟動目錄），以及哪些還開著 |
 | `cc share <session-id>` | 把那一場對話複製到 `shared-sessions/`（見第 9 節） |
 
 怎麼知道自己在哪個 project：看路徑（`/proj/<code>/...`）、`cc where`，另外可以讓 wrapper 匯出 `CC_PROJECT` 給 statusLine 顯示。
@@ -438,7 +440,7 @@ exec bwrap --bind / / --dev /dev --proc /proc \
 
 - 需要 server 允許未授權的 user namespace，或裝 setuid 的 `bwrap`。
 - 外層套了之後，Claude Code 內建的 sandbox 是「sandbox 裡再開 sandbox」，官方文件說要開 `enableWeakerNestedSandbox` 才能用，而且只在外層已經提供隔離時才該開。兩者擇一或一起用，測試時決定。
-- 要不要做，取決於「同時屬於多個 project 的人」是不是需要被隔開。**未定**（第 13 節）。
+- 要不要做，取決於「同時屬於多個 project 的人」是不是需要被隔開。**未定**（第 14 節）。
 
 ## 8. 流量歸到 project
 
@@ -694,7 +696,222 @@ MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude C
 | server 管理者（root） | 建 project、管 group、managed settings、Claude Code 的版本 | – |
 | CI | 同步 `reference/` | lint、測試 |
 
-## 12. 分階段執行與測試清單
+## 12. 資源配置與 session 管理
+
+### 12.1 要管的是哪些資源
+
+這台 server 不跑模型，所以資源分成兩邊，各有各的上限：
+
+| 資源 | 在哪裡 | 上限設在 | 機制 |
+|---|---|---|---|
+| 記憶體、CPU、行程數 | 共用 server | 每個人（跨他所有的 project 合計） | systemd 的 user slice（12.3） |
+| 一個 session 的記憶體（選用） | 共用 server | 每個 session | wrapper 用 `systemd-run --scope` 啟動（12.4） |
+| 放太久沒人用的 session | 共用 server | 閒置天數 | 每天掃描、終止（12.5、12.6） |
+| 磁碟 | 共用 server | 每個 project 或每個人 | 檔案系統的配額（12.7） |
+| 重的工作（編譯、大型測試、資料處理） | 排程系統（如果有） | 排程系統自己的規則 | 12.8 |
+| token 與費用 | gateway | 每個人每天的額度、雲端上限 | gateway 既有的（10.1） |
+| 同時送出的請求數 | gateway | 每個人的併發上限（地端與雲端分開算） | gateway 既有的 |
+
+兩邊互不相干：server 的 RAM 再多，同時能有幾個請求在跑還是看 gateway 的併發上限與 GPU。
+
+### 12.2 一台 server 放得下多少人
+
+實測（2.1.337）：Claude Code 剛啟動、閒置時約 165 MB；連續工作 30 分鐘、對話很長時約 350 MB。保守抓每個 session 0.5 ~ 1 GB。
+
+吃資源的不是 Claude Code，是它替使用者跑的指令：
+
+| 工作 | 每個 session 大約 |
+|---|---|
+| 讀檔、改檔、git | 幾乎不增加 |
+| 跑測試、Node / Python 的開發工具 | 1 ~ 4 GB |
+| 編譯大型專案、language server | 4 ~ 16 GB，尖峰更高 |
+| 資料處理、本機起資料庫或容器 | 沒有上限 |
+
+以 1 TB RAM 的機器為例（留三成給系統與檔案快取）：每人抓 4 GB 約 170 人同時在線，工作偏輕、每人 2 GB 約 350 人。**這些每人預算是估計，不是量出來的**，試用時要量實際的尖峰。先滿的通常是 CPU 核心數而不是 RAM。
+
+### 12.3 限制每個人的資源
+
+用 systemd 對所有使用者的 slice 設同一組上限。一個檔案，全機生效（需要 cgroup v2，systemd 239 以上）：
+
+```ini
+# /etc/systemd/system/user-.slice.d/50-limits.conf
+[Slice]
+MemoryHigh=12G
+MemoryMax=16G
+MemorySwapMax=0
+TasksMax=4096
+CPUWeight=100
+```
+
+| 設定 | 作用 |
+|---|---|
+| `MemoryHigh` | 超過後這個人的行程會被放慢、記憶體被回收，但不會被殺。先感覺到慢 |
+| `MemoryMax` | 硬上限。超過時核心只會在**這個人的**行程裡挑一個終止，別人不受影響 |
+| `MemorySwapMax=0` | 不讓一個人把整台機器拖進 swap |
+| `TasksMax` | 行程與執行緒數，擋 fork 炸彈 |
+| `CPUWeight` | CPU 搶不夠時每個人分到一樣多；沒人搶時可以用到全部。比 `CPUQuota`（硬上限，例如 `800%` 是 8 核）不浪費 |
+
+- 上限是**每個人的總量**：他在三個 project 各開一個 Claude Code，加上這些 session 跑的所有指令，合計不超過。
+- 數字是起點。要給某個人更多，放一個 `user-<uid>.slice.d/` 的覆寫檔。
+- 超過 `MemoryMax` 時被終止的可能是 Claude Code 本身，不一定是那個吃記憶體的指令。對話接得回來（`claude --continue`），但要讓使用者知道原因：wrapper 啟動時可以看 `memory.events` 的 `oom_kill` 計數有沒有增加。
+- 這一節還沒在實機上套用過。
+
+### 12.4 同一個人同時在不同 project：分得出來
+
+分得出來（實測）。每個 Claude Code 行程的環境裡都有 wrapper 設的 `CLAUDE_CONFIG_DIR=/proj/<code>/.claude-state/<user>`，root 讀 `/proc/<pid>/environ` 就知道它屬於哪個 project；`/proc/<pid>/cwd` 是它在哪個目錄啟動的。一般使用者讀不到別人的 `environ`，所以只有 root 看得到全貌。
+
+| 想分辨的 | 從哪裡看 |
+|---|---|
+| 哪個 project | 行程的 `CLAUDE_CONFIG_DIR`（wrapper 設的） |
+| 同一個 project 裡的哪個任務 | 行程的工作目錄（哪個 clone、哪個 worktree） |
+| 哪一場對話 | `<狀態目錄>/sessions/<pid>.json` 裡的 `sessionId`。這是 Claude Code 自己的內部檔案，不是文件保證的介面，版本更新後可能改 |
+| 最後一次有動靜 | 那場對話的檔案 `projects/<cwd>/<sessionId>.jsonl` 的修改時間 |
+| 這個 session 用了多少資源 | 它和它啟動的所有行程（行程樹）的記憶體與 CPU 時間合計 |
+| gateway 那邊 | 每個請求的 `X-Project`（階段 1 之後） |
+
+**想對每個 session 各設上限、或要乾淨地整組終止**，讓 wrapper 把每個 session 放進自己的 cgroup：
+
+```bash
+exec systemd-run --user --scope --quiet \
+     --unit="claude-$code-$$" -p MemoryMax=8G \
+     "$REAL" --settings "..." "$@"
+```
+
+這樣每個 session 是一個名字裡帶 project 的 scope：`systemd-cgtop` 直接看得到各自的用量，`systemctl --user stop` 一次清掉它和它啟動的所有行程（含背景的 dev server）。需要使用者的 systemd 實例在跑，而且 cgroup 的控制器有委派給它。**還沒實測。**
+
+做不到的：**對一個 project 的總量設上限**。cgroup 的樹是先分人再分 session，「acme01 全部的人合計不超過 200 GB」沒有對應的節點。project 這一層只能做統計（把名字帶同一個 project 的 scope 加起來），不能做限制。
+
+### 12.5 掃描：現在有哪些 session
+
+root 執行，每個 session 一行。下面這支在測試環境跑過（同一個人在兩個 project 各開一個，另一個 project 開兩個，都分得出來）：
+
+```python
+#!/usr/bin/env python3
+"""One line per running Claude Code session: who, which project, how long idle."""
+import glob, json, os, pwd, sys, time
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "/proj"
+TICK = os.sysconf("SC_CLK_TCK")
+
+def environ(pid):
+    with open(f"/proc/{pid}/environ", "rb") as f:
+        return dict(e.split(b"=", 1) for e in f.read().split(b"\0") if b"=" in e)
+
+def stat(pid):                       # ppid, cpu seconds, rss MB
+    f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+    return int(f[1]), (int(f[11]) + int(f[12])) / TICK, int(f[21]) * os.sysconf("SC_PAGE_SIZE") / 2**20
+
+procs = {}
+for d in glob.glob("/proc/[0-9]*"):
+    try: procs[int(d[6:])] = stat(d[6:])
+    except OSError: pass
+
+def tree(pid):                       # the session and everything it started
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop(); out.append(p)
+        todo += [c for c, (pp, _, _) in procs.items() if pp == p]
+    return out
+
+now = time.time()
+for pid, (ppid, _, _) in sorted(procs.items()):
+    try:
+        cfg = environ(pid).get(b"CLAUDE_CONFIG_DIR", b"").decode()
+        if not cfg.startswith(BASE + "/") or "/.claude-state/" not in cfg:
+            continue
+        if environ(ppid).get(b"CLAUDE_CONFIG_DIR", b"").decode() == cfg:
+            continue                 # a child of the session (a tool it runs), not the session
+    except OSError:
+        continue
+    project = cfg[len(BASE) + 1:].split("/")[0]
+    user = pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name
+    sid = "?"
+    try: sid = json.load(open(f"{cfg}/sessions/{pid}.json"))["sessionId"]
+    except (OSError, ValueError, KeyError): pass
+    logs = glob.glob(f"{cfg}/projects/*/{'*' if sid == '?' else sid}.jsonl")
+    last = max((os.stat(p).st_mtime for p in logs), default=os.stat(f"/proc/{pid}").st_mtime)
+    members = tree(pid)
+    print(f"{user:10} {project:10} pid={pid:<7} procs={len(members):<3} "
+          f"rss={sum(procs[p][2] for p in members):6.0f}MB cpu={sum(procs[p][1] for p in members):7.1f}s "
+          f"idle={(now - last) / 3600:6.2f}h session={sid} cwd={os.readlink(f'/proc/{pid}/cwd')}")
+```
+
+輸出（實測，路徑換成 `/proj`）：
+
+```
+alice      acme01     pid=5799    procs=1   rss=   161MB cpu=    0.6s idle=  0.00h session=b71b4535-… cwd=/proj/acme01/work/alice/repo2
+alice      beta02     pid=5801    procs=1   rss=   164MB cpu=    0.7s idle=  0.00h session=ac085536-… cwd=/proj/beta02/work/alice/svc
+alice      acme01     pid=5802    procs=1   rss=   163MB cpu=    0.7s idle=  0.00h session=85b402b1-… cwd=/proj/acme01/work/alice/repo
+```
+
+`procs`、`rss`、`cpu` 是整個行程樹的合計，所以 Claude 正在跑的編譯或測試也算在這個 session 上。
+
+### 12.6 閒置的判定與終止
+
+**不因為開很久就終止，只終止閒置很久的。** 閒置的 session 大約佔 200 ~ 400 MB、不用 CPU，也不佔 gateway；而終止的代價很低，因為對話是邊做邊寫進檔案的，`claude --continue` 接得回來。
+
+```mermaid
+flowchart TD
+    s["每天一次：cc-scan 列出所有 session"] --> m{"擁有者還是這個 project 的成員？"}
+    m -- "不是" --> k["終止"]
+    m -- "是" --> a{"對話檔超過 N 天沒更新？"}
+    a -- "否" --> keep["留著"]
+    a -- "是" --> b{"和上一次掃描相比<br/>行程樹的 CPU 時間有增加？"}
+    b -- "有" --> keep2["留著：對話沒動，<br/>但它在跑長時間的工作"]
+    b -- "沒有" --> k
+    k --> t["SIGTERM<br/>30 秒後清掉行程樹裡還在的"]
+    t --> n["在狀態目錄留一個記號"]
+    n --> w["這個人下次啟動時 wrapper 告知：<br/>上次的 session 因閒置被結束，<br/>用 claude --continue 接回"]
+```
+
+| 規則 | 理由 |
+|---|---|
+| 兩個條件都成立才算閒置：對話檔 N 天沒更新，**而且**行程樹的 CPU 時間沒有增加 | 只看對話會誤殺「交代一個跑三天的工作後就沒再講話」的 session |
+| N 建議 3 ~ 7 天 | 跨週末不會被清掉；放一個長假會 |
+| 擁有者已經不是 project 成員的 session，不等 N 天 | 把人移出 group 不會影響已經在跑的行程，它仍然讀得到 project |
+| 先 SIGTERM，再清剩下的 | 讓 Claude Code 有機會收尾；用了 12.4 的 scope 就改成停掉那個 scope |
+| 不事先通知，事後告知 | 終止不會丟東西，事前通知只是多一封沒人看的信 |
+
+實測：對一個 session 送 SIGTERM，只有它結束，同一個人的其他 session 不受影響。還沒測的：互動模式被終止後接回來的情形、Claude 啟動的背景行程會不會跟著結束（沒有 scope 時要靠掃描腳本清行程樹）。
+
+另一件和資源無關、但要一起訂的事：**沒有人看著的 session 可以自己跑多久**。開著自動模式連跑好幾天的 agent 是治理問題。建議規定無人看管的工作走 12.8 的批次方式。
+
+### 12.7 磁碟
+
+會長大的東西：每人每個 repo 一份 clone 與 build 產物、`.claude-state/` 裡的對話紀錄與檔案歷史、`tmp/`。
+
+- **配額設在 project**（`/proj/<code>` 一個上限）比設在人直覺：project 用多少是 lead 要管的事。做法依檔案系統而定（XFS 的 project quota；ext4 的 project quota 要另外啟用）。**未定**，和 `/proj` 放在哪裡一起決定。
+- **對話紀錄**由 `cleanupPeriodDays` 自動清（5.3）。
+- **每週一份用量報表**（每個 project、每個人的 `work/` 與 `.claude-state/` 各多大）給 lead，比硬擋有用。
+
+### 12.8 重的工作與排程系統
+
+**互動的 Claude Code session 不進排程系統。** 它大部分時間在等人打字，資源小而且不可預測；要排隊才能開始對話，只會讓人想辦法繞過去。
+
+**排程系統管的是 Claude 啟動的重工作**，和 HPC 的 login node 同一個模式：
+
+| | 在哪裡跑 |
+|---|---|
+| Claude Code 本身、讀寫檔、git、小測試 | 共用 server |
+| 編譯、大型測試、模擬、資料處理 | Claude 用 `sbatch` / `bsub` 送進排程系統 |
+| 無人看管的批次 agent（`claude -p`） | 排程系統的工作，不是某個人終端機裡放著跑的 session |
+
+- 公司已經有排程系統：接上去。在 repo 的 `CLAUDE.md` 寫明「重的工作用排程送出」，再配合 12.3 的上限，直接在共用 server 上跑重工作會先撞到自己的上限。
+- 沒有：不為了 Claude Code 新建一套；12.3 加 12.6 就夠。
+- 重新考慮的時機：共用 server 變成多台、需要分配誰在哪一台；或開始大量跑批次 agent。
+
+批次 agent 在排程系統的節點上執行時，同樣要經過 wrapper（狀態目錄與 `X-Project` 才會對），節點上也要有同一份 managed settings。
+
+### 12.9 誰看什麼
+
+| 誰 | 看什麼 | 工具 |
+|---|---|---|
+| server 管理者 | 每個人的用量、誰撞到上限、整機的壓力 | `systemd-cgtop`、`/proc/pressure/{cpu,memory,io}`、`cc-scan` |
+| lead | 自己 project 有哪些 session、磁碟用量 | `cc-scan` 的每日輸出（依 project 篩）、12.7 的報表 |
+| 使用者 | 自己開了哪些 session | `cc sessions`；被終止時 wrapper 的告知 |
+| gateway 管理者 | 每個人的額度與併發 | gateway 的管理頁 |
+
+## 13. 分階段執行與測試清單
 
 ### server 端
 
@@ -716,6 +933,9 @@ MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude C
 - [ ] **分享**：`cc share` 後另一個人 `claude --resume <路徑>` 接得起來，新的對話寫在他自己的狀態目錄。
 - [ ] **worktree**：兩個 worktree 各跑一個 Claude Code，互不干擾；worktree 刪掉後對話還找得到。
 - [ ] **交接**：照 11.4 交一個做到一半的任務，接手的人只靠 branch 與 MR 說明接得起來。
+- [ ] **資源上限**：套用 12.3 後，一個人把記憶體用到上限時只有他的行程被終止，別人的 session 沒有變慢；`systemctl show user-<uid>.slice` 看得到設定值。
+- [ ] **掃描與回收**：`cc-scan` 列得出同一個人在不同 project 的每個 session；被終止的互動 session 用 `claude --continue` 接得回來；Claude 啟動的背景行程有被清掉。
+- [ ] **每個 session 的 cgroup**（決定要做的話）：`systemd-run --user --scope` 在 ssh 登入的環境下可用，`systemd-cgtop` 看得到帶 project 名稱的 scope。
 - [ ] **清理**：`cleanupPeriodDays` 到期後刪掉的範圍。
 - [ ] **bubblewrap**（決定要做的話）：Claude Code 在裡面正常運作；內建 sandbox 能不能同時開；git push、ssh agent 還能用。
 - [ ] **路徑長度**：狀態目錄很深時，`tmp/` 底下建 Unix socket 的工具有沒有因為路徑過長而失敗。
@@ -723,9 +943,9 @@ MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude C
 
 ### gateway 端
 
-照 10.5 的階段。階段 1 可以和 S2 同時做，這樣 S3 試用時 Langfuse 就有 project。每個階段動工前先處理第 13 節對應的規則。
+照 10.5 的階段。階段 1 可以和 S2 同時做，這樣 S3 試用時 Langfuse 就有 project。每個階段動工前先處理第 14 節對應的規則。
 
-## 13. ⚠ 牽動規則與未決問題
+## 14. ⚠ 牽動規則與未決問題
 
 **會動到 [CLAUDE.md](../../CLAUDE.md) 的規則**（動工前先決定）：
 
@@ -751,8 +971,11 @@ MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude C
 9. `/proj` 放在本機磁碟還是 NFS（影響 ACL，4.2）？
 10. 階段 3 的 project 登記由誰維護：gateway 的管理頁，還是從 server 上的目錄同步？
 11. project 的費用和部門的費用（roadmap BIL-1 的成本中心）是什麼關係：一個 project 屬於一個成本中心，還是兩個獨立的維度？
+12. 每個人的資源上限訂多少（12.3 的數字是起點）？閒置幾天回收（12.6 的 N）？
+13. 公司有沒有現成的排程系統可以接（12.8）？
+14. 磁碟配額設在 project 還是人、用哪一種機制（12.7）？
 
-## 14. 來源與確認程度
+## 15. 來源與確認程度
 
 **實測**（2026-12-07，Claude Code 2.1.337，Linux，ext4；真正的 binary 對著本機的假 gateway）
 
@@ -764,6 +987,9 @@ MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude C
 - `claude --worktree 123-demo`：worktree 建在 `<repo>/.claude/worktrees/123-demo`，branch 是 `worktree-123-demo`，對話存在另一個以該路徑命名的目錄。
 - `claude --help` 列有 `-n, --name`、`--add-dir`、`-r, --resume`、`--fork-session`（只看了說明，沒有實際用這些旗標跑過）。
 - `bwrap --bind / / … --tmpfs /proj --bind /proj/<code> /proj/<code>` 以一般使用者執行：只看得到自己的 project（裡面只跑了 `ls`、`touch`）。
+- 記憶體：剛啟動、閒置的 session 約 165 MB（RSS）；連續工作 30 分鐘、對話很長的約 350 MB。非互動模式量的。
+- 第 12.5 節的掃描腳本：以 root 執行，列出同一個使用者在兩個 project 的三個 session，project、工作目錄、session id 各自正確；以一般使用者執行看不到別人的。對其中一個送 SIGTERM，只有它結束。
+- `<狀態目錄>/sessions/<pid>.json` 存在，內容有 `pid`、`sessionId`、`cwd`、`status`、`updatedAt`。
 - gateway 的程式：只讀 `x-title` 與 `x-session-id`（`app/services/observability.py`），沒有任何地方讀 `X-Project`。
 
 **官方文件**（code.claude.com/docs，2026-12-07 查閱；沒有在實機上逐條驗證）
@@ -786,3 +1012,6 @@ MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude C
 - 在 bubblewrap 裡跑 Claude Code。
 - 用 `claude --resume` 接續別人分享的對話時，舊路徑造成的問題（11.4）。
 - NFS 上的 ACL 行為。
+- 第 12.3、12.4 節的 systemd 設定（`user-.slice.d`、`systemd-run --user --scope`）：測試環境沒有 systemd，整段沒有跑過。
+- 互動模式的 session 被 SIGTERM 之後接回來的情形；它啟動的背景行程會不會一起結束。
+- 每人 2 ~ 4 GB 的容量估算。
