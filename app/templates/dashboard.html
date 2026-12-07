@@ -324,12 +324,34 @@
                 <div class="mt-1 text-t1 text-base tabular-nums">{{ format_token(my_output) }}</div>
                 <div class="text-t4 tabular-nums">today {{ format_token(today_output) }}</div>
             </div>
-            {# Prompt cache: the part of the input a cache served, and the part written to one. #}
+            {# Prompt cache: the part of the input a cache served, and the part written to one
+               (stats.cache_shares; a share left out was not reported, which is not 0 %). #}
             {% if month_cache or today_cache %}
-            <div class="col-span-2 gw-tile gw-tip gw-tip-wide" data-tip="Share of your input tokens that a prompt cache served (read) and that were written to one, weighted by tokens. Recorded from 2026-12-01; a backend that reports no cache counts is counted as no hit.">
-                <div class="text-t3">Prompt cache · of tokens in</div>
-                <div class="mt-1 text-t1 text-base tabular-nums">{% if month_cache.cache_hit is defined %}{{ month_cache.cache_hit }}%{% else %}–{% endif %} <span class="text-xs text-t3">read</span>{% if month_cache.cache_write is defined %} <span class="text-sm text-t3">· {{ month_cache.cache_write }}% write</span>{% endif %}</div>
-                <div class="text-t4 tabular-nums">today {% if today_cache.cache_hit is defined %}{{ today_cache.cache_hit }}%{% else %}–{% endif %} read{% if today_cache.cache_write is defined %} · {{ today_cache.cache_write }}% write{% endif %}</div>
+            <div class="col-span-2 gw-tile gw-cache-tile" id="month-cache">
+                <div class="gw-cache-head">
+                    <span class="text-t3 gw-tip gw-tip-wide" data-tip="Share of your input tokens that a prompt cache served (read) and that were written to one, weighted by tokens. Recorded from 2026-12-01; a backend that reports no cache counts is counted as no hit.">Prompt cache</span>
+                    <span class="text-t4 tabular-nums">of {{ format_token(my_input) }} tokens in</span>
+                </div>
+                <div class="flex items-baseline gap-2">
+                    <span class="gw-cache-big">{% if month_cache.cache_hit is defined %}{{ month_cache.cache_hit }}%{% else %}–{% endif %}</span>
+                    <span class="text-t3">read from a cache</span>
+                </div>
+                <div class="gw-meter gw-meter-thin" role="img" aria-label="Prompt cache this month: {{ month_cache.cache_hit if month_cache.cache_hit is defined else 0 }}% read, {{ month_cache.cache_write if month_cache.cache_write is defined else 0 }}% written">
+                    {% if month_cache.cache_hit is defined %}<span class="gw-cache-read" style="width:{{ month_cache.cache_hit }}%"></span>{% endif %}
+                    {% if month_cache.cache_write is defined %}<span class="gw-cache-write" style="width:{{ month_cache.cache_write }}%"></span>{% endif %}
+                </div>
+                <div class="gw-cache-key">
+                    <span><span class="gw-swatch gw-cache-read"></span>Read <b>{{ format_token(month_cached_tokens) if month_cached_tokens else '–' }}</b></span>
+                    <span><span class="gw-swatch gw-cache-write"></span>Written <b>{{ format_token(month_cache_write_tokens) if month_cache_write_tokens else '–' }}</b>{% if month_cache.cache_write is defined %} <span class="text-t4">· {{ month_cache.cache_write }}%</span>{% endif %}</span>
+                </div>
+                <div class="gw-cache-today">
+                    <span>today</span>
+                    <span class="gw-meter" aria-hidden="true">
+                        {% if today_cache.cache_hit is defined %}<span class="gw-cache-read" style="width:{{ today_cache.cache_hit }}%"></span>{% endif %}
+                        {% if today_cache.cache_write is defined %}<span class="gw-cache-write" style="width:{{ today_cache.cache_write }}%"></span>{% endif %}
+                    </span>
+                    <span><span class="text-t2">{% if today_cache.cache_hit is defined %}{{ today_cache.cache_hit }}%{% else %}–{% endif %}</span> read{% if today_cache.cache_write is defined %} · <span class="text-t2">{{ today_cache.cache_write }}%</span> write{% endif %}</span>
+                </div>
             </div>
             {% endif %}
         </div>
@@ -437,6 +459,42 @@
     .gw-mcard-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: rgb(var(--gw-t3)); min-width: 0; white-space: nowrap; }
     .gw-caps { display: inline-flex; gap: 3px; flex-shrink: 0; }
     .gw-cap { width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+    /* A card's own prices and levels: the prompt cache's read / write prices and the
+       reasoning-effort levels, a labelled row each. They wrap, they are never cut. */
+    .gw-mcard-extras { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; padding-top: 8px; border-top: 1px solid rgb(var(--gw-n3)); }
+    .gw-mx-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 12px; color: rgb(var(--gw-t3)); }
+    .gw-mx-label { flex: 0 0 40px; font-size: 10px; line-height: 20px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: rgb(var(--gw-t4)); }
+    .gw-mx-items { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+    .gw-mx-price { display: inline-flex; align-items: baseline; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; line-height: 20px; white-space: nowrap; background: rgb(var(--gw-ac) / 0.09); font-variant-numeric: tabular-nums; }
+    .gw-mx-kind { font-size: 11px; color: rgb(var(--gw-t3)); }
+    .gw-mx-value { font-weight: 500; color: rgb(var(--gw-t1)); }
+    .gw-mx-delta { font-size: 10.5px; font-weight: 500; }
+    .gw-mx-less { color: rgb(var(--gw-ag)); }
+    .gw-mx-more { color: rgb(var(--gw-aa)); }
+    /* Effort levels, weakest first: one joined scale, each step a shade deeper (--lv, 0 to 1). */
+    .gw-effort { display: inline-flex; border-radius: 6px; overflow: hidden; max-width: 100%; flex-wrap: wrap; row-gap: 2px; }
+    .gw-effort-step { height: 20px; padding: 0 7px; font-size: 11px; line-height: 20px; white-space: nowrap; color: rgb(var(--gw-t1)); background: rgb(var(--gw-aa) / calc(0.07 + 0.25 * var(--lv, 0.5))); }
+    .gw-effort-step + .gw-effort-step { margin-left: 1px; }
+    .gw-effort-map { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 6px; border: 1px dashed rgb(var(--gw-n5)); font-size: 11px; line-height: 18px; white-space: nowrap; color: rgb(var(--gw-t3)); }
+    .gw-effort-map > b { font-weight: 500; color: rgb(var(--gw-t2)); }
+    .gw-effort-none { height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11px; line-height: 20px; white-space: nowrap; color: rgb(var(--gw-t3)); background: rgb(var(--gw-t1) / 0.05); }
+
+    /* Prompt cache: how much of the input a cache served (read) and stored (write) */
+    .gw-cache-read { background: rgb(var(--gw-ac)); }
+    .gw-cache-write { background: rgb(var(--gw-ac) / 0.42); }
+    .gw-cache-tile { display: flex; flex-direction: column; gap: 8px; }
+    .gw-cache-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .gw-cache-big { font-size: 22px; line-height: 26px; color: rgb(var(--gw-t1)); font-variant-numeric: tabular-nums; }
+    .gw-cache-key { display: flex; flex-wrap: wrap; gap: 2px 14px; color: rgb(var(--gw-t3)); font-variant-numeric: tabular-nums; }
+    .gw-cache-key > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .gw-cache-key b { font-weight: 500; color: rgb(var(--gw-t1)); }
+    .gw-cache-today { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid rgb(var(--gw-n3)); color: rgb(var(--gw-t4)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .gw-cache-today .gw-meter { flex: 1; min-width: 40px; height: 4px; }
+    /* The same in a table cell (Cost by Model): the figure, a bar under it. */
+    .gw-cache-cell { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 76px; vertical-align: middle; }
+    .gw-cache-cell-top { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; }
+    .gw-cache-cell-w { font-size: 10px; color: rgb(var(--gw-t4)); }
+    .gw-cache-cell .gw-meter { height: 4px; }
 </style>
 <div data-panel="models">
 {# ── Models: one card per model, a section per backend (on-prem, Azure, AWS) ──
@@ -475,6 +533,14 @@
         {%- if m.reasoning_efforts -%}Effort levels: {{ m.reasoning_efforts|join(', ') }}{%- else -%}Takes no effort level{%- endif -%}
         {%- for asked, sent in rewrites.items() %} · {{ asked }} is sent as {{ sent }}{% endfor -%}
         {%- if m.reasoning_efforts or rewrites %} · any other level is removed from the request{% else %}: it is removed from every request{% endif -%}
+    {%- endif -%}
+{%- endmacro %}
+{# A cache price beside the input price it replaces: −90%, +25%. Nothing when
+   they are equal or there is no input price to compare with. #}
+{% macro price_delta(p, base) -%}
+    {%- if base and p != base -%}
+        {%- set pct = ((p / base - 1) * 100)|round|int -%}
+        {%- if pct -%}<span class="gw-mx-delta {{ 'gw-mx-less' if pct < 0 else 'gw-mx-more' }}">{{ '−' if pct < 0 else '+' }}{{ pct|abs }}%</span>{%- endif -%}
     {%- endif -%}
 {%- endmacro %}
 {# Capabilities as one letter each; the legend under the base URL names them. #}
@@ -520,16 +586,40 @@
         </span>
         <span class="gw-caps">{{ capability_badges(m) }}</span>
     </div>
+    {# The prompt cache's own prices and the effort levels, as /v1/status gives them
+       (model_catalog.model_extras): a row each, only for what the model has. #}
     {% set has_cache_price = m.cached_input_price_per_1m is defined or m.cache_write_input_price_per_1m is defined %}
     {% if has_cache_price or m.reasoning_efforts is defined %}
-    <div class="gw-mcard-line" data-model-extras>
-        <span class="min-w-0 truncate tabular-nums">
-        {%- if has_cache_price -%}<span class="gw-tip gw-tip-wide" data-tip="USD per 1M input tokens a prompt cache served (read) or stored (write). A price not shown is the input price.">cache
-            {%- if m.cached_input_price_per_1m is defined %} {{ price(m.cached_input_price_per_1m) }} <span class="text-t4">read</span>{% endif -%}
-            {%- if m.cache_write_input_price_per_1m is defined %}{% if m.cached_input_price_per_1m is defined %} <span class="text-t4">·</span>{% endif %} {{ price(m.cache_write_input_price_per_1m) }} <span class="text-t4">write</span>{% endif -%}
-        </span>{%- endif -%}
-        </span>
-        {% if m.reasoning_efforts is defined %}<span class="min-w-0 truncate text-t4 gw-tip gw-tip-wide" data-tip="{{ effort_text(m) }}">effort {{ m.reasoning_efforts|join(' · ') if m.reasoning_efforts else 'none' }}</span>{% endif %}
+    <div class="gw-mcard-extras" data-model-extras>
+        {% if has_cache_price %}
+        <div class="gw-mx-row" data-model-cache>
+            <span class="gw-mx-label gw-tip gw-tip-wide" data-tip="USD per 1M input tokens a prompt cache served (read) or stored (write), and how that compares with the input price ({{ price(m.input_price) }}). A price not shown is the input price.">Cache</span>
+            <span class="gw-mx-items">
+                {% if m.cached_input_price_per_1m is defined %}<span class="gw-mx-price"><span class="gw-mx-kind">read</span><span class="gw-mx-value">{{ price(m.cached_input_price_per_1m) }}</span>{{ price_delta(m.cached_input_price_per_1m, m.input_price) }}</span>{% endif %}
+                {% if m.cache_write_input_price_per_1m is defined %}<span class="gw-mx-price"><span class="gw-mx-kind">write</span><span class="gw-mx-value">{{ price(m.cache_write_input_price_per_1m) }}</span>{{ price_delta(m.cache_write_input_price_per_1m, m.input_price) }}</span>{% endif %}
+            </span>
+        </div>
+        {% endif %}
+        {% if m.reasoning_efforts is defined %}
+        {% set rewrites = m.reasoning_effort_rewrites if m.reasoning_effort_rewrites is defined else {} %}
+        <div class="gw-mx-row" data-model-effort>
+            <span class="gw-mx-label gw-tip gw-tip-wide" data-tip="{{ effort_text(m) }}">Effort</span>
+            <span class="gw-mx-items">
+                {% if m.reasoning_efforts %}
+                <span class="gw-effort" role="list" aria-label="Effort levels, weakest first">
+                    {%- for level in m.reasoning_efforts -%}
+                    <span class="gw-effort-step" role="listitem" style="--lv:{{ (loop.index0 / (loop.length - 1))|round(2) if loop.length > 1 else 0.5 }}">{{ level }}</span>
+                    {%- endfor -%}
+                </span>
+                {% else %}
+                <span class="gw-effort-none">takes none</span>
+                {% endif %}
+                {% for sent, pairs in rewrites.items()|groupby(1) %}
+                <span class="gw-effort-map gw-tip gw-tip-wide" data-tip="{{ pairs|map(attribute=0)|join(', ') }} {{ 'is' if pairs|length == 1 else 'are' }} sent as {{ sent }}: this model does not take {{ 'it' if pairs|length == 1 else 'them' }}.">{{ pairs|map(attribute=0)|join(', ') }} → <b>{{ sent }}</b></span>
+                {% endfor %}
+            </span>
+        </div>
+        {% endif %}
     </div>
     {% endif %}
 </div>
@@ -1202,7 +1292,14 @@
                     <td class="text-right text-sm tabular-nums text-t3">{{ m.requests }}</td>
                     <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.input_tokens) }}</td>
                     <td class="text-right text-sm tabular-nums text-t3">{{ format_token(m.output_tokens) }}</td>
-                    <td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}<span class="text-t4">–</span>{% endif %}{% if m.cache_write is defined %}<span class="text-[10px] text-t4 ml-1">w {{ m.cache_write }}%</span>{% endif %}</td>
+                    <td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">
+                        {%- if m.cache_hit is defined or m.cache_write is defined -%}
+                        <span class="gw-cache-cell">
+                            <span class="gw-cache-cell-top">{% if m.cache_write is defined %}<span class="gw-cache-cell-w">w {{ m.cache_write }}%</span>{% endif %}<span class="text-t2">{% if m.cache_hit is defined %}{{ m.cache_hit }}%{% else %}–{% endif %}</span></span>
+                            <span class="gw-meter" aria-hidden="true">{% if m.cache_hit is defined %}<span class="gw-cache-read" style="width:{{ m.cache_hit }}%"></span>{% endif %}{% if m.cache_write is defined %}<span class="gw-cache-write" style="width:{{ m.cache_write }}%"></span>{% endif %}</span>
+                        </span>
+                        {%- else -%}<span class="text-t4">–</span>{%- endif -%}
+                    </td>
                     <td class="text-right text-sm tabular-nums text-t2">{{ money(m.cost_usd) }}</td>
                     <td>
                         <div class="flex items-center gap-2">
@@ -1348,6 +1445,20 @@
         });
     }
 
+    // The Cache hit cell: the read share, the written share beside it, and both
+    // as one bar. A dash when the backend reported neither (not a 0 % hit).
+    function mbCacheCell(m) {
+        var hit = m.cache_hit != null, w = m.cache_write != null;
+        if (!hit && !w) return '<span class="text-t4">–</span>';
+        return '<span class="gw-cache-cell"><span class="gw-cache-cell-top">'
+            + (w ? '<span class="gw-cache-cell-w">w ' + m.cache_write + '%</span>' : '')
+            + '<span class="text-t2">' + (hit ? m.cache_hit + '%' : '–') + '</span></span>'
+            + '<span class="gw-meter" aria-hidden="true">'
+            + (hit ? '<span class="gw-cache-read" style="width:' + m.cache_hit + '%"></span>' : '')
+            + (w ? '<span class="gw-cache-write" style="width:' + m.cache_write + '%"></span>' : '')
+            + '</span></span>';
+    }
+
     // Mirrors the server-rendered table markup above, plus each row's slice
     // colour (a swatch and the share bar), which only the script knows: it
     // re-renders the table on load. Keep the two in sync.
@@ -1374,10 +1485,7 @@
                     + '<td class="text-right text-sm tabular-nums text-t3">' + m.requests + '</td>'
                     + '<td class="text-right text-sm tabular-nums text-t3">' + mbFmtTok(m.input_tokens) + '</td>'
                     + '<td class="text-right text-sm tabular-nums text-t3">' + mbFmtTok(m.output_tokens) + '</td>'
-                    + '<td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">'
-                    + (m.cache_hit != null ? m.cache_hit + '%' : '<span class="text-t4">–</span>')
-                    + (m.cache_write != null ? '<span class="text-[10px] text-t4 ml-1">w ' + m.cache_write + '%</span>' : '')
-                    + '</td>'
+                    + '<td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">' + mbCacheCell(m) + '</td>'
                     + '<td class="text-right text-sm tabular-nums text-t2">' + gwMoney(m.cost_usd) + '</td>'
                     + '<td><div class="flex items-center gap-2">'
                     + '<div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">'

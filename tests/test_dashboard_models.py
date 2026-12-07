@@ -6,6 +6,7 @@ can_use_bedrock must not see those sections at all.
 
 from __future__ import annotations
 
+import re
 from unittest.mock import patch
 
 from app.models.schema import User
@@ -17,6 +18,12 @@ def _get_dashboard(client, username):
         "/dashboard",
         headers=web_auth_header(sub=username, scopes=["read"]),
     )
+
+
+def _card(body: str, alias: str) -> str:
+    """One model's card, cut out of the page."""
+    card = body[body.index(f'data-model="{alias}"'):]
+    return card[:card.index('data-model=', 20)] if 'data-model=' in card[20:] else card
 
 
 class TestDashboardModelSections:
@@ -183,15 +190,49 @@ class TestCachePricesAndEffort:
             resp = _get_dashboard(client, "extrasuser")
         assert resp.status_code == 200
         body = resp.text
-        card = body[body.index('data-model="test-llm"'):]
-        card = card[:card.index('data-model=', 20)] if 'data-model=' in card[20:] else card
+        card = _card(body, "test-llm")
         assert "data-model-extras" in card
-        assert "$0.30 <span class=\"text-t4\">read</span>" in card
-        assert "$3.75 <span class=\"text-t4\">write</span>" in card
-        assert "effort low · medium · xhigh" in card
+        # The cache prices, each beside what it is against the input price ($3.00).
+        assert '<span class="gw-mx-kind">read</span><span class="gw-mx-value">$0.30</span>' in card
+        assert '<span class="gw-mx-delta gw-mx-less">−90%</span>' in card
+        assert '<span class="gw-mx-kind">write</span><span class="gw-mx-value">$3.75</span>' in card
+        assert '<span class="gw-mx-delta gw-mx-more">+25%</span>' in card
+        # The effort levels as one scale, weakest first, and the level sent as another.
+        steps = re.findall(r'class="gw-effort-step"[^>]*>([^<]+)<', card)
+        assert steps == ["low", "medium", "xhigh"]
+        assert "high → <b>xhigh</b>" in card
         assert "high is sent as xhigh" in card
         assert "any other level is removed from the request" in card
         assert "billed at $0.30 per 1M" in card  # the C badge names the price
+
+    def test_a_cache_price_equal_to_the_input_price_has_no_difference_to_show(self, client, db_session):
+        db_session.add(User(username="sameprice"))
+        db_session.commit()
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {
+                **TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 2.0, "output_price_per_1m": 8.0,
+                "cache_write_input_price_per_1m": 2.0,
+            },
+        }
+        with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
+            card = _card(_get_dashboard(client, "sameprice").text, "test-llm")
+        assert '<span class="gw-mx-kind">write</span><span class="gw-mx-value">$2.00</span>' in card
+        assert "gw-mx-delta" not in card
+        assert "data-model-effort" not in card          # declares no levels: no effort row
+
+    def test_a_model_that_takes_no_effort_level_says_so(self, client, db_session):
+        db_session.add(User(username="noeffort"))
+        db_session.commit()
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {**TEST_MODEL_ROUTING["test-llm"], "is_reasoning": True, "reasoning_efforts": []},
+        }
+        with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
+            card = _card(_get_dashboard(client, "noeffort").text, "test-llm")
+        assert "takes none" in card and "gw-effort-step" not in card
+        assert "it is removed from every request" in card
+        assert "data-model-cache" not in card           # no cache price of its own: no cache row
 
     def test_nothing_declared_adds_no_line(self, client, db_session):
         db_session.add(User(username="plainextras"))
