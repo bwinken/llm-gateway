@@ -239,3 +239,21 @@ class TestCachePricesAndEffort:
         db_session.commit()
         body = _get_dashboard(client, "plainextras").text
         assert "data-model-extras" not in body
+
+
+class TestCostByModelLayout:
+    """The chart sits beside the table only when the table fits there whole."""
+
+    def test_the_row_wraps_instead_of_scrolling_the_share_column_away(self, client, db_session):
+        db_session.add(User(username="layoutuser"))
+        db_session.commit()
+        body = _get_dashboard(client, "layoutuser").text
+        card = body[body.index('id="usage-models"'):body.index('id="mbData"')]
+        assert 'class="gw-mb-layout"' in card and 'class="gw-mb-table"' in card
+        # The table's box is as wide as the table wants (flex-basis auto), so a
+        # table that does not fit beside the chart goes under it; a fixed
+        # side-by-side row hid the Share column behind a scrollbar at every width.
+        layout = re.search(r"\.gw-mb-layout \{([^}]*)\}", body).group(1)
+        table = re.search(r"\.gw-mb-table \{([^}]*)\}", body).group(1)
+        assert "flex-wrap: wrap" in layout
+        assert "flex: 1 1 auto" in table and "overflow-x: auto" in table

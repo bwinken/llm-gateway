@@ -491,10 +491,20 @@
     .gw-cache-today { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid rgb(var(--gw-n3)); color: rgb(var(--gw-t4)); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .gw-cache-today .gw-meter { flex: 1; min-width: 40px; height: 4px; }
     /* The same in a table cell (Cost by Model): the figure, a bar under it. */
-    .gw-cache-cell { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 76px; vertical-align: middle; }
+    .gw-cache-cell { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 64px; vertical-align: middle; }
     .gw-cache-cell-top { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; }
     .gw-cache-cell-w { font-size: 10px; color: rgb(var(--gw-t4)); }
     .gw-cache-cell .gw-meter { height: 4px; }
+
+    /* Cost by Model: the chart and its table. The table's box is as wide as the
+       table wants, so the row wraps and the chart goes above it when the two do
+       not fit side by side; on a line of its own the table takes the whole width
+       and only then, on a narrow screen, scrolls. */
+    .gw-mb-layout { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 20px; padding: 20px; }
+    .gw-mb-chart { flex: 0 0 200px; width: 200px; }
+    .gw-mb-canvas { height: 200px; }
+    .gw-mb-table { flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+    .gw-table-tight thead th, .gw-table-tight tbody td { padding-left: 12px; padding-right: 12px; }
 </style>
 <div data-panel="models">
 {# ── Models: one card per model, a section per backend (on-prem, Azure, AWS) ──
@@ -1253,12 +1263,14 @@
             </button>
         </div>
     </div>
-    <div class="flex flex-col lg:flex-row gap-6 p-5">
-    <div id="mbChartWrap" class="flex-shrink-0 mx-auto lg:mx-0" style="width:280px;{{ 'display:none' if not model_breakdown_groups }}">
-        <div style="height:280px"><canvas id="mbChart"></canvas></div>
+    {# The chart beside the table when the table fits there whole, above it when
+       it does not (the row wraps): the Share column is never scrolled out of view. #}
+    <div class="gw-mb-layout">
+    <div id="mbChartWrap" class="gw-mb-chart" style="{{ 'display:none' if not model_breakdown_groups }}">
+        <div class="gw-mb-canvas"><canvas id="mbChart"></canvas></div>
     </div>
-    <div class="flex-1 overflow-x-auto">
-        <table class="gw-table">
+    <div class="gw-mb-table">
+        <table class="gw-table gw-table-tight">
             <thead><tr>
                 <th class="text-left">Model</th>
                 <th style="text-align:right">Requests</th>
@@ -1266,7 +1278,7 @@
                 <th style="text-align:right">Output</th>
                 <th style="text-align:right" class="gw-tip gw-tip-wide" data-tip="Share of this model's input tokens that the prompt cache served (read), weighted by tokens. 'w' is the share written to the cache, where the backend reports it. A dash: the backend reported no cache counts (they are recorded from 2026-12-01).">Cache hit</th>
                 <th style="text-align:right">Cost</th>
-                <th class="text-left gw-tip" data-tip="Share of this month's total cost" style="min-width:120px">Share</th>
+                <th class="text-left gw-tip" data-tip="Share of this month's total cost" style="min-width:96px">Share</th>
             </tr></thead>
             <tbody id="mbBody">
                 {% for g in model_breakdown_groups %}
@@ -1303,7 +1315,7 @@
                     <td class="text-right text-sm tabular-nums text-t2">{{ money(m.cost_usd) }}</td>
                     <td>
                         <div class="flex items-center gap-2">
-                            <div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">
+                            <div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:44px">
                                 <div class="h-1.5 rounded-full" style="width: {{ m.share }}%; background:{{ bcolor }}"></div>
                             </div>
                             <span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">{{ m.share }}%</span>
@@ -1488,7 +1500,7 @@
                     + '<td class="text-right text-sm tabular-nums text-t3 whitespace-nowrap">' + mbCacheCell(m) + '</td>'
                     + '<td class="text-right text-sm tabular-nums text-t2">' + gwMoney(m.cost_usd) + '</td>'
                     + '<td><div class="flex items-center gap-2">'
-                    + '<div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:60px">'
+                    + '<div class="flex-1 rounded-full h-1.5 overflow-hidden bg-n3" style="min-width:44px">'
                     + '<div class="h-1.5 rounded-full" style="width: ' + m.share + '%; background:' + color + '"></div></div>'
                     + '<span class="text-[11px] text-t4 tabular-nums" style="min-width:38px;text-align:right">' + m.share + '%</span>'
                     + '</div></td></tr>';
