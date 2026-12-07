@@ -118,6 +118,7 @@ flowchart LR
 | D8 | 邊界分三層：Unix group（硬）、managed settings（鎖定）、bubblewrap（可選） | 建議；要不要 bubblewrap 未定 | 見[第 7 節](#7-限制在-project-內) |
 | D9 | 對話預設只有本人看得到；lead / 稽核 group 唯讀；分享要明確做（`cc share`） | 已定 | |
 | D10 | GitLab 是唯一來源；每人自己 clone，不共用 `.git` | 已定 | 共用 repo 的 worktree 會有權限、gc、rebase 互相影響的問題 |
+| D12 | 一個任務 = 一個 issue = 一個 branch = 一個 worktree；交接以 branch 與 MR 為主，分享的對話只當參考；會影響所有人的檔案（`.claude/`、`.mcp.json`、`CLAUDE.md`）要 lead approve | 建議 | 見[第 11 節](#11-協作用-git-管理專案) |
 | D11 | 先寫設計，測試時再實作 | 已定（2026-12-07） | 兩個月沒人測的程式會過期；gateway 那一半沒有 client 送 header 也只是空轉 |
 
 ## 4. 目錄階層：什麼東西放在哪裡
@@ -172,6 +173,66 @@ flowchart LR
 `tmp/`、`.claude.json` 不補，lead 讀不到，這是刻意的。
 
 **檔案系統**：這些都是 POSIX ACL。`/proj` 如果在 NFSv4 上，ACL 的模型不同（`nfs4_setfacl`），這一節要重新驗證。
+
+### 4.3 一個 project 的建議架構
+
+一個 project 可以有好幾個 repo；每個人在自己的 `work/<user>/` 底下各 clone 一份，一個任務開一個 worktree。
+
+```mermaid
+flowchart TB
+    gl["GitLab group：acme01<br/>repo：api、web、infra<br/>issue、milestone、MR 都在這裡"]
+
+    subgraph p["/proj/acme01"]
+        ref["reference/<br/>main 的唯讀副本（CI 同步）"]
+        subgraph wa["work/alice/"]
+            a1["api/　（main）"]
+            a2["api/.claude/worktrees/123-rate-limit/<br/>任務 #123 的 worktree"]
+            a3["web/"]
+        end
+        subgraph wb["work/bob/"]
+            b1["api/"]
+            b2["api/.claude/worktrees/130-login-fix/"]
+        end
+        sa[".claude-state/alice/<br/>每個啟動目錄一組對話"]
+        sb[".claude-state/bob/"]
+        sh["shared-sessions/"]
+    end
+
+    gl -- "CI 同步" --> ref
+    gl <-- "clone / push" --> a1
+    gl <-- "clone / push" --> b1
+    a1 --- a2
+    b1 --- b2
+    a2 -. "對話寫進" .-> sa
+    b2 -. "對話寫進" .-> sb
+    sa -. "cc share" .-> sh
+```
+
+**repo 裡面**建議長這樣。團隊共用的 Claude Code 設定都在 repo 裡，跟著程式碼一起走 MR：
+
+```
+<repo>/
+├── CLAUDE.md                     這個 repo 的地圖與規則：怎麼 build、怎麼測、哪些事不能做
+├── .claude/
+│   ├── settings.json             團隊共用：權限規則、hooks（commit）
+│   ├── settings.local.json       個人在這個 clone 的設定（不 commit）
+│   ├── skills/<name>/SKILL.md    團隊的 skill：重複的工作流程（部署步驟、review 清單）
+│   ├── agents/<name>.md          團隊的子代理
+│   ├── commands/<name>.md        團隊的 slash command
+│   └── worktrees/                claude --worktree 建的 worktree（不 commit）
+├── .mcp.json                     團隊共用的 MCP server（commit）
+├── .gitignore                    至少：.claude/settings.local.json、.claude/worktrees/
+├── docs/
+│   └── design/                   動工前先寫的設計；計畫不要只留在某個人的對話裡
+└── （程式碼、測試）
+```
+
+| 內容 | 放在 | 為什麼 |
+|---|---|---|
+| 所有人都該知道的規則與做法 | `CLAUDE.md`（大的 repo 可以在子目錄再放一份） | Claude Code 每次啟動都會讀；改它要走 MR |
+| Claude 在某個人的對話裡學到的事 | 那個人的自動記憶（`.claude-state/<user>/projects/<cwd>/memory/`） | 只有他自己的 Claude 看得到。**要讓全隊受益，就把它寫進 `CLAUDE.md` 發 MR** |
+| 任務的計畫、設計 | `docs/design/` 或 issue | Claude Code 的 plan 檔在個人的狀態目錄，別人看不到，也會被清掉 |
+| 跨 repo 的工作 | 在主要的 repo 啟動，用 `claude --add-dir ../web` 加上另一個 | 從 `work/<user>/` 這一層啟動讀不到任何 repo 的 `CLAUDE.md` |
 
 ## 5. Claude Code 的設定
 
@@ -454,7 +515,7 @@ sequenceDiagram
 ```
 
 - `cc share` 複製對話檔（連同子代理的目錄），檔名帶上人、日期、session id，權限 `0640`。**對話裡可能有機密**（貼上的設定、指令的輸出），所以分享是一個明確的動作，不是預設。
-- `claude --resume <對話檔的絕對路徑>` 是官方文件支援的用法；從別人分享的檔案接續還沒實測。
+- `claude --resume <對話檔的絕對路徑>` 是官方文件支援的用法；從別人分享的檔案接續還沒實測，而且對話裡的路徑會是原作者的。交接一個任務的建議做法在 [11.4](#114-交接把做到一半的任務給別人)。
 - **稽核以 gateway 為準**：server 上的對話檔是使用者自己的檔案，可以刪改，也會在 `cleanupPeriodDays` 後被清掉。
 
 ## 10. gateway 能做到什麼程度
@@ -518,14 +579,120 @@ apiKeyHelper 要回答三件事，目前都還沒定：
 
 client rule 的違規（`CC001` 等）是按帳號記錄、每小時至多一次，沒有 project；要依 project 看它需要另外設計，不在上面的階段裡。
 
-## 11. Git 流程
+## 11. 協作：用 Git 管理專案
 
-- GitLab 是唯一來源。`reference/` 是唯讀副本，不在裡面改。
-- 每個人在 `work/<user>/` 從 GitLab 自己 clone；多個任務在自己的 clone 裡開 worktree。
-- 開 branch → Claude 修改 → push → MR → review → merge。
-- 不讓多人共用同一個 repo 的 worktree：共用 `.git` 會有權限問題，一個人的 gc 或 rebase 會影響別人。
-- 進 repo 的：`CLAUDE.md`、`.claude/settings.json`、skills、agents、commands、`.mcp.json`。不進的：`.claude/settings.local.json`（`.gitignore`）。
-- 從哪個目錄啟動有差：對話是依啟動目錄分開存的，repo 根目錄的 `CLAUDE.md` 與 `.claude/` 也要從 repo 裡啟動才讀得到。所以 `cc <code>` 會直接進到 clone 裡。
+### 11.1 原則
+
+- **GitLab 是唯一來源，也是專案管理的地方。** 任務是 issue，進度是 MR，時程是 milestone。server 上的目錄只是每個人的工作區，丟了可以重新 clone。
+- **人與人之間只透過 GitLab 交換程式碼。** 每個人有自己的 clone，不共用 `.git`，不去改別人的工作目錄。衝突只會發生在 MR，那是該解決它的地方。
+- **一個任務 = 一個 issue = 一個 branch = 一個 worktree。** Claude Code 的對話是依啟動目錄分開存的，所以在任務的 worktree 裡啟動，這個任務的對話自然和別的任務分開。
+- **要留下來的東西都進 Git。** 對話紀錄、個人記憶、plan 檔都在個人的狀態目錄，別人看不到，過期會被清掉。決定、計畫、學到的規則，要寫進 issue、MR 或 repo 裡的文件。
+
+### 11.2 一個任務從頭到尾
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor L as lead
+    participant GL as GitLab
+    actor A as alice
+    participant CA as alice 的 Claude Code<br/>（她的 worktree）
+    actor Bo as bob（reviewer）
+    participant R as reference/
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over L,A: 一、分派
+    L->>GL: 開 issue 123，排進 milestone，指派給 alice
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over A,CA: 二、動工（都在 alice 自己的 clone）
+    A->>GL: git fetch
+    A->>CA: cc acme01/api<br/>claude --worktree 123-rate-limit
+    CA->>CA: 讀 CLAUDE.md、.claude/<br/>改程式、跑測試
+    A->>CA: 看過 diff，要它 commit
+    CA->>GL: git push（這個任務的 branch，用 alice 的身分）
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over GL,Bo: 三、review
+    A->>GL: 開 MR，連到 issue 123<br/>寫：改了什麼、怎麼測的
+    GL->>GL: CI：lint、測試
+    Bo->>GL: 在 GitLab 上看 diff
+    Bo->>Bo: 需要時：在自己的 clone 開 worktree<br/>取下那個 branch，用自己的 Claude Code 看
+    Bo->>GL: 留意見 / approve
+    A->>CA: 依意見修改，再 push
+    end
+
+    rect rgba(128, 128, 128, 0.12)
+    Note over L,R: 四、合併
+    L->>GL: merge（main 受保護，只能經 MR）
+    GL->>R: CI 同步 reference/
+    A->>A: 刪掉 worktree 與 branch
+    end
+```
+
+### 11.3 branch 與 worktree
+
+- **branch 名稱帶 issue 編號**，從名稱就查得到任務。
+- **同時做幾個任務就開幾個 worktree**，各自跑一個 Claude Code，互不干擾。`claude --worktree 123-rate-limit` 會在 repo 的 `.claude/worktrees/123-rate-limit/` 建一個並在裡面啟動，branch 叫 `worktree-123-rate-limit`，對話也另存一組（實測）。想自己決定 branch 名稱，就先 `git worktree add -b 123-rate-limit <路徑>` 再到裡面啟動。
+- **worktree 只在自己的 clone 裡開。** 不替別人開，也不在 `reference/` 開。
+- **對話取名字**：`claude --name "123 rate limit"`，之後 `claude --resume` 的清單裡認得出來。
+- **做完就清**：MR 合併後刪掉 worktree 與 branch。對話紀錄留在狀態目錄，到 `cleanupPeriodDays` 才清。
+- **commit 是人的。** Claude 用的是這個人的 git 身分（`~/.gitconfig`）與 ssh key，所以每個 commit 都歸在一個人名下；送出前要自己看過 diff。
+
+### 11.4 交接：把做到一半的任務給別人
+
+程式碼和對話是兩件事，分開交：
+
+| 交什麼 | 怎麼交 | 對方怎麼接 |
+|---|---|---|
+| 程式碼 | push branch（還沒做完就開 Draft MR） | 在自己的 clone `git fetch`，開 worktree 取下那個 branch |
+| 做到哪、接下來要做什麼 | 寫在 MR 說明或 issue 留言。可以請 Claude 依目前的對話寫一段交接摘要 | 讀 MR / issue；把摘要貼給自己的 Claude |
+| 完整的對話（需要時） | `cc share <session-id>`，把檔名貼在 MR 上 | 當參考資料讀 |
+
+**建議以前兩項為主。** 直接用 `claude --resume <分享的檔案>` 接續別人的對話技術上可行（官方文件），但那份對話裡的路徑全是原作者的 clone（`/proj/acme01/work/alice/...`）：接手的人讀得到、寫不進去，Claude 會照著舊路徑去改而失敗。要這樣用的話，先讓 Claude 知道工作目錄換了。這一點還沒實測。
+
+### 11.5 會影響所有人的檔案
+
+repo 裡這幾樣東西一旦合併，**會在每個隊友的帳號底下執行或生效**：
+
+| 檔案 | 合併之後 |
+|---|---|
+| `.claude/settings.json` 的 hooks | 每個人的 Claude Code 都會以他自己的身分執行那些指令 |
+| `.mcp.json` | 每個人的 Claude Code 都會啟動那些 MCP server |
+| `.claude/settings.json` 的權限規則 | 每個人的 Claude Code 不再詢問就能做那些事 |
+| `CLAUDE.md`、skills、agents、commands | 改變每個人的 Claude 怎麼做事 |
+
+所以：
+
+- 這些路徑在 GitLab 設 **CODEOWNERS**，要 lead approve 才能合併。
+- review 這類 MR 時，把它當成「會在我的帳號底下跑的程式」來看。
+- 想更嚴，用 managed settings 的 `allowManagedHooksOnly`、`allowManagedMcpServersOnly` 直接禁止 repo 自帶 hooks 與 MCP（第 5.3 節）。
+
+### 11.6 專案管理的東西放在 GitLab 的哪裡
+
+| 要管的事 | 放在 | 不要放在 |
+|---|---|---|
+| 要做什麼、誰做 | issue（指派、label） | 某個人和 Claude 的對話裡 |
+| 時程 | milestone、issue board | |
+| 做到哪了 | MR（Draft → Ready → Merged）；issue 留言 | |
+| 為什麼這樣做 | MR 說明；較大的決定寫 `docs/design/` | 個人的 plan 檔 |
+| 專案的規則、做法 | `CLAUDE.md`、`.claude/skills/` | 個人的自動記憶 |
+| 做完的版本 | tag / release | |
+| 花了多少 | gateway 的報表（今天只到人；階段 2 之後到 project） | |
+
+MR 範本建議三欄：改了什麼、怎麼測的、對應的 issue。Claude Code 的 session id 可以選填，稽核時能用它把 MR、server 上的對話和 gateway 的紀錄對起來。
+
+### 11.7 誰做什麼
+
+| 角色 | 在 server 上 | 在 GitLab 上 |
+|---|---|---|
+| 成員 | 自己的 clone 與 worktree；自己的 Claude Code；`cc share` | 開 branch、MR；review 別人的 MR |
+| lead | 同成員；另可唯讀每個人的對話 | 開 issue、排 milestone；merge；`.claude/`、`.mcp.json`、`CLAUDE.md` 的 CODEOWNER |
+| 稽核 | 唯讀每個人的對話 | 唯讀 |
+| server 管理者（root） | 建 project、管 group、managed settings、Claude Code 的版本 | – |
+| CI | 同步 `reference/` | lint、測試 |
 
 ## 12. 分階段執行與測試清單
 
@@ -547,6 +714,8 @@ client rule 的違規（`CC001` 等）是按帳號記錄、每小時至多一次
 - [ ] **首次啟動**：一個人第一次進新的 project 時看到什麼、要按幾次。
 - [ ] **個人 skills 的連結**：連過去之後 Claude Code 讀得到，而且不會把東西寫回 home。
 - [ ] **分享**：`cc share` 後另一個人 `claude --resume <路徑>` 接得起來，新的對話寫在他自己的狀態目錄。
+- [ ] **worktree**：兩個 worktree 各跑一個 Claude Code，互不干擾；worktree 刪掉後對話還找得到。
+- [ ] **交接**：照 11.4 交一個做到一半的任務，接手的人只靠 branch 與 MR 說明接得起來。
 - [ ] **清理**：`cleanupPeriodDays` 到期後刪掉的範圍。
 - [ ] **bubblewrap**（決定要做的話）：Claude Code 在裡面正常運作；內建 sandbox 能不能同時開；git push、ssh agent 還能用。
 - [ ] **路徑長度**：狀態目錄很深時，`tmp/` 底下建 Unix socket 的工具有沒有因為路徑過長而失敗。
@@ -592,6 +761,8 @@ client rule 的違規（`CC001` 等）是按帳號記錄、每小時至多一次
 - 只 `export ANTHROPIC_CUSTOM_HEADERS`：header 有送到。user settings 寫了同名 `env`：送到的是 user settings 的值。`--settings` 對上 user settings：送到的是 `--settings` 的值。
 - 第 6.1 節的 wrapper 片段以一般使用者執行：project 外拒絕；狀態目錄的內容如 5.1 所列；`$HOME` 沒有新檔案（`-p` 模式、一個請求）。
 - 請求帶有 `x-claude-code-session-id`，值等於對話檔的檔名；key 來自 `ANTHROPIC_API_KEY` 時用 `x-api-key` 送。
+- `claude --worktree 123-demo`：worktree 建在 `<repo>/.claude/worktrees/123-demo`，branch 是 `worktree-123-demo`，對話存在另一個以該路徑命名的目錄。
+- `claude --help` 列有 `-n, --name`、`--add-dir`、`-r, --resume`、`--fork-session`（只看了說明，沒有實際用這些旗標跑過）。
 - `bwrap --bind / / … --tmpfs /proj --bind /proj/<code> /proj/<code>` 以一般使用者執行：只看得到自己的 project（裡面只跑了 `ls`、`touch`）。
 - gateway 的程式：只讀 `x-title` 與 `x-session-id`（`app/services/observability.py`），沒有任何地方讀 `X-Project`。
 
@@ -613,4 +784,5 @@ client rule 的違規（`CC001` 等）是按帳號記錄、每小時至多一次
 - 互動模式下 `$HOME` 的殘留寫入。
 - 個人 skills 用 symlink 連進狀態目錄是否可行。
 - 在 bubblewrap 裡跑 Claude Code。
+- 用 `claude --resume` 接續別人分享的對話時，舊路徑造成的問題（11.4）。
 - NFS 上的 ACL 行為。
