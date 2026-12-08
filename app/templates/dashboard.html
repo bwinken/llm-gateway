@@ -324,6 +324,20 @@
                 <div class="mt-1 text-t1 text-base tabular-nums">{{ format_token(my_output) }}</div>
                 <div class="text-t4 tabular-nums">today {{ format_token(today_output) }}</div>
             </div>
+            {# The account's place this month among the people with usage, by cost and by
+               tokens (stats.get_month_rank): its own place only, nobody else's name or figure. #}
+            {% if month_rank %}
+            <div class="col-span-2 gw-tile gw-rank-tile" id="month-rank">
+                <div class="gw-rank-head">
+                    <span class="text-t3 gw-tip gw-tip-wide" data-tip="Where you stand this month among the people who used the gateway (the count on the right), by estimated cost and by tokens (input + output). #1 used the most. Only your own place is shown, and service accounts are not ranked. Up to {{ month_rank_minutes }} minutes behind.">Your rank this month</span>
+                    <span class="text-t4 tabular-nums">of {{ '{:,}'.format(month_rank.of) }} {{ 'person' if month_rank.of == 1 else 'people' }}</span>
+                </div>
+                <div class="gw-rank-figs">
+                    <span><span class="gw-rank-big" data-rank="cost">#{{ month_rank.by_cost }}</span> <span class="text-t3">by cost</span></span>
+                    <span><span class="gw-rank-big" data-rank="tokens">#{{ month_rank.by_tokens }}</span> <span class="text-t3">by tokens</span></span>
+                </div>
+            </div>
+            {% endif %}
             {# Prompt cache: the part of the input a cache served, and the part written to one
                (stats.cache_shares; a share left out was not reported, which is not 0 %). #}
             {% if month_cache or today_cache %}
@@ -469,6 +483,7 @@
     .gw-mx-kind { font-size: 11px; color: rgb(var(--gw-t3)); }
     .gw-mx-value { font-weight: 500; color: rgb(var(--gw-t1)); }
     .gw-mx-delta { font-size: 10.5px; font-weight: 500; }
+    .gw-mx-vs { font-weight: 400; color: rgb(var(--gw-t4)); }
     .gw-mx-less { color: rgb(var(--gw-ag)); }
     .gw-mx-more { color: rgb(var(--gw-aa)); }
     /* Effort levels, weakest first: one joined scale, each step a shade deeper (--lv, 0 to 1). */
@@ -478,6 +493,12 @@
     .gw-effort-map { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 6px; border: 1px dashed rgb(var(--gw-n5)); font-size: 11px; line-height: 18px; white-space: nowrap; color: rgb(var(--gw-t3)); }
     .gw-effort-map > b { font-weight: 500; color: rgb(var(--gw-t2)); }
     .gw-effort-none { height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11px; line-height: 20px; white-space: nowrap; color: rgb(var(--gw-t3)); background: rgb(var(--gw-t1) / 0.05); }
+
+    /* The account's place this month: two figures side by side */
+    .gw-rank-tile { display: flex; flex-direction: column; gap: 6px; }
+    .gw-rank-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; white-space: nowrap; }
+    .gw-rank-figs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 24px; white-space: nowrap; }
+    .gw-rank-big { font-size: 22px; line-height: 26px; color: rgb(var(--gw-t1)); font-variant-numeric: tabular-nums; }
 
     /* Prompt cache: how much of the input a cache served (read) and stored (write) */
     .gw-cache-read { background: rgb(var(--gw-ac)); }
@@ -545,12 +566,14 @@
         {%- if m.reasoning_efforts or rewrites %} · any other level is removed from the request{% else %}: it is removed from every request{% endif -%}
     {%- endif -%}
 {%- endmacro %}
-{# A cache price beside the input price it replaces: −90%, +25%. Nothing when
-   they are equal or there is no input price to compare with. #}
-{% macro price_delta(p, base) -%}
+{# A cache price beside the price it is compared with, which `vs` names: the
+   read price against the input price (−90% vs in), the write price against the
+   output price (−75% vs out; the owner's decision). Nothing when the two are
+   equal or there is no such price to compare with. #}
+{% macro price_delta(p, base, vs) -%}
     {%- if base and p != base -%}
         {%- set pct = ((p / base - 1) * 100)|round|int -%}
-        {%- if pct -%}<span class="gw-mx-delta {{ 'gw-mx-less' if pct < 0 else 'gw-mx-more' }}">{{ '−' if pct < 0 else '+' }}{{ pct|abs }}%</span>{%- endif -%}
+        {%- if pct -%}<span class="gw-mx-delta {{ 'gw-mx-less' if pct < 0 else 'gw-mx-more' }}">{{ '−' if pct < 0 else '+' }}{{ pct|abs }}% <span class="gw-mx-vs">vs {{ vs }}</span></span>{%- endif -%}
     {%- endif -%}
 {%- endmacro %}
 {# Capabilities as one letter each; the legend under the base URL names them. #}
@@ -603,10 +626,10 @@
     <div class="gw-mcard-extras" data-model-extras>
         {% if has_cache_price %}
         <div class="gw-mx-row" data-model-cache>
-            <span class="gw-mx-label gw-tip gw-tip-wide" data-tip="USD per 1M input tokens a prompt cache served (read) or stored (write), and how that compares with the input price ({{ price(m.input_price) }}). A price not shown is the input price.">Cache</span>
+            <span class="gw-mx-label gw-tip gw-tip-wide" data-tip="USD per 1M input tokens a prompt cache served (read) or stored (write). The read price is compared with the input price ({{ price(m.input_price) }}){% if m.output_price %}, the write price with the output price ({{ price(m.output_price) }}){% endif %}. Both are billed on input tokens; a price not shown is the input price.">Cache</span>
             <span class="gw-mx-items">
-                {% if m.cached_input_price_per_1m is defined %}<span class="gw-mx-price"><span class="gw-mx-kind">read</span><span class="gw-mx-value">{{ price(m.cached_input_price_per_1m) }}</span>{{ price_delta(m.cached_input_price_per_1m, m.input_price) }}</span>{% endif %}
-                {% if m.cache_write_input_price_per_1m is defined %}<span class="gw-mx-price"><span class="gw-mx-kind">write</span><span class="gw-mx-value">{{ price(m.cache_write_input_price_per_1m) }}</span>{{ price_delta(m.cache_write_input_price_per_1m, m.input_price) }}</span>{% endif %}
+                {% if m.cached_input_price_per_1m is defined %}<span class="gw-mx-price"><span class="gw-mx-kind">read</span><span class="gw-mx-value">{{ price(m.cached_input_price_per_1m) }}</span>{{ price_delta(m.cached_input_price_per_1m, m.input_price, 'in') }}</span>{% endif %}
+                {% if m.cache_write_input_price_per_1m is defined %}<span class="gw-mx-price"><span class="gw-mx-kind">write</span><span class="gw-mx-value">{{ price(m.cache_write_input_price_per_1m) }}</span>{{ price_delta(m.cache_write_input_price_per_1m, m.output_price, 'out') }}</span>{% endif %}
             </span>
         </div>
         {% endif %}

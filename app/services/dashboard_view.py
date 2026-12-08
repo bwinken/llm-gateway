@@ -54,9 +54,11 @@ from app.services.model_order import (
 )
 from app.services.stats import (
     FLOW_TOP_USERS,
+    RANK_TTL_S,
     get_daily_trends,
     cache_shares,
     get_model_breakdown,
+    get_month_rank,
     get_on_behalf_users,
     get_owned_apps_summary,
     get_withheld_apps,
@@ -432,6 +434,10 @@ def page_context(session: Session, user: User) -> dict:
         today_cache=cache_shares(
             today["total_input_tokens"], today["cached_tokens"], today["cache_write_tokens"],
         ),
+        # The account's place this month among the people with usage:
+        # {"by_cost", "by_tokens", "of"}, empty without usage (stats.get_month_rank).
+        month_rank=get_month_rank(session, user),
+        month_rank_minutes=RANK_TTL_S // 60,
         # The month's counts behind those shares (both parts of my_input).
         month_cached_tokens=summary["cached_tokens"],
         month_cache_write_tokens=summary["cache_write_tokens"],

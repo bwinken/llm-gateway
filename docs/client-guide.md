@@ -239,7 +239,8 @@ curl "https://your-gateway/v1/usage?days=3" -H "Authorization: Bearer sk-your-ap
          {"model": "qwen3-coder", "backend": "onprem", "type": "llm",
           "requests": 40, "input_tokens": 120000, "output_tokens": 16000, "cost_usd": 3.5}
        ]}
-    ]
+    ],
+    "rank": {"by_cost": 5, "by_tokens": 8, "of": 120}
   }
 }
 ```
@@ -249,6 +250,7 @@ curl "https://your-gateway/v1/usage?days=3" -H "Authorization: Bearer sk-your-ap
 - `today` and `month` leave out a cloud backend you no longer have access to, as the dashboard does; `days` counts everything, as your daily budget does.
 - `sources`, in `today` and in `month` (the example shows the month's), is that same usage by the way it came in: the dashboard's *Usage Flow* card. `own_key` is what you sent with your own API key; each `service_account` entry is an application you signed in to that sent requests for you ([below](#an-application-with-users-of-its-own-x-on-behalf-of)), named in `service_account`, with `description` when an administrator wrote one. Each has its totals and its own `models` rows. They are part of the period's figures, not on top of them, and add up to them. An entry without usage is absent, so the list is empty when nothing was used. More `source` values may be added later: skip one you do not know.
 - A model row may carry `"overflow": true`: you asked for an on-prem model and the gateway served it from this cloud model while on-prem was congested.
+- `month.rank` is your place this month among the people who used the gateway: the dashboard's *Your rank this month*. `by_cost` is your place by cost and `by_tokens` by tokens (input + output); 1 used the most, and people with the same figure share a place. `of` is how many people have usage this month, you included. It is your own place only: no name and no figure of anyone else. It counts everything you used this month, ranks people only (a service account has no `rank`), is up to 5 minutes behind, and is absent while you have no usage this month.
 
 ## Service accounts
 

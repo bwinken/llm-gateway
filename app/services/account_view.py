@@ -278,7 +278,8 @@ def _usage_source(source: dict) -> dict:
 
 def usage(user: User, days: int) -> dict:
     """The account's usage per local day for the last ``days`` days, and
-    today and this month by model and by the way it came in:
+    today and this month by model and by the way it came in, and its place
+    this month among the people with usage (``month.rank``):
     ``GET /v1/usage``."""
     history = get_usage_history(user, days)
     catalog = model_catalog.current_catalog_keys()
@@ -299,6 +300,15 @@ def usage(user: User, days: int) -> dict:
             "sources": [_usage_source(s) for s in sources],
         }
 
+    month = {
+        "month": local_month_start().strftime("%Y-%m"),
+        **by_model(history["models"], history["sources"]),
+    }
+    # The account's place this month among the people with usage. Absent
+    # without usage this month and for a service account, never null.
+    if history.get("rank"):
+        month["rank"] = dict(history["rank"])
+
     return {
         "object": "usage",
         "timezone": str(LOCAL_TZ),
@@ -316,10 +326,7 @@ def usage(user: User, days: int) -> dict:
             "date": local_today().isoformat(),
             **by_model(history["today_models"], history["today_sources"]),
         },
-        "month": {
-            "month": local_month_start().strftime("%Y-%m"),
-            **by_model(history["models"], history["sources"]),
-        },
+        "month": month,
     }
 
 
