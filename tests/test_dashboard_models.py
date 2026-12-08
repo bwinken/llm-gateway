@@ -192,11 +192,15 @@ class TestCachePricesAndEffort:
         body = resp.text
         card = _card(body, "test-llm")
         assert "data-model-extras" in card
-        # The cache prices, each beside what it is against the input price ($3.00).
+        # The cache prices, each beside what it is against another price, which is named:
+        # read against the input price ($3.00), write against the output price ($15.00).
         assert '<span class="gw-mx-kind">read</span><span class="gw-mx-value">$0.30</span>' in card
-        assert '<span class="gw-mx-delta gw-mx-less">−90%</span>' in card
+        assert '<span class="gw-mx-delta gw-mx-less">−90% <span class="gw-mx-vs">vs in</span></span>' in card
         assert '<span class="gw-mx-kind">write</span><span class="gw-mx-value">$3.75</span>' in card
-        assert '<span class="gw-mx-delta gw-mx-more">+25%</span>' in card
+        assert '<span class="gw-mx-delta gw-mx-less">−75% <span class="gw-mx-vs">vs out</span></span>' in card
+        assert "+25%" not in card   # not against the input price any more (the owner's decision)
+        assert "the write price with the output price ($15.00)" in card
+        assert "Both are billed on input tokens" in card
         # The effort levels as one scale, weakest first, and the level sent as another.
         steps = re.findall(r'class="gw-effort-step"[^>]*>([^<]+)<', card)
         assert steps == ["low", "medium", "xhigh"]
@@ -205,21 +209,51 @@ class TestCachePricesAndEffort:
         assert "any other level is removed from the request" in card
         assert "billed at $0.30 per 1M" in card  # the C badge names the price
 
-    def test_a_cache_price_equal_to_the_input_price_has_no_difference_to_show(self, client, db_session):
+    def test_a_cache_price_equal_to_what_it_is_compared_with_has_no_difference_to_show(self, client, db_session):
         db_session.add(User(username="sameprice"))
         db_session.commit()
         routing = {
             **TEST_MODEL_ROUTING,
             "test-llm": {
                 **TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 2.0, "output_price_per_1m": 8.0,
-                "cache_write_input_price_per_1m": 2.0,
+                "cached_input_price_per_1m": 2.0, "cache_write_input_price_per_1m": 8.0,
             },
         }
         with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
             card = _card(_get_dashboard(client, "sameprice").text, "test-llm")
-        assert '<span class="gw-mx-kind">write</span><span class="gw-mx-value">$2.00</span>' in card
+        assert '<span class="gw-mx-kind">read</span><span class="gw-mx-value">$2.00</span>' in card
+        assert '<span class="gw-mx-kind">write</span><span class="gw-mx-value">$8.00</span>' in card
         assert "gw-mx-delta" not in card
         assert "data-model-effort" not in card          # declares no levels: no effort row
+
+    def test_a_write_price_above_the_output_price_says_more(self, client, db_session):
+        db_session.add(User(username="dearwrite"))
+        db_session.commit()
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {
+                **TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 2.0, "output_price_per_1m": 2.0,
+                "cache_write_input_price_per_1m": 2.5,
+            },
+        }
+        with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
+            card = _card(_get_dashboard(client, "dearwrite").text, "test-llm")
+        assert '<span class="gw-mx-delta gw-mx-more">+25% <span class="gw-mx-vs">vs out</span></span>' in card
+
+    def test_a_write_price_with_no_output_price_has_nothing_to_compare_with(self, client, db_session):
+        db_session.add(User(username="nooutput"))
+        db_session.commit()
+        routing = {
+            **TEST_MODEL_ROUTING,
+            "test-llm": {
+                **TEST_MODEL_ROUTING["test-llm"], "input_price_per_1m": 2.0, "output_price_per_1m": 0.0,
+                "cache_write_input_price_per_1m": 2.5,
+            },
+        }
+        with patch("app.services.dashboard_view.get_model_routing_snapshot", return_value=routing):
+            card = _card(_get_dashboard(client, "nooutput").text, "test-llm")
+        assert '<span class="gw-mx-kind">write</span><span class="gw-mx-value">$2.50</span>' in card
+        assert "gw-mx-delta" not in card and "the write price with" not in card
 
     def test_a_model_that_takes_no_effort_level_says_so(self, client, db_session):
         db_session.add(User(username="noeffort"))

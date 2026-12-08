@@ -568,9 +568,16 @@ def get_usage_history(user: User, days: int) -> dict:
     rows per model and backend, and the same two periods by the way the
     usage came in (``stats.get_usage_sources``: the account's own key, or a
     service account that sent requests for it). All read through
-    ``usage_rollup.aggregate`` like the dashboard's. Short-lived session;
+    ``usage_rollup.aggregate`` like the dashboard's. ``rank`` is the
+    account's place this month among the people with usage
+    (``stats.get_month_rank``; empty without usage). Short-lived session;
     blocking."""
-    from app.services.stats import get_daily_trends, get_model_breakdown, get_usage_sources
+    from app.services.stats import (
+        get_daily_trends,
+        get_model_breakdown,
+        get_month_rank,
+        get_usage_sources,
+    )
 
     with Session(engine) as session:
         return {
@@ -579,6 +586,7 @@ def get_usage_history(user: User, days: int) -> dict:
             "today_models": get_model_breakdown(session, user.id, period="day"),
             "sources": get_usage_sources(session, user, period="month"),
             "today_sources": get_usage_sources(session, user, period="day"),
+            "rank": get_month_rank(session, user),
         }
 
 

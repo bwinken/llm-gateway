@@ -227,6 +227,12 @@ class UsageToday(TypedDict):
     sources: list[UsageSource]
 
 
+class UsageRank(TypedDict):
+    by_cost: Annotated[int, Field(description="The account's place by this month's cost. 1 is the highest; equal figures share a place.")]
+    by_tokens: Annotated[int, Field(description="Its place by this month's tokens, input + output.")]
+    of: Annotated[int, Field(description="How many people have usage this month, the caller included.")]
+
+
 class UsageMonth(TypedDict):
     month: Annotated[str, Field(description="YYYY-MM.")]
     requests: int
@@ -237,6 +243,9 @@ class UsageMonth(TypedDict):
     cost_usd: float
     models: list[ModelUsage]
     sources: list[UsageSource]
+    rank: NotRequired[Annotated[UsageRank, Field(
+        description="The account's place this month among the people with usage. Absent without usage this month, and for a service account.",
+    )]]
 
 
 class Usage(TypedDict):

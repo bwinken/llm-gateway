@@ -135,6 +135,7 @@ class TestEveryAnswerFitsItsShape:
         assert any(row.get("overflow") for row in usage["month"]["models"])
         assert {s["source"] for s in usage["month"]["sources"]} == {"own_key", "service_account"}
         assert any("description" in s for s in usage["month"]["sources"])
+        assert {"by_cost", "by_tokens", "of"} == set(usage["month"]["rank"])
         accounts = signed_in["/v1/service-accounts"]
         [account] = accounts["service_accounts"]
         assert {"description", "department", "sent_for"} <= set(account) and "top_users" in accounts

@@ -239,7 +239,8 @@ curl "https://your-gateway/v1/usage?days=3" -H "Authorization: Bearer sk-your-ap
          {"model": "qwen3-coder", "backend": "onprem", "type": "llm",
           "requests": 40, "input_tokens": 120000, "output_tokens": 16000, "cost_usd": 3.5}
        ]}
-    ]
+    ],
+    "rank": {"by_cost": 5, "by_tokens": 8, "of": 120}
   }
 }
 ```
@@ -249,6 +250,7 @@ curl "https://your-gateway/v1/usage?days=3" -H "Authorization: Bearer sk-your-ap
 - 和 dashboard 一樣，`today` 和 `month` 不包含你已經沒有權限的雲端後端；`days` 則全部都算，和每日額度的算法一致。
 - `today` 和 `month` 裡的 `sources`（範例只列出本月的）是同一份用量依「從哪裡進來」拆開，也就是 dashboard 的 *Usage Flow* 卡片。`own_key` 是你用自己的 API key 送的；每個 `service_account` 是一個你登入過、替你送請求的應用（見[下方](#有自己使用者的應用x-on-behalf-of)），名稱在 `service_account`，管理員有寫說明時會附上 `description`。每一筆都有自己的合計和 `models`。它們是該期間用量的一部分，不是額外的，加總等於該期間的合計。沒有用量的來源不會出現，所以完全沒用量時是空陣列。之後可能新增其他 `source` 值：遇到不認得的請略過。
 - 模型列可能帶有 `"overflow": true`：你指定的是地端模型，但地端壅塞時 gateway 改由這個雲端模型服務。
+- `month.rank` 是你本月在所有有用量的人當中的名次，也就是 dashboard 的 *Your rank this month*。`by_cost` 依金額排，`by_tokens` 依 token（輸入加輸出）排；第 1 名是用最多的人，數字相同的人名次相同。`of` 是本月有用量的人數，包含你自己。只有你自己的名次：不會出現其他人的名字或數字。它計入你本月的全部用量，只排「人」（服務帳號沒有 `rank`），最多落後 5 分鐘；本月還沒有用量時不會出現這個欄位。
 
 ## 服務帳號
 

@@ -420,7 +420,9 @@ class TestUsage:
         assert [(m["model"], m["backend"], m["cost_usd"]) for m in today["models"]] == [
             ("test-llm", "onprem", 3.0), ("azure-gpt-4", "azure", 2.0),
         ]
-        assert set(today) - {"date"} == set(body["month"]) - {"month"}
+        # The same keys for both periods, but for the month's alone: the account's rank.
+        assert set(today) - {"date"} == set(body["month"]) - {"month", "rank"}
+        assert body["month"]["rank"] == {"by_cost": 1, "by_tokens": 1, "of": 1}
 
     def test_a_revoked_backend_is_left_out_of_the_month(self, client, db_session, test_user):
         # Same as the dashboard: nothing of a cloud backend the account may

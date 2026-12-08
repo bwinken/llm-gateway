@@ -4,6 +4,9 @@ Aggregate DB data for the web dashboard.
 
 from __future__ import annotations
 
+import threading
+import time
+from bisect import bisect_right
 from collections.abc import Iterable
 from datetime import timedelta
 
@@ -255,6 +258,94 @@ def get_monthly_all_users_usage(
         t["cost"] = round(t["cost"], 6)
         out[int(uid)] = t
     return out
+
+
+# How long a worker keeps the month's standings before reading them again.
+# A rank is read on every dashboard load and every ``GET /v1/usage``, and
+# behind it is the month's usage of every account: the one query here that
+# is not about the caller alone, so it is not run per request.
+RANK_TTL_S = 300
+
+_standings: dict | None = None
+_standings_refresh = threading.Lock()
+
+
+def reset_rank_cache() -> None:
+    """Forget the month's standings (tests; the next read builds them again)."""
+    global _standings
+    _standings = None
+
+
+def _read_standings(session: Session) -> dict:
+    """This month's cost and tokens (input + output) of every person with
+    usage, service accounts and deleted accounts left out: per id, and each
+    figure sorted for ranking."""
+    people = human_user_ids(session)
+    users = {
+        uid: (u["cost"], u["input_tokens"] + u["output_tokens"])
+        for uid, u in get_monthly_all_users_usage(session).items()
+        if uid in people
+    }
+    return {
+        "month": local_month_start(),
+        "at": time.monotonic(),
+        "users": users,
+        "cost": sorted(cost for cost, _ in users.values()),
+        "tokens": sorted(tokens for _, tokens in users.values()),
+    }
+
+
+def _month_standings(session: Session) -> dict:
+    """The month's standings, at most ``RANK_TTL_S`` old (per worker). While
+    one thread reads them again the others are answered from the ones at
+    hand, so a slow read never queues the pages behind it."""
+    global _standings
+    held = _standings
+    fresh = (
+        held is not None
+        and held["month"] == local_month_start()
+        and time.monotonic() - held["at"] < RANK_TTL_S
+    )
+    if fresh:
+        return held
+    if not _standings_refresh.acquire(blocking=False):
+        if held is not None and held["month"] == local_month_start():
+            return held
+        return _read_standings(session)  # nothing to answer from yet: read, keep nothing
+    try:
+        _standings = _read_standings(session)
+        return _standings
+    finally:
+        _standings_refresh.release()
+
+
+def get_month_rank(session: Session, user: User) -> dict:
+    """Where ``user`` stands this local month among the people who used the
+    gateway: ``{"by_cost": 5, "by_tokens": 8, "of": 120}``, 1 being the
+    highest; ``by_tokens`` counts input + output. ``{}`` for an account
+    without usage this month, and for a service account (only people are
+    ranked).
+
+    It is the account's own place and says nothing of anyone else: no name
+    and no other account's figure (the owner's decision: a rank, not a
+    leaderboard). People with the same figure share a place. Read through
+    ``aggregate`` like every monthly figure, and up to ``RANK_TTL_S``
+    behind (``_month_standings``)."""
+    if user.is_service_account:
+        return {}
+    standings = _month_standings(session)
+    mine = standings["users"].get(user.id)
+    if mine is None:
+        return {}
+
+    def place(ordered: list, value) -> int:
+        return len(ordered) - bisect_right(ordered, value) + 1
+
+    return {
+        "by_cost": place(standings["cost"], mine[0]),
+        "by_tokens": place(standings["tokens"], mine[1]),
+        "of": len(standings["users"]),
+    }
 
 
 def get_on_behalf_month(

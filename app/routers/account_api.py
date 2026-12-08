@@ -225,6 +225,7 @@ def usage_history(
     | `sources[]` | object | The same usage by the way it came in: `source`, its totals and its own `models` |
     | `sources[].source` | string | `own_key`, or `service_account` (an application that sent requests for this account) |
     | `sources[].service_account`, `description` | string | That application's name, and what an admin wrote about it. Absent for `own_key` / when not written |
+    | `month.rank` | object | The account's place this month among the people with usage: `by_cost`, `by_tokens` (input + output), both counted from 1, the highest, and `of`, how many people have usage. Absent without usage this month, and for a service account |
 
     **Limits and things to know**
 
@@ -234,6 +235,9 @@ def usage_history(
     - `today` and `month` leave out a cloud backend the account no longer has access to, as the dashboard
       does (`overflow` rows excepted); `days` counts everything, as the daily budget does.
     - Skip a `source` value you do not know: others may be added.
+    - `month.rank` is the account's own place and names nobody else. People with the same figure share a
+      place. It ranks people only (no service accounts), counts all of the account's usage of the month,
+      and is up to 5 minutes behind.
     - The prompt-cache counts start in 2026-12: usage from before then has them as 0, and so does a
       backend that reports none.
     - Answers when the budget is spent, and is never billed.
