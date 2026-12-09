@@ -350,59 +350,40 @@ systemctl --user restart llm-gateway
 
 ## 11. API token（選用）
 
-這不是切換的一部分，前面的步驟也不依賴它。它讓程式可以**在放 API key 的位置改送 Keycloak 核發的短期 access token**：模型 API（`/v1/*`、`/azure/v1/*`、`/aws/v1/*`）和帳號端點（`/v1/me` 等）都收。API key 照常可用，兩者並行。前提是登入已經換成 Keycloak（第 9 步）。
+不屬於切換登入的一部分，前面的步驟也不依賴它。它讓程式可以**在放 API key 的位置改送 Keycloak 的短期 access token**，用在模型 API（`/v1/*`、`/azure/v1/*`、`/aws/v1/*`）。API key 照常可用。前提是登入已經切到 Keycloak（第 9 步）。
 
-請求仍然算在這個人自己的帳號上，和用他的 key 完全一樣：同樣的每日額度、雲端權限、IP 白名單和帳單。不同的只有憑證：它幾分鐘後自己過期，由程式向 Keycloak 換新的。
+**Keycloak 不需要新增任何東西。** 這張 token 就是 gateway 自己的：第 2 步那個登入用 client `llm_gateway` 的 access token，而且這個人有第 3 步的 `read` 角色。gateway 驗它的方式和驗網頁登入完全一樣。沒有第二個 client，沒有要設定的 audience，也沒有 client scope。
 
-**如果 MCP gateway 的 client 已經建好**（[design/mcp-gateway.md](design/mcp-gateway.md) 的 `gateway-mcp`、`mcp-cli` 和 `mcp` client scope），Keycloak 不用再建任何東西，API 直接沿用：
+請求算在這個人自己的帳號上，和用 key 完全一樣：同樣的每日額度、雲端權限、IP 白名單和帳單。不同的只有憑證：它幾分鐘後自己過期，由程式向 Keycloak 更新。
 
-```bash
-API_TOKEN_ENABLED=true
-API_TOKEN_KEYCLOAK_CLIENT_ID=gateway-mcp   # 和 MCP_KEYCLOAK_CLIENT_ID 同一個 client
-API_TOKEN_ALLOWED_CLIENTS=mcp-cli          # 選用
-```
-
-程式用 `mcp-cli` 拿到的同一張 token，就能用模型 API、帳號端點和 `POST /mcp`。重啟後直接跳到下面第 6 步。這條捷徑的代價：給其中一邊的 token 在另一邊也有效，所以被信任用 MCP 的程式也能花這個人的額度，反過來也一樣。兩邊都是同一個人自己的程式，token 也只活幾分鐘；如果還是想分開，就照下面建 client。
-
-**否則**，在同一個 realm 多建兩個 client 和一個 client scope。登入用的 client（`llm_gateway`）不動：
-
-| 東西 | 類型 | 用途 |
-|---|---|---|
-| `gateway-api` | 不讓任何人登入的 client | 代表 API：token 必須寫著的 **audience** |
-| `gateway-cli` | 公開 client | 工具用它讓使用者登入 |
-| `llm-api` | 掛在 `gateway-cli` 上的 client scope | 把 `gateway-api` 放進 token 的 `aud`，並帶出這個人的 `read` / `admin` 角色 |
-
-刻意和 `llm_gateway` 分開。瀏覽器的 session 就是 `llm_gateway` 的 token；如果它也算 API token，瀏覽器裡的頁面只靠 cookie 就能呼叫模型。而能當成網頁登入的 token，可以在 `POST /auth/api-key` 換到永久的 API key。所以 `aud` 同時寫著 `llm_gateway` 的 API token，或由 `llm_gateway` 自己取得的，gateway 一律拒絕（403）。
-
-1. **`gateway-api`**：*Clients* → *Create client*。Client authentication **On**，所有流程**都不勾**。沒有人用它登入，gateway 也不需要它的密鑰。
-2. **client scope `llm-api`**：*Client scopes* → *Create client scope*，類型 *Default*。
-   - *Mappers* → *Configure a new mapper* → *Audience*：Included Client Audience = `gateway-api`，Add to access token **On**。
-   - *Mappers* → *User Client Role*：Token Claim Name = `resource_access.${client_id}.roles`，Multivalued **On**，Add to access token **On**。
-   - *Scope* 分頁 → *Assign role*：`llm_gateway` 的 `read` 和 `admin`。能用 dashboard 的人才能用 token，其他人不行。
-   - 如果登入用的 client 有第 4 步的部門 mapper，這裡也加同一個，這樣第一次用 token 的請求建立帳號時就帶著部門。
-3. **`gateway-cli`**：*Clients* → *Create client*。Client authentication **Off**（它跑在使用者的電腦上，保不住密鑰）。勾 Standard flow，*Proof Key for Code Exchange Code Challenge Method* 設 `S256`（Advanced 分頁），Valid redirect URIs 填 `http://localhost/callback` 和 `http://127.0.0.1/callback`；沒有瀏覽器的機器上的工具則用 *OAuth 2.0 Device Authorization Grant*。*Client scopes*：加入 `llm-api`（Default），**移除 `roles`**；保留 `profile`（它帶 `preferred_username`，也就是帳號名稱）。*Dedicated scope* → Full scope allowed **Off**。
-   - 移除 `roles` 才能讓 `llm_gateway` 不出現在 `aud`：那個 scope 的 *audience resolve* mapper 會把這個人有角色的 client 全部加進去。
-4. **看一張 token**：`gateway-cli` → *Client scopes* → *Evaluate*，選一個測試使用者，看 *Generated access token*。`aud` 必須是 `gateway-api`，而且**不能有** `llm_gateway`；`resource_access` 有 `llm_gateway: ["read"]`；`preferred_username` 是這個人在 gateway 的帳號名稱。
-5. **打開**：在 `.env` 設定後重啟 gateway：
+1. **打開**：在 `.env` 加上下面這行並重啟 gateway。只有這一個設定：
 
    ```bash
-   API_TOKEN_ENABLED=true
-   # API_TOKEN_KEYCLOAK_CLIENT_ID=gateway-api   # 預設值
-   API_TOKEN_ALLOWED_CLIENTS=gateway-cli        # 選用：只收這些程式取得的 token
+   API_KEYCLOAK_TOKEN_ENABLED=true
    ```
 
-   啟動時 log 會寫 `API tokens: accepted | audience=gateway-api ...`，或寫出為什麼不收。nginx 不用改：token 走的就是 key 的路。
-6. **試一次**，用測試使用者的真 token：
+   啟動時 log 會寫 `API tokens: accepted on the model API | client=llm_gateway`，或寫出為什麼不收。nginx 不用改：token 走的是 key 原本的路。
+2. **試一次**：用測試帳號真正簽過的 access token（第 7 步 *Evaluate* 顯示的 JSON 不算：它沒有簽章）：
 
    ```bash
-   curl https://<gateway>/v1/me -H "Authorization: Bearer $ACCESS_TOKEN"
+   curl https://<gateway>/v1/models -H "Authorization: Bearer $ACCESS_TOKEN"
    ```
 
-   `200` 並回傳這個人的額度。`401`：過期，或 `aud` 沒有 `gateway-api`。`403`：訊息會說是哪一種：沒有 `read` 角色、程式不在 `API_TOKEN_ALLOWED_CLIENTS` 裡、token 也能當成網頁登入（第 3 步的 `roles` scope 還在）、帳號被停用，或位址不在 IP 白名單內。
+   `200` 並回傳這個人的模型。`401`：過期、不是 access token，或不是發給 `llm_gateway` 的。`403`：訊息會說是哪一種：沒有 `read` 角色、帳號被停用、位址不在 IP 白名單內，或是別的網站的網頁送來的寫入請求。
+
+**程式怎麼拿到這張 token。** gateway 收的就是登入會收的那一種：access token（不是 ID token），發給 `llm_gateway`（`azp`）或 `aud` 裡有 `llm_gateway`，而且 `resource_access.llm_gateway.roles` 裡有 `read`。現在拿 token 去 `POST /auth/api-key` 換 key 的程式，手上已經有這張 token，可以直接送到模型 API。誰拿得到，要看第 2 步那個 client 的設定：
+
+| 誰 | 怎麼拿 |
+|---|---|
+| 從 gateway 同一個網域提供的網頁 | 不用做任何事：人已經登入，proxy 會把 session cookie 換成 token（nginx 範例的 `location /dashboard/v1/`） |
+| 能保管 client secret 的伺服器端程式 | 直接用 `llm_gateway` 讓人登入：把它的 callback 加進 *Valid redirect URIs*，或在 client 上勾選 *OAuth 2.0 Device Authorization Grant* |
+| 裝在使用者電腦上的工具 | 沒辦法保管 secret，而 `llm_gateway` 開了 client authentication。它要用現在呼叫 `POST /auth/api-key` 的那種方式取得；別的 client 發的 token，只有 `aud` 裡有 `llm_gateway` 而且帶著它的角色時才收 |
 
 要知道的事：
 
-- token 的效期是 realm 的 *Access Token Lifespan*（預設 5 分鐘；`gateway-cli` → *Advanced* 可以單獨設定）。gateway 用 realm 的簽章金鑰離線驗證，不會每次問 Keycloak，所以一個人在 Keycloak 被停用後，已經發出的 token 在過期前仍然有效。帳號在 gateway 被停用則立即拒絕。
-- 已經在串流的請求不會因為 token 過期而中斷：token 只在請求開始時檢查。
-- 這是給人用的。client credentials 的 token 不代表任何人，什麼都打不開；程式繼續用 service account 的 API key。
-- 要關掉就拿掉 `API_TOKEN_ENABLED` 並重啟。不論開關，key 都不受影響。
+- 瀏覽器的 session 就是這樣的一張 token。開了這個功能、又啟用 `location /dashboard/v1/` 那段時，gateway 同網域的網頁可以替登入中的人呼叫模型，算在他的額度上。別的網站的網頁送來的寫入請求會被拒絕（403）；用 API key 的請求不會被問這件事。
+- 在模型 API 上，token 的待遇和 key 一樣：IP 白名單照樣適用，帳號被停用就拒絕，不管 token 帶什麼角色。在帳號端點（`/v1/me` 等）上，同一張 token 本來就是登入，現在也還是，照 dashboard 的規則；那裡沒有任何改變。
+- token 的有效時間是 realm 的 *Access Token Lifespan*（預設 5 分鐘；client 的 *Advanced* 頁可以另外設）。gateway 用 realm 的簽章金鑰離線驗證，不會每次去問 Keycloak，所以人在 Keycloak 被停用後，已發出的 token 在過期前仍然有效。在 gateway 停用帳號則立刻生效。
+- 已經在串流的請求不會因為 token 過期被切斷：token 只在請求開始時檢查。
+- 這是給人用的。client-credentials token 沒有指向任何人，什麼都開不了；程式繼續用它的 service account 的 API key。
+- 要關掉就拿掉 `API_KEYCLOAK_TOKEN_ENABLED` 並重啟。不論開關，key 都不受影響。

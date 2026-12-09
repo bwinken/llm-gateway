@@ -134,13 +134,11 @@ OPENAPI_TAGS = [
      "models, usage, service accounts, client notices (with the model changes), client settings, and what a setup tool installed. "
      "`Authorization: Bearer` with the account's API key, or with the person's SSO access token (a browser frontend, "
      "through the proxy; a tool that signed in). Always about the caller's own account: `X-On-Behalf-Of` is refused here. "
-     "Never billed; what a terminal tool, a desktop window or a frontend is built against. Where the site has "
-     "switched API tokens on, a Keycloak access token for the API's audience is taken in the key's place and gets "
-     "the key's answer."},
+     "Never billed; what a terminal tool, a desktop window or a frontend is built against."},
     {"name": "v1", "description": "The unified inference API (OpenAI- and Anthropic-compatible): on-prem models, "
      "plus the Azure and AWS models the account may use. Also served without the /v1 prefix. By API key; where the "
-     "site has switched API tokens on (`API_TOKEN_ENABLED`, Keycloak only), also by a short-lived Keycloak access "
-     "token issued for the API's audience, for the person's own account."},
+     "site has switched API tokens on (`API_KEYCLOAK_TOKEN_ENABLED`, Keycloak only), also by the short-lived Keycloak "
+     "access token of the person's sign-in, for their own account."},
     {"name": "azure", "description": "Azure OpenAI only (`/azure/v1`). Needs Azure access."},
     {"name": "aws", "description": "AWS Bedrock only (`/aws/v1`). Needs AWS access."},
     {"name": "auth", "description": "Sign-in for a terminal tool: an SSO token for the account's API key."},

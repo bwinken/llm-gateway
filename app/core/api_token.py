@@ -1,42 +1,39 @@
 """
-API tokens: a short-lived Keycloak access token where an API key is taken.
+API tokens: a short-lived Keycloak access token where an API key is taken,
+on the model API.
 
-An API key has no expiry. A program that can sign its user in at Keycloak
-(a terminal tool, a desktop application) may send the access token it got
-instead: the token names the person, the gateway finds their account, and
-from there the request is that account's exactly as with its key (budget,
-cloud cap, concurrency, bill). Keys keep working beside it; nothing about a
-key changes.
+An API key has no expiry. A program that has its user's Keycloak access
+token (it signed the person in, or it is a backend that holds one) may send
+that token where the key goes: the token names the person, the gateway
+finds their account, and from there the request is that account's exactly
+as with its key (budget, cloud cap, IP allowlist, concurrency, bill). Keys
+keep working beside it; nothing about a key changes.
 
-Off unless ``API_TOKEN_ENABLED`` is on **and** sign-in is Keycloak
-(``SSO_PROVIDER=keycloak``): the accounts are the ones the web sign-in
-makes, under the same usernames.
+Which token. The gateway's own: an access token of the client people sign
+in to the gateway with (``KEYCLOAK_CLIENT_ID``), the one the web UI, the
+account endpoints and ``POST /auth/api-key`` already take. There is no
+client and no audience of its own for this (the owner's decision, 2026-12:
+one client for the gateway). It is checked by ``auth._decode_jwt``, the one
+SSO token check, and by nothing else.
 
-Which token. One whose ``aud`` names the API's own audience
-(``API_TOKEN_KEYCLOAK_CLIENT_ID``, ``gateway-api`` by default): a Keycloak
-client that stands for the model API and signs nobody in. That is what
-keeps it apart from the web sign-in's token, both ways:
+Off unless ``API_KEYCLOAK_TOKEN_ENABLED`` is on **and** sign-in is Keycloak
+(``SSO_PROVIDER=keycloak``). Off is exactly what was there before: the
+model API takes an API key and the sign-in's token is a wrong key there.
 
-- the web sign-in's token (``KEYCLOAK_CLIENT_ID``) is a browser's: the proxy
-  in front turns the session cookie into it. Were it an API token, a page in
-  that browser could spend the person's budget with nothing but the cookie;
-- an API token opens the model API and the account endpoints, as the key
-  does. It must not also pass as a web sign-in: that would trade it for the
-  key itself at ``POST /auth/api-key``, and a short-lived credential would
-  have bought a permanent one.
+What switching it on means, since the token is the web sign-in's:
 
-The MCP gateway's audience (``MCP_KEYCLOAK_CLIENT_ID``) is another matter,
-and the site's choice. Left apart (the default), a token for one opens
-nothing of the other. Set to the same client, one token a program obtained
-opens both, and the realm needs nothing new for this: the clients and the
-client scope made for the MCP gateway are the ones.
+- that token could already be traded for the account's permanent key at
+  ``POST /auth/api-key``, so it opens nothing its holder could not reach;
+- a browser's session is such a token once the proxy has traded the cookie
+  for it. A request by token is therefore refused when another site's page
+  sent it (``deps._api_token_account``, the check the account endpoints'
+  sign-in runs); a key never is.
 
-Who gets in is who gets into the web UI: the person holds the ``read`` (or
-``admin``) role of the web sign-in's client, read from this token
-(``resource_access``).
+Who gets in is who gets into the web UI: the ``read`` (or ``admin``) role of
+that client, which the token carries as its scopes.
 
 This module knows no request and no account: it says whether the feature is
-served, whether a value claims to be an API token, whether it verifies, and
+served, whether a value claims to be such a token, whether it verifies, and
 whether the person it names is let in. Finding the account and applying the
 key's rules (the IP allowlist, the daily limit) is ``deps._authenticate``.
 A token is never logged and never part of an answer.
@@ -55,13 +52,10 @@ from app.core.logger import logger
 _TRUE = frozenset({"1", "true", "on", "yes"})
 
 # Who may use the gateway at all, as on the web UI (``get_web_user`` with
-# ``scopes=["read"]``, which ``admin`` also satisfies): a role of the web
-# sign-in's client, which the API token must carry too.
+# ``scopes=["read"]``, which ``admin`` also satisfies).
 GATEWAY_ROLES = frozenset({"read", "admin"})
 
-# Why a token that verified for the API audience is still not let in.
-REFUSED_CLIENT = "client"            # signed in by a program API_TOKEN_ALLOWED_CLIENTS does not name
-REFUSED_WEB_SIGN_IN = "web_sign_in"  # it would also pass the web sign-in's check
+# Why a token that verified is still not let in.
 REFUSED_NO_READ = "no_read"          # the person lacks the gateway's read role
 
 
@@ -69,19 +63,11 @@ def settings() -> dict[str, Any]:
     """The API-token settings, read from the environment on each call."""
     kc = keycloak.settings()
     return {
-        "enabled": os.getenv("API_TOKEN_ENABLED", "").strip().lower() in _TRUE,
-        # The Keycloak client that stands for the API: the audience a token
-        # must carry. Nobody signs in with it.
-        "client_id": os.getenv("API_TOKEN_KEYCLOAK_CLIENT_ID", "").strip() or "gateway-api",
-        # The programs (Keycloak clients, the token's ``azp``) that may bring
-        # a person here. Empty: any client whose token has the audience.
-        "allowed_clients": [
-            c.strip() for c in os.getenv("API_TOKEN_ALLOWED_CLIENTS", "").split(",") if c.strip()
-        ],
+        "enabled": os.getenv("API_KEYCLOAK_TOKEN_ENABLED", "").strip().lower() in _TRUE,
         "issuer": kc["issuer"],
-        # The web sign-in's client (KEYCLOAK_CLIENT_ID): the gateway's own
-        # roles are its roles, and a person needs ``read`` there as on the web UI.
-        "sign_in_client": kc["client_id"],
+        # The client people sign in to the gateway with (KEYCLOAK_CLIENT_ID):
+        # the token is one of its own, or one that names it in ``aud``.
+        "client_id": kc["client_id"],
     }
 
 
@@ -91,18 +77,11 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
     key and nothing else, as before this existed."""
     s = s or settings()
     if not s["enabled"]:
-        return "API_TOKEN_ENABLED is not on"
+        return "API_KEYCLOAK_TOKEN_ENABLED is not on"
     if auth.sso_provider() != "keycloak":
         return "sign-in is not Keycloak (SSO_PROVIDER)"
     if not s["issuer"]:
         return "KEYCLOAK_ISSUER_URL is not set"
-    if s["client_id"] == s["sign_in_client"]:
-        # One client for both would make every web sign-in an API token: a
-        # browser's session cookie would then be enough to call a model.
-        return (
-            "API_TOKEN_KEYCLOAK_CLIENT_ID is the web sign-in's client (KEYCLOAK_CLIENT_ID): "
-            "it must be a client of its own"
-        )
     return None
 
 
@@ -118,22 +97,20 @@ def log_status() -> None:
         s = settings()
         reason = unavailable_reason(s)
         if reason is None:
-            logger.info(
-                "API tokens: accepted | audience={} allowed_clients={}",
-                s["client_id"], ",".join(s["allowed_clients"]) or "any",
-            )
+            logger.info("API tokens: accepted on the model API | client={}", s["client_id"])
         elif s["enabled"]:
-            logger.error("API tokens: API_TOKEN_ENABLED is on but none is accepted: {}", reason)
+            logger.error("API tokens: API_KEYCLOAK_TOKEN_ENABLED is on but none is accepted: {}", reason)
     except Exception as exc:
         logger.error("API tokens: the settings could not be read ({}); none is accepted", type(exc).__name__)
 
 
 def addressed(value: str, s: dict[str, Any] | None = None) -> bool:
-    """Whether ``value`` *says* it is an API token: a signed token's shape,
-    with the API audience in its ``aud``. Read without verification, and
-    never a reason to let anyone in: it only decides that the value is
-    checked as a token (``verify``) and not counted as a wrong API key.
-    Always False while the feature is off. Never raises."""
+    """Whether ``value`` *says* it is a token of the gateway's client: a
+    signed token's shape, with that client as its ``azp`` or in its ``aud``.
+    Read without verification, and never a reason to let anyone in: it only
+    decides that the value is checked as a token (``verify``) and not
+    counted as a wrong API key. Always False while the feature is off.
+    Never raises."""
     try:
         s = s or settings()
         if unavailable_reason(s) is not None:
@@ -142,38 +119,28 @@ def addressed(value: str, s: dict[str, Any] | None = None) -> bool:
         if len(parts) != 3 or not all(parts):
             return False
         claims = jwt.decode(value, options={"verify_signature": False})
-        return s["client_id"] in keycloak._audiences(claims)
+        return keycloak._issued_for(claims, s["client_id"])
     except Exception:
         return False
 
 
 def verify(token: str, s: dict[str, Any] | None = None) -> dict | None:
-    """The payload of a token the realm signed for the API audience, or
-    None: ``keycloak.decode_for``, the check the MCP gateway's audience gets
-    (signature with the realm's keys, issuer, expiry, an access token, the
-    audience in ``aud``). Blocking (the realm's keys may be read): never on
-    the event loop. None while the feature is off."""
+    """The payload of a token the web sign-in's check accepts (``sub``,
+    ``scopes``, ``display_name``, ``org_code``), or None:
+    ``auth._decode_jwt``, the one SSO token check (signature with the
+    realm's keys, issuer, expiry, an access token, issued for the gateway's
+    client). Blocking (the realm's keys may be read): never on the event
+    loop. None while the feature is off."""
     s = s or settings()
     if unavailable_reason(s) is not None:
         return None
-    return keycloak.decode_for(token, s["client_id"])
+    payload = auth._decode_jwt(token)  # module attribute: tests patch it
+    return payload if payload and payload.get("sub") else None
 
 
-def sign_in_refusal(payload: dict, s: dict[str, Any] | None = None) -> str | None:
+def sign_in_refusal(payload: dict) -> str | None:
     """Why the person a verified token names is not let in, or None.
-    ``payload`` is what ``verify`` returns.
-
-    The token must not also be a web sign-in, by the web sign-in's own test
-    (``keycloak._issued_for``: that client in ``aud``, or as the ``azp``):
-    such a token would be traded for the account's API key at
-    ``POST /auth/api-key``, and the browser's own token would call models.
-    """
-    s = s or settings()
-    client = payload.get("client") or ""
-    if s["allowed_clients"] and client not in s["allowed_clients"]:
-        return REFUSED_CLIENT
-    if s["sign_in_client"] in (payload.get("audiences") or ()) or client == s["sign_in_client"]:
-        return REFUSED_WEB_SIGN_IN
-    if not GATEWAY_ROLES & set((payload.get("roles") or {}).get(s["sign_in_client"], [])):
+    ``payload`` is what ``verify`` returns."""
+    if not GATEWAY_ROLES & set(payload.get("scopes") or ()):
         return REFUSED_NO_READ
     return None

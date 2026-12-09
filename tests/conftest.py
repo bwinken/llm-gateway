@@ -31,7 +31,7 @@ os.environ["UNUSED_KEY_MODE"] = ""
 os.environ["MCP_GATEWAY_ENABLED"] = ""
 # API tokens (a Keycloak token in the API key's place) too: off, a bearer value
 # is an API key and nothing else, unless a test turns them on.
-os.environ["API_TOKEN_ENABLED"] = ""
+os.environ["API_KEYCLOAK_TOKEN_ENABLED"] = ""
 
 from datetime import datetime, timedelta, timezone
 

@@ -509,7 +509,7 @@ curl -X POST https://your-gateway/auth/api-key -H "Authorization: Bearer $AUTHCE
 
 ## A short-lived token instead of the key
 
-Only where your site has switched it on (ask your administrator; it needs sign-in through Keycloak). A program that signs you in at Keycloak can send the **access token** it received wherever the API key goes, and never hold the key at all:
+Only where your site has switched it on (ask your administrator; it needs sign-in through Keycloak). A program that signs you in at Keycloak can send the **access token** it received to the model API, where the API key goes, and never hold the key at all:
 
 ```bash
 curl https://your-gateway/v1/chat/completions \
@@ -518,11 +518,11 @@ curl https://your-gateway/v1/chat/completions \
   -d '{"model": "your-model", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-- It works on every model route (`/v1/*`, `/azure/v1/*`, `/aws/v1/*`) and on the account endpoints (`/v1/me`, `/v1/usage`, ...), in `Authorization: Bearer` or in `x-api-key`. Your API key keeps working; use either.
+- It works on every model route (`/v1/*`, `/azure/v1/*`, `/aws/v1/*`), in `Authorization: Bearer` or in `x-api-key`. Your API key keeps working; use either.
 - The request is your own account's, exactly as with your key: the same models, daily limit, IP rules and bill.
-- The token must be one issued for the API (your administrator names the Keycloak client to sign in with). The token your browser session holds is not accepted here, and this token opens neither the dashboard nor `POST /auth/api-key`. Whether the same token also opens the MCP gateway is your site's choice.
+- The token is the one you sign in to the gateway with: an access token of the gateway's own Keycloak client (your administrator names it). It is the token the account endpoints (`/v1/me`, `/v1/usage`, ...) take as a sign-in and `POST /auth/api-key` gives your key for. A token of another application is not accepted.
 - It expires in minutes. The program renews it at Keycloak (its refresh token) and sends the new one; a request already streaming is not cut. Claude Code can run a command of yours that prints the current token (`apiKeyHelper` in its settings) instead of holding a fixed key.
-- `401` `Invalid or expired access token.`: renew it. `403`: you lack the gateway's `read` role, the program that signed you in is not accepted, the account is disabled, or your address is not allowed (the message says which).
+- `401` `Invalid or expired access token.`: renew it. `403`: you lack the gateway's `read` role, the account is disabled, your address is not allowed, or the request came from a page of another site (the message says which).
 - A first request creates your account, as a first visit to the dashboard does.
 
 ## Tool calling: pick the right client mode

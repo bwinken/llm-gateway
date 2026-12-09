@@ -8,8 +8,8 @@ so both arrive as ``Authorization: Bearer``). One route serves both.
 
 What is pinned here is how the sign-in is judged: the key keeps every rule
 it had, the SSO sign-in gets the web UI's rules, and the model API does not
-take the sign-in (a site may switch on API tokens, a Keycloak token of
-another audience in the key's place: ``tests/test_api_token.py``). What a signed-in person is shown is in
+take the sign-in (unless a site switches on API tokens: that token is then
+taken there in the key's place, ``tests/test_api_token.py``). What a signed-in person is shown is in
 ``tests/test_dashboard_api.py``."""
 
 from __future__ import annotations

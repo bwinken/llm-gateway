@@ -26,8 +26,8 @@ gw:ModelApi a owl:Class ;
         [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiToken ] ;
     rdfs:label "Model API"@en , "模型 API"@zh-TW ;
     skos:altLabel "/v1 inference"@en , "/azure/v1"@en , "/aws/v1"@en ;
-    rdfs:comment "The routes that call a model: billed, limited, routed to a backend. By API key, or by an API token in its place where a site has switched that on; the SSO sign-in's token is a 401 here."@en ,
-                 "會呼叫模型的路由：計費、受限制、分派到後端。收 API key，站台開啟時也收代替它的 API token；SSO 登入的 token 在這裡是 401。"@zh-TW ;
+    rdfs:comment "The routes that call a model: billed, limited, routed to a backend. By API key, or by an API token in its place where a site has switched that on (the sign-in's Keycloak token, judged as the key); otherwise a token is a 401 here."@en ,
+                 "會呼叫模型的路由：計費、受限制、分派到後端。收 API key，站台開啟時也收代替它的 API token（登入用的 Keycloak token，照 key 的規則）；沒開啟時 token 在這裡是 401。"@zh-TW ;
     gw:area "surfaces" ;
     gw:code "app/routers/v1_api.py" , "app/routers/azure_api.py" , "app/routers/aws_api.py" ;
     gw:route "POST /v1/chat/completions" , "POST /v1/messages" , "GET /v1/models" ;
@@ -38,12 +38,11 @@ gw:ModelApi a owl:Class ;
 gw:AccountEndpoints a owl:Class ;
     rdfs:subClassOf gw:Surface ,
         [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiKey ] ,
-        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiToken ] ,
         [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ;
     rdfs:label "Account endpoints"@en , "帳號端點"@zh-TW ;
     skos:altLabel "/v1/me, /v1/status, /v1/usage, ..."@en ;
-    rdfs:comment "What an account reads and reports about itself, the dashboard's data as JSON. By API key (or an API token in its place) or SSO sign-in; never billed; changed by addition only."@en ,
-                 "帳號讀取、回報自己的資訊，也就是 dashboard 的資料（JSON）。收 API key（或代替它的 API token）或 SSO 登入；不計費；只能新增不能改。"@zh-TW ;
+    rdfs:comment "What an account reads and reports about itself, the dashboard's data as JSON. By API key or SSO sign-in; never billed; changed by addition only."@en ,
+                 "帳號讀取、回報自己的資訊，也就是 dashboard 的資料（JSON）。收 API key 或 SSO 登入；不計費；只能新增不能改。"@zh-TW ;
     gw:area "surfaces" ;
     gw:code "app/routers/account_api.py" , "app/services/account_view.py" , "app/services/account_schema.py" ;
     gw:route "GET /v1/me" , "GET /v1/status" , "GET /v1/usage" ;

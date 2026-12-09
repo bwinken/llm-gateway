@@ -68,7 +68,7 @@ _TYPE_CAPABILITIES: dict[str, str] = {
 async def list_azure_models(user: User = Depends(require_azure_access)):
     """The Azure models the gateway serves, in OpenAI's list shape.
 
-    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. Where the site has switched API tokens on, a Keycloak access token issued for the API's audience is taken in the key's place, for the person's own account. The web sign-in's access token is not a credential here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Response**
 
@@ -123,7 +123,7 @@ async def azure_chat_completions(
 ):
     """Generate a reply to a conversation with a Azure model, in OpenAI's Chat Completions format.
 
-    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. Where the site has switched API tokens on, a Keycloak access token issued for the API's audience is taken in the key's place, for the person's own account. The web sign-in's access token is not a credential here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An OpenAI Chat Completions request (`model`, `messages`, `stream`, `tools`, ...).
 
@@ -171,7 +171,7 @@ async def azure_responses(
 ):
     """Generate a response with a Azure model, in OpenAI's Responses API format, passed straight through.
 
-    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. Where the site has switched API tokens on, a Keycloak access token issued for the API's audience is taken in the key's place, for the person's own account. The web sign-in's access token is not a credential here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An OpenAI Responses API request (`model`, `input`, ...). Forwarded as sent, sampling fields
     included, with `model` replaced by the deployment's name.
@@ -220,7 +220,7 @@ async def azure_messages(
 ):
     """Generate a reply to a conversation with a Azure model, in Anthropic's Messages format.
 
-    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. Where the site has switched API tokens on, a Keycloak access token issued for the API's audience is taken in the key's place, for the person's own account. The web sign-in's access token is not a credential here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An Anthropic Messages request (`model`, `max_tokens`, `messages`, `system`, `tools`,
     `stream`, ...).
@@ -276,7 +276,7 @@ async def azure_count_tokens(
 ):
     """Roughly how many input tokens a Messages request would be on a Azure model, without sending it.
 
-    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. Where the site has switched API tokens on, a Keycloak access token issued for the API's audience is taken in the key's place, for the person's own account. The web sign-in's access token is not a credential here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** The Anthropic Messages request to count (`model`, `messages`, `system`, `tools`, ...).
 

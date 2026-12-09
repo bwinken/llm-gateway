@@ -33,7 +33,6 @@ from app.core.timeutil import local_day_start_utc, seconds_until_local_midnight
 from app.models.schema import (
     UsageLog,
     User,
-    mark_api_token,
     mark_signed_in_by_sso,
     mask_api_key,
     set_request_tags,
@@ -416,13 +415,13 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
 
 
 def _api_token_account(
-    session: Session, tokens: list[str], other_keys: list[str], client_addr: str | None,
+    session: Session, tokens: list[str], other_keys: list[str], request: Request | None,
 ) -> User:
     """The account of the person an API token names
-    (``app/core/api_token.py``: a short-lived Keycloak access token sent
-    where the API key goes). ``tokens`` are the credentials that say they
-    are one; ``other_keys`` whatever else was sent, already known to be no
-    account's key.
+    (``app/core/api_token.py``: a short-lived Keycloak access token of the
+    gateway's own sign-in client, sent where the API key goes). ``tokens``
+    are the credentials that say they are one; ``other_keys`` whatever else
+    was sent, already known to be no account's key.
 
     From here the caller treats the account as it treats one found by its
     key: the disabled check, the IP allowlist, the daily limit. What is the
@@ -435,11 +434,15 @@ def _api_token_account(
     - who is let in is who is let into the web UI (the ``read`` role of the
       sign-in client), checked before ``auth._sync_user``, so nobody without
       it gets an account by sending a token;
+    - the token is the one a browser's session becomes at the proxy, so a
+      write another site's page sent is refused, as on the account
+      endpoints' sign-in. A key is never asked this: nothing ambient
+      carries it;
     - the account is found or made by ``auth._sync_user``, the one place an
       account is created, which refuses a service account's name.
     """
-    s = api_token.settings()
-    payload = next((p for p in (api_token.verify(t, s) for t in tokens) if p is not None), None)
+    client_addr = request.client.host if request is not None and request.client else None
+    payload = next((p for p in (api_token.verify(t) for t in tokens) if p is not None), None)
     if payload is None:
         if other_keys:
             auth_throttle.record_failure(client_addr, other_keys)
@@ -448,32 +451,25 @@ def _api_token_account(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired access token.",
         )
-    username, client = payload["sub"], payload.get("client") or ""
-    refused = api_token.sign_in_refusal(payload, s)
-    if refused == api_token.REFUSED_CLIENT:
-        logger.warning("API token rejected: client not accepted | user={} client={!r}", username, client)
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="The program that signed you in is not one this gateway accepts.",
-        )
-    if refused == api_token.REFUSED_WEB_SIGN_IN:
-        logger.error(
-            "API token rejected: the token would also pass as a web sign-in (client '{}') | user={} client={!r}. "
-            "Such a token is traded for the account's API key at POST /auth/api-key: the client that signs "
-            "people in for the API must be one of its own, and its tokens must not name '{}' in aud "
-            "(the 'roles' client scope's audience resolve mapper adds it).",
-            s["sign_in_client"], username, client, s["sign_in_client"],
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This token would also pass as a web sign-in. The realm's set-up for API tokens needs correcting.",
-        )
-    if refused is not None:
-        logger.warning("API token rejected: no 'read' role | user={} client={!r}", username, client)
+    username = str(payload["sub"])
+    if api_token.sign_in_refusal(payload) is not None:
+        logger.warning("API token rejected: no 'read' role | user={}", username)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: 'read' required.")
-    user = auth._sync_user(session, username, payload.get("display_name") or "", payload.get("org_code") or "")
-    mark_api_token(user)
-    return user
+    if request is not None:
+        headers = {name.lower(): value for name, value in request.headers.items()}
+        reason = cross_site_reason(request.method, headers)
+        if reason is not None:
+            logger.warning(
+                "Cross-site request refused | method={} path={} reason={} origin={!r} client={}",
+                request.method, request.url.path, reason, headers.get("origin", ""), client_addr or "-",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request refused.")
+    return auth._sync_user(
+        session,
+        username,
+        str(payload.get("display_name") or ""),
+        str(payload.get("org_id") or payload.get("org_code") or ""),
+    )
 
 
 def _authenticate(
@@ -502,10 +498,12 @@ def _authenticate(
     # `x-api-key: <key>` (Anthropic-style) for client compatibility.
     #
     # The key comes first, always. Only when no credential is an account's
-    # key, and API tokens are switched on, is one that says it is such a
-    # token checked as one (``_api_token_account``): a short-lived Keycloak
-    # access token standing in for the person's key. The account it names is
-    # then judged below like one found by its key.
+    # key, and API tokens are switched on, is one that says it is a token of
+    # the gateway's sign-in client checked as one (``_api_token_account``):
+    # a short-lived Keycloak access token standing in for the person's key.
+    # The account it names is then judged below like one found by its key.
+    # Only where a model is called (``acts_for``): on an account endpoint
+    # that same token is the person's sign-in (``get_account_user``).
     #
     # When both headers are present we try each in turn rather than picking
     # one and giving up — this matters for Claude Code, which may send both
@@ -551,14 +549,14 @@ def _authenticate(
                 if user is not None:
                     break
 
-            tokens = [c for c in candidates if api_token.addressed(c)] if user is None else []
+            tokens = [c for c in candidates if api_token.addressed(c)] if user is None and acts_for else []
             if tokens:
                 # Nothing is held while the token is verified: the realm's
                 # keys may be read over HTTP. The session opens a new
                 # transaction when it is used again.
                 session.close()
                 user = _api_token_account(
-                    session, tokens, [c for c in candidates if c not in tokens], client_addr,
+                    session, tokens, [c for c in candidates if c not in tokens], request,
                 )
             if user is None:
                 # Log a masked preview of every credential the client sent so
@@ -778,9 +776,9 @@ def get_current_user(
     ``daily_limit_usd``.
 
     Where API tokens are switched on (``app/core/api_token.py``), a Keycloak
-    access token issued for the API's audience is taken in the key's place,
-    and the account it names gets these same checks. The web sign-in's token
-    is still no credential here."""
+    access token of the gateway's sign-in client is taken in the key's
+    place, and the account it names gets these same checks. While they are
+    off, that token is no credential here."""
     return _authenticate(credentials, x_api_key, check_daily_limit=True, request=request)
 
 
@@ -791,10 +789,10 @@ def get_current_user(
 # browser asks with the person's SSO sign-in, which reaches the gateway as
 # the same ``Authorization: Bearer`` header (the proxy in front trades the
 # session cookie for the access token). Both are the account holder asking
-# about their own account, so these routes take either. The model API never
-# does: inference is authenticated by API key, or by an API token standing in
-# for it (``app/core/api_token.py``: a Keycloak token of another audience,
-# which these routes take too, as a key and not as a sign-in).
+# about their own account, so these routes take either. The model API takes
+# a key, and the sign-in's token only where the site switched API tokens on
+# (``app/core/api_token.py``): there it stands in for the key and is judged
+# by the key's rules, where here it is a sign-in and judged by the web UI's.
 
 # The scopes that let an account use the web UI at all (``get_web_user``
 # with ``scopes=["read"]``, which ``admin`` also satisfies).
@@ -898,12 +896,9 @@ def get_account_user(
     key, failure counted, so a token-shaped header is no way round the
     throttle.
 
-    An API token (``app/core/api_token.py``: a Keycloak token for the API's
-    own audience, where that is switched on) is neither of the two
-    sign-ins: it stands in for the key, so it goes where a key goes
-    (``_authenticate``) and gets the key's rules and the key's answer, not
-    the sign-in's. Which check a token gets is read from the audience it
-    names; each check then verifies it in full.
+    API tokens (``app/core/api_token.py``) change nothing here: the token
+    the model API then takes in a key's place is this same sign-in's, and on
+    these routes it stays a sign-in, with the web UI's rules and answer.
     """
     bearer = credentials.credentials if credentials is not None else ""
     if not bearer or not _looks_like_token(bearer):
@@ -912,10 +907,6 @@ def get_account_user(
     client_addr = request.client.host if request.client else None
     locked = auth_throttle.retry_after(client_addr) is not None
     if not locked and _is_api_key([bearer] + ([other_key] if other_key else [])):
-        return _authenticate(credentials, x_api_key, check_daily_limit=False, request=request, acts_for=False)
-    if api_token.addressed(bearer):
-        # An API token stands in for the key and is judged where a key is,
-        # by the key's rules: it is no sign-in, and the answer is the key's.
         return _authenticate(credentials, x_api_key, check_daily_limit=False, request=request, acts_for=False)
     payload = auth._decode_jwt(bearer)  # module attribute: tests patch it
     if payload and payload.get("sub"):

@@ -6,8 +6,9 @@ API key or by SSO sign-in.
 two modules so they are not mixed up:
 
 - ``v1_api.py``, the **model API**: inference. Billed, limited, routed to a
-  backend. By API key (or an API token standing in for it,
-  ``app/core/api_token.py``), never by the web sign-in.
+  backend. By API key; where the site has switched API tokens on
+  (``app/core/api_token.py``) also by the sign-in's Keycloak access token,
+  standing in for the key.
 - this one, the **account endpoints**: ``GET /v1/me`` (also ``/me``),
   ``/v1/status``, ``/v1/usage``, ``/v1/service-accounts``, ``/v1/notices``,
   ``/v1/settings``, and the two that write, ``POST /v1/notices/resolved``
@@ -21,9 +22,6 @@ Two kinds of client ask, and one route serves both
 - a program that is not a browser (a terminal tool, a status line), with
   the account's **API key**. It passes the IP allowlist like every API
   route.
-  Where the site has switched API tokens on (``app/core/api_token.py``),
-  such a program may send a Keycloak access token for the API's audience
-  in the key's place: it is judged as the key is and gets the key's answer.
 - a browser, with the person's **SSO sign-in**: a frontend of its own for
   the dashboard. The proxy in front trades the session cookie for the
   access token, so it arrives as the same ``Authorization: Bearer`` header.
@@ -57,7 +55,7 @@ from app.core.deps import (
     resolve_client_notices,
 )
 from app.core.logger import logger
-from app.models.schema import User, by_api_token, signed_in_by_sso
+from app.models.schema import User, signed_in_by_sso
 from app.services import account_schema, account_view, audit, client_events, client_settings
 
 # What every route here can answer besides its own answer, said once: the
@@ -65,8 +63,7 @@ from app.services import account_schema, account_view, audit, client_events, cli
 _COMMON_ERRORS: dict[int | str, dict] = {
     401: {"description": "No credential, or one the gateway does not know: an invalid API key, or an access "
                          "token that is expired or was not issued for this gateway."},
-    403: {"description": "The account is disabled; the API key (or the API token in its place) comes from an "
-                         "address the IP allowlist refuses; "
+    403: {"description": "The account is disabled; the API key comes from an address the IP allowlist refuses; "
                          "the request carries `X-On-Behalf-Of` (these routes answer about the credential's own "
                          "account); the access token lacks the `read` scope; or a write signed in by SSO came "
                          "from another site's page."},
@@ -406,7 +403,7 @@ def client_notices_resolved(
             or not all(isinstance(rule_id, str) and len(rule_id) <= 20 for rule_id in ids)
         ):
             raise HTTPException(status_code=400, detail="ids must be a list of notice ids, such as [\"CC001\"].")
-    via = "sso" if signed_in_by_sso(user) else "api_token" if by_api_token(user) else "api_key"
+    via = "sso" if signed_in_by_sso(user) else "api_key"
     audit.note_actor(user.username, via=via)
     try:
         resolved = resolve_client_notices(user, ids)

@@ -509,7 +509,7 @@ curl -X POST https://your-gateway/auth/api-key -H "Authorization: Bearer $AUTHCE
 
 ## 用短期 token 代替 key
 
-只有站台開啟這個功能時才能用（請問管理員；前提是登入已經走 Keycloak）。讓你在 Keycloak 登入的程式，可以在放 API key 的位置改送它拿到的 **access token**，完全不需要保存 key：
+只有站台開啟這個功能時才能用（請問管理員；前提是登入已經走 Keycloak）。讓你在 Keycloak 登入的程式，呼叫模型 API 時可以在放 API key 的位置改送它拿到的 **access token**，完全不需要保存 key：
 
 ```bash
 curl https://your-gateway/v1/chat/completions \
@@ -518,11 +518,11 @@ curl https://your-gateway/v1/chat/completions \
   -d '{"model": "your-model", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-- 所有模型路由（`/v1/*`、`/azure/v1/*`、`/aws/v1/*`）和帳號端點（`/v1/me`、`/v1/usage` 等）都收，放在 `Authorization: Bearer` 或 `x-api-key` 都可以。你的 API key 照常可用，兩種擇一。
+- 所有模型路由（`/v1/*`、`/azure/v1/*`、`/aws/v1/*`）都收，放在 `Authorization: Bearer` 或 `x-api-key` 都可以。你的 API key 照常可用，兩種擇一。
 - 請求算在你自己的帳號上，和用 key 完全一樣：同樣的模型、每日額度、IP 規則和帳單。
-- token 必須是發給 API 的（管理員會告訴你要用哪個 Keycloak client 登入）。瀏覽器 session 的 token 在這裡不收；這種 token 也打不開 dashboard 和 `POST /auth/api-key`。同一張 token 能不能也用在 MCP gateway，看站台的設定。
+- 這張 token 就是你登入 gateway 用的那一種：gateway 自己那個 Keycloak client 的 access token（管理員會告訴你是哪一個）。帳號端點（`/v1/me`、`/v1/usage` 等）把它當登入，`POST /auth/api-key` 也是用它換 key。別的應用程式的 token 不收。
 - 它幾分鐘就過期。程式向 Keycloak 換新（用 refresh token）後送新的；已經在串流的請求不會被中斷。Claude Code 可以改成執行你指定的指令來取得目前的 token（設定裡的 `apiKeyHelper`），不必寫死一把 key。
-- `401` `Invalid or expired access token.`：換新的 token。`403`：你沒有 gateway 的 `read` 角色、讓你登入的程式不被接受、帳號被停用，或你的位址不允許（訊息會說明是哪一種）。
+- `401` `Invalid or expired access token.`：換新的 token。`403`：你沒有 gateway 的 `read` 角色、帳號被停用、你的位址不允許，或請求是從別的網站的網頁送來的（訊息會說明是哪一種）。
 - 第一次請求會建立帳號，和第一次開 dashboard 一樣。
 
 ## Tool calling：選對 client 模式
