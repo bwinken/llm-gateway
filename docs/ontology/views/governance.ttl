@@ -102,3 +102,12 @@ gw:cq.governance.applications a owl:NamedIndividual , gw:CompetencyQuestion ;
         SELECT ?answer WHERE { ?app a gw:Application ; rdfs:label ?answer . }
     """ ;
     gw:expects "claude-code" , "codex-cli" , "roo-code" .
+
+gw:q.governance.mcp-data a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.governance ;
+    rdfs:label "Which applications' data can an AI agent read for a person through the MCP gateway, and what decides it?"@en ,
+        "AI agent 可以透過 MCP gateway 替一個人讀到哪些應用程式的資料？由什麼決定？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:McpSource , gw:McpSourceTool , gw:TokenExchange ;
+    gw:answeredBy "docs/mcp-gateway/design.md" , "docs/mcp-gateway/how-it-works.md" ;
+    gw:caution "The person's Keycloak client roles decide which data sources they can find and call; what they may read inside an application stays that application's decision, made on a token that names the person. The gateway keeps no permission table of its own. So far no application is behind it. A tool's result is not screened: the guardrail looks at local model traffic only."@en ,
+        "這個人在 Keycloak 的 client role 決定他找得到、叫得動哪些資料來源；在應用程式裡能讀什麼仍由那個應用程式決定，依據是一張寫著這個人是誰的 token。gateway 自己沒有權限表。目前後面還沒有任何應用程式。工具的結果不經過檢查：guardrail 只看地端模型的流量。"@zh-TW .

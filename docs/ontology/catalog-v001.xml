@@ -10,6 +10,7 @@
     <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/client-governance.ttl" uri="client-governance.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/security-and-ops.ttl" uri="security-and-ops.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/surfaces.ttl" uri="surfaces.ttl"/>
+    <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/mcp.ttl" uri="mcp.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/code.ttl" uri="code.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/relations.ttl" uri="relations.ttl"/>
     <uri name="https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/alignments.ttl" uri="alignments.ttl"/>

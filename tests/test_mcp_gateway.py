@@ -345,6 +345,16 @@ class TestMessages:
         body = _call(client, "resources/list").json()
         assert body["error"]["code"] == mcp_gateway.METHOD_NOT_FOUND and body["id"] == 1
 
+    def test_the_methods_answered_are_the_ones_the_module_names(self, client, mcp_env):
+        # mcp_gateway.METHODS is what docs/ontology lists as answered: each
+        # must be, and a method beside them (resources, prompts) must not.
+        assert mcp_gateway.METHODS == ("initialize", "ping", "tools/list", "tools/call")
+        for method in mcp_gateway.METHODS:
+            params = {"name": META[1]} if method == "tools/call" else None
+            assert "result" in _call(client, method, params).json(), method
+        for method in ("resources/list", "prompts/list", "sampling/createMessage", "tools"):
+            assert _call(client, method).json()["error"]["code"] == mcp_gateway.METHOD_NOT_FOUND, method
+
     def test_a_body_that_is_not_json(self, client, mcp_env):
         r = client.post("/mcp", content=b"{not json", headers={**_bearer(), "Content-Type": "application/json"})
         assert r.status_code == 400 and r.json()["error"]["code"] == mcp_gateway.PARSE_ERROR

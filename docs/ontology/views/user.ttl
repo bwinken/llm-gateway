@@ -141,3 +141,13 @@ gw:cq.user.my-account a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:expects "holds exactly 1 API key" , "has cloud access exactly 1 Cloud access" , "in department at most 1 Department" ;
     gw:caution "One key: regenerating it replaces it on every machine, so run the key patch on each."@en ,
         "只有一把 key：重新產生後每台機器上的都會失效，所以每台都要重新套用 key patch。"@zh-TW .
+
+gw:q.user.mcp a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.user ;
+    rdfs:label "How do I connect Claude Code to the company's tools, and what will I find there?"@en ,
+        "我要怎麼讓 Claude Code 連上公司的工具？連上之後找得到什麼？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:McpMetaTool , gw:McpSource ;
+    gw:answeredAt "POST /mcp" ;
+    gw:answeredBy "docs/mcp-gateway/connect-claude-code.md" ;
+    gw:caution "Only where the site has switched it on. One entry and one sign-in at Keycloak; no API key. The tool list is always the gateway's three: you find a tool and then call it, and you find only tools of the data sources you hold a role in. So far the only source is the gateway's own diagnostics."@en ,
+        "只有站台開啟時才能用。加一筆設定、在 Keycloak 登入一次；不用 API key。工具清單固定是 gateway 的三個：先找工具、再呼叫，而且只找得到你有角色的資料來源的工具。目前唯一的資料來源是 gateway 自己的診斷工具。"@zh-TW .

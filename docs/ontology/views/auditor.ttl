@@ -102,3 +102,12 @@ gw:cq.auditor.actors a owl:NamedIndividual , gw:CompetencyQuestion ;
         }
     """ ;
     gw:expects "Account" , "Scheduled job" .
+
+gw:q.auditor.mcp-calls a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.auditor ;
+    rdfs:label "Is a tool call through the MCP gateway recorded, and with what?"@en ,
+        "經由 MCP gateway 的工具呼叫有沒有紀錄？記了什麼？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:McpTool ;
+    gw:answeredBy "docs/mcp-gateway/design.md" , "app/services/mcp_gateway.py" ;
+    gw:caution "So far a line in the gateway's log only, one per call: the user, the program that signed them in, a tool name the gateway knows and whether it succeeded. Never the arguments or the result. No row in the audit log and no table of its own yet (planned with the admin page); nothing is billed, so the usage record holds none of it either."@en ,
+        "目前只有 gateway log 裡的一行，每次呼叫一行：使用者、登入用的程式、gateway 認得的工具名稱、成功與否。不記參數，也不記結果。稽核紀錄裡沒有，也還沒有自己的表（和管理頁一起規劃）；不計費，所以用量紀錄裡也沒有。"@zh-TW .

@@ -94,3 +94,15 @@ gw:cq.developer.rules a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:expects "Account" , "Usage row" , "Service account" , "Peak overflow" , "Model API" , "Client event" ;
     gw:caution "A new rule worth asking about goes here as a restriction in the class's area file; tests/test_ontology.py checks it fits its relation."@en ,
         "值得問的新規則，寫成類別所在區塊檔案裡的限制；tests/test_ontology.py 會檢查它符合關係的 domain 和 range。"@zh-TW .
+
+gw:cq.developer.mcp-modules a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.developer ;
+    rdfs:label "Which modules implement the MCP gateway?"@en ,
+        "MCP gateway 由哪些模組實作？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:Module ;
+    gw:sparql """
+        SELECT ?answer WHERE { gw:McpGateway gw:implementedIn ?module . ?module gw:path ?answer . }
+    """ ;
+    gw:expects "app/routers/mcp_api.py" , "app/services/mcp_gateway.py" , "app/core/keycloak.py" , "app/services/mcp_preflight.py" ;
+    gw:caution "mcp_gateway knows no request, router, billing or deps; mcp_api authenticates and answers. What a caller may use is read in one place, sources_for / catalog_for: the next data source is added there."@en ,
+        "mcp_gateway 不認得 request、router、billing 和 deps；mcp_api 負責驗證和回應。呼叫者能用什麼只在一處讀取：sources_for / catalog_for，下一個資料來源就加在那裡。"@zh-TW .

@@ -19,6 +19,7 @@
                 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/client-governance.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/security-and-ops.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/surfaces.ttl> ,
+                <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/mcp.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/code.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/relations.ttl> ,
                 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/alignments.ttl> ,

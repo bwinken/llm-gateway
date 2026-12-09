@@ -1,0 +1,108 @@
+# MCP: what is behind the MCP gateway's endpoint: the tools a client is listed, the data sources and their tools, the token exchange, the protocol.
+# Part of the gateway's ontology: open gateway.ttl (README.md says how).
+
+@prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/mcp.ttl> a owl:Ontology ;
+    rdfs:label "LLM Gateway: MCP"@en , "LLM Gateway：MCP"@zh-TW ;
+    rdfs:comment "What is behind the MCP gateway's endpoint: the tools a client is listed, the data sources and their tools, the token exchange, the protocol. The endpoint itself (gw:McpGateway) is a surface, in surfaces.ttl."@en ,
+                 "MCP gateway 端點後面的東西：client 看得到的工具、資料來源與它們的工具、token 交換、協定。端點本身（gw:McpGateway）是一個入口，在 surfaces.ttl。"@zh-TW ;
+    owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
+
+gw:McpTool a owl:Class ;
+    owl:disjointUnionOf ( gw:McpMetaTool gw:McpSourceTool ) ;
+    rdfs:label "MCP tool"@en , "MCP 工具"@zh-TW ;
+    rdfs:comment "A tool the MCP gateway knows, named <server>__<tool> (gateway__ is the gateway's own). It is one of two kinds: one of the few a client is listed, or a tool of a data source, which a client reaches through those."@en ,
+                 "MCP gateway 認得的工具，名稱是 <server>__<tool>（gateway__ 是 gateway 自己的）。分兩種：client 看得到的那幾個，或某個資料來源的工具（client 要經由前者才用得到）。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:code "app/services/mcp_gateway.py" ;
+    gw:doc "docs/architecture.md#mcp-gateway-appservicesmcp_gatewaypy" ;
+    gw:test "tests/test_mcp_gateway.py" ;
+    gw:caution "A tool call logs the user, the signing-in program, a tool name the gateway knows (an unknown one as 'unknown') and whether it succeeded: never its arguments or its result. A tool name is never a Prometheus label, and nothing is billed."@en ,
+               "工具呼叫的 log 只有使用者、登入用的程式、gateway 認得的工具名稱（不認得的寫 unknown）和成功與否：不記參數，也不記結果。工具名稱不會成為 Prometheus label，也不計費。"@zh-TW .
+
+gw:McpMetaTool a owl:Class ;
+    rdfs:subClassOf gw:McpTool ;
+    rdfs:label "MCP meta-tool"@en , "MCP meta-tool"@zh-TW ;
+    skos:altLabel "the gateway's own tools"@en , "找工具與呼叫工具"@zh-TW ;
+    rdfs:comment "One of the gateway's own tools, the only entries of tools/list and the same however many data sources there are: find a tool (gateway__search_tools), list the data sources (gateway__list_sources), call a tool that was found (gateway__call_tool)."@en ,
+                 "gateway 自己的工具，tools/list 裡只有它們，資料來源再多也是這幾個：找工具（gateway__search_tools）、列資料來源（gateway__list_sources）、呼叫找到的工具（gateway__call_tool）。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:code "app/services/mcp_gateway.py" ;
+    gw:doc "docs/mcp-gateway/how-it-works.md#找工具階段-2" ;
+    gw:test "tests/test_mcp_gateway.py" ;
+    gw:notToConfuseWith gw:McpSourceTool ;
+    gw:caution "A client's permission prompt sees only gateway__call_tool, whatever tool it calls. A tool that is not there and arguments a tool refuses are results with isError, which the model reads, not JSON-RPC errors."@en ,
+               "client 的權限提示只看得到 gateway__call_tool，分不出它呼叫的是哪個工具。找不到的工具、被工具拒絕的參數，回的是帶 isError 的結果（模型讀得到），不是 JSON-RPC 錯誤。"@zh-TW .
+
+gw:McpSourceTool a owl:Class ;
+    rdfs:subClassOf gw:McpTool ,
+        [ a owl:Restriction ; owl:onProperty gw:ofSource ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:McpSource ] ,
+        [ a owl:Restriction ; owl:onProperty gw:calledThrough ; owl:allValuesFrom gw:McpMetaTool ] ;
+    rdfs:label "Data source tool"@en , "資料來源的工具"@zh-TW ;
+    skos:altLabel "downstream tool"@en , "下游的工具"@zh-TW ;
+    rdfs:comment "A tool of a data source. Never an entry of tools/list: a model finds it with gateway__search_tools and calls it with gateway__call_tool. So far these are the gateway's own two diagnostic tools (gateway__whoami, gateway__exchange_check)."@en ,
+                 "某個資料來源的工具。不會出現在 tools/list：模型用 gateway__search_tools 找到它，再用 gateway__call_tool 呼叫。目前只有 gateway 自己的兩個診斷工具（gateway__whoami、gateway__exchange_check）。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:setting "MCP_DIAGNOSTIC_TOOLS" ;
+    gw:code "app/services/mcp_gateway.py" ;
+    gw:doc "docs/mcp-gateway/how-it-works.md#呼叫工具階段-2" ;
+    gw:test "tests/test_mcp_gateway.py" ;
+    gw:caution "A tool of a source the caller may not use is answered exactly like a tool that does not exist."@en ,
+               "呼叫者不能用的資料來源的工具，回應和不存在的工具完全一樣。"@zh-TW .
+
+gw:McpSource a owl:Class ;
+    rdfs:label "MCP data source"@en , "MCP 資料來源"@zh-TW ;
+    skos:altLabel "downstream MCP"@en , "下游 MCP"@zh-TW ;
+    rdfs:comment "One MCP server behind the gateway: an application's, its own process, or the gateway itself. A person may use a source they hold a Keycloak client role in. So far the only one is the gateway's own (id gateway); the registry of applications (mcp_servers.toml) and the forwarding to them are not built."@en ,
+                 "gateway 後面的一個 MCP server：某個應用程式自己的獨立 process，或 gateway 自己。一個人能用他在 Keycloak 有 client role 的資料來源。目前只有 gateway 自己這一個（代號 gateway）；應用程式的登記表（mcp_servers.toml）和轉發都還沒做。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:code "app/services/mcp_gateway.py" ;
+    gw:doc "docs/mcp-gateway/downstream.md#下游登記表" ;
+    gw:test "tests/test_mcp_gateway.py" ;
+    gw:notToConfuseWith gw:Application ;
+    gw:caution "Whatever finds, names or calls a tool reads mcp_gateway.sources_for / catalog_for, the one place that says what a caller may use; a source the caller holds no role in appears nowhere, not even in a description."@en ,
+               "找工具、列來源、呼叫工具都讀 mcp_gateway.sources_for / catalog_for，那是唯一決定呼叫者能用什麼的地方；沒有角色的資料來源不會以任何形式出現，連說明文字裡也沒有。"@zh-TW .
+
+gw:TokenExchange a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:exchangedFrom ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:SsoSignIn ] ;
+    rdfs:label "Token exchange"@en , "Token 交換"@zh-TW ;
+    skos:altLabel "RFC 8693"@en , "token 2"@en ;
+    rdfs:comment "What the gateway asks of Keycloak before it calls an application for a person (RFC 8693): as the gateway's own client, with its secret, the caller's access token for a token whose audience is that application. So far only the diagnostic tool gateway__exchange_check and the preflight ask for one: no application is called yet."@en ,
+                 "gateway 代某個人呼叫應用程式之前向 Keycloak 要的東西（RFC 8693）：以 gateway 自己的 client 和它的密鑰，拿呼叫者的 access token 換一張 audience 是那個應用程式的 token。目前只有診斷工具 gateway__exchange_check 和 preflight 會換：還沒有呼叫任何應用程式。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:setting "KEYCLOAK_CLIENT_SECRET" , "MCP_KEYCLOAK_TOKEN_URL" ;
+    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_preflight.py" ;
+    gw:doc "docs/mcp-gateway/how-it-works.md#兩張-token" ;
+    gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_preflight.py" ;
+    gw:notToConfuseWith gw:KeyForToken , gw:ApiToken ;
+    gw:caution "The caller's own token is never forwarded to an application (token passthrough). Neither token, nor the client secret, is logged or part of an answer; a failure to reach Keycloak is told by its exception type only. The call to Keycloak runs on a small thread pool of its own, so a slow Keycloak cannot hold up another endpoint."@en ,
+               "呼叫者自己的 token 絕不轉給應用程式（token passthrough）。兩張 token 和 client 密鑰都不寫進 log，也不出現在回應裡；連不上 Keycloak 時只說例外的型別。對 Keycloak 的呼叫用自己的小執行緒池，Keycloak 變慢不會拖住別的端點。"@zh-TW .
+
+gw:McpMethod a owl:Class ;
+    rdfs:label "MCP method"@en , "MCP 方法"@zh-TW ;
+    rdfs:comment "A JSON-RPC method of the MCP protocol that the gateway answers (mcp_gateway.METHODS): tools only, so no resources, prompts or sampling. Any other method is 'Method not found'."@en ,
+                 "gateway 會回應的 MCP 協定 JSON-RPC 方法（mcp_gateway.METHODS）：只有 tools，沒有 resources、prompts、sampling。其他方法一律回 Method not found。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:code "app/services/mcp_gateway.py" , "app/routers/mcp_api.py" ;
+    gw:doc "docs/mcp-gateway/connect-web.md#協定" ;
+    gw:test "tests/test_mcp_gateway.py" ;
+    gw:caution "Stateless: one JSON answer per POST, no session id, no event stream and no batch; a notification gets 202 and no body."@en ,
+               "無狀態：每個 POST 一個 JSON 回應，沒有 session id、沒有事件串流、不收批次；notification 回 202、沒有內容。"@zh-TW .
+
+gw:McpProtocolVersion a owl:Class ;
+    rdfs:label "MCP protocol version"@en , "MCP 協定版本"@zh-TW ;
+    rdfs:comment "A revision of the MCP specification the gateway speaks (mcp_gateway.PROTOCOL_VERSIONS). initialize answers the one the client asked for when it is one of them, else the newest."@en ,
+                 "gateway 支援的 MCP 規格版本（mcp_gateway.PROTOCOL_VERSIONS）。client 要求的版本在其中時 initialize 就回那一個，否則回最新的。"@zh-TW ;
+    gw:area "mcp" ;
+    gw:code "app/services/mcp_gateway.py" ;
+    gw:doc "docs/mcp-gateway/connect-web.md#協定" ;
+    gw:test "tests/test_mcp_gateway.py" ;
+    gw:notToConfuseWith gw:ApiVersion ;
+    gw:caution "Not an API version of the gateway: /mcp is beta, outside the v1 promise, and not in GET /v1/version."@en ,
+               "不是 gateway 的 API 版本：/mcp 是 beta，不在 v1 的承諾內，也不在 GET /v1/version 裡。"@zh-TW .

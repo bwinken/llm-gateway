@@ -96,7 +96,8 @@ gw:KeyForToken a owl:Class ;
 gw:McpGateway a owl:Class ;
     rdfs:subClassOf gw:Surface ,
         [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:someValuesFrom gw:SsoSignIn ] ,
-        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ;
+        [ a owl:Restriction ; owl:onProperty gw:accepts ; owl:allValuesFrom gw:SsoSignIn ] ,
+        [ a owl:Restriction ; owl:onProperty gw:listsTool ; owl:allValuesFrom gw:McpMetaTool ] ;
     rdfs:label "MCP gateway"@en , "MCP gateway"@zh-TW ;
     skos:altLabel "POST /mcp"@en , "MCP router"@en ;
     rdfs:comment "Beta, off by default: one MCP endpoint for every MCP client, in front of the MCP servers of other applications. By a Keycloak access token issued for the gateway's own client, the web sign-in's token (MCP has no client of its own), of a person who holds the gateway's read role (who may use the dashboard may use it); a client is listed three tools of the gateway's own (find a tool, list the data sources, call a tool that was found), and so far the one data source behind them is its own two diagnostic tools: it forwards to no application."@en ,

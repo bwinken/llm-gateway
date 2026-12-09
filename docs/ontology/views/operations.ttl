@@ -110,3 +110,19 @@ gw:cq.operations.leases a owl:NamedIndividual , gw:CompetencyQuestion ;
         SELECT ?answer WHERE { ?endpoint a gw:Endpoint ; gw:concurrencyLimited true ; rdfs:label ?answer . }
     """ ;
     gw:expects "POST chat/completions" , "POST responses" , "POST messages" .
+
+gw:cq.operations.mcp-sources a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.operations ;
+    gw:exact true ;
+    rdfs:label "Which data sources does the code put behind the MCP gateway, and which tools does each hold?"@en ,
+        "程式本身在 MCP gateway 後面放了哪些資料來源？各有哪些工具？"@zh-TW ;
+    gw:involves gw:McpSource , gw:McpSourceTool ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            ?tool a gw:McpSourceTool ; rdfs:label ?t ; gw:ofSource ?source . ?source rdfs:label ?s .
+            BIND(CONCAT(?s, ": ", ?t) AS ?answer)
+        }
+    """ ;
+    gw:expects "gateway: gateway__whoami" , "gateway: gateway__exchange_check" ;
+    gw:caution "The gateway's own diagnostic source, there to test the Keycloak set-up from a real client; MCP_DIAGNOSTIC_TOOLS=false takes it away. An application registered behind the gateway would be configuration, not code, and is not built."@en ,
+        "這是 gateway 自己的診斷用資料來源，用來從真的 client 驗證 Keycloak 的設定；MCP_DIAGNOSTIC_TOOLS=false 會把它拿掉。登記在 gateway 後面的應用程式會是設定而不是程式碼，而且還沒做。"@zh-TW .

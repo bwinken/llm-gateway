@@ -39,7 +39,7 @@ gw:q.integrator.mcp a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.integrator ;
     rdfs:label "How does an MCP client (a coding agent, a desktop app) connect to the gateway?"@en ,
         "MCP client（coding agent、桌面程式）要怎麼連上 gateway？"@zh-TW ;
-    gw:involves gw:McpGateway , gw:SsoSignIn ;
+    gw:involves gw:McpGateway , gw:SsoSignIn , gw:McpMetaTool ;
     gw:answeredAt "POST /mcp" , "GET /.well-known/oauth-protected-resource/mcp" ;
     gw:answeredBy "docs/mcp-gateway/connect-claude-code.md" , "docs/mcp-gateway/connect-web.md" ;
     gw:caution "Beta. The client signs the person in at Keycloak itself (it learns where from the 401) and sends that access token; an API key is not accepted. Stateless: one JSON answer per POST, no event stream."@en ,
@@ -178,3 +178,49 @@ gw:cq.integrator.one-event a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:expects "reported by exactly 1 Account" , "event type exactly 1 Client event type" , "component kind exactly 1 Component kind" , "on machine exactly 1 Machine" ;
     gw:caution "One event is one thing done to one component on one machine: send one per component, not a list."@en ,
         "一個事件是對一台機器上的一個元件做的一件事：每個元件各送一個事件，不要送清單。"@zh-TW .
+
+gw:q.integrator.mcp-downstream a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.integrator ;
+    rdfs:label "What must my application's MCP server keep to, to stand behind the gateway?"@en ,
+        "我的應用程式的 MCP server 要接到 gateway 後面，必須遵守什麼？"@zh-TW ;
+    gw:involves gw:McpSource , gw:McpSourceTool , gw:TokenExchange ;
+    gw:answeredBy "docs/mcp-gateway/downstream.md" ;
+    gw:caution "Not built yet: no application is registered or forwarded to. The contract as designed: a remote MCP server of its own process, stateless, tools only, the same tool list for everyone; it verifies a Keycloak token whose audience is itself (never the caller's own token, which it is never sent) and accepts connections from the gateway only."@en ,
+        "還沒做：目前沒有登記或轉發到任何應用程式。設計上的契約：獨立 process 的 remote MCP server，無狀態、只有 tools、對所有人同一份工具清單；它驗證 audience 是自己的 Keycloak token（不會收到呼叫者自己的那張），而且只接受 gateway 的連線。"@zh-TW .
+
+gw:cq.integrator.mcp-tools-listed a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    gw:exact true ;
+    rdfs:label "Which tools does an MCP client see in tools/list?"@en ,
+        "MCP client 在 tools/list 看得到哪些工具？"@zh-TW ;
+    gw:involves gw:McpMetaTool , gw:McpGateway ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?tool a gw:McpMetaTool ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "gateway__search_tools" , "gateway__list_sources" , "gateway__call_tool" ;
+    gw:caution "The same three whatever is behind the gateway: an application's tool is found with the first and called with the last, never listed. A client that checks arguments against inputSchema checks only these three's."@en ,
+        "不管 gateway 後面接了什麼都是這三個：應用程式的工具用第一個找、用最後一個呼叫，不會列出來。會依 inputSchema 檢查參數的 client，檢查的只有這三個的。"@zh-TW .
+
+gw:cq.integrator.mcp-methods a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    gw:exact true ;
+    rdfs:label "Which MCP methods does the gateway answer?"@en ,
+        "gateway 回應哪些 MCP 方法？"@zh-TW ;
+    gw:involves gw:McpMethod , gw:McpGateway ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?method a gw:McpMethod ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "initialize" , "ping" , "tools/list" , "tools/call" ;
+    gw:caution "Tools only: resources, prompts and sampling are 'Method not found'. One message per POST and one JSON answer: no session id, no event stream (GET /mcp is a 405), no batch."@en ,
+        "只有 tools：resources、prompts、sampling 都回 Method not found。每個 POST 一個訊息、一個 JSON 回應：沒有 session id、沒有事件串流（GET /mcp 是 405）、不收批次。"@zh-TW .
+
+gw:cq.integrator.mcp-protocol a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.integrator ;
+    gw:exact true ;
+    rdfs:label "Which MCP protocol versions does the gateway speak?"@en ,
+        "gateway 支援哪些 MCP 協定版本？"@zh-TW ;
+    gw:involves gw:McpProtocolVersion ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?version a gw:McpProtocolVersion ; rdfs:label ?answer . }
+    """ ;
+    gw:expects "2025-11-25" , "2025-06-18" , "2025-03-26" .

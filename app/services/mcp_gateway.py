@@ -56,6 +56,9 @@ from app.core.logger import logger
 # The MCP revisions this endpoint answers, newest first. A client that asks
 # for another one is offered the newest, as the specification says.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+# The MCP methods answered, and no other: tools only (no resources, prompts
+# or sampling). ``handle`` refuses a method that is not here.
+METHODS = ("initialize", "ping", "tools/list", "tools/call")
 SERVER_NAME = "llm-gateway"
 
 # A tool is named <server>__<tool>. ``gateway`` is the gateway's own.
@@ -768,6 +771,8 @@ async def handle(message: Any, caller: Caller) -> dict | None:
         params = {}
     if not isinstance(params, dict):
         return error(message_id, INVALID_PARAMS, "'params' must be an object.")
+    if method not in METHODS:
+        return error(message_id, METHOD_NOT_FOUND, "Method not found.")
 
     try:
         if method == "initialize":
