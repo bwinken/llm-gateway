@@ -108,16 +108,20 @@ def check_settings(s: dict[str, Any], provider: str) -> list[Check]:
                          f"{retired}: no longer read",
                          f"Remove it. Tokens must now be issued for {s['client_id']}: change the Audience mapper "
                          f"of the MCP client scope to {s['client_id']}, and put that client's secret in "
-                         "MCP_KEYCLOAK_CLIENT_SECRET"))
+                         "KEYCLOAK_CLIENT_SECRET"))
     if reason is not None and s["enabled"] and not any(c.status == FAIL for c in out):
         # A reason this module does not name yet: the gateway's own words.
         out.append(Check("settings", "served", FAIL, f"not served: {reason}", "The gateway logs the same at startup"))
     if s["client_secret"]:
-        out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_SECRET", OK, "set"))
+        out.append(Check("settings", "KEYCLOAK_CLIENT_SECRET", OK, "set"))
     else:
-        out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_SECRET", TODO, "not set: people can connect, no token can be exchanged",
+        out.append(Check("settings", "KEYCLOAK_CLIENT_SECRET", TODO, "not set: people can connect, no token can be exchanged",
                          f"Clients → {s['client_id']} → Credentials → Client secret, into .env "
                          "(the value oauth2-proxy has as OAUTH2_CLIENT_SECRET)"))
+    if os.getenv(mcp_gateway.RETIRED_SECRET, "").strip():
+        out.append(Check("settings", mcp_gateway.RETIRED_SECRET, WARN, "set, but no longer read",
+                         f"The secret is KEYCLOAK_CLIENT_SECRET now, beside KEYCLOAK_CLIENT_ID, and it is "
+                         f"{s['client_id']}'s: a secret of a client MCP had of its own is not it. Remove this line"))
     if s["allowed_clients"]:
         out.append(Check("settings", "MCP_ALLOWED_CLIENTS", OK, ", ".join(s["allowed_clients"])))
     else:
@@ -225,7 +229,7 @@ def check_secret(s: dict[str, Any]) -> list[Check]:
     *client* (HTTP 401) is the secret's, any other refusal is the token's
     and means the client itself was accepted."""
     if not s["client_secret"]:
-        return [Check("secret", "the gateway's client", SKIP, "MCP_KEYCLOAK_CLIENT_SECRET is not set")]
+        return [Check("secret", "the gateway's client", SKIP, "KEYCLOAK_CLIENT_SECRET is not set")]
     result = mcp_gateway.exchange(_MADE_UP_TOKEN, s["client_id"])
     error, description = str(result.get("error") or ""), str(result.get("error_description") or "")
     said = f"{error}: {description}" if description else error
@@ -237,7 +241,7 @@ def check_secret(s: dict[str, Any]) -> list[Check]:
                       "The gateway host must reach the token endpoint: run scripts/keycloak_preflight.py")]
     if result.get("status") == 401 or error == "invalid_client":
         return [Check("secret", "the gateway's client", FAIL, f"Keycloak refused the client ({said})",
-                      f"MCP_KEYCLOAK_CLIENT_SECRET must be the current secret of {s['client_id']} "
+                      f"KEYCLOAK_CLIENT_SECRET must be the current secret of {s['client_id']} "
                       "(KEYCLOAK_CLIENT_ID), which must be a confidential client")]
     hint = _refusal_hint(error, description)
     if hint and "token exchange" in hint.lower():

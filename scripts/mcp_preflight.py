@@ -2,7 +2,7 @@
 """Check what the MCP gateway (``POST /mcp``, beta) depends on.
 
 Run it on the gateway host with the ``MCP_*`` and ``KEYCLOAK_*`` settings in
-``.env``, before a real client is tried and again whenever one does not get
+``.env`` (the secret for the exchange is ``KEYCLOAK_CLIENT_SECRET``), before a real client is tried and again whenever one does not get
 through. Nothing is written (not the database, not Keycloak, not a setting),
 and the endpoint is never called with a token. It reads:
 

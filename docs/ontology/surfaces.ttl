@@ -102,7 +102,7 @@ gw:McpGateway a owl:Class ;
     rdfs:comment "Beta, off by default: one MCP endpoint for every MCP client, in front of the MCP servers of other applications. By a Keycloak access token issued for the gateway's own client, the web sign-in's token (MCP has no client of its own), of a person who holds the gateway's read role (who may use the dashboard may use it); a client is listed three tools of the gateway's own (find a tool, list the data sources, call a tool that was found), and so far the one data source behind them is its own two diagnostic tools: it forwards to no application."@en ,
                  "Beta，預設關閉：給所有 MCP client 的單一 MCP 入口，後面接各應用程式的 MCP server。只收 Keycloak 發給 gateway 自己那個 client 的 access token，也就是網頁登入的 token（MCP 沒有自己的 client），而且這個人要有 gateway 的 read 角色（能用 dashboard 的人才能用它）；client 看到的固定是 gateway 自己的三個工具（找工具、列資料來源、呼叫找到的工具），後面目前只有它自己的兩個診斷工具這一個資料來源，還沒有轉發到任何應用程式。"@zh-TW ;
     gw:area "surfaces" ;
-    gw:setting "MCP_GATEWAY_ENABLED" , "KEYCLOAK_CLIENT_ID" , "MCP_KEYCLOAK_CLIENT_SECRET" , "MCP_ALLOWED_CLIENTS" , "MCP_PUBLIC_URL" ;
+    gw:setting "MCP_GATEWAY_ENABLED" , "KEYCLOAK_CLIENT_ID" , "KEYCLOAK_CLIENT_SECRET" , "MCP_ALLOWED_CLIENTS" , "MCP_PUBLIC_URL" ;
     gw:code "app/routers/mcp_api.py" , "app/services/mcp_gateway.py" , "app/core/keycloak.py" , "app/services/mcp_preflight.py" , "scripts/mcp_preflight.py" ;
     gw:route "POST /mcp" ;
     gw:doc "docs/architecture.md#mcp-gateway-appservicesmcp_gatewaypy" ;

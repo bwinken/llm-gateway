@@ -236,7 +236,7 @@ flowchart LR
 | Client | 類型 | 重點設定 | 為什麼 |
 |---|---|---|---|
 | `llm_gateway_tools` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `mcp`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE，也因此不能直接用 `llm_gateway` 登入。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `llm_gateway`（那個 scope 的 audience resolve 會把有角色的 client 都加進 `aud`，token 1 就能直接拿去打 App A，繞過 gateway） |
-| `llm_gateway`（既有） | 機密（Client authentication **On**） | 登入的設定不動（它本來就是 oauth2-proxy 用的）；**Standard token exchange On**；要拿得到 app-a/b/c 的角色（Full scope allowed 是預設的 On 就有；關掉的話把 `mcp` scope 也指給它） | 它是 token 1 的 audience，也是換 token 的請求者。token 2 的內容是照**這個** client 的 scope 算出來的，所以它要拿得到下游的角色。密鑰就是 oauth2-proxy 用的那一把，gateway 另外放在 `MCP_KEYCLOAK_CLIENT_SECRET` |
+| `llm_gateway`（既有） | 機密（Client authentication **On**） | 登入的設定不動（它本來就是 oauth2-proxy 用的）；**Standard token exchange On**；要拿得到 app-a/b/c 的角色（Full scope allowed 是預設的 On 就有；關掉的話把 `mcp` scope 也指給它） | 它是 token 1 的 audience，也是換 token 的請求者。token 2 的內容是照**這個** client 的 scope 算出來的，所以它要拿得到下游的角色。密鑰就是 oauth2-proxy 用的那一把，gateway 另外放在 `KEYCLOAK_CLIENT_SECRET` |
 | `mcp`（client scope） | Default | Mapper 1：Audience → `llm_gateway`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 `llm_gateway` 的 `read`、`admin`，以及 app-a/b/c 的角色 | 一個 scope 同時決定「token 是給 gateway 的」、「這個人能不能用 gateway」和「帶哪些應用程式的角色」 |
 | `app-a` … | 既有 | 不動。**要確認的只有一件事**：它驗證 token 時看的是 `aud` 包含自己（token 2 會符合），而不是 `azp` 等於自己（token 2 的 `azp` 是 `llm_gateway`，不會符合） | 見[未決問題 Q1](#14-未決問題) |
 
@@ -280,7 +280,7 @@ sequenceDiagram
 
 **為什麼不直接把 token 1 轉給 App A**（token passthrough）：那樣 App A 收到的是一張「給 gateway 的」token。它如果照規矩檢查 `aud` 就會拒絕；如果不檢查，就代表任何拿到 token 1 的東西（包括其他下游）都能冒用它去打 App A。換一張只給 App A 的，每個下游拿到的 token 都只在它自己那裡有用。
 
-**gateway 需要什麼**：`llm_gateway` 的密鑰（`MCP_KEYCLOAK_CLIENT_SECRET`，只在 `.env`；和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 是同一把）。不需要任何簽章金鑰：兩張 token 都是 Keycloak 簽的。
+**gateway 需要什麼**：`llm_gateway` 的密鑰（`KEYCLOAK_CLIENT_SECRET`，只在 `.env`；和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 是同一把）。不需要任何簽章金鑰：兩張 token 都是 Keycloak 簽的。
 
 ## 7. 流程
 
@@ -676,7 +676,7 @@ flowchart TB
 | 變數 | 預設 | 用途 |
 |---|---|---|
 | `MCP_GATEWAY_ENABLED` | 關 | 總開關。還要 `SSO_PROVIDER=keycloak` 才會真的開 |
-| `MCP_KEYCLOAK_CLIENT_SECRET` | 無 | gateway 的 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的密鑰，和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 同一把。沒設：連得上，但換不了 token。（`MCP_KEYCLOAK_CLIENT_ID` 已不再讀取；還留著而且寫的是別的 client 時，啟動的 log 和 preflight 會提醒） |
+| `KEYCLOAK_CLIENT_SECRET` | 無 | gateway 的 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的密鑰，和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 同一把。沒設：連得上，但換不了 token。名稱和 `KEYCLOAK_CLIENT_ID` 成對，因為就是那個 client 的密鑰（2026-12-09 改名）。（`MCP_KEYCLOAK_CLIENT_ID` 和 `MCP_KEYCLOAK_CLIENT_SECRET` 已不再讀取：舊變數裡放的是 `gateway-mcp` 的密鑰，不會被拿來代用；還留著時啟動的 log 和 preflight 會提醒） |
 | `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `llm_gateway_tools,chat-web`） |
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
 | `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`mcp` 是預設 scope 時留空 |
@@ -734,7 +734,7 @@ enabled  = true
 |---|---|
 | **token passthrough**：把使用者的 token 轉給下游 | 不轉。每個下游拿到的是 `aud` 只有它自己的 token 2 |
 | **token 外洩**（token 1 留在使用者電腦上） | 短效（5 分鐘）；`llm_gateway_tools` 沒有密鑰可偷。**它不只能用在 `/mcp`**（[D6](#3-決策紀錄) 的代價）：它是發給 `llm_gateway` 的 token，所以在有效期內也能讀這個人自己的帳號端點、在 `POST /auth/api-key` 換出他的 API key（key 沒有期限，但那條路有 IP 白名單、鎖定和稽核紀錄），站台開了 API token 時還能呼叫模型。它打不開別人的資料，也打不開各應用程式（`aud` 沒有它們） |
-| **`llm_gateway` 密鑰外洩** | 這把密鑰本來就在 oauth2-proxy 的設定裡；gateway 的 `.env` 多一份（`MCP_KEYCLOAK_CLIENT_SECRET`），演練用的環境複本會把 `MCP_*` 濾掉。拿到密鑰還需要一張有效的 token 1 才能換 token（它不能憑空指定使用者） |
+| **`llm_gateway` 密鑰外洩** | 這把密鑰本來就在 oauth2-proxy 的設定裡；gateway 的 `.env` 多一份（`KEYCLOAK_CLIENT_SECRET`），演練用的環境複本會把它和 `MCP_*` 一起濾掉。拿到密鑰還需要一張有效的 token 1 才能換 token（它不能憑空指定使用者） |
 | **下游分不出 token 2 和網頁登入的 token** | 兩者的 `azp` 都是 `llm_gateway`。`llm_gateway` 保留預設的 `roles` scope 時，瀏覽器登入拿到的 token 的 `aud` 也帶著這個人有角色的應用程式，拿去打 App A 會通過「`aud` 有我」的檢查。那張 token 在 oauth2-proxy 手上（加密的 cookie 或它的 session store），使用者自己拿不到；下游仍應從網路層只接受 gateway 的連線（[第 9 節](#9-下游-mcp-的契約)第 6 點） |
 | **沒有 gateway 使用權限的人經由 MCP 進來** | 和 dashboard 同一個條件：要有 `llm_gateway` 的 `read`。先檢查、後建帳號 |
 | **API key 外洩** | 打不開 MCP：這個入口不收 key |
@@ -977,7 +977,7 @@ sequenceDiagram
 
    ```
    MCP_GATEWAY_ENABLED=true
-   MCP_KEYCLOAK_CLIENT_SECRET=<llm_gateway 的密鑰，和 oauth2-proxy 的 OAUTH2_CLIENT_SECRET 同一把>
+   KEYCLOAK_CLIENT_SECRET=<llm_gateway 的密鑰，和 oauth2-proxy 的 OAUTH2_CLIENT_SECRET 同一把>
    MCP_ALLOWED_CLIENTS=llm_gateway_tools
    MCP_PUBLIC_URL=https://llm.company.com/mcp
    ```
@@ -1105,7 +1105,7 @@ sequenceDiagram
 | 「網頁要有 `read` scope 才進得來（`get_web_user`、`_authenticate_sso`、`POST /auth/api-key`）」 | `/mcp` 一樣：要有網頁登入 client 的 `read`（或 `admin`）角色，從 token 1 的 `resource_access` 讀，在建帳號之前檢查 |
 | 「不需要 key 的路由在 `health_api`」 | 兩條登入資訊路由放在那裡；`/v1` 底下仍然只有 `/v1/version` 一條 |
 | 「client 送來的字串不進 Prometheus label、不決定任何事」 | 工具名稱只有在 gateway 認得時才寫進 log；之後的指標 label 只用下游代號 |
-| 「有對外作用的新設定要加進 `ENV_STRIP_RE`」 | `MCP_*` 已加入，演練環境的 gateway 設定不會帶著換 token 用的那把密鑰 |
+| 「有對外作用的新設定要加進 `ENV_STRIP_RE`」 | `MCP_*` 和 `KEYCLOAK_CLIENT_SECRET` 已加入，演練環境的 gateway 設定不會帶著換 token 用的那把密鑰 |
 | 「會破壞相容的改動是新版本」 | `/mcp` 是 beta，**不在 `v1` 的承諾內**，穩定之後才進 `api_versions` |
 | 「記錄與副作用不能讓請求失敗」 | 階段 3 的呼叫紀錄與指標照同樣的原則包起來 |
 

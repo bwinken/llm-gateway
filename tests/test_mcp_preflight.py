@@ -101,10 +101,21 @@ class TestSettings:
         mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
         assert "MCP_KEYCLOAK_CLIENT_ID" not in _statuses(pf.check_settings(mcp_gateway.settings(), "keycloak"))
 
-    def test_what_is_optional_is_said_not_failed(self, mcp_env):
-        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "")
+    def test_the_secret_under_its_earlier_name_is_pointed_out_and_not_used(self, mcp_env):
+        mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
+        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "s3cret-of-gateway-mcp")
         checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
-        assert _by(checks, "MCP_KEYCLOAK_CLIENT_SECRET").status == pf.TODO
+        assert _by(checks, "KEYCLOAK_CLIENT_SECRET").status == pf.TODO
+        old = _by(checks, "MCP_KEYCLOAK_CLIENT_SECRET")
+        assert old.status == pf.WARN and "no longer read" in old.detail and "KEYCLOAK_CLIENT_SECRET" in old.fix
+        assert "s3cret-of-gateway-mcp" not in repr(checks)
+        mcp_env.delenv("MCP_KEYCLOAK_CLIENT_SECRET")
+        assert "MCP_KEYCLOAK_CLIENT_SECRET" not in _statuses(pf.check_settings(mcp_gateway.settings(), "keycloak"))
+
+    def test_what_is_optional_is_said_not_failed(self, mcp_env):
+        mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
+        checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
+        assert _by(checks, "KEYCLOAK_CLIENT_SECRET").status == pf.TODO
         assert _by(checks, "MCP_ALLOWED_CLIENTS").status == pf.WARN
         assert _by(checks, "MCP_PUBLIC_URL").status == pf.WARN
         assert pf.FAIL not in {c.status for c in checks}
@@ -201,7 +212,7 @@ def _keycloak_says(status: int, body: dict | None = None):
 
 class TestSecret:
     def test_no_secret_is_not_checked(self, mcp_env):
-        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "")
+        mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
         with patch.object(mcp_gateway, "_post_token") as post:
             checks = pf.check_secret(mcp_gateway.settings())
         assert [c.status for c in checks] == [pf.SKIP]
@@ -218,7 +229,7 @@ class TestSecret:
         with _keycloak_says(401, {"error": "invalid_client", "error_description": "Invalid client or Invalid client credentials"}):
             checks = pf.check_secret(mcp_gateway.settings())
         assert [c.status for c in checks] == [pf.FAIL]
-        assert "MCP_KEYCLOAK_CLIENT_SECRET" in checks[0].fix
+        assert "KEYCLOAK_CLIENT_SECRET" in checks[0].fix
 
     def test_token_exchange_not_enabled_is_pointed_out(self, mcp_env):
         with _keycloak_says(400, {"error": "unauthorized_client",

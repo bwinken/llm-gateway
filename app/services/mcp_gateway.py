@@ -93,6 +93,10 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 
 
+# The exchange secret's name while MCP had a Keycloak client of its own.
+RETIRED_SECRET = "MCP_KEYCLOAK_CLIENT_SECRET"
+
+
 def settings() -> dict[str, Any]:
     """The MCP gateway's settings, read from the environment on each call."""
     kc = keycloak.settings()
@@ -111,8 +115,11 @@ def settings() -> dict[str, Any]:
         # and it is who the gateway is when it asks Keycloak to exchange a
         # token. No client of its own for MCP (the owner's decision).
         "client_id": kc["client_id"],
-        # That client's secret, for the exchange.
-        "client_secret": os.getenv("MCP_KEYCLOAK_CLIENT_SECRET", "").strip(),
+        # That client's secret, for the exchange: KEYCLOAK_CLIENT_SECRET,
+        # named like KEYCLOAK_CLIENT_ID because it is that client's. Its name
+        # in the two-client design (MCP_KEYCLOAK_CLIENT_SECRET) is not read:
+        # what a site has there is the retired client's secret.
+        "client_secret": os.getenv("KEYCLOAK_CLIENT_SECRET", "").strip(),
         # The programs (Keycloak clients, the token's ``azp``) that may bring
         # a person here. Empty: any client whose token is issued for the
         # gateway's client.
@@ -171,9 +178,17 @@ def _log_status() -> None:
             # old audience and are a 401 until the realm is changed.
             logger.warning(
                 "MCP gateway (beta): MCP_KEYCLOAK_CLIENT_ID ({}) is no longer read. A caller's token must be "
-                "issued for the gateway's own client ({}), and MCP_KEYCLOAK_CLIENT_SECRET must be that "
+                "issued for the gateway's own client ({}), and KEYCLOAK_CLIENT_SECRET must be that "
                 "client's secret (docs/design/mcp-gateway.md).",
                 retired, s["client_id"],
+            )
+        if os.getenv(RETIRED_SECRET, "").strip():
+            # Never its value: only that the name is set.
+            logger.warning(
+                "MCP gateway (beta): {} is set but no longer read. The secret of the gateway's client ({}) "
+                "is KEYCLOAK_CLIENT_SECRET, which is {}.",
+                RETIRED_SECRET, s["client_id"],
+                "set" if s["client_secret"] else "not set: no token can be exchanged",
             )
     elif s["enabled"]:
         logger.error("MCP gateway (beta): MCP_GATEWAY_ENABLED is on but it is not served: {}", reason)
@@ -296,7 +311,7 @@ def exchange(subject_token: str, audience: str) -> dict[str, Any]:
     s = settings()
     if not s["client_secret"]:
         return {"ok": False, "error": "not_configured",
-                "error_description": "MCP_KEYCLOAK_CLIENT_SECRET is not set: the gateway cannot ask Keycloak."}
+                "error_description": "KEYCLOAK_CLIENT_SECRET is not set: the gateway cannot ask Keycloak."}
     if not s["token_url"]:
         return {"ok": False, "error": "not_configured", "error_description": "Keycloak's token endpoint is not known."}
     data = {

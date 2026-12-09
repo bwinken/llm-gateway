@@ -110,15 +110,15 @@ def mcp_env(monkeypatch):
     """Keycloak as the sign-in, the MCP gateway switched on, the realm's keys served."""
     for name in (
         "KEYCLOAK_JWKS_URL", "KEYCLOAK_USERNAME_CLAIM", "KEYCLOAK_ORG_CLAIM", "KEYCLOAK_CA_FILE",
-        "MCP_KEYCLOAK_CLIENT_ID", "MCP_KEYCLOAK_TOKEN_URL", "MCP_ALLOWED_CLIENTS", "MCP_PUBLIC_URL",
-        "MCP_SCOPES", "MCP_DIAGNOSTIC_TOOLS",
+        "MCP_KEYCLOAK_CLIENT_ID", "MCP_KEYCLOAK_CLIENT_SECRET", "MCP_KEYCLOAK_TOKEN_URL", "MCP_ALLOWED_CLIENTS",
+        "MCP_PUBLIC_URL", "MCP_SCOPES", "MCP_DIAGNOSTIC_TOOLS",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SSO_PROVIDER", "keycloak")
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", ISSUER)
     monkeypatch.setenv("KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
     monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
-    monkeypatch.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "s3cret-of-the-gateway")
+    monkeypatch.setenv("KEYCLOAK_CLIENT_SECRET", "s3cret-of-the-gateway")
     keycloak.reset_keys()
     with patch.object(keycloak, "_fetch_jwks", return_value={"keys": [_JWK]}):
         yield monkeypatch
@@ -619,11 +619,28 @@ class TestExchangeCheck:
         assert "html" not in json.dumps(result)
 
     def test_without_the_secret_it_says_so_and_asks_nobody(self, client, mcp_env):
-        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "")
+        mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
         with patch.object(mcp_gateway, "_post_token") as post:
             result = _tool(client, "gateway__exchange_check", {"audience": "app-a"})
         assert not post.called
         assert result["isError"] is True and result["structuredContent"]["error"] == "not_configured"
+
+    def test_the_secret_is_the_gateway_clients_under_its_name(self, client, mcp_env):
+        """The secret is KEYCLOAK_CLIENT_SECRET, beside KEYCLOAK_CLIENT_ID. The
+        name it had while MCP had a client of its own is not read (what a site
+        has there is that client's secret), and startup says so without it."""
+        assert mcp_gateway.settings()["client_secret"] == "s3cret-of-the-gateway"
+        mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
+        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "s3cret-of-gateway-mcp")
+        assert mcp_gateway.settings()["client_secret"] == ""
+        with patch.object(mcp_gateway, "_post_token") as post:
+            result = _tool(client, "gateway__exchange_check", {"audience": "app-a"})
+        assert not post.called and result["structuredContent"]["error"] == "not_configured"
+        with patch.object(mcp_gateway, "logger") as log:
+            mcp_gateway.log_status()
+        said = log.warning.call_args.args
+        assert "MCP_KEYCLOAK_CLIENT_SECRET" in said and "no longer read" in said[0] and "not set" in said[-1]
+        assert "s3cret-of-gateway-mcp" not in repr(log.mock_calls)
 
     @pytest.mark.parametrize("arguments", [{}, {"audience": ""}, {"audience": 7}, {"audience": "x" * 201}])
     def test_the_audience_must_be_named(self, client, mcp_env, arguments):
