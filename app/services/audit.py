@@ -124,7 +124,8 @@ def note(**fields: Any) -> None:
 def note_actor(username: str, via: str = "api_key") -> None:
     """Name the account behind a request to an account endpoint
     (``_AUDITED_KEY_ROUTES``), and how it identified itself (``via``:
-    ``api_key`` or ``sso``). The handler says it: such a route takes either,
+    ``api_key``, ``api_token`` (a Keycloak token in the key's place) or
+    ``sso``). The handler says it: such a route takes either,
     and the middleware does not hand an API key to the token check."""
     note(**{_ACTOR_NOTE: username, "via": via})
 

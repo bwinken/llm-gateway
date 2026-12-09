@@ -134,6 +134,8 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 
 SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型、會計費、受額度與併發限制。全部保留。在 `app/routers/v1_api.py`。
 
+登入用帳號的 API key。站台開啟 API token 時（`API_TOKEN_ENABLED`，而且登入已經是 Keycloak；預設關閉），也可以在放 key 的位置改送 Keycloak 發給 API 這個 audience（預設 `gateway-api`）的短期 access token：請求算在這個人自己的帳號上，額度、IP 白名單、帳單都和用 key 一樣，帳號端點也收。網頁登入的 token 在這裡仍然是 401；MCP 的 token 也是，除非站台把兩者設成同一個 audience（`API_TOKEN_KEYCLOAK_CLIENT_ID` = `MCP_KEYCLOAK_CLIENT_ID`，一張 token 兩邊都能用）。沒有新增任何路由。說明見 [architecture.md](architecture.md#authentication)，Keycloak 的設定步驟見 [keycloak-setup.zh-TW.md](keycloak-setup.zh-TW.md#11-api-token選用)。
+
 ### `/v1`
 
 | 端點 | Handler |

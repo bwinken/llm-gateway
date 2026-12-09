@@ -11,7 +11,10 @@ From then on it uses the key like every other API client. This is the one
 route that gives a key for the token:
 
 - the model API (``/v1/*`` inference, ``/azure/*``, ``/aws/*``) looks a
-  bearer value up as an API key, and a token is a 401 there;
+  bearer value up as an API key, and this token is a 401 there (a site
+  may switch on API tokens, ``app/core/api_token.py``: a Keycloak token of
+  another audience, which is taken there in the key's place and is refused
+  here);
 - the account endpoints (``/v1/me``, ``/v1/usage`` ...) take the token as a
   sign-in too (``deps.get_account_user``): what the dashboard shows, never
   a key;
@@ -102,7 +105,7 @@ def api_key_for_token(
     - A first sign-in creates the account, with the default daily limit, as a first visit to the
       dashboard does.
     - Call it once and keep the key: the key does not expire, the token does. The account endpoints
-      (`GET /v1/me`, ...) also take the token itself; the model API takes the key only.
+      (`GET /v1/me`, ...) also take the token itself; the model API does not take this token.
     - The token is checked as the web UI checks it: signed by the SSO provider, for this gateway, not
       expired, with the `read` scope.
     - HTTPS only, and never cached (`Cache-Control: no-store`).

@@ -495,7 +495,7 @@ the code's limits, and the shapes are never a `response_model`.
 How `deps.get_account_user` judges an API key and an SSO sign-in.
 `TestEitherSignIn`: every account endpoint answers both. `TestWhatAKeyIsNotShown`:
 the answer is the same either way but for the admin flag (a sign-in only)
-and who an application was used for. `TestTheModelApiIsByKeyOnly`: a token is a 401 on inference,
+and who an application was used for. `TestTheModelApiTakesNoSignIn`: the sign-in's token is a 401 on inference,
 and only the account endpoints take it. `TestTheSignInIsTheWebUis`: scope,
 disabled accounts, no sign-in as a service account. `TestAKeyKeepsItsRules`:
 a key of any shape is still a key; an application reads its own account and
@@ -504,6 +504,24 @@ key from an unlisted address, not a sign-in. `TestThrottle`: expired tokens
 never lock an address; a key beside a bad token is counted. `TestCrossSite`:
 a write by sign-in from another site is refused, a key's never.
 `TestAudit`: the row says how the caller signed in.
+
+### `test_api_token.py` — a Keycloak token in the API key's place
+
+API tokens (`app/core/api_token.py`, `deps._authenticate`), with tokens
+really signed and verified. `TestOffUnlessSwitchedOn`: off by default (a
+token is then a wrong key, as before), not beside AuthCenter, not with the
+sign-in's client as its audience; the MCP gateway's may be shared. `TestTheModelApi`:
+a token opens every model route for the person's own account (billed to
+them, their limit and access), the key still works and comes first, a first
+request makes the account, nobody is a service account or acts for a user
+by token. `TestWhichToken`: only one for the API's audience, signed by the
+realm and not expired; the web sign-in's and the MCP gateway's are refused,
+and so is one that would also pass as a web sign-in; the `read` role is
+needed before any account is made. `TestTheKeysRules`: the IP allowlist
+applies, dead tokens never lock an address, a wrong key beside one is
+counted, the key's last use is not stamped, no connection is held while
+the token is verified. `TestTheAccountEndpoints`: the key's answer, not the
+sign-in's. `TestNothingOfTheTokenIsKept`, `TestWiring`.
 
 ### `test_tag_release.py` — CI tags a merge with its version
 

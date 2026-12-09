@@ -37,11 +37,14 @@ from typing_extensions import NotRequired, TypedDict
 MODEL_API_ERRORS: dict[int | str, dict] = {
     400: {"description": "A service account that sends requests for its users did not name one in "
                          "`X-On-Behalf-Of` (or named more than one), or its `X-Gateway-Tags` header is malformed."},
-    401: {"description": "No API key, or one the gateway does not know. An SSO access token is not accepted "
-                         "on the model API."},
-    403: {"description": "The account is disabled; the key comes from an address the IP allowlist refuses; or "
-                         "the user named in `X-On-Behalf-Of` has no account here, is disabled, or is a service "
-                         "account."},
+    401: {"description": "No API key, or one the gateway does not know; or, where API tokens are switched on, "
+                         "an access token for the API's audience that is expired or does not verify. The web "
+                         "sign-in's access token is not accepted on the model API."},
+    403: {"description": "The account is disabled; the request comes from an address the IP allowlist "
+                         "refuses; the user named in `X-On-Behalf-Of` has no account here, is disabled, or is "
+                         "a service account; or, by API token, the person lacks the gateway's `read` role, "
+                         "the program that signed them in is not accepted, the name is a service account's, "
+                         "or the token would also pass as a web sign-in."},
     429: {"description": "Today's budget is spent (`Retry-After`: seconds until midnight, Asia/Taipei); the "
                          "cloud cap is spent, for an Azure or AWS model; or this address sent too many "
                          "different invalid keys and is locked for a while."},

@@ -7,8 +7,9 @@ sign-in (the proxy in front trades the session cookie for the access token,
 so both arrive as ``Authorization: Bearer``). One route serves both.
 
 What is pinned here is how the sign-in is judged: the key keeps every rule
-it had, the SSO sign-in gets the web UI's rules, and the model API takes
-neither a token nor anything new. What a signed-in person is shown is in
+it had, the SSO sign-in gets the web UI's rules, and the model API does not
+take the sign-in (a site may switch on API tokens, a Keycloak token of
+another audience in the key's place: ``tests/test_api_token.py``). What a signed-in person is shown is in
 ``tests/test_dashboard_api.py``."""
 
 from __future__ import annotations
@@ -149,7 +150,7 @@ class TestWhatAKeyIsNotShown:
         assert "sk-hr-chat-secret" not in by_key.text and key_row["api_key_masked"].endswith("cret")
 
 
-class TestTheModelApiIsByKeyOnly:
+class TestTheModelApiTakesNoSignIn:
     def test_a_sign_in_is_not_a_key_there(self, client, test_user):
         body = {"model": "test-llm", "messages": [{"role": "user", "content": "hi"}]}
         assert client.get("/v1/models", headers=_sso(scopes=["admin"])).status_code == 401

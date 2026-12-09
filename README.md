@@ -231,6 +231,7 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 |---|---|---|
 | An API key, a dashboard and usage figures per user; SSO sign-in to the web UI | Always on | `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH` |
 | Sign-in for terminal tools (`POST /auth/api-key`: an AuthCenter token for the account's key) | Always on (needs its nginx location) | the same `AUTH_*` |
+| A short-lived Keycloak access token in place of the API key, on the model API and the account endpoints (API tokens; keys keep working beside it; the realm's set-up is [docs/keycloak-setup.md](docs/keycloak-setup.md#11-api-tokens-optional)) | `.env`, with sign-in on Keycloak | `API_TOKEN_ENABLED`, `API_TOKEN_KEYCLOAK_CLIENT_ID`, `API_TOKEN_ALLOWED_CLIENTS` |
 | MCP gateway, beta (`POST /mcp`: one MCP endpoint, by Keycloak token; [design](docs/design/mcp-gateway.md); check the set-up with `scripts/mcp_preflight.py`, which reads only) | `.env`, with sign-in on Keycloak (needs its nginx locations) | `MCP_GATEWAY_ENABLED`, `MCP_KEYCLOAK_CLIENT_ID`, `MCP_KEYCLOAK_CLIENT_SECRET` |
 | Service accounts for programs, with owners who see them on their dashboard | **Admin → Users** | – |
 | Account endpoints for tools: `/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices` (and `POST /v1/notices/resolved` to report a fix), `/v1/settings` | Always on | – |
@@ -339,6 +340,9 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | | `OFFBOARDING_KEYCLOAK_CA_FILE` | optional (`KEYCLOAK_CA_FILE`) | CA bundle for a Keycloak certificate from an internal CA |
 | | `OFFBOARDING_KEYCLOAK_ORG_ATTR` | optional (not set) | The user attribute holding the org code: with it, a person who changed department is updated without waiting for their next sign-in |
 | | `OFFBOARDING_INTERVAL_S`, `OFFBOARDING_MAX_PER_RUN` | optional (`3600`, `20`) | Seconds between checks; above this many accounts due at once, a check changes none |
+| **API tokens** | `API_TOKEN_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | Take a short-lived Keycloak access token where an API key is, on the model API and the account endpoints |
+| | `API_TOKEN_KEYCLOAK_CLIENT_ID` | optional (`gateway-api`) | The Keycloak client that stands for the API: the audience a token must carry. Never `KEYCLOAK_CLIENT_ID`; set it to `MCP_KEYCLOAK_CLIENT_ID` to have one token for the API and the MCP gateway |
+| | `API_TOKEN_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
 | **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | Serve `POST /mcp` and its sign-in metadata |
 | | `MCP_KEYCLOAK_CLIENT_ID` | optional (`gateway-mcp`) | The Keycloak client that stands for the endpoint: the audience a caller's token must carry. A client of its own, never `KEYCLOAK_CLIENT_ID` |
 | | `MCP_KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | That client's secret; without it people can connect but no token is exchanged |

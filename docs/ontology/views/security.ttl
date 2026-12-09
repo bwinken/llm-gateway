@@ -19,10 +19,20 @@ gw:q.security.credentials a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Which credentials are there, and which surface does each open?"@en ,
         "有哪些憑證？各自能進哪個入口？"@zh-TW ;
-    gw:involves gw:Credential , gw:ApiKey , gw:SsoSignIn , gw:Surface , gw:ModelApi , gw:AccountEndpoints , gw:Dashboard , gw:AdminPanel , gw:KeyForToken , gw:McpGateway ;
+    gw:involves gw:Credential , gw:ApiKey , gw:ApiToken , gw:SsoSignIn , gw:Surface , gw:ModelApi , gw:AccountEndpoints , gw:Dashboard , gw:AdminPanel , gw:KeyForToken , gw:McpGateway ;
     gw:answeredBy "docs/endpoints.md" ;
-    gw:caution "The model API takes a key only; a key never opens /dashboard or /admin."@en ,
-        "模型 API 只收 key；key 絕對打不開 /dashboard 或 /admin。"@zh-TW .
+    gw:caution "The model API takes a key, or an API token in its place where that is switched on, and never the web sign-in's token; a key or an API token never opens /dashboard or /admin."@en ,
+        "模型 API 收 key，站台開啟時也收代替它的 API token，但絕不收網頁登入的 token；key 和 API token 都打不開 /dashboard 或 /admin。"@zh-TW .
+
+gw:q.security.api-tokens a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "Can a short-lived token be used instead of an API key, and what does it open?"@en ,
+        "可以用短期 token 代替 API key 嗎？它能打開什麼？"@zh-TW ;
+    gw:involves gw:ApiToken , gw:ApiKey , gw:SsoSignIn , gw:ModelApi , gw:AccountEndpoints , gw:IpAllowRule ;
+    gw:answeredAt "GET /v1/me" , "POST /v1/chat/completions" ;
+    gw:answeredBy "docs/keycloak-setup.md" ;
+    gw:caution "Only where API_TOKEN_ENABLED is on and sign-in is Keycloak. A Keycloak access token whose aud names the API audience, of a person with the gateway's read role, opens what that person's key opens and nothing else: the same budget and the same IP allowlist. It is verified without asking Keycloak, so one already issued works until it expires after the person is disabled there."@en ,
+        "要 API_TOKEN_ENABLED 打開、登入也已經是 Keycloak 才有。aud 是 API audience 的 Keycloak access token，而且這個人有 gateway 的 read 角色，才能打開他的 key 能打開的東西，別的都不行：同樣的額度、同樣的 IP 白名單。驗證時不會問 Keycloak，所以這個人在那邊被停用後，已經發出的 token 在過期前仍然有效。"@zh-TW .
 
 gw:q.security.mcp a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
@@ -31,8 +41,8 @@ gw:q.security.mcp a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:McpGateway , gw:SsoSignIn , gw:ApiKey , gw:HealthAndVersion ;
     gw:answeredAt "POST /mcp" , "GET /.well-known/oauth-protected-resource/mcp" ;
     gw:answeredBy "docs/design/mcp-gateway.md" ;
-    gw:caution "Only a Keycloak access token whose aud names the MCP audience, and it opens nothing else: the web sign-in's check wants the sign-in client, and a token that names both is refused here. The person must hold the gateway's read role, as on the dashboard, or is a 403 and gets no account. Off unless MCP_GATEWAY_ENABLED is on and sign-in is Keycloak. The person's token is never forwarded to an application: the gateway exchanges it at Keycloak for one that application accepts."@en ,
-        "只有 aud 是 MCP audience 的 Keycloak access token，而且它在別的入口都沒用：網頁登入的檢查要的是登入用的 client，兩個都寫在 aud 的 token 在這裡會被拒絕。這個人要有 gateway 的 read 角色（和 dashboard 一樣），沒有就是 403，也不建帳號。要 MCP_GATEWAY_ENABLED 打開、登入也已經是 Keycloak 才提供。使用者的 token 不會轉給應用程式：gateway 向 Keycloak 換一張該應用程式接受的 token。"@zh-TW .
+    gw:caution "Only a Keycloak access token whose aud names the MCP audience, and it opens nothing else (unless the site gave API tokens the same audience: it is then an API token too): the web sign-in's check wants the sign-in client, and a token that names both is refused here. The person must hold the gateway's read role, as on the dashboard, or is a 403 and gets no account. Off unless MCP_GATEWAY_ENABLED is on and sign-in is Keycloak. The person's token is never forwarded to an application: the gateway exchanges it at Keycloak for one that application accepts."@en ,
+        "只有 aud 是 MCP audience 的 Keycloak access token，而且它在別的入口都沒用（除非站台把 API token 設成同一個 audience，那它同時也是 API token）：網頁登入的檢查要的是登入用的 client，兩個都寫在 aud 的 token 在這裡會被拒絕。這個人要有 gateway 的 read 角色（和 dashboard 一樣），沒有就是 403，也不建帳號。要 MCP_GATEWAY_ENABLED 打開、登入也已經是 Keycloak 才提供。使用者的 token 不會轉給應用程式：gateway 向 Keycloak 換一張該應用程式接受的 token。"@zh-TW .
 
 gw:q.security.allowlist a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
@@ -122,6 +132,17 @@ gw:cq.security.sign-in-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
     """ ;
     gw:expects "Account endpoints" , "Dashboard" , "Admin panel" , "Key for a token" , "MCP gateway" .
 
+gw:cq.security.token-surfaces a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    gw:exact true ;
+    rdfs:label "Which surfaces accept an API token in the key's place?"@en ,
+        "哪些入口接受代替 key 的 API token？"@zh-TW ;
+    gw:involves gw:Surface , gw:ApiToken ;
+    gw:sparql """
+        SELECT ?answer WHERE { ?surface rdfs:subClassOf [ owl:onProperty gw:accepts ; owl:someValuesFrom gw:ApiToken ] ; rdfs:label ?answer . FILTER(lang(?answer) = "en") }
+    """ ;
+    gw:expects "Model API" , "Account endpoints" .
+
 gw:cq.security.open-routes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.security ;
     gw:exact true ;
@@ -147,4 +168,4 @@ gw:cq.security.only-one-credential a owl:NamedIndividual , gw:CompetencyQuestion
             BIND(CONCAT(?s, ": only ", ?c) AS ?answer)
         }
     """ ;
-    gw:expects "Model API: only API key" , "Dashboard: only SSO sign-in" , "Admin panel: only SSO sign-in" , "Key for a token: only SSO sign-in" , "MCP gateway: only SSO sign-in" .
+    gw:expects "Dashboard: only SSO sign-in" , "Admin panel: only SSO sign-in" , "Key for a token: only SSO sign-in" , "MCP gateway: only SSO sign-in" .

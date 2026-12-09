@@ -264,6 +264,25 @@ def signed_in_by_sso(user: User) -> bool:
     return bool(getattr(user, _SSO_ATTR, False))
 
 
+# A request authenticated by an API token (``app/core/api_token.py``: a
+# short-lived Keycloak access token in place of the key). The account is
+# treated exactly as by its key; the mark only lets a record say which of
+# the two it was (the audit row of ``POST /v1/notices/resolved``).
+_API_TOKEN_ATTR = "_signed_in_by_api_token"
+
+
+def mark_api_token(user: User) -> None:
+    """Mark ``user`` (a detached, per-request object) as authenticated by
+    an API token, not by its API key."""
+    object.__setattr__(user, _API_TOKEN_ATTR, True)
+
+
+def by_api_token(user: User) -> bool:
+    """True when this request's account sent an API token in place of its
+    key. Nothing may show or allow more for it: it stands in for the key."""
+    return bool(getattr(user, _API_TOKEN_ATTR, False))
+
+
 # What the service account wrote in the request's ``X-Gateway-Tags`` header
 # (``deps._gateway_tags``): its own labels for the request,
 # kept for the one request like the service account above and sent to
