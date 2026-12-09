@@ -150,6 +150,7 @@ flowchart LR
 | D12 | 有狀態還是無狀態？ | **無狀態**：每個 POST 一個 JSON 回應，不發 session id | 有 session、SSE 串流 | gateway 多個 worker，session 需要黏著路由。代價見[第 9 節](#9-下游-mcp-的契約) |
 | D13 | 誰能用 MCP？ | **和 gateway 一致**：要有網頁登入 client（`llm_gateway`）的 `read` 角色（`admin` 也算），從 token 1 讀；沒有就 403，不建帳號 | 只要 token 有效就進得來，能看到什麼由各應用程式的角色決定 | MCP 是 gateway 的一個入口，不該是繞過 gateway 使用權限的路；沒有權限的人也不會因為連過一次就在 Users 表多一個帳號。代價：`mcp` scope 要多帶 `llm_gateway` 的角色（[第 5 節](#5-keycloak-裡有什麼)） |
 | D14 | 下游的工具怎麼給 client？（2026-12-06 改） | **meta-tool**：client 只看得到 gateway 自己的固定幾個工具，`gateway__search_tools`（找）和 `gateway__call_tool`（呼叫）。下游的工具仍然叫 `<server>__<tool>`，但只出現在搜尋結果和 `call_tool` 的參數裡 | 攤平：把有權限的下游工具全部列在 `tools/list`（原本的決定）；依賴 client 自己的延後載入（有些 client 有，例如 Claude Code，但自己寫的網頁和外面的軟體不一定有） | 資料來源會變得非常多，攤平會讓每個對話一開始就帶著幾百個工具的說明。代價要知道：每次使用多一輪（先找再叫）；client 不再替模型檢查參數格式，填錯要靠下游回錯誤；client 的權限提示只看得到「呼叫 gateway」，分不出是哪個工具（[Q12](#14-未決問題)）；找不找得到取決於搜尋的品質與下游的說明文字 |
+| D15 | 下游登記表放哪裡？（2026-12-09） | **自己的檔案 `mcp_servers.toml`**，放在 `CONFIG_DIR`（和 `config.toml` 同一個目錄），讀寫方式照 `client_settings.json` | `config.toml` 的 `[mcp_servers.*]` 區段 | `config.toml` 一存檔就重建模型區段、重載全部的路由和定價；beta 的 MCP 改一個下游的說明，不該碰得到模型請求。獨立檔案可以照現成的做法：檔案變了各 worker 自己重讀、檔案壞了沿用上一份正確的內容。Models 頁是整份載入再整份存回的編輯器，不必為不相干的區段改它。容器掛的是整個目錄，compose 不用動。登記表裡沒有密鑰，用不到 `config.toml` 的密鑰遮蔽 |
 
 ## 4. 角色與名詞
 
@@ -632,7 +633,7 @@ flowchart TB
         sync["auth._sync_user<br/>（唯一建立帳號的地方）"]
         svc["mcp_gateway<br/>handle：initialize / ping / tools/list / tools/call<br/>meta-tool：找工具、列來源、呼叫工具<br/>exchange：token 1 換 token 2<br/>診斷工具（第一個資料來源）"]
 
-        reg["下游登記<br/>config.toml [mcp_servers.*]"]
+        reg["下游登記<br/>mcp_servers.toml [servers.*]"]
         cache["快取（每個 worker）<br/>工具目錄：每個下游<br/>token 2：每人 × 每個下游"]
         fwd["轉發<br/>httpx client → 下游"]
         aud["稽核 / 指標 / 管理頁"]
@@ -698,10 +699,10 @@ flowchart TB
 
 ### 還沒有的（階段 2 之後的方向，不是定案）
 
-**下游登記**放 `config.toml`，和模型同一個檔案、同一個管理頁的讀寫方式：
+**下游登記**放它自己的檔案 `mcp_servers.toml`（[D15](#3-決策紀錄)），在 `CONFIG_DIR`，和 `config.toml` 同一個目錄：
 
 ```toml
-[mcp_servers.app-a]
+[servers.app-a]
 url      = "https://app-a.company.com/mcp"
 audience = "app-a"        # 它的 Keycloak client id：token 2 的 aud，也是看角色的地方
 title    = "App A 知識庫"
@@ -716,6 +717,8 @@ enabled  = true
 - `title` 和 `description` 會出現在 `gateway__search_tools` 的說明與 `gateway__list_sources` 裡，是模型判斷「該去哪裡找」的依據。只由管理者寫，要求必填。
 - URL 只能由管理者設定，gateway 不會連使用者給的位址。
 - 密鑰不在這裡：gateway 對下游的憑證就是 token 2。
+- 讀寫照 `client_settings.json` 的做法，不經過 `config.toml` 的 `save_config`：每個讀取的地方都走同一個 `load`，檔案的修改時間變了就重讀（各 worker 自己跟上，不必互相通知）；檔案壞掉或某一筆不合格時沿用上一份正確的內容並寫 log，不會讓 `/mcp` 掛掉或清空。寫入是同目錄的暫存檔再 `os.replace`（所以容器掛的是目錄，不是單一檔案）。檔案不存在 = 沒有下游，只有 gateway 自己的診斷工具。
+- 每一筆都在 `[servers.<代號>]` 底下，最上層留給之後可能有的整體設定。
 
 **快取**：兩個都在 worker 的記憶體裡，和 IP 白名單、overflow 的 snapshot 同一個模式。
 
@@ -1035,7 +1038,7 @@ sequenceDiagram
 
 **做什麼**
 
-- 下游登記（`config.toml` 的 `[mcp_servers.*]`，啟動時檢查代號不重複、不叫 `gateway`，`title` 與 `description` 必填）。
+- 下游登記（`CONFIG_DIR` 裡的 `mcp_servers.toml`，`[servers.*]`；讀取時檢查代號不叫 `gateway`、格式正確，`title` 與 `description` 必填，不合格的沿用上一份）。
 - 三個 meta-tool 的外殼、關鍵字搜尋、`initialize` 的 `instructions` 已經在階段 1 做了（只有 gateway 自己這個資料來源）。這裡接上真的下游：
 - `sources_for`：登記的下游 ∩ 這個人有角色的。`catalog_for`：各自的工具目錄（快取）。搜尋與列來源不用改。
 - `gateway__call_tool`：依前綴找下游 → 再查一次角色 → 取得 token 2（快取）→ 轉發 → 原樣回傳。
