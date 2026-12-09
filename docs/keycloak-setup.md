@@ -371,7 +371,7 @@ The request is the person's own account's, exactly as with their key: the same d
 |---|---|
 | A page served from the gateway's own origin | nothing to do: the person is signed in, and the proxy turns the session cookie into the token (`location /dashboard/v1/` in the nginx example) |
 | A server-side program that can keep the client secret | signs the person in with `llm_gateway` itself: add its callback to *Valid redirect URIs*, or tick *OAuth 2.0 Device Authorization Grant* on the client |
-| A tool installed on people's machines | cannot keep a secret, and `llm_gateway` has client authentication on. It needs whatever it uses for `POST /auth/api-key`; a token of another client is taken only when it names `llm_gateway` in `aud` and carries its roles. The gateway's public client for such tools (`llm_gateway_tools`: no secret, PKCE; how to make it is in [design/mcp-gateway.md](design/mcp-gateway.md#階段-0keycloak-設定與驗證不寫程式)) is set up exactly so, and is the one an MCP client such as Claude Code signs a person in with: the MCP gateway has no client of its own, and its token is this one |
+| A tool installed on people's machines | cannot keep a secret, and `llm_gateway` has client authentication on. It needs whatever it uses for `POST /auth/api-key`; a token of another client is taken only when it names `llm_gateway` in `aud` and carries its roles. The gateway's public client for such tools (`llm_gateway_tools`: no secret, PKCE; how to make it is in [mcp-gateway/keycloak.md](mcp-gateway/keycloak.md#逐步設定與驗證)) is set up exactly so, and is the one an MCP client such as Claude Code signs a person in with: the MCP gateway has no client of its own, and its token is this one |
 
 Things to know:
 

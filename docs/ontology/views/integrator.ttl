@@ -41,7 +41,7 @@ gw:q.integrator.mcp a owl:NamedIndividual , gw:Concern ;
         "MCP client（coding agent、桌面程式）要怎麼連上 gateway？"@zh-TW ;
     gw:involves gw:McpGateway , gw:SsoSignIn ;
     gw:answeredAt "POST /mcp" , "GET /.well-known/oauth-protected-resource/mcp" ;
-    gw:answeredBy "docs/design/mcp-gateway.md" ;
+    gw:answeredBy "docs/mcp-gateway/connect-claude-code.md" , "docs/mcp-gateway/connect-web.md" ;
     gw:caution "Beta. The client signs the person in at Keycloak itself (it learns where from the 401) and sends that access token; an API key is not accepted. Stateless: one JSON answer per POST, no event stream."@en ,
         "Beta。Client 自己帶使用者到 Keycloak 登入（從 401 得知要去哪裡），再帶那張 access token 過來；不收 API key。無狀態：每個 POST 回一個 JSON，沒有事件串流。"@zh-TW .
 

@@ -5,7 +5,7 @@ The MCP gateway's endpoint (beta).
 
 One endpoint for every MCP client (a coding agent, a desktop app, a chat
 page's backend), in front of the MCP servers of other applications. The
-design, the sign-in flow and the phases are in ``docs/design/mcp-gateway.md``;
+set-up, the sign-in flow, the design and the phases are in ``docs/mcp-gateway/``;
 what is served so far is in ``app/services/mcp_gateway.py``.
 
 Sign-in is a Keycloak access token issued for the gateway's own client

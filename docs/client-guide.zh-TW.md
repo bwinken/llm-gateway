@@ -525,6 +525,35 @@ curl https://your-gateway/v1/chat/completions \
 - `401` `Invalid or expired access token.`：換新的 token。`403`：你沒有 gateway 的 `read` 角色、帳號被停用、你的位址不允許，或請求是從別的網站的網頁送來的（訊息會說明是哪一種）。
 - 第一次請求會建立帳號，和第一次開 dashboard 一樣。
 
+## 連接 MCP gateway（beta）
+
+只有站台開啟這個功能時才能用（請問管理員；前提是登入已經走 Keycloak）。gateway 有一個 MCP 端點 `https://your-gateway/mcp`，MCP client（Claude Code、自己寫的聊天網頁等）連上它，就能用公司各個應用程式提供的工具，看到的資料是你自己在那些應用程式裡能看的。
+
+和模型 API 不一樣的地方：
+
+- **這裡不收 API key**，只收你在 Keycloak 登入後拿到的 access token。放 key 會得到 401。
+- 你要有 gateway 的使用權限（`read` 角色，和開 dashboard 是同一個）。
+- 不計費，也不佔每日額度。
+- beta：可能會改，不在 `v1` 的保證裡。
+
+Claude Code 加一筆設定、登入一次就能用（client id 以管理員給的為準）：
+
+```bash
+claude mcp add --transport http --client-id llm_gateway_tools company https://your-gateway/mcp
+```
+
+然後在 Claude Code 裡輸入 `/mcp`，選 `company`，選登入。
+
+完整的說明在 [mcp-gateway/](mcp-gateway/README.md)，依你要做的事分成幾份：
+
+| 你要做的事 | 看哪一份 |
+|---|---|
+| 用 Claude Code（或 Claude Desktop）連上、登入，連不上時怎麼辦 | [connect-claude-code.md](mcp-gateway/connect-claude-code.md) |
+| 自己寫的網頁或後端程式呼叫 `/mcp`（curl 與 Python 範例），或接別人做的網頁型 client | [connect-web.md](mcp-gateway/connect-web.md) |
+| 想知道登入、找工具、呼叫工具實際怎麼走，出錯時會看到什麼 | [how-it-works.md](mcp-gateway/how-it-works.md) |
+| 管理員：Keycloak 與 gateway 的設定步驟 | [keycloak.md](mcp-gateway/keycloak.md)、[setup.md](mcp-gateway/setup.md) |
+| 把自己應用程式的 MCP server 接到 gateway 後面 | [downstream.md](mcp-gateway/downstream.md) |
+
 ## Tool calling：選對 client 模式
 
 兩條路徑對 tool call 的檢查嚴格程度不同。

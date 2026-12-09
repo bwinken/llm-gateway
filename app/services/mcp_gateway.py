@@ -1,6 +1,6 @@
 """
 MCP gateway (beta): one MCP endpoint in front of the MCP servers of other
-applications. Design, flows and phases: ``docs/design/mcp-gateway.md``.
+applications. Set-up, flows, design and phases: ``docs/mcp-gateway/``.
 
 What is here now is the part the Keycloak set-up is tested against, and
 nothing behind it yet (no downstream is forwarded to):
@@ -179,7 +179,7 @@ def _log_status() -> None:
             logger.warning(
                 "MCP gateway (beta): MCP_KEYCLOAK_CLIENT_ID ({}) is no longer read. A caller's token must be "
                 "issued for the gateway's own client ({}), and KEYCLOAK_CLIENT_SECRET must be that "
-                "client's secret (docs/design/mcp-gateway.md).",
+                "client's secret (docs/mcp-gateway/keycloak.md).",
                 retired, s["client_id"],
             )
         if os.getenv(RETIRED_SECRET, "").strip():
