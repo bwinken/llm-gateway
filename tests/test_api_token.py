@@ -183,6 +183,27 @@ class TestOffUnlessSwitchedOn:
         with patch.object(api_token, "settings", side_effect=RuntimeError("boom")), patch.object(api_token, "logger"):
             api_token.log_status()  # never raises
 
+    def test_a_setting_of_an_earlier_name_is_said_and_not_read(self, realm):
+        """The feature had other settings while it was built. A ``.env`` from
+        then must not look as if it worked: the names are a warning line, the
+        switch they meant stays off, and no list of clients narrows anything."""
+        realm.setenv("API_TOKEN_ENABLED", "true")
+        realm.setenv("API_TOKEN_ALLOWED_CLIENTS", "some-client")
+        realm.setenv("API_KEYCLOAK_TOKEN_AUDIENCE", " ")   # empty: nothing to say
+        assert api_token.unread_settings() == ["API_TOKEN_ALLOWED_CLIENTS", "API_TOKEN_ENABLED"]
+        assert api_token.unavailable_reason() == "API_KEYCLOAK_TOKEN_ENABLED is not on"
+        with patch.object(api_token, "logger") as log:
+            api_token.log_status()
+        said = log.warning.call_args
+        assert "not read" in said.args[0] and "API_TOKEN_ENABLED" in said.args[1]
+        assert said.args[2] == "API_KEYCLOAK_TOKEN_ENABLED"
+
+    def test_the_one_setting_is_not_reported_as_unread(self, api_tokens):
+        assert api_token.unread_settings() == []
+        with patch.object(api_token, "logger") as log:
+            api_token.log_status()
+        assert not log.warning.called
+
 
 def _authenticate(token: str | None = None, key: str | None = None) -> User:
     from fastapi.security import HTTPAuthorizationCredentials
@@ -313,7 +334,7 @@ class TestWhichToken:
     def test_a_token_of_another_client_is_none(self, client, api_tokens, test_user):
         """The MCP gateway's token, or any other client's of the realm: not
         issued for the gateway's client, so it is a wrong key here."""
-        other = _token(azp="mcp-cli", aud=OTHER_AUDIENCE)
+        other = _token(azp="llm_gateway_tools", aud=OTHER_AUDIENCE)
         assert not api_token.addressed(other)
         resp = client.get("/v1/models", headers=_bearer(other))
         assert resp.status_code == 401 and resp.json()["detail"] == "Invalid API key."
@@ -421,7 +442,7 @@ class TestTheKeysRules:
     def test_a_token_for_someone_else_is_still_counted(self, client, api_tokens, test_user, small_throttle):
         """Only a value that names the gateway's client is spared the count."""
         for n in range(3):
-            other = _token(azp="mcp-cli", aud=OTHER_AUDIENCE, jti=f"t{n}")
+            other = _token(azp="llm_gateway_tools", aud=OTHER_AUDIENCE, jti=f"t{n}")
             assert client.get("/v1/models", headers=_bearer(other)).json()["detail"] == "Invalid API key."
         assert client.get("/v1/models", headers=auth_header()).status_code == 429
 

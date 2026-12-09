@@ -377,7 +377,7 @@ systemctl --user restart llm-gateway
 |---|---|
 | 從 gateway 同一個網域提供的網頁 | 不用做任何事：人已經登入，proxy 會把 session cookie 換成 token（nginx 範例的 `location /dashboard/v1/`） |
 | 能保管 client secret 的伺服器端程式 | 直接用 `llm_gateway` 讓人登入：把它的 callback 加進 *Valid redirect URIs*，或在 client 上勾選 *OAuth 2.0 Device Authorization Grant* |
-| 裝在使用者電腦上的工具 | 沒辦法保管 secret，而 `llm_gateway` 開了 client authentication。它要用現在呼叫 `POST /auth/api-key` 的那種方式取得；別的 client 發的 token，只有 `aud` 裡有 `llm_gateway` 而且帶著它的角色時才收。MCP gateway 給使用者登入用的公開 client（`mcp-cli`，見 [design/mcp-gateway.md](design/mcp-gateway.md)）就是這樣設的：MCP gateway 沒有自己的 client，它收的就是這張 token |
+| 裝在使用者電腦上的工具 | 沒辦法保管 secret，而 `llm_gateway` 開了 client authentication。它要用現在呼叫 `POST /auth/api-key` 的那種方式取得；別的 client 發的 token，只有 `aud` 裡有 `llm_gateway` 而且帶著它的角色時才收。gateway 給這類工具登入用的公開 client（`llm_gateway_tools`：沒有密鑰，靠 PKCE；建立步驟見 [design/mcp-gateway.md](design/mcp-gateway.md#階段-0keycloak-設定與驗證不寫程式)）就是這樣設的，Claude Code 這類 MCP client 也是用它登入：MCP gateway 沒有自己的 client，它收的就是這張 token |
 
 要知道的事：
 

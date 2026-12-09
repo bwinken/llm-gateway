@@ -35,7 +35,7 @@ _REAL_DECODE = _auth._decode_jwt
 ISSUER = "https://sso.example.test/realms/company"
 SIGN_IN_CLIENT = "llm_gateway"   # the gateway's own client: people sign in with it
 AUDIENCE = SIGN_IN_CLIENT        # ... and a caller's token is issued for it (no client of its own)
-CLI = "mcp-cli"                  # the program that signs a person in
+TOOLS = "llm_gateway_tools"                  # the program that signs a person in
 
 _REALM_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -53,7 +53,7 @@ def _claims(**over) -> dict:
         "exp": now + 300,
         "iat": now,
         "typ": "Bearer",
-        "azp": CLI,
+        "azp": TOOLS,
         "aud": AUDIENCE,
         "sub": "f3b0c1de-0000-4000-8000-000000000001",
         "preferred_username": "alice",
@@ -280,7 +280,7 @@ class TestSignIn:
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(admin)).status_code == 200
 
     def test_only_the_programs_named_may_bring_a_person(self, client, mcp_env):
-        mcp_env.setenv("MCP_ALLOWED_CLIENTS", "mcp-cli, chat-web")
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", "llm_gateway_tools, chat-web")
         assert _call(client, "ping").status_code == 200
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(azp="chat-web"))).status_code == 200
         r = client.post("/mcp", json=_rpc("ping"), headers=_bearer(_token(azp="something-else")))
@@ -533,7 +533,7 @@ class TestWhoami:
         result = _tool(client, "gateway__whoami")
         seen = result["structuredContent"]
         assert result["isError"] is False
-        assert seen["username"] == "alice" and seen["signed_in_through"] == CLI
+        assert seen["username"] == "alice" and seen["signed_in_through"] == TOOLS
         assert seen["token_audiences"] == [AUDIENCE] and seen["gateway_audience"] == AUDIENCE
         assert seen["roles"] == {SIGN_IN_CLIENT: ["read"], "app-a": ["viewer"], "app-c": ["editor"]}
         assert seen["gateway_roles"] == ["read"]

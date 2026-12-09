@@ -55,6 +55,9 @@ _TRUE = frozenset({"1", "true", "on", "yes"})
 # ``scopes=["read"]``, which ``admin`` also satisfies).
 GATEWAY_ROLES = frozenset({"read", "admin"})
 
+# The one setting.
+_SWITCH = "API_KEYCLOAK_TOKEN_ENABLED"
+
 # Why a token that verified is still not let in.
 REFUSED_NO_READ = "no_read"          # the person lacks the gateway's read role
 
@@ -63,7 +66,7 @@ def settings() -> dict[str, Any]:
     """The API-token settings, read from the environment on each call."""
     kc = keycloak.settings()
     return {
-        "enabled": os.getenv("API_KEYCLOAK_TOKEN_ENABLED", "").strip().lower() in _TRUE,
+        "enabled": os.getenv(_SWITCH, "").strip().lower() in _TRUE,
         "issuer": kc["issuer"],
         # The client people sign in to the gateway with (KEYCLOAK_CLIENT_ID):
         # the token is one of its own, or one that names it in ``aud``.
@@ -89,11 +92,30 @@ def is_enabled() -> bool:
     return unavailable_reason() is None
 
 
+def unread_settings() -> list[str]:
+    """The names in the environment that look like a setting of this feature
+    and are not read. It has one switch; while it was built it had others
+    (``API_TOKEN_ENABLED``, ``API_TOKEN_KEYCLOAK_CLIENT_ID``,
+    ``API_TOKEN_ALLOWED_CLIENTS``), and a ``.env`` written then would say
+    "on", or "only these clients", to a gateway that reads neither."""
+    return sorted(
+        name for name, value in os.environ.items()
+        if name.startswith(("API_TOKEN_", "API_KEYCLOAK_TOKEN_")) and name != _SWITCH and value.strip()
+    )
+
+
 def log_status() -> None:
     """One line at startup: accepted or not, and why not when it was asked
     for. Called from the lifespan, so it never raises: a setting that cannot
     work leaves the API by key only, it does not stop the start."""
     try:
+        unread = unread_settings()
+        if unread:
+            logger.warning(
+                "API tokens: {} set but not read. The one setting is {}: it takes any access token issued "
+                "for the gateway's own client, and which clients may bring one is not a setting.",
+                ", ".join(unread), _SWITCH,
+            )
         s = settings()
         reason = unavailable_reason(s)
         if reason is None:

@@ -21,7 +21,7 @@ from app.services import mcp_gateway
 from app.services import mcp_preflight as pf
 
 from . import test_mcp_gateway as gw
-from .test_mcp_gateway import AUDIENCE, CLI, ISSUER, SIGN_IN_CLIENT, _claims, _token
+from .test_mcp_gateway import AUDIENCE, TOOLS, ISSUER, SIGN_IN_CLIENT, _claims, _token
 
 # The MCP tests' own environment (Keycloak as the sign-in, the endpoint on,
 # the realm's keys served), under the name the tests here ask for.
@@ -58,7 +58,7 @@ def _response(status: int, body=None, headers=None) -> httpx.Response:
 
 class TestSettings:
     def test_ready(self, mcp_env):
-        mcp_env.setenv("MCP_ALLOWED_CLIENTS", CLI)
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
         mcp_env.setenv("MCP_PUBLIC_URL", URL)
         checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
         assert {c.status for c in checks} == {pf.OK}
@@ -247,8 +247,8 @@ _AUDIENCE_CLIENT = {
     "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
     "attributes": {"standard.token.exchange.enabled": "true"},
 }
-_CLI_CLIENT = {
-    "clientId": CLI, "enabled": True, "publicClient": True,
+_TOOLS_CLIENT = {
+    "clientId": TOOLS, "enabled": True, "publicClient": True,
     "standardFlowEnabled": True, "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
     "redirectUris": ["http://localhost/callback", "http://127.0.0.1/callback"],
     "attributes": {"pkce.code.challenge.method": "S256"},
@@ -279,8 +279,8 @@ def _clients(clients, s, status=200):
 
 class TestClients:
     def test_as_the_design_wants_them(self, mcp_env):
-        mcp_env.setenv("MCP_ALLOWED_CLIENTS", CLI)
-        checks = _clients([_AUDIENCE_CLIENT, _CLI_CLIENT], mcp_gateway.settings())
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
+        checks = _clients([_AUDIENCE_CLIENT, _TOOLS_CLIENT], mcp_gateway.settings())
         assert {c.status for c in checks} == {pf.OK}, _text([c for c in checks if c.status != pf.OK])
 
     def test_a_client_that_may_not_read_clients_is_a_skip(self, mcp_env):
@@ -289,10 +289,10 @@ class TestClients:
             assert "view-clients" in checks[0].fix
 
     def test_a_missing_client_is_a_fault(self, mcp_env):
-        mcp_env.setenv("MCP_ALLOWED_CLIENTS", CLI)
-        checks = _clients([_CLI_CLIENT], mcp_gateway.settings())
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
+        checks = _clients([_TOOLS_CLIENT], mcp_gateway.settings())
         assert _by(checks, f"client {AUDIENCE}").status == pf.FAIL
-        assert _by(checks, f"client {CLI}").status == pf.OK
+        assert _by(checks, f"client {TOOLS}").status == pf.OK
 
     def test_the_gateways_client(self):
         """It asks for the exchange, so it needs its secret; that it also
@@ -312,26 +312,26 @@ class TestClients:
 
     def test_what_would_put_too_much_into_a_persons_token(self):
         checks = pf.check_sign_in_client(
-            {**_CLI_CLIENT, "fullScopeAllowed": True, "defaultClientScopes": ["roles", "mcp"]}, CLI)
-        assert _by(checks, f"{CLI}: full scope").status == pf.WARN
-        scopes = _by(checks, f"{CLI}: default scopes")
+            {**_TOOLS_CLIENT, "fullScopeAllowed": True, "defaultClientScopes": ["roles", "mcp"]}, TOOLS)
+        assert _by(checks, f"{TOOLS}: full scope").status == pf.WARN
+        scopes = _by(checks, f"{TOOLS}: default scopes")
         assert scopes.status == pf.WARN and "past the gateway" in scopes.fix
 
     def test_a_public_client_needs_pkce_and_a_loopback_address(self):
-        checks = pf.check_sign_in_client({**_CLI_CLIENT, "attributes": {}, "redirectUris": ["https://x.test/cb"]}, CLI)
-        assert _by(checks, f"{CLI}: PKCE").status == pf.WARN
-        assert _by(checks, f"{CLI}: redirect URIs").status == pf.WARN
+        checks = pf.check_sign_in_client({**_TOOLS_CLIENT, "attributes": {}, "redirectUris": ["https://x.test/cb"]}, TOOLS)
+        assert _by(checks, f"{TOOLS}: PKCE").status == pf.WARN
+        assert _by(checks, f"{TOOLS}: redirect URIs").status == pf.WARN
 
     def test_a_server_side_application_is_not_asked_for_them(self):
         checks = pf.check_sign_in_client(
-            {**_CLI_CLIENT, "publicClient": False, "attributes": {}, "redirectUris": ["https://chat.test/cb"]}, "chat-web")
+            {**_TOOLS_CLIENT, "publicClient": False, "attributes": {}, "redirectUris": ["https://chat.test/cb"]}, "chat-web")
         assert {c.status for c in checks} == {pf.OK}
 
     def test_a_wildcard_redirect_and_the_older_flows(self):
         checks = pf.check_sign_in_client(
-            {**_CLI_CLIENT, "redirectUris": ["*", "http://localhost/callback"], "directAccessGrantsEnabled": True}, CLI)
-        assert _by(checks, f"{CLI}: redirect URI wildcard").status == pf.WARN
-        assert _by(checks, f"{CLI}: other flows").status == pf.WARN
+            {**_TOOLS_CLIENT, "redirectUris": ["*", "http://localhost/callback"], "directAccessGrantsEnabled": True}, TOOLS)
+        assert _by(checks, f"{TOOLS}: redirect URI wildcard").status == pf.WARN
+        assert _by(checks, f"{TOOLS}: other flows").status == pf.WARN
 
     def test_without_named_clients_they_are_not_known(self, mcp_env):
         checks = _clients([_AUDIENCE_CLIENT], mcp_gateway.settings())
@@ -435,7 +435,7 @@ class TestEndpoint:
 
 class TestToken:
     def test_a_token_as_the_design_wants_it(self, mcp_env, db_session):
-        mcp_env.setenv("MCP_ALLOWED_CLIENTS", CLI)
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
         token = _token()
         checks, accepted = pf.check_token(token, mcp_gateway.settings(), db_session)
         assert {c.status for c in checks} == {pf.OK}, _text([c for c in checks if c.status != pf.OK])
@@ -558,7 +558,7 @@ class TestToken:
     def test_its_verdict_is_the_endpoints(self, mcp_env, client, over):
         """Whatever the preflight says of a token, ``POST /mcp`` says the
         same of it: both ask ``decode_for`` and ``sign_in_refusal``."""
-        mcp_env.setenv("MCP_ALLOWED_CLIENTS", f"{CLI},claude-desktop")
+        mcp_env.setenv("MCP_ALLOWED_CLIENTS", f"{TOOLS},claude-desktop")
         token = _token(**over)
         _, accepted = pf.check_token(token, mcp_gateway.settings())
         answer = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
@@ -675,7 +675,7 @@ class TestRun:
         monkeypatch.setenv("OFFBOARDING_KEYCLOAK_URL", ISSUER)
         monkeypatch.setenv("OFFBOARDING_KEYCLOAK_CLIENT_ID", "gateway-offboarding")
         monkeypatch.setenv("OFFBOARDING_KEYCLOAK_CLIENT_SECRET", "another-secret")
-        monkeypatch.setenv("MCP_ALLOWED_CLIENTS", CLI)
+        monkeypatch.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
 
         class Http(_Admin):
             def __enter__(self):
@@ -684,11 +684,11 @@ class TestRun:
             def __exit__(self, *exc):
                 return False
 
-        with patch.object(offboarding, "_http", return_value=Http([_AUDIENCE_CLIENT, _CLI_CLIENT])), \
+        with patch.object(offboarding, "_http", return_value=Http([_AUDIENCE_CLIENT, _TOOLS_CLIENT])), \
                 patch.object(offboarding, "sign_in", return_value={"Authorization": "Bearer checker"}):
             checks = pf.run(None, url=URL)
         assert _by(checks, f"client {AUDIENCE}").status == pf.OK
-        assert _by(checks, f"{CLI}: PKCE").status == pf.OK
+        assert _by(checks, f"{TOOLS}: PKCE").status == pf.OK
         assert "another-secret" not in _text(checks)
 
     def test_a_checking_client_that_cannot_sign_in_is_a_skip(self, quiet, monkeypatch):

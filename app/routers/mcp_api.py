@@ -106,7 +106,10 @@ def get_mcp_caller(
     # asks too; here each becomes its answer and its log line.
     refused = mcp_gateway.sign_in_refusal(payload, s)
     if refused == mcp_gateway.REFUSED_CLIENT:
-        logger.warning("MCP sign-in rejected: client not accepted | user={} client={!r}", payload["sub"], client)
+        # Both names in one line: a list that still holds a client's former
+        # name refuses everyone, and this is where it shows.
+        logger.warning("MCP sign-in rejected: client not accepted | user={} client={!r} MCP_ALLOWED_CLIENTS={}",
+                       payload["sub"], client, ",".join(s["allowed_clients"]))
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The program that signed you in is not one this gateway accepts.",
