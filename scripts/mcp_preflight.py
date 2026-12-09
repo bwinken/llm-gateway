@@ -11,12 +11,12 @@ and the endpoint is never called with a token. It reads:
   PKCE, the token-exchange grant);
 - whether Keycloak accepts the gateway's client and its secret;
 - with the leaver check's client (``OFFBOARDING_KEYCLOAK_*`` plus
-  ``view-clients``): the audience client and the clients people sign in with;
+  ``view-clients``): the gateway's client and the clients people sign in with;
 - the address people will configure (``--url``, or ``MCP_PUBLIC_URL``),
   without a credential: a 401 that names the sign-in metadata, not a
   redirect to the web sign-in;
-- with ``--token``: one person's access token for the MCP audience, claim by
-  claim and by the gateway's own check;
+- with ``--token``: one person's access token for the gateway's client (MCP
+  has no client of its own), claim by claim and by the gateway's own check;
 - with ``--exchange``: whether Keycloak exchanges that token for one the
   named application accepts, and what is in it.
 
@@ -32,7 +32,7 @@ with the MCP client, or the JSON that the admin console shows under Clients
 be exchanged). Give it as a file or on stdin, never as an argument: a token
 on the command line stays in the shell's history. No token is printed.
 
-Keycloak's certificate and the web sign-in's client are
+Keycloak's certificate and how the gateway's client signs people in are
 ``scripts/keycloak_preflight.py``'s.
 
 Exit status: 0 when nothing failed, 1 otherwise.
@@ -70,7 +70,7 @@ _AREAS = {
 def main() -> int:
     parser = argparse.ArgumentParser(description="Preflight for the MCP gateway (beta). Reads only.")
     parser.add_argument("--token", metavar="FILE",
-                        help="A file with one person's access token for the MCP audience, or the JSON payload "
+                        help="A file with one person's access token for the gateway's client, or the JSON payload "
                              "from Evaluate ('-' = stdin).")
     parser.add_argument("--exchange", metavar="CLIENT_ID", action="append", default=[],
                         help="An application's Keycloak client id: ask Keycloak for the token it would be sent "

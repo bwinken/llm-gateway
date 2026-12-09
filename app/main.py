@@ -144,7 +144,7 @@ OPENAPI_TAGS = [
     {"name": "auth", "description": "Sign-in for a terminal tool: an SSO token for the account's API key."},
     {"name": "mcp", "description": "The MCP gateway (beta): one MCP endpoint (`POST /mcp`) for coding agents and "
      "desktop apps, in front of the MCP servers of other applications. Signs in with a Keycloak access token issued "
-     "for the gateway's MCP audience; no API key opens it. Off unless `MCP_GATEWAY_ENABLED` is on."},
+     "for the gateway's own client, the one the web sign-in takes; no API key opens it. Off unless `MCP_GATEWAY_ENABLED` is on."},
     {"name": "health", "description": "Liveness, readiness and metrics, and the API versions the gateway serves "
      "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway), and where "
      "an MCP client signs in."},

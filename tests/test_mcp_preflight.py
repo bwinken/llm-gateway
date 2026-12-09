@@ -76,11 +76,30 @@ class TestSettings:
         mcp_env.setenv("MCP_GATEWAY_ENABLED", "true")
         assert _by(pf.check_settings(mcp_gateway.settings(), "authcenter"), "SSO_PROVIDER").status == pf.FAIL
 
-    def test_the_web_sign_ins_client_as_the_audience_is_a_fault(self, mcp_env):
-        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
+    def test_the_gateways_own_client_and_no_other(self, mcp_env):
+        """One client for the gateway: the audience is the sign-in's client,
+        whatever the retired setting says."""
         checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
-        assert _by(checks, "MCP_KEYCLOAK_CLIENT_ID").status == pf.FAIL
-        assert "served" not in _statuses(checks)
+        own = _by(checks, "the gateway's client")
+        assert own.status == pf.OK and SIGN_IN_CLIENT in own.detail
+        assert "MCP_KEYCLOAK_CLIENT_ID" not in _statuses(checks)
+
+    def test_the_retired_setting_is_pointed_out_and_changes_nothing(self, mcp_env):
+        """A site set up for a client of its own (``gateway-mcp``) is told the
+        setting is no longer read, and what to change at Keycloak; the
+        endpoint is served as before."""
+        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", "gateway-mcp")
+        s = mcp_gateway.settings()
+        checks = pf.check_settings(s, "keycloak")
+        retired = _by(checks, "MCP_KEYCLOAK_CLIENT_ID")
+        assert retired.status == pf.WARN and "no longer read" in retired.detail
+        assert "Audience mapper" in retired.fix and SIGN_IN_CLIENT in retired.fix
+        assert s["client_id"] == SIGN_IN_CLIENT
+        assert _statuses(checks)["served"] == pf.OK
+
+    def test_the_retired_setting_naming_the_same_client_is_not_mentioned(self, mcp_env):
+        mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
+        assert "MCP_KEYCLOAK_CLIENT_ID" not in _statuses(pf.check_settings(mcp_gateway.settings(), "keycloak"))
 
     def test_what_is_optional_is_said_not_failed(self, mcp_env):
         mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "")
@@ -98,7 +117,7 @@ class TestSettings:
         """The preflight asks the gateway's own function, so the two cannot
         say different things about the same settings."""
         for name, value in (("MCP_GATEWAY_ENABLED", "maybe"), ("KEYCLOAK_ISSUER_URL", ""),
-                            ("MCP_KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT), ("MCP_PUBLIC_URL", URL)):
+                            ("MCP_KEYCLOAK_CLIENT_ID", "gateway-mcp"), ("MCP_PUBLIC_URL", URL)):
             with pytest.MonkeyPatch.context() as mp:
                 mp.setenv(name, value)
                 s = mcp_gateway.settings()
@@ -223,8 +242,8 @@ class TestSecret:
 # ---------------------------------------------------------------------------
 
 _AUDIENCE_CLIENT = {
-    "clientId": AUDIENCE, "enabled": True, "publicClient": False,
-    "standardFlowEnabled": False, "implicitFlowEnabled": False,
+    "clientId": AUDIENCE, "enabled": True, "publicClient": False,  # the gateway's own client
+    "standardFlowEnabled": True, "implicitFlowEnabled": False,
     "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
     "attributes": {"standard.token.exchange.enabled": "true"},
 }
@@ -275,16 +294,20 @@ class TestClients:
         assert _by(checks, f"client {AUDIENCE}").status == pf.FAIL
         assert _by(checks, f"client {CLI}").status == pf.OK
 
-    def test_the_audience_client(self):
-        public = pf.check_audience_client({**_AUDIENCE_CLIENT, "publicClient": True}, AUDIENCE)
+    def test_the_gateways_client(self):
+        """It asks for the exchange, so it needs its secret; that it also
+        signs people in (the browser flow) is what it is for, never a fault."""
+        public = pf.check_gateway_client({**_AUDIENCE_CLIENT, "publicClient": True}, AUDIENCE)
         assert _by(public, f"client {AUDIENCE}").status == pf.FAIL
-        flows = pf.check_audience_client({**_AUDIENCE_CLIENT, "standardFlowEnabled": True}, AUDIENCE)
-        assert _by(flows, f"{AUDIENCE}: sign-in flows").status == pf.WARN
+        disabled = pf.check_gateway_client({**_AUDIENCE_CLIENT, "enabled": False}, AUDIENCE)
+        assert _by(disabled, f"client {AUDIENCE}").status == pf.FAIL
+        signs_in = pf.check_gateway_client({**_AUDIENCE_CLIENT, "standardFlowEnabled": True}, AUDIENCE)
+        assert {c.status for c in signs_in} == {pf.OK}
 
     def test_token_exchange_not_seen_is_a_warning_never_a_fault(self):
         """The attribute's name is Keycloak's own and may differ by version:
         not seeing it proves nothing, the exchange with a real token does."""
-        checks = pf.check_audience_client({**_AUDIENCE_CLIENT, "attributes": {}}, AUDIENCE)
+        checks = pf.check_gateway_client({**_AUDIENCE_CLIENT, "attributes": {}}, AUDIENCE)
         assert _by(checks, f"{AUDIENCE}: token exchange").status == pf.WARN
 
     def test_what_would_put_too_much_into_a_persons_token(self):
@@ -292,7 +315,7 @@ class TestClients:
             {**_CLI_CLIENT, "fullScopeAllowed": True, "defaultClientScopes": ["roles", "mcp"]}, CLI)
         assert _by(checks, f"{CLI}: full scope").status == pf.WARN
         scopes = _by(checks, f"{CLI}: default scopes")
-        assert scopes.status == pf.WARN and "403" in scopes.fix
+        assert scopes.status == pf.WARN and "past the gateway" in scopes.fix
 
     def test_a_public_client_needs_pkce_and_a_loopback_address(self):
         checks = pf.check_sign_in_client({**_CLI_CLIENT, "attributes": {}, "redirectUris": ["https://x.test/cb"]}, CLI)
@@ -418,11 +441,11 @@ class TestToken:
         assert {c.status for c in checks} == {pf.OK}, _text([c for c in checks if c.status != pf.OK])
         assert accepted == token
         assert _by(checks, "the gateway's own check").detail == "let in as alice"
-        assert _by(checks, "not a web sign-in").status == pf.OK
+        assert _by(checks, "aud").detail == f"{AUDIENCE} and nothing else"
         assert "first use creates it" in _by(checks, "the account here").detail
 
     def test_the_token_is_in_no_line(self, mcp_env, db_session):
-        for token in (_token(), _token(aud=[AUDIENCE, SIGN_IN_CLIENT]), _token(resource_access={})):
+        for token in (_token(), _token(aud=[AUDIENCE, "app-a"]), _token(aud="account"), _token(resource_access={})):
             checks, _ = pf.check_token(token, mcp_gateway.settings(), db_session)
             text = _text(checks)
             assert token not in text
@@ -441,19 +464,20 @@ class TestToken:
         checks, accepted = pf.check_token(_token(resource_access=roles), mcp_gateway.settings())
         assert _by(checks, "the gateway's read role").status == pf.OK and accepted
 
-    def test_the_audience_must_be_in_aud(self, mcp_env):
-        checks, accepted = pf.check_token(_token(aud="account", azp=AUDIENCE), mcp_gateway.settings())
+    def test_a_token_for_another_client_is_none(self, mcp_env):
+        """Not in aud and not the azp: the mapper is missing, a 401."""
+        checks, accepted = pf.check_token(_token(aud="account"), mcp_gateway.settings())
         assert _by(checks, "aud").status == pf.FAIL and "Audience mapper" in _by(checks, "aud").fix
         assert _by(checks, "the gateway's own check").status == pf.FAIL and accepted == ""
 
-    def test_a_token_that_would_also_be_a_web_sign_in(self, mcp_env):
-        """The realm's most likely mistake: the 'roles' scope left on the
-        client that signs people in adds the web sign-in's client to aud."""
-        checks, accepted = pf.check_token(_token(aud=[AUDIENCE, SIGN_IN_CLIENT]), mcp_gateway.settings())
-        assert _by(checks, "aud").status == pf.FAIL and "'roles' scope" in _by(checks, "aud").fix
-        assert mcp_gateway.REFUSED_WEB_SIGN_IN in _by(checks, "the gateway's own check").detail
-        assert _by(checks, "not a web sign-in").status == pf.FAIL
-        assert accepted == ""
+    def test_the_gateways_own_token_is_one(self, mcp_env):
+        """The token the gateway's client was issued itself (the browser's
+        sign-in): the client is its azp, whatever aud says."""
+        checks, accepted = pf.check_token(_token(aud="account", azp=AUDIENCE), mcp_gateway.settings())
+        assert _by(checks, "aud").status == pf.WARN  # it also names "account"
+        assert _by(checks, "the gateway's own check").status == pf.OK and accepted
+        checks, accepted = pf.check_token(_token(aud=None, azp=AUDIENCE), mcp_gateway.settings())
+        assert _by(checks, "aud").status == pf.OK and "azp" in _by(checks, "aud").detail and accepted
 
     def test_applications_in_aud_are_pointed_out(self, mcp_env):
         checks, accepted = pf.check_token(_token(aud=[AUDIENCE, "app-a"]), mcp_gateway.settings())
@@ -494,7 +518,6 @@ class TestToken:
         own = _by(checks, "the gateway's own check")
         assert own.status == pf.SKIP and "would let it in" in own.detail
         assert accepted == ""
-        assert "not a web sign-in" not in _statuses(checks)
         checks, _ = pf.check_token(json.dumps(_claims(resource_access={})), mcp_gateway.settings())
         assert mcp_gateway.REFUSED_NO_READ in _by(checks, "the gateway's own check").detail
 
@@ -523,7 +546,8 @@ class TestToken:
 
     @pytest.mark.parametrize("over", [
         {},
-        {"aud": [AUDIENCE, SIGN_IN_CLIENT]},
+        {"aud": [AUDIENCE, "app-a"]},
+        {"aud": "account", "azp": AUDIENCE},
         {"aud": "account"},
         {"resource_access": {}},
         {"resource_access": {SIGN_IN_CLIENT: {"roles": ["admin"]}}},
@@ -716,6 +740,6 @@ class TestItOnlyReads:
     def test_the_gateways_own_check_is_asked_not_copied(self):
         source = Path(pf.__file__).read_text(encoding="utf-8")
         for name in ("mcp_gateway.unavailable_reason(", "keycloak.decode_for(", "mcp_gateway.sign_in_refusal(",
-                     "mcp_gateway.exchange(", "keycloak.decode("):
+                     "mcp_gateway.exchange(", "keycloak._issued_for("):
             assert name in source, name
         assert keycloak.decode_for is not None

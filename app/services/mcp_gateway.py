@@ -5,9 +5,10 @@ applications. Design, flows and phases: ``docs/design/mcp-gateway.md``.
 What is here now is the part the Keycloak set-up is tested against, and
 nothing behind it yet (no downstream is forwarded to):
 
-- who the caller is: a Keycloak access token issued for the gateway's MCP
-  audience (``keycloak.decode_for``), never an API key, of a person who
-  holds the gateway's own ``read`` role, as on the web UI;
+- who the caller is: a Keycloak access token issued for the gateway's own
+  client, the one people sign in to the gateway with
+  (``keycloak.decode_for``), never an API key, of a person who holds that
+  client's ``read`` role, as on the web UI;
 - the MCP messages a client needs to connect and list tools (``initialize``,
   ``ping``, ``tools/list``, ``tools/call``), stateless: no session, one
   answer per POST;
@@ -104,13 +105,17 @@ def settings() -> dict[str, Any]:
     )
     return {
         "enabled": os.getenv("MCP_GATEWAY_ENABLED", "").strip().lower() in _TRUE,
-        # The Keycloak client that stands for this endpoint: the audience a
-        # caller's token must carry, and who the gateway is when it asks
-        # Keycloak to exchange one.
-        "client_id": os.getenv("MCP_KEYCLOAK_CLIENT_ID", "").strip() or "gateway-mcp",
+        # The gateway's own Keycloak client (KEYCLOAK_CLIENT_ID), the one
+        # people sign in to the gateway with: a caller's token must be
+        # issued for it, a caller needs its ``read`` role as on the web UI,
+        # and it is who the gateway is when it asks Keycloak to exchange a
+        # token. No client of its own for MCP (the owner's decision).
+        "client_id": kc["client_id"],
+        # That client's secret, for the exchange.
         "client_secret": os.getenv("MCP_KEYCLOAK_CLIENT_SECRET", "").strip(),
         # The programs (Keycloak clients, the token's ``azp``) that may bring
-        # a person here. Empty: any client whose token has the audience.
+        # a person here. Empty: any client whose token is issued for the
+        # gateway's client.
         "allowed_clients": [
             c.strip() for c in os.getenv("MCP_ALLOWED_CLIENTS", "").split(",") if c.strip()
         ],
@@ -119,9 +124,6 @@ def settings() -> dict[str, Any]:
         "scopes": os.getenv("MCP_SCOPES", "").split(),
         "diagnostics": os.getenv("MCP_DIAGNOSTIC_TOOLS", "").strip().lower() not in _FALSE,
         "issuer": kc["issuer"],
-        # The web sign-in's client (KEYCLOAK_CLIENT_ID): the gateway's own
-        # roles are its roles, and a caller needs ``read`` there as on the web UI.
-        "sign_in_client": kc["client_id"],
         "token_url": token_url,
         "ca_file": kc["ca_file"],
     }
@@ -137,10 +139,6 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
         return "sign-in is not Keycloak (SSO_PROVIDER)"
     if not s["issuer"]:
         return "KEYCLOAK_ISSUER_URL is not set"
-    if s["client_id"] == s["sign_in_client"]:
-        # One client for both would make every web sign-in an MCP token and
-        # every MCP token a web sign-in: the two audiences must differ.
-        return "MCP_KEYCLOAK_CLIENT_ID is the web sign-in's client (KEYCLOAK_CLIENT_ID): it must be a client of its own"
     return None
 
 
@@ -163,10 +161,20 @@ def _log_status() -> None:
     reason = unavailable_reason(s)
     if reason is None:
         logger.info(
-            "MCP gateway (beta): on | audience={} allowed_clients={} exchange={}",
+            "MCP gateway (beta): on | client={} allowed_clients={} exchange={}",
             s["client_id"], ",".join(s["allowed_clients"]) or "any",
             "configured" if s["client_secret"] else "no client secret",
         )
+        retired = os.getenv("MCP_KEYCLOAK_CLIENT_ID", "").strip()
+        if retired and retired != s["client_id"]:
+            # A site set up for the two-client design: its tokens name the
+            # old audience and are a 401 until the realm is changed.
+            logger.warning(
+                "MCP gateway (beta): MCP_KEYCLOAK_CLIENT_ID ({}) is no longer read. A caller's token must be "
+                "issued for the gateway's own client ({}), and MCP_KEYCLOAK_CLIENT_SECRET must be that "
+                "client's secret (docs/design/mcp-gateway.md).",
+                retired, s["client_id"],
+            )
     elif s["enabled"]:
         logger.error("MCP gateway (beta): MCP_GATEWAY_ENABLED is on but it is not served: {}", reason)
 
@@ -230,13 +238,12 @@ def caller_from(payload: dict, token: str) -> Caller:
 
 
 # Who may use the gateway at all, as on the web UI (``get_web_user`` with
-# ``scopes=["read"]``, which ``admin`` also satisfies): a role of the web
-# sign-in's client, which the MCP token must carry too.
+# ``scopes=["read"]``, which ``admin`` also satisfies): a role of the
+# gateway's client.
 GATEWAY_ROLES = frozenset({"read", "admin"})
 
-# Why a token that verified for the MCP audience is still not let in.
+# Why a token that verified is still not let in.
 REFUSED_CLIENT = "client"            # signed in by a program MCP_ALLOWED_CLIENTS does not name
-REFUSED_WEB_SIGN_IN = "web_sign_in"  # its aud also names the web sign-in's client
 REFUSED_NO_READ = "no_read"          # the person lacks the gateway's read role
 
 
@@ -246,18 +253,13 @@ def sign_in_refusal(payload: dict, s: dict[str, Any] | None = None) -> str | Non
     and the preflight both ask here, so they cannot disagree.
 
     Who gets in is who gets into the gateway's web UI: the person holds the
-    ``read`` (or ``admin``) role of the web sign-in's client, read from this
-    token. The token carries those roles and still must not *be* a web
-    sign-in: one whose ``aud`` also names that client would open the
-    dashboard's data and ``POST /auth/api-key`` from wherever an MCP client
-    keeps it, so it is refused whatever its roles say.
+    ``read`` (or ``admin``) role of the gateway's client, read from this
+    token.
     """
     s = s or settings()
     if s["allowed_clients"] and (payload.get("client") or "") not in s["allowed_clients"]:
         return REFUSED_CLIENT
-    if s["sign_in_client"] in (payload.get("audiences") or ()):
-        return REFUSED_WEB_SIGN_IN
-    if not GATEWAY_ROLES & set((payload.get("roles") or {}).get(s["sign_in_client"], [])):
+    if not GATEWAY_ROLES & set((payload.get("roles") or {}).get(s["client_id"], [])):
         return REFUSED_NO_READ
     return None
 
@@ -348,7 +350,7 @@ async def _whoami(caller: Caller, arguments: dict) -> tuple[dict, bool]:
         "roles": caller.roles,
         "token_expires_in_s": _seconds_left(caller.expires_at),
         "gateway_audience": s["client_id"],
-        "gateway_roles": caller.roles.get(s["sign_in_client"], []),
+        "gateway_roles": caller.roles.get(s["client_id"], []),
     }, False
 
 

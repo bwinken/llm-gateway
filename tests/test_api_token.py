@@ -40,7 +40,7 @@ _REAL_DECODE = auth._decode_jwt
 
 ISSUER = "https://sso.example.test/realms/company"
 CLIENT = "llm_gateway"           # the gateway's sign-in client: the token is its own
-OTHER_AUDIENCE = "gateway-mcp"   # another client of the realm (the MCP gateway's)
+OTHER_AUDIENCE = "app-a"   # another client of the realm (an application's)
 OWN_KEY = "sk-testkey123"
 OUTSIDE = "192.0.2.99"
 CHAT = {"model": "test-llm", "messages": [{"role": "user", "content": "hi"}]}

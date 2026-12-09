@@ -41,8 +41,8 @@ gw:q.security.mcp a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:McpGateway , gw:SsoSignIn , gw:ApiKey , gw:HealthAndVersion ;
     gw:answeredAt "POST /mcp" , "GET /.well-known/oauth-protected-resource/mcp" ;
     gw:answeredBy "docs/design/mcp-gateway.md" ;
-    gw:caution "Only a Keycloak access token whose aud names the MCP audience, and it opens nothing else: the web sign-in's check wants the sign-in client, and a token that names both is refused here. The person must hold the gateway's read role, as on the dashboard, or is a 403 and gets no account. Off unless MCP_GATEWAY_ENABLED is on and sign-in is Keycloak. The person's token is never forwarded to an application: the gateway exchanges it at Keycloak for one that application accepts."@en ,
-        "只有 aud 是 MCP audience 的 Keycloak access token，而且它在別的入口都沒用：網頁登入的檢查要的是登入用的 client，兩個都寫在 aud 的 token 在這裡會被拒絕。這個人要有 gateway 的 read 角色（和 dashboard 一樣），沒有就是 403，也不建帳號。要 MCP_GATEWAY_ENABLED 打開、登入也已經是 Keycloak 才提供。使用者的 token 不會轉給應用程式：gateway 向 Keycloak 換一張該應用程式接受的 token。"@zh-TW .
+    gw:caution "Only a Keycloak access token issued for the gateway's own client (in aud, or as azp), never an API key. It is the web sign-in's token, so it opens what a sign-in opens: the account endpoints, POST /auth/api-key (the person's key) and, where API tokens are on, the model API. The person must hold the gateway's read role, as on the dashboard, or is a 403 and gets no account. Off unless MCP_GATEWAY_ENABLED is on and sign-in is Keycloak. The person's token is never forwarded to an application: the gateway exchanges it at Keycloak for one that application accepts."@en ,
+        "只有發給 gateway 自己那個 client 的 Keycloak access token（寫在 aud，或它就是 azp），API key 不行。它就是網頁登入的 token，所以登入能開的它都能開：帳號端點、POST /auth/api-key（這個人的 key），站台開了 API token 的話還有模型 API。這個人要有 gateway 的 read 角色（和 dashboard 一樣），沒有就是 403，也不建帳號。要 MCP_GATEWAY_ENABLED 打開、登入也已經是 Keycloak 才提供。使用者的 token 不會轉給應用程式：gateway 向 Keycloak 換一張該應用程式接受的 token。"@zh-TW .
 
 gw:q.security.allowlist a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;

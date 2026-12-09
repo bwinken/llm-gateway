@@ -125,8 +125,8 @@ gw:SsoSignIn a owl:Class ;
     gw:code "app/core/auth.py" , "app/core/keycloak.py" , "deploy/docker-compose.yml" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" ;
-    gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API takes it only where a site has switched API tokens on, and then in the key's place. The MCP gateway takes a Keycloak access token too, but one issued for its own audience: the web sign-in's token does not open it, nor the other way round. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
-               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 也收 Keycloak 的 access token，但必須是發給它自己 audience 的：網頁登入的 token 打不開它，反過來也一樣。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
+    gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API takes it only where a site has switched API tokens on, and then in the key's place. The MCP gateway takes this same token (it has no client of its own): a token that opens one opens the other. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
+               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 收的也是這張 token（它沒有自己的 client）：能進其中一個的 token 就能進另一個。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
 
 gw:AdminScope a owl:Class ;
     rdfs:label "Admin scope"@en , "管理員權限"@zh-TW ;

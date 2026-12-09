@@ -12,15 +12,16 @@ is no:
   (PKCE, the token-exchange grant, where a client finds its endpoints);
 - **secret**: whether Keycloak accepts the gateway's client and its secret
   (``mcp_gateway.exchange`` with a made-up token: nothing is issued);
-- **clients**: with the leaver check's read-only client, the two kinds of
-  Keycloak client as the design wants them (the audience client, and the
-  clients people sign in with);
+- **clients**: with the leaver check's read-only client, the Keycloak
+  clients as the design wants them (the gateway's own client, which is the
+  audience and asks for the exchange, and the clients people sign in with
+  for MCP);
 - **endpoint**: the address people will configure, asked without a
   credential: a 401 that names the sign-in metadata, never a redirect to
   the web sign-in, and metadata that names that same address and the realm;
-- **token**: one person's access token for the MCP audience, claim by claim
-  and then by the gateway's own checks (``keycloak.decode_for``,
-  ``mcp_gateway.sign_in_refusal``), and that it is *not* a web sign-in;
+- **token**: one person's access token for the gateway's client, claim by
+  claim and then by the gateway's own checks (``keycloak.decode_for``,
+  ``mcp_gateway.sign_in_refusal``);
 - **exchange**: for each application named, whether Keycloak exchanges that
   token for one the application accepts (``mcp_gateway.exchange``, the call
   the gateway makes before it forwards a tool call), and what is in it.
@@ -38,6 +39,7 @@ sign-in client's own set-up are ``scripts/keycloak_preflight.py``'s.
 
 from __future__ import annotations
 
+import os
 import re
 import ssl
 import time
@@ -97,13 +99,16 @@ def check_settings(s: dict[str, Any], provider: str) -> list[Check]:
     if not s["issuer"]:
         out.append(Check("settings", "KEYCLOAK_ISSUER_URL", broken, "not set: there is no realm to sign in at",
                          "https://<keycloak>/realms/<realm>, exactly the tokens' iss"))
-    if s["client_id"] == s["sign_in_client"]:
-        out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_ID", FAIL,
-                         f"{s['client_id']} is the web sign-in's client (KEYCLOAK_CLIENT_ID)",
-                         "It must be a client of its own (gateway-mcp): one client for both makes every web sign-in an MCP token"))
-    else:
-        out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_ID", OK,
-                         f"{s['client_id']} (the audience); the web sign-in's client is {s['sign_in_client']}"))
+    out.append(Check("settings", "the gateway's client", OK,
+                     f"{s['client_id']} (KEYCLOAK_CLIENT_ID): a caller's token must be issued for it, and it "
+                     "asks Keycloak for the exchange. MCP has no client of its own"))
+    retired = os.getenv("MCP_KEYCLOAK_CLIENT_ID", "").strip()
+    if retired and retired != s["client_id"]:
+        out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_ID", WARN,
+                         f"{retired}: no longer read",
+                         f"Remove it. Tokens must now be issued for {s['client_id']}: change the Audience mapper "
+                         f"of the MCP client scope to {s['client_id']}, and put that client's secret in "
+                         "MCP_KEYCLOAK_CLIENT_SECRET"))
     if reason is not None and s["enabled"] and not any(c.status == FAIL for c in out):
         # A reason this module does not name yet: the gateway's own words.
         out.append(Check("settings", "served", FAIL, f"not served: {reason}", "The gateway logs the same at startup"))
@@ -111,12 +116,13 @@ def check_settings(s: dict[str, Any], provider: str) -> list[Check]:
         out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_SECRET", OK, "set"))
     else:
         out.append(Check("settings", "MCP_KEYCLOAK_CLIENT_SECRET", TODO, "not set: people can connect, no token can be exchanged",
-                         f"Clients → {s['client_id']} → Credentials → Client secret, into .env"))
+                         f"Clients → {s['client_id']} → Credentials → Client secret, into .env "
+                         "(the value oauth2-proxy has as OAUTH2_CLIENT_SECRET)"))
     if s["allowed_clients"]:
         out.append(Check("settings", "MCP_ALLOWED_CLIENTS", OK, ", ".join(s["allowed_clients"])))
     else:
         out.append(Check("settings", "MCP_ALLOWED_CLIENTS", WARN,
-                         "not set: any client of the realm whose tokens carry the audience may bring a person",
+                         "not set: any client of the realm whose tokens name the gateway's client may bring a person",
                          "Name the clients people sign in with, for example MCP_ALLOWED_CLIENTS=mcp-cli"))
     url = s["public_url"]
     if not url:
@@ -231,8 +237,8 @@ def check_secret(s: dict[str, Any]) -> list[Check]:
                       "The gateway host must reach the token endpoint: run scripts/keycloak_preflight.py")]
     if result.get("status") == 401 or error == "invalid_client":
         return [Check("secret", "the gateway's client", FAIL, f"Keycloak refused the client ({said})",
-                      f"MCP_KEYCLOAK_CLIENT_ID must name a confidential client ({s['client_id']}) and "
-                      "MCP_KEYCLOAK_CLIENT_SECRET be its current secret")]
+                      f"MCP_KEYCLOAK_CLIENT_SECRET must be the current secret of {s['client_id']} "
+                      "(KEYCLOAK_CLIENT_ID), which must be a confidential client")]
     hint = _refusal_hint(error, description)
     if hint and "token exchange" in hint.lower():
         return [Check("secret", "the gateway's client", WARN,
@@ -264,9 +270,10 @@ def _flows_on(client: dict) -> list[str]:
     return [label for key, label in names.items() if client.get(key)]
 
 
-def check_audience_client(client: dict, client_id: str) -> list[Check]:
-    """The client that stands for the endpoint: confidential, nobody signs
-    in with it, standard token exchange on."""
+def check_gateway_client(client: dict, client_id: str) -> list[Check]:
+    """The gateway's own client, as far as MCP needs it: confidential (it
+    asks for the exchange with its secret) and standard token exchange on.
+    Its sign-in set-up is ``scripts/keycloak_preflight.py``'s."""
     out: list[Check] = []
     problems = []
     if client.get("enabled") is False:
@@ -275,10 +282,6 @@ def check_audience_client(client: dict, client_id: str) -> list[Check]:
         problems.append("Client authentication is off (it needs a secret to ask for an exchange)")
     out.append(Check("clients", f"client {client_id}", FAIL if problems else OK,
                      "; ".join(problems) if problems else "enabled, confidential"))
-    flows = _flows_on(client)
-    if flows:
-        out.append(Check("clients", f"{client_id}: sign-in flows", WARN, "on: " + ", ".join(flows),
-                         "Nobody signs in with this client: turn them off"))
     attributes = client.get("attributes") if isinstance(client.get("attributes"), dict) else {}
     if str(attributes.get("standard.token.exchange.enabled", "")).lower() == "true":
         out.append(Check("clients", f"{client_id}: token exchange", OK, "Standard Token Exchange is on"))
@@ -330,9 +333,10 @@ def check_sign_in_client(client: dict, client_id: str) -> list[Check]:
         out.append(Check("clients", f"{client_id}: default scopes", SKIP, "not in what Keycloak returned"))
     elif "roles" in scopes:
         out.append(Check("clients", f"{client_id}: default scopes", WARN, "the built-in 'roles' scope is a default",
-                         "Its audience mapper names every client the person holds a role in, the web sign-in's "
-                         "included, and the gateway refuses such a token (403). Remove it from this client; the "
-                         "token check below shows what the aud really is"))
+                         "Its audience mapper names every client the person holds a role in, so the person's own "
+                         "token could be taken straight to those applications, past the gateway. Remove it from "
+                         "this client and let the MCP client scope name the gateway's client only; the token "
+                         "check below shows what the aud really is"))
     else:
         out.append(Check("clients", f"{client_id}: default scopes", OK, ", ".join(str(x) for x in scopes) or "(none)"))
     return out
@@ -342,7 +346,7 @@ def check_clients(http: httpx.Client, base: str, auth_headers: dict[str, str], s
     client, problem = _client(http, base, auth_headers, s["client_id"])
     if problem is not None and problem.status == SKIP:
         return [problem]
-    out = [problem] if problem is not None else check_audience_client(client or {}, s["client_id"])
+    out = [problem] if problem is not None else check_gateway_client(client or {}, s["client_id"])
     if not s["allowed_clients"]:
         out.append(Check("clients", "the clients people sign in with", SKIP,
                          "MCP_ALLOWED_CLIENTS is not set, so they are not known here"))
@@ -421,7 +425,7 @@ def check_endpoint(url: str, s: dict[str, Any]) -> list[Check]:
 
 
 # ---------------------------------------------------------------------------
-# A real token for the MCP audience
+# A real token for the gateway's client
 # ---------------------------------------------------------------------------
 
 def _payload(claims: dict, kc: dict[str, str]) -> dict:
@@ -456,7 +460,7 @@ def _account(session: Session, username: str) -> Check:
 
 
 def check_token(text: str, s: dict[str, Any], session: Session | None = None) -> tuple[list[Check], str]:
-    """One person's access token for the MCP audience (or the JSON of
+    """One person's access token for the gateway's client (or the JSON of
     Clients → Client scopes → Evaluate). Returns the checks and, when the
     gateway would let the token in, the token itself for the exchange."""
     claims, signed = _unverified_claims(text)
@@ -466,7 +470,7 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
     kc = keycloak.settings()
     out: list[Check] = []
     seen = _payload(claims, kc)
-    audience, sign_in = s["client_id"], s["sign_in_client"]
+    audience = sign_in = s["client_id"]  # one client: the audience is the gateway's own
 
     if claims.get("iss") != s["issuer"]:
         out.append(Check("token", "iss", FAIL, f"{claims.get('iss')!r}, expected {s['issuer']!r}",
@@ -475,22 +479,20 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
         out.append(Check("token", "typ", FAIL, f"{claims.get('typ')!r}: not an access token",
                          "The MCP client must send the access token, not the ID token"))
 
-    others = [a for a in seen["audiences"] if a not in (audience, sign_in)]
-    if audience not in seen["audiences"]:
-        out.append(Check("token", "aud", FAIL, f"{seen['audiences'] or '(none)'}: {audience} is not in it",
-                         f"The client scope given to the signing-in client needs an Audience mapper: Included Client "
-                         f"Audience = {audience}, Add to access token On. Being the azp is not enough"))
-    elif sign_in in seen["audiences"]:
+    others = [a for a in seen["audiences"] if a != audience]
+    if not keycloak._issued_for(claims, audience):
         out.append(Check("token", "aud", FAIL,
-                         f"{seen['audiences']}: it also names {sign_in}, the web sign-in's client",
-                         "This token would open the dashboard's data and POST /auth/api-key, so the gateway refuses it "
-                         "(403). Remove the built-in 'roles' scope from the signing-in client: its audience mapper adds it"))
+                         f"{seen['audiences'] or '(none)'}: {audience} is not in it, and is not the azp either",
+                         f"The client scope given to the signing-in client needs an Audience mapper: Included Client "
+                         f"Audience = {audience}, Add to access token On"))
     elif others:
         out.append(Check("token", "aud", WARN, f"{seen['audiences']}: it also names {', '.join(others)}",
                          "The person's own token could be taken straight to those applications, past the gateway. "
-                         "Remove the 'roles' scope from the signing-in client so aud is the gateway's audience only"))
-    else:
+                         "Remove the 'roles' scope from the signing-in client so aud is the gateway's client only"))
+    elif audience in seen["audiences"]:
         out.append(Check("token", "aud", OK, f"{audience} and nothing else"))
+    else:
+        out.append(Check("token", "aud", OK, f"issued to {audience} itself (its azp)"))
 
     client = seen["client"]
     if not client:
@@ -559,12 +561,6 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
         else:
             out.append(Check("token", "the gateway's own check", OK, f"let in as {payload['sub']}"))
             accepted = text.strip()
-        web = keycloak.decode(text.strip())
-        out.append(Check("token", "not a web sign-in", OK if web is None else FAIL,
-                         "the web sign-in's check refuses it: it opens MCP and nothing else" if web is None
-                         else "the web sign-in's check accepts it: it opens the dashboard's data and POST /auth/api-key",
-                         "" if web is None else "Its aud or azp names the web sign-in's client. Sign in for MCP "
-                                                "with a client of its own, and keep that client out of aud"))
 
     if seen["sub"] and session is not None:
         out.append(_account(session, seen["sub"]))
