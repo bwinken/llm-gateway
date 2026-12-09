@@ -301,6 +301,39 @@ gw:partOfEndpoint a owl:ObjectProperty ;
     rdfs:domain gw:Route ; rdfs:range gw:Endpoint ;
     rdfs:label "route of"@en , "屬於端點"@zh-TW .
 
+# ── MCP ──
+
+gw:listsTool a owl:ObjectProperty ;
+    rdfs:domain gw:McpGateway ; rdfs:range gw:McpTool ;
+    rdfs:label "lists"@en , "列出"@zh-TW ;
+    rdfs:comment "What tools/list holds (the restriction on the MCP gateway says which: only its own meta-tools)."@en ,
+                 "tools/list 裡有什麼（MCP gateway 上的限制寫明：只有它自己的 meta-tool）。"@zh-TW .
+
+gw:answersMethod a owl:ObjectProperty ;
+    rdfs:domain gw:McpGateway ; rdfs:range gw:McpMethod ;
+    rdfs:label "answers"@en , "回應"@zh-TW .
+
+gw:speaksVersion a owl:ObjectProperty ;
+    rdfs:domain gw:McpGateway ; rdfs:range gw:McpProtocolVersion ;
+    rdfs:label "speaks"@en , "支援"@zh-TW .
+
+gw:ofSource a owl:ObjectProperty ;
+    rdfs:domain gw:McpSourceTool ; rdfs:range gw:McpSource ;
+    rdfs:label "of source"@en , "屬於資料來源"@zh-TW ;
+    rdfs:comment "The data source a tool belongs to: the prefix of its name."@en , "工具所屬的資料來源：名稱的前綴。"@zh-TW .
+
+gw:calledThrough a owl:ObjectProperty ;
+    rdfs:domain gw:McpSourceTool ; rdfs:range gw:McpTool ;
+    rdfs:label "called through"@en , "經由…呼叫"@zh-TW ;
+    rdfs:comment "How a client reaches a data source's tool (the restriction says: only through a meta-tool, never as an entry of tools/list)."@en ,
+                 "client 怎麼用到資料來源的工具（限制寫明：只能經由 meta-tool，不會是 tools/list 裡的項目）。"@zh-TW .
+
+gw:exchangedFrom a owl:ObjectProperty ;
+    rdfs:domain gw:TokenExchange ; rdfs:range gw:Credential ;
+    rdfs:label "exchanged from"@en , "換自"@zh-TW ;
+    rdfs:comment "The credential an exchange starts from: the caller's own sign-in token, which itself goes no further than the gateway."@en ,
+                 "交換所用的憑證：呼叫者自己登入的 token，它本身只到 gateway 為止。"@zh-TW .
+
 # ── Views ──
 
 gw:askedBy a owl:ObjectProperty ;

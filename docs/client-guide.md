@@ -525,6 +525,35 @@ curl https://your-gateway/v1/chat/completions \
 - `401` `Invalid or expired access token.`: renew it. `403`: you lack the gateway's `read` role, the account is disabled, your address is not allowed, or the request came from a page of another site (the message says which).
 - A first request creates your account, as a first visit to the dashboard does.
 
+## Connecting to the MCP gateway (beta)
+
+Only where the site has switched it on (ask your admin; sign-in must already be on Keycloak). The gateway has one MCP endpoint, `https://your-gateway/mcp`. An MCP client (Claude Code, a chat page of your own) that connects to it can use the tools the company's applications provide, and sees the data you yourself may see in those applications.
+
+What is different from the model API:
+
+- **No API key here**, only the access token you get by signing in at Keycloak. A key is a 401.
+- You need the right to use the gateway (the `read` role, the one that opens the dashboard).
+- Nothing is billed, and nothing counts toward your daily limit.
+- Beta: it may change, and it is outside the `v1` promise.
+
+Claude Code needs one entry and one sign-in (the client id is the one your admin gives you):
+
+```bash
+claude mcp add --transport http --client-id llm_gateway_tools company https://your-gateway/mcp
+```
+
+Then type `/mcp` in Claude Code, pick `company` and sign in.
+
+The full documents are in [mcp-gateway/](mcp-gateway/README.md) (in Traditional Chinese), one file per thing you may want to do:
+
+| What you want to do | Read |
+|---|---|
+| Connect and sign in with Claude Code (or Claude Desktop), and what to do when it does not connect | [connect-claude-code.md](mcp-gateway/connect-claude-code.md) |
+| Call `/mcp` from a web page or backend of your own (curl and Python examples), or connect a web client someone else made | [connect-web.md](mcp-gateway/connect-web.md) |
+| How sign-in, finding a tool and calling it really go, and what you see when something fails | [how-it-works.md](mcp-gateway/how-it-works.md) |
+| Admins: the steps in Keycloak and on the gateway | [keycloak.md](mcp-gateway/keycloak.md), [setup.md](mcp-gateway/setup.md) |
+| Put your own application's MCP server behind the gateway | [downstream.md](mcp-gateway/downstream.md) |
+
 ## Tool calling: pick the right client mode
 
 The two paths differ in how strictly they check tool calls.

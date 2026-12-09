@@ -38,9 +38,9 @@ gw:q.security.mcp a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "What opens the MCP gateway, and what does a token for it open elsewhere?"@en ,
         "什麼憑證能進 MCP gateway？給它的 token 在別的入口能做什麼？"@zh-TW ;
-    gw:involves gw:McpGateway , gw:SsoSignIn , gw:ApiKey , gw:HealthAndVersion ;
+    gw:involves gw:McpGateway , gw:SsoSignIn , gw:ApiKey , gw:HealthAndVersion , gw:TokenExchange ;
     gw:answeredAt "POST /mcp" , "GET /.well-known/oauth-protected-resource/mcp" ;
-    gw:answeredBy "docs/design/mcp-gateway.md" ;
+    gw:answeredBy "docs/mcp-gateway/design.md" , "docs/mcp-gateway/how-it-works.md" ;
     gw:caution "Only a Keycloak access token issued for the gateway's own client (in aud, or as azp), never an API key. It is the web sign-in's token, so it opens what a sign-in opens: the account endpoints, POST /auth/api-key (the person's key) and, where API tokens are on, the model API. The person must hold the gateway's read role, as on the dashboard, or is a 403 and gets no account. Off unless MCP_GATEWAY_ENABLED is on and sign-in is Keycloak. The person's token is never forwarded to an application: the gateway exchanges it at Keycloak for one that application accepts."@en ,
         "只有發給 gateway 自己那個 client 的 Keycloak access token（寫在 aud，或它就是 azp），API key 不行。它就是網頁登入的 token，所以登入能開的它都能開：帳號端點、POST /auth/api-key（這個人的 key），站台開了 API token 的話還有模型 API。這個人要有 gateway 的 read 角色（和 dashboard 一樣），沒有就是 403，也不建帳號。要 MCP_GATEWAY_ENABLED 打開、登入也已經是 Keycloak 才提供。使用者的 token 不會轉給應用程式：gateway 向 Keycloak 換一張該應用程式接受的 token。"@zh-TW .
 
@@ -169,3 +169,73 @@ gw:cq.security.only-one-credential a owl:NamedIndividual , gw:CompetencyQuestion
         }
     """ ;
     gw:expects "Dashboard: only SSO sign-in" , "Admin panel: only SSO sign-in" , "Key for a token: only SSO sign-in" , "MCP gateway: only SSO sign-in" .
+
+gw:cq.security.mcp-listed a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    gw:exact true ;
+    rdfs:label "What may the MCP gateway list to a client in tools/list?"@en ,
+        "MCP gateway 在 tools/list 可以列給 client 什麼？"@zh-TW ;
+    gw:involves gw:McpGateway , gw:McpMetaTool ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            gw:McpGateway rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
+            FILTER(?p = gw:listsTool)
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
+        }
+    """ ;
+    gw:expects "lists only MCP meta-tool" ;
+    gw:caution "So no application's text is in a client's tool list. What a model is told of the data sources beforehand stays bounded and covers only the sources the person holds a role in."@en ,
+        "所以 client 的工具清單裡沒有任何應用程式寫的文字。事先告訴模型的資料來源說明有長度上限，而且只包含這個人有角色的資料來源。"@zh-TW .
+
+gw:cq.security.mcp-source-tool a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    gw:exact true ;
+    rdfs:label "A tool of a data source behind the MCP gateway: how many sources is it of, and how is it called?"@en ,
+        "MCP gateway 後面某個資料來源的工具：它屬於幾個資料來源？怎麼被呼叫？"@zh-TW ;
+    gw:involves gw:McpSourceTool , gw:McpSource , gw:McpMetaTool ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            gw:McpSourceTool rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
+        }
+    """ ;
+    gw:expects "of source exactly 1 MCP data source" , "called through only MCP meta-tool" ;
+    gw:caution "Its name carries its source as a prefix, so two sources cannot hold the same tool and none can take the gateway's own prefix. A search and a call both start from the sources the caller may use (mcp_gateway.sources_for)."@en ,
+        "名稱的前綴就是它的資料來源，所以兩個資料來源不會有同名的工具，也沒有誰能用 gateway 自己的前綴。搜尋和呼叫都從呼叫者能用的資料來源開始（mcp_gateway.sources_for）。"@zh-TW .
+
+gw:cq.security.token-exchange a owl:NamedIndividual , gw:CompetencyQuestion ;
+    gw:askedBy gw:role.security ;
+    gw:exact true ;
+    rdfs:label "What does the gateway exchange for the token an application is sent?"@en ,
+        "gateway 拿什麼去換要送給應用程式的 token？"@zh-TW ;
+    gw:involves gw:TokenExchange , gw:SsoSignIn ;
+    gw:sparql """
+        SELECT ?answer WHERE {
+            gw:TokenExchange rdfs:subClassOf ?r .
+            ?r owl:onProperty ?p ; owl:allValuesFrom|owl:someValuesFrom|owl:onClass ?c .
+            ?p rdfs:label ?pl . ?c rdfs:label ?cl . FILTER(lang(?pl) = "en" && lang(?cl) = "en")
+            OPTIONAL { ?r owl:qualifiedCardinality ?exactly }
+            OPTIONAL { ?r owl:maxQualifiedCardinality ?most }
+            OPTIONAL { ?r owl:allValuesFrom ?only }
+            BIND(IF(BOUND(?exactly), CONCAT("exactly ", STR(?exactly)),
+                 IF(BOUND(?most), CONCAT("at most ", STR(?most)), IF(BOUND(?only), "only", "some"))) AS ?how)
+            BIND(CONCAT(?pl, " ", ?how, " ", ?cl) AS ?answer)
+        }
+    """ ;
+    gw:expects "exchanged from exactly 1 SSO sign-in" ;
+    gw:caution "The person's own token, at Keycloak, as the gateway's client with its secret: the secret alone names no person. The person's token is never the one an application is sent, and neither token is logged or returned."@en ,
+        "用這個人自己的 token，在 Keycloak，以 gateway 的 client 和它的密鑰去換：光有密鑰指定不了任何人。送給應用程式的絕不是這個人自己的那張，兩張 token 都不寫進 log、也不回傳。"@zh-TW .

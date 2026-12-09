@@ -264,7 +264,7 @@ def _client(http: httpx.Client, base: str, auth_headers: dict[str, str], client_
         return None, Check("clients", f"client {client_id}", SKIP, f"clients not read: HTTP {status}")
     if not found or not isinstance(found[0], dict):
         return None, Check("clients", f"client {client_id}", FAIL, "no such client in the realm",
-                           "Create it (docs/design/mcp-gateway.md, phase 0), or correct the setting that names it")
+                           "Create it (docs/mcp-gateway/keycloak.md), or correct the setting that names it")
     return found[0], None
 
 
@@ -668,7 +668,7 @@ def run(
     if not token_text:
         checks.append(Check(
             "token", "a real access token", SKIP, "none given",
-            "The one end-to-end test: sign in with the MCP client (docs/design/mcp-gateway.md, phase 0) and pass "
+            "The one end-to-end test: sign in with the MCP client (docs/mcp-gateway/keycloak.md) and pass "
             "the access token with --token FILE; add --exchange <application> to see what that application would be sent",
         ))
         return checks

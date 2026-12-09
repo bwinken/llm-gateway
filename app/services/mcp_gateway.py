@@ -1,6 +1,6 @@
 """
 MCP gateway (beta): one MCP endpoint in front of the MCP servers of other
-applications. Design, flows and phases: ``docs/design/mcp-gateway.md``.
+applications. Set-up, flows, design and phases: ``docs/mcp-gateway/``.
 
 What is here now is the part the Keycloak set-up is tested against, and
 nothing behind it yet (no downstream is forwarded to):
@@ -56,6 +56,9 @@ from app.core.logger import logger
 # The MCP revisions this endpoint answers, newest first. A client that asks
 # for another one is offered the newest, as the specification says.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+# The MCP methods answered, and no other: tools only (no resources, prompts
+# or sampling). ``handle`` refuses a method that is not here.
+METHODS = ("initialize", "ping", "tools/list", "tools/call")
 SERVER_NAME = "llm-gateway"
 
 # A tool is named <server>__<tool>. ``gateway`` is the gateway's own.
@@ -179,7 +182,7 @@ def _log_status() -> None:
             logger.warning(
                 "MCP gateway (beta): MCP_KEYCLOAK_CLIENT_ID ({}) is no longer read. A caller's token must be "
                 "issued for the gateway's own client ({}), and KEYCLOAK_CLIENT_SECRET must be that "
-                "client's secret (docs/design/mcp-gateway.md).",
+                "client's secret (docs/mcp-gateway/keycloak.md).",
                 retired, s["client_id"],
             )
         if os.getenv(RETIRED_SECRET, "").strip():
@@ -768,6 +771,8 @@ async def handle(message: Any, caller: Caller) -> dict | None:
         params = {}
     if not isinstance(params, dict):
         return error(message_id, INVALID_PARAMS, "'params' must be an object.")
+    if method not in METHODS:
+        return error(message_id, METHOD_NOT_FOUND, "Method not found.")
 
     try:
         if method == "initialize":

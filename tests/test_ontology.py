@@ -21,7 +21,7 @@ DIR = ROOT / "docs" / "ontology"
 NS = "https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#"
 BASE = "https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/"
 AREAS = {"identity", "applications", "models-and-routing", "limits", "usage", "client-governance", "security-and-ops",
-         "surfaces", "code", "core"}
+         "surfaces", "mcp", "code", "core"}
 ROLES = {"user", "integrator", "admin", "operations", "governance", "auditor", "finance", "security", "developer"}
 ALIGNED = {  # the standard vocabularies alignments.ttl may point at
     "https://schema.org/", "http://www.w3.org/ns/prov#", "http://xmlns.com/foaf/0.1/",

@@ -129,7 +129,7 @@ AWS Bedrock only, for accounts with AWS access.
 
 | Endpoint | What it is for |
 |---|---|
-| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the gateway's own client (the token the web sign-in takes; MCP has no client of its own), not an API key, of a person who holds the gateway's `read` role (as the dashboard asks). Off unless `MCP_GATEWAY_ENABLED=true`; a client is listed three tools (find a tool, list the data sources, call a tool that was found), and so far the one data source behind them is the gateway's own two diagnostic tools, for testing the Keycloak set-up. Design and phases: [docs/design/mcp-gateway.md](docs/design/mcp-gateway.md) |
+| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the gateway's own client (the token the web sign-in takes; MCP has no client of its own), not an API key, of a person who holds the gateway's `read` role (as the dashboard asks). Off unless `MCP_GATEWAY_ENABLED=true`; a client is listed three tools (find a tool, list the data sources, call a tool that was found), and so far the one data source behind them is the gateway's own two diagnostic tools, for testing the Keycloak set-up. How to connect Claude Code or a web backend of your own, with examples: [Client Guide](docs/client-guide.md#connecting-to-the-mcp-gateway-beta). Set-up step by step, the flows, and the design with its phases (zh-TW): [docs/mcp-gateway/](docs/mcp-gateway/README.md) |
 | `GET /.well-known/oauth-protected-resource/mcp` | Where an MCP client signs in (the Keycloak realm). No credential |
 
 ### `health`
@@ -232,7 +232,7 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 | An API key, a dashboard and usage figures per user; SSO sign-in to the web UI | Always on | `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH` |
 | Sign-in for terminal tools (`POST /auth/api-key`: an AuthCenter token for the account's key) | Always on (needs its nginx location) | the same `AUTH_*` |
 | A short-lived Keycloak access token in place of the API key, on the model API (API tokens: the token of the gateway's own sign-in client, no extra client; keys keep working beside it; how a program gets one is [docs/keycloak-setup.md](docs/keycloak-setup.md#11-api-tokens-optional)) | `.env`, with sign-in on Keycloak | `API_KEYCLOAK_TOKEN_ENABLED` |
-| MCP gateway, beta (`POST /mcp`: one MCP endpoint, by Keycloak token; [design](docs/design/mcp-gateway.md); check the set-up with `scripts/mcp_preflight.py`, which reads only) | `.env`, with sign-in on Keycloak (needs its nginx locations) | `MCP_GATEWAY_ENABLED`, `KEYCLOAK_CLIENT_SECRET` |
+| MCP gateway, beta (`POST /mcp`: one MCP endpoint, by Keycloak token; [set-up and design](docs/mcp-gateway/README.md); check the set-up with `scripts/mcp_preflight.py`, which reads only) | `.env`, with sign-in on Keycloak (needs its nginx locations) | `MCP_GATEWAY_ENABLED`, `KEYCLOAK_CLIENT_SECRET` |
 | Service accounts for programs, with owners who see them on their dashboard | **Admin → Users** | – |
 | Account endpoints for tools: `/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices` (and `POST /v1/notices/resolved` to report a fix), `/v1/settings` | Always on | – |
 | Client setup offered to tools (`/v1/settings`) | **Admin → Clients → Client setup** | – |
@@ -342,7 +342,7 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | | `OFFBOARDING_INTERVAL_S`, `OFFBOARDING_MAX_PER_RUN` | optional (`3600`, `20`) | Seconds between checks; above this many accounts due at once, a check changes none |
 | **API tokens** | `API_KEYCLOAK_TOKEN_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | On the model API, take a short-lived Keycloak access token where an API key is: the token of the gateway's own sign-in client (`KEYCLOAK_CLIENT_ID`). The only setting |
 | **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | Serve `POST /mcp` and its sign-in metadata |
-| | `KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | The secret of the gateway's own client (`KEYCLOAK_CLIENT_ID`, the value oauth2-proxy has as `OAUTH2_CLIENT_SECRET`); without it people can connect but no token is exchanged (`MCP_KEYCLOAK_CLIENT_SECRET`, its earlier name, is no longer read). MCP has no client of its own: a caller's token is one issued for the gateway's client |
+| | `KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | The secret of the gateway's own client (`KEYCLOAK_CLIENT_ID`, the value oauth2-proxy has as `OAUTH2_CLIENT_SECRET`); without it people can connect but no token is exchanged. MCP has no client of its own: a caller's token is one issued for the gateway's client |
 | | `MCP_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
 | | `MCP_PUBLIC_URL`, `MCP_SCOPES` | optional (from the request; none) | The endpoint's public address and the scopes named in its sign-in metadata |
 | | `MCP_KEYCLOAK_TOKEN_URL`, `MCP_DIAGNOSTIC_TOOLS` | optional (beside the signing keys; `true`) | Keycloak's token endpoint; `false` removes the two diagnostic tools (the gateway's own data source) |
