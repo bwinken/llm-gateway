@@ -384,7 +384,7 @@ _TYPE_CAPABILITIES: dict[str, str] = {
 async def list_models(user: User = Depends(get_current_user)):
     """The chat models this key may use, in OpenAI's list shape: what a client's model picker reads.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Response**
 
@@ -480,7 +480,7 @@ _CHAT_RESPONSES = {**api_docs.upstream(api_docs.OPENAI_CHAT), **api_docs.GUARDRA
 async def chat_completions(request: Request, user: User = Depends(limited_v1_user)):
     """Generate a reply to a conversation, in OpenAI's Chat Completions format.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An OpenAI Chat Completions request: `model`, `messages`, and whatever else the format
     allows (`stream`, `tools`, `temperature`, `max_tokens`, ...). The gateway does not validate it: it is
@@ -815,7 +815,7 @@ async def chat_completions_render(
     """See exactly what the model receives — the chat template applied to your
 request, **without generating anything**.
 
-**Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+**Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
 **Body.** The same body you would post to `/v1/chat/completions`.
 
@@ -894,7 +894,7 @@ _RESPONSES_RESPONSES = {
 async def responses(request: Request, user: User = Depends(limited_v1_responses_user)):
     """Generate a response, in OpenAI's Responses API format.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An OpenAI Responses API request (`model`, `input`, and whatever else the format allows).
     Forwarded as sent, with `model` replaced by the backend's own name for the model.
@@ -969,7 +969,7 @@ _MESSAGES_RESPONSES = {
 async def messages(request: Request, user: User = Depends(limited_v1_user)):
     """Generate a reply to a conversation, in Anthropic's Messages format: what Claude Code and the Anthropic SDK call.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An Anthropic Messages request (`model`, `max_tokens`, `messages`, and whatever else the
     format allows: `system`, `tools`, `stream`, `thinking`, ...).
@@ -1058,7 +1058,7 @@ async def messages_count_tokens(
 ):
     """How many input tokens a Messages request would be, without sending it to a model: Anthropic's count_tokens.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** The Anthropic Messages request to count (`model`, `messages`, `system`, `tools`, ...).
 
@@ -1110,7 +1110,7 @@ _TOKENIZE_200 = api_docs.upstream("What vLLM's `/tokenize` answered: `count`, `m
 async def tokenize(request: Request, user: User = Depends(get_current_user)):
     """Turn text or a chat into token ids with an on-prem model's own tokenizer: vLLM's `/tokenize`.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** A vLLM tokenize request: `model`, and either `prompt` (text) or `messages` (a chat, which is
     run through the model's chat template first). Forwarded as sent.
@@ -1139,7 +1139,7 @@ _EMBEDDINGS_200 = api_docs.upstream("An OpenAI Embeddings response, as the model
 async def embeddings(request: Request, user: User = Depends(get_current_user)):
     """Turn text (or, for a vision embedding model, images) into vectors, in OpenAI's Embeddings format.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An OpenAI Embeddings request (`model`, `input`, ...). Forwarded as sent, with `model`
     replaced by the server's own name for the model.
@@ -1177,7 +1177,7 @@ _SCORE_200 = api_docs.upstream("What vLLM's `/score` answered: one score per pai
 async def rerank(request: Request, user: User = Depends(get_current_user)):
     """Score how well texts match a query with a reranker model: vLLM's `/score`.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** A vLLM score request: `model`, `text_1` (the query, or a list) and `text_2` (the texts to
     score against it). Forwarded as sent.
@@ -1214,7 +1214,7 @@ _SYSTEMONE_200 = api_docs.upstream("The decisions: calibrated probabilities per 
 async def systemone(request: Request, user: User = Depends(get_current_user)):
     """Answer named questions about a state with calibrated probabilities, from one forward pass: System One.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** TypeSafe's `/v1/systemone` format: a `state`, and named `questions`, each a `choice`, a
     `score` or a `noul`. `model` is optional: without it the default System One model answers.

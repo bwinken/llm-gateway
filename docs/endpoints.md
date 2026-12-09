@@ -124,7 +124,7 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 
 ### MCP gateway（beta；Keycloak token）
 
-給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 MCP 這個 audience（預設 `gateway-mcp`）的 access token：API key、網頁登入的 token 都是 401，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。這個人還要有 gateway 的 `read` 角色（和 dashboard 同一個條件），沒有就是 403，也不會替他建帳號。client 看到的工具固定是三個（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）：資料來源的工具不直接列出，要先找、再經它呼叫。目前唯一的資料來源是 gateway 自己，裡面是兩個診斷用的工具（`gateway__whoami`、`gateway__exchange_check`），用來驗證 Keycloak 的設定；下游 MCP 還沒接。beta，不在 `v1` 的「只增不改」承諾內。設計與分階段計畫見 [design/mcp-gateway.md](design/mcp-gateway.md)。
+給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 gateway 自己那個 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的 access token，也就是網頁登入用的同一種 token；MCP 沒有自己的 client。API key 是 401，別的 client 的 token 也是，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。這個人還要有 gateway 的 `read` 角色（和 dashboard 同一個條件），沒有就是 403，也不會替他建帳號。client 看到的工具固定是三個（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）：資料來源的工具不直接列出，要先找、再經它呼叫。目前唯一的資料來源是 gateway 自己，裡面是兩個診斷用的工具（`gateway__whoami`、`gateway__exchange_check`），用來驗證 Keycloak 的設定；下游 MCP 還沒接。beta，不在 `v1` 的「只增不改」承諾內。設計與分階段計畫見 [design/mcp-gateway.md](design/mcp-gateway.md)。
 
 | 端點 | Handler |
 |---|---|
@@ -133,6 +133,8 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 ## 模型 API（API key）
 
 SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型、會計費、受額度與併發限制。全部保留。在 `app/routers/v1_api.py`。
+
+登入用帳號的 API key。站台開啟 API token 時（`API_KEYCLOAK_TOKEN_ENABLED=true`，而且登入已經是 Keycloak；預設關閉），也可以在放 key 的位置改送這個人登入 gateway 的 Keycloak 短期 access token（gateway 自己那個 client，`KEYCLOAK_CLIENT_ID`，不另外開 client）：請求算在這個人自己的帳號上，額度、IP 白名單、帳單都和用 key 一樣；別的網站的網頁送來的寫入請求會被拒絕。帳號端點本來就收這張 token 當登入，行為不變。別的 client 的 token（例如 MCP 的）在這裡仍然是 401。沒有新增任何路由。說明見 [architecture.md](architecture.md#authentication)，怎麼取得 token 見 [keycloak-setup.zh-TW.md](keycloak-setup.zh-TW.md#11-api-token選用)。
 
 ### `/v1`
 

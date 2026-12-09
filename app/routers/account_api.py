@@ -6,7 +6,9 @@ API key or by SSO sign-in.
 two modules so they are not mixed up:
 
 - ``v1_api.py``, the **model API**: inference. Billed, limited, routed to a
-  backend. API key only.
+  backend. By API key; where the site has switched API tokens on
+  (``app/core/api_token.py``) also by the sign-in's Keycloak access token,
+  standing in for the key.
 - this one, the **account endpoints**: ``GET /v1/me`` (also ``/me``),
   ``/v1/status``, ``/v1/usage``, ``/v1/service-accounts``, ``/v1/notices``,
   ``/v1/settings``, and the two that write, ``POST /v1/notices/resolved``

@@ -341,3 +341,43 @@ Afterwards `view-clients` and `view-realm` can be taken off the checking client 
 3. Apply with the same two commands.
 
 Neither the switch nor going back changes an account, a key or usage. The leaver check is not affected and can stay on.
+
+## 11. API tokens (optional)
+
+Not part of the switch, and nothing above depends on it. It lets a program send a **short-lived Keycloak access token where the API key goes**, on the model API (`/v1/*`, `/azure/v1/*`, `/aws/v1/*`). API keys keep working beside it. It needs sign-in on Keycloak already (step 9).
+
+**Nothing new is made in Keycloak.** The token is the gateway's own: an access token of `llm_gateway`, the sign-in client of step 2, of a person with the `read` role of step 3. The gateway checks it exactly as it checks a web sign-in. There is no second client, no audience to configure and no client scope.
+
+The request is the person's own account's, exactly as with their key: the same daily limit, cloud access, IP allowlist and bill. What changes is the credential: it expires by itself in minutes, and the program renews it at Keycloak.
+
+1. **Switch it on**, in `.env`, and restart the gateway. It is the only setting:
+
+   ```bash
+   API_KEYCLOAK_TOKEN_ENABLED=true
+   ```
+
+   The log says `API tokens: accepted on the model API | client=llm_gateway` at startup, or why none is accepted. nginx needs no change: the token arrives where the key does.
+2. **Try it** with a really signed access token of a test user (the JSON that *Evaluate* shows in step 7 is not one: it has no signature):
+
+   ```bash
+   curl https://<the gateway>/v1/models -H "Authorization: Bearer $ACCESS_TOKEN"
+   ```
+
+   `200` with the person's models. `401`: expired, not an access token, or not issued for `llm_gateway`. `403`: the message says which: no `read` role, a disabled account, an address the IP allowlist refuses, or a write that another site's page sent.
+
+**How a program gets the token.** The gateway takes what its sign-in takes: an access token (not the ID token) issued to `llm_gateway` (its `azp`) or naming `llm_gateway` in `aud`, with `resource_access.llm_gateway.roles` holding `read`. A program that trades a token at `POST /auth/api-key` today already has one, and can send it to the model API as it is. Who can get one depends on the client as step 2 left it:
+
+| Who | How |
+|---|---|
+| A page served from the gateway's own origin | nothing to do: the person is signed in, and the proxy turns the session cookie into the token (`location /dashboard/v1/` in the nginx example) |
+| A server-side program that can keep the client secret | signs the person in with `llm_gateway` itself: add its callback to *Valid redirect URIs*, or tick *OAuth 2.0 Device Authorization Grant* on the client |
+| A tool installed on people's machines | cannot keep a secret, and `llm_gateway` has client authentication on. It needs whatever it uses for `POST /auth/api-key`; a token of another client is taken only when it names `llm_gateway` in `aud` and carries its roles. The gateway's public client for such tools (`llm_gateway_tools`: no secret, PKCE; how to make it is in [design/mcp-gateway.md](design/mcp-gateway.md#階段-0keycloak-設定與驗證不寫程式)) is set up exactly so, and is the one an MCP client such as Claude Code signs a person in with: the MCP gateway has no client of its own, and its token is this one |
+
+Things to know:
+
+- A browser's session is such a token. With this on and the `location /dashboard/v1/` block enabled, a page of the gateway's own origin can call a model for the signed-in person, on their budget. A write that another site's page sent is refused (403); a request by API key is never asked.
+- On the model API the token is judged as the key is: the IP allowlist applies, and a disabled account is refused whatever roles the token carries. On the account endpoints (`/v1/me` ...) the same token was a sign-in before and still is, with the dashboard's rules; nothing changes there.
+- How long a token lasts is the realm's *Access Token Lifespan* (5 minutes by default; the client's *Advanced* tab can set its own). The gateway verifies a token against the realm's signing keys without asking Keycloak, so one already issued works until it expires after a person is disabled at Keycloak. An account disabled at the gateway is refused at once.
+- A request already streaming is not cut when its token expires: the token is checked when the request starts.
+- It is for people. A client-credentials token names no person and opens nothing; programs keep their service account's API key.
+- To switch it off, remove `API_KEYCLOAK_TOKEN_ENABLED` and restart. Keys are unaffected either way.

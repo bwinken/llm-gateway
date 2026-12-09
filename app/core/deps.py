@@ -19,7 +19,7 @@ from sqlmodel import Session, func, select, update
 from urllib.parse import unquote
 from starlette.concurrency import run_in_threadpool
 
-from app.core import auth
+from app.core import api_token, auth
 from app.core.auth import AccountDisabledError
 from app.core.browser_security import cross_site_reason
 from app.core.config import (
@@ -414,6 +414,64 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
 
 
+def _api_token_account(
+    session: Session, tokens: list[str], other_keys: list[str], request: Request | None,
+) -> User:
+    """The account of the person an API token names
+    (``app/core/api_token.py``: a short-lived Keycloak access token of the
+    gateway's own sign-in client, sent where the API key goes). ``tokens``
+    are the credentials that say they are one; ``other_keys`` whatever else
+    was sent, already known to be no account's key.
+
+    From here the caller treats the account as it treats one found by its
+    key: the disabled check, the IP allowlist, the daily limit. What is the
+    token's own is decided here, before any account is looked at:
+
+    - a token that does not verify is a 401 and is not counted by the
+      failed-auth throttle: it is signed and cannot be guessed, and a client
+      whose token ran out sends a dead one on every request. A wrong key
+      sent beside it is counted as a wrong key;
+    - who is let in is who is let into the web UI (the ``read`` role of the
+      sign-in client), checked before ``auth._sync_user``, so nobody without
+      it gets an account by sending a token;
+    - the token is the one a browser's session becomes at the proxy, so a
+      write another site's page sent is refused, as on the account
+      endpoints' sign-in. A key is never asked this: nothing ambient
+      carries it;
+    - the account is found or made by ``auth._sync_user``, the one place an
+      account is created, which refuses a service account's name.
+    """
+    client_addr = request.client.host if request is not None and request.client else None
+    payload = next((p for p in (api_token.verify(t) for t in tokens) if p is not None), None)
+    if payload is None:
+        if other_keys:
+            auth_throttle.record_failure(client_addr, other_keys)
+        logger.warning("Auth rejected: invalid or expired API token | client={}", client_addr or "-")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
+        )
+    username = str(payload["sub"])
+    if api_token.sign_in_refusal(payload) is not None:
+        logger.warning("API token rejected: no 'read' role | user={}", username)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: 'read' required.")
+    if request is not None:
+        headers = {name.lower(): value for name, value in request.headers.items()}
+        reason = cross_site_reason(request.method, headers)
+        if reason is not None:
+            logger.warning(
+                "Cross-site request refused | method={} path={} reason={} origin={!r} client={}",
+                request.method, request.url.path, reason, headers.get("origin", ""), client_addr or "-",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request refused.")
+    return auth._sync_user(
+        session,
+        username,
+        str(payload.get("display_name") or ""),
+        str(payload.get("org_id") or payload.get("org_code") or ""),
+    )
+
+
 def _authenticate(
     credentials: HTTPAuthorizationCredentials | None,
     x_api_key: str | None,
@@ -438,6 +496,14 @@ def _authenticate(
     # function returns, so a stream never holds a DB connection.
     # Support both `Authorization: Bearer <key>` (OpenAI-style) and
     # `x-api-key: <key>` (Anthropic-style) for client compatibility.
+    #
+    # The key comes first, always. Only when no credential is an account's
+    # key, and API tokens are switched on, is one that says it is a token of
+    # the gateway's sign-in client checked as one (``_api_token_account``):
+    # a short-lived Keycloak access token standing in for the person's key.
+    # The account it names is then judged below like one found by its key.
+    # Only where a model is called (``acts_for``): on an account endpoint
+    # that same token is the person's sign-in (``get_account_user``).
     #
     # When both headers are present we try each in turn rather than picking
     # one and giving up — this matters for Claude Code, which may send both
@@ -483,6 +549,15 @@ def _authenticate(
                 if user is not None:
                     break
 
+            tokens = [c for c in candidates if api_token.addressed(c)] if user is None and acts_for else []
+            if tokens:
+                # Nothing is held while the token is verified: the realm's
+                # keys may be read over HTTP. The session opens a new
+                # transaction when it is used again.
+                session.close()
+                user = _api_token_account(
+                    session, tokens, [c for c in candidates if c not in tokens], request,
+                )
             if user is None:
                 # Log a masked preview of every credential the client sent so
                 # operators can tell "wrong key" from "no key" from "mangled key"
@@ -508,7 +583,9 @@ def _authenticate(
             # a no-op while [app].ip_allowlist_mode is "off".
             if request is not None:
                 ip_allowlist.check(request, user)
-            if _key_use_due(user.id):
+            # The key's last use is the key's: a request by API token is not
+            # one (the unused-key check must still see a key nobody sends).
+            if not tokens and _key_use_due(user.id):
                 touch_id = user.id
             # A service account that acts for its users: from here on the
             # request is the named person's (budget, limits, access, bill).
@@ -696,7 +773,12 @@ def get_current_user(
 ) -> User:
     """API-key auth for billable endpoints: rejects disabled accounts,
     applies the IP allowlist and 429s once today's spend has reached
-    ``daily_limit_usd``."""
+    ``daily_limit_usd``.
+
+    Where API tokens are switched on (``app/core/api_token.py``), a Keycloak
+    access token of the gateway's sign-in client is taken in the key's
+    place, and the account it names gets these same checks. While they are
+    off, that token is no credential here."""
     return _authenticate(credentials, x_api_key, check_daily_limit=True, request=request)
 
 
@@ -707,8 +789,10 @@ def get_current_user(
 # browser asks with the person's SSO sign-in, which reaches the gateway as
 # the same ``Authorization: Bearer`` header (the proxy in front trades the
 # session cookie for the access token). Both are the account holder asking
-# about their own account, so these routes take either. The model API never
-# does: inference is authenticated by API key only.
+# about their own account, so these routes take either. The model API takes
+# a key, and the sign-in's token only where the site switched API tokens on
+# (``app/core/api_token.py``): there it stands in for the key and is judged
+# by the key's rules, where here it is a sign-in and judged by the web UI's.
 
 # The scopes that let an account use the web UI at all (``get_web_user``
 # with ``scopes=["read"]``, which ``admin`` also satisfies).
@@ -811,6 +895,10 @@ def get_account_user(
     answers. A key sent beside a bad token (``x-api-key``) is judged as a
     key, failure counted, so a token-shaped header is no way round the
     throttle.
+
+    API tokens (``app/core/api_token.py``) change nothing here: the token
+    the model API then takes in a key's place is this same sign-in's, and on
+    these routes it stays a sign-in, with the web UI's rules and answer.
     """
     bearer = credentials.credentials if credentials is not None else ""
     if not bearer or not _looks_like_token(bearer):

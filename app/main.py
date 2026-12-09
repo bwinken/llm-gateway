@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
 
 from app.core.api_versions import GATEWAY_VERSION
+from app.core import api_token
 from app.core.auth import AccountDisabledError
 from app.core.browser_security import add_browser_security
 from app.core.config import APP_TITLE, get_site_links, setup_page_enabled
@@ -47,6 +48,8 @@ async def lifespan(app: FastAPI):
     check_sso_settings()
     # The MCP gateway (beta): says whether it is served. Never stops the start.
     mcp_gateway.log_status()
+    # API tokens (a Keycloak token in the API key's place): the same, one line.
+    api_token.log_status()
     init_db()
     await init_client()
 
@@ -133,13 +136,15 @@ OPENAPI_TAGS = [
      "through the proxy; a tool that signed in). Always about the caller's own account: `X-On-Behalf-Of` is refused here. "
      "Never billed; what a terminal tool, a desktop window or a frontend is built against."},
     {"name": "v1", "description": "The unified inference API (OpenAI- and Anthropic-compatible): on-prem models, "
-     "plus the Azure and AWS models the account may use. Also served without the /v1 prefix."},
+     "plus the Azure and AWS models the account may use. Also served without the /v1 prefix. By API key; where the "
+     "site has switched API tokens on (`API_KEYCLOAK_TOKEN_ENABLED`, Keycloak only), also by the short-lived Keycloak "
+     "access token of the person's sign-in, for their own account."},
     {"name": "azure", "description": "Azure OpenAI only (`/azure/v1`). Needs Azure access."},
     {"name": "aws", "description": "AWS Bedrock only (`/aws/v1`). Needs AWS access."},
     {"name": "auth", "description": "Sign-in for a terminal tool: an SSO token for the account's API key."},
     {"name": "mcp", "description": "The MCP gateway (beta): one MCP endpoint (`POST /mcp`) for coding agents and "
      "desktop apps, in front of the MCP servers of other applications. Signs in with a Keycloak access token issued "
-     "for the gateway's MCP audience; no API key opens it. Off unless `MCP_GATEWAY_ENABLED` is on."},
+     "for the gateway's own client, the one the web sign-in takes; no API key opens it. Off unless `MCP_GATEWAY_ENABLED` is on."},
     {"name": "health", "description": "Liveness, readiness and metrics, and the API versions the gateway serves "
      "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway), and where "
      "an MCP client signs in."},

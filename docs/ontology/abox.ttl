@@ -1009,6 +1009,8 @@ gw:ApiKey gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/onto
     gw:implementedIn gw:mod.app.core.deps , gw:mod.app.models.schema , gw:mod.app.services.auth_throttle ;
     gw:inTable gw:table.users .
 
+gw:ApiToken gw:implementedIn gw:mod.app.core.api_token , gw:mod.app.core.auth , gw:mod.app.core.deps .
+
 gw:ApiVersion gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/version> ;
     gw:implementedIn gw:mod.app.core.api_versions .
 
@@ -1336,6 +1338,11 @@ gw:mod.app.core.api_docs a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.core ;
     gw:path "app/core/api_docs.py" ;
     rdfs:label "app/core/api_docs.py" .
+
+gw:mod.app.core.api_token a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.core ;
+    gw:path "app/core/api_token.py" ;
+    rdfs:label "app/core/api_token.py" .
 
 gw:mod.app.core.api_versions a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.core ;

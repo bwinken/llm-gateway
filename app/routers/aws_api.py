@@ -69,7 +69,7 @@ _TYPE_CAPABILITIES: dict[str, str] = {
 async def list_bedrock_models(user: User = Depends(require_bedrock_access)):
     """The AWS models the gateway serves, in OpenAI's list shape.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Response**
 
@@ -124,7 +124,7 @@ async def bedrock_chat_completions(
 ):
     """Generate a reply to a conversation with a AWS model, in OpenAI's Chat Completions format.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An OpenAI Chat Completions request (`model`, `messages`, `stream`, `tools`, ...).
 
@@ -173,7 +173,7 @@ async def bedrock_messages(
 ):
     """Generate a reply to a conversation with a AWS model, in Anthropic's Messages format.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** An Anthropic Messages request (`model`, `max_tokens`, `messages`, `system`, `tools`,
     `stream`, ...).
@@ -230,7 +230,7 @@ async def bedrock_count_tokens(
 ):
     """Roughly how many input tokens a Messages request would be on a AWS model, without sending it.
 
-    **Sign-in.** API key only: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here.
+    **Sign-in.** API key: `Authorization: Bearer <key>` or `x-api-key: <key>`. An SSO access token is not a key here, unless the site has switched API tokens on (Keycloak): the person's sign-in token is then taken in the key's place, for their own account.
 
     **Body.** The Anthropic Messages request to count (`model`, `messages`, `system`, `tools`, ...).
 

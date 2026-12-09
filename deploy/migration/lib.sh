@@ -34,9 +34,10 @@ GATEWAY_IMAGE="${GATEWAY_IMAGE:-llm-gateway:drill}"
 #   LANGFUSE_*   演練的請求會混進正式的觀測資料
 #   USAGE_LOG_RETENTION_DAYS  保留期工作會刪掉演練資料庫的資料，筆數就對不起來
 #   OFFBOARDING_*  離職者檢查會用正式的 client 去問 Keycloak，enforce 時還會停用演練資料庫的帳號並寫稽核紀錄
-#   MCP_*        MCP gateway 會用正式的 client 和密鑰向 Keycloak 換 token；演練機器不該拿著那把密鑰，也不該對外開 /mcp
+#   MCP_*        MCP gateway 會用正式的 client 和密鑰向 Keycloak 換 token；演練機器不該對外開 /mcp
+#   KEYCLOAK_CLIENT_SECRET  那把密鑰（gateway 自己的 client 的，換 token 用）；演練機器不該拿著它
 #   DATABASE_URL / 路徑        演練環境自己產生
-ENV_STRIP_RE='^[[:space:]]*(export[[:space:]]+)?(EXCHANGE_[A-Z0-9_]*|LANGFUSE_[A-Z0-9_]*|OFFBOARDING_[A-Z0-9_]*|MCP_[A-Z0-9_]*|USAGE_LOG_RETENTION_DAYS|DATABASE_URL|CONFIG_DIR|LOG_DIR|METRICS_DIR|AUTH_CENTER_PUBLIC_KEY_PATH)='
+ENV_STRIP_RE='^[[:space:]]*(export[[:space:]]+)?(EXCHANGE_[A-Z0-9_]*|LANGFUSE_[A-Z0-9_]*|OFFBOARDING_[A-Z0-9_]*|MCP_[A-Z0-9_]*|KEYCLOAK_CLIENT_SECRET|USAGE_LOG_RETENTION_DAYS|DATABASE_URL|CONFIG_DIR|LOG_DIR|METRICS_DIR|AUTH_CENTER_PUBLIC_KEY_PATH)='
 
 # 快照與比對用的資料表
 SNAPSHOT_TABLES="users usage_logs usage_daily audit_log app_owners ip_allow_rules client_violations anomaly_events"

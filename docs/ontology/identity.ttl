@@ -76,8 +76,8 @@ gw:Department a owl:Class ;
 
 gw:Credential a owl:Class ;
     rdfs:label "Credential"@en , "憑證"@zh-TW ;
-    rdfs:comment "What a request proves who it is with: an API key or an SSO sign-in."@en ,
-                 "請求用來證明身分的東西：API key 或 SSO 登入。"@zh-TW ;
+    rdfs:comment "What a request proves who it is with: an API key, an API token in its place, or an SSO sign-in."@en ,
+                 "請求用來證明身分的東西：API key、代替它的 API token，或 SSO 登入。"@zh-TW ;
     gw:area "identity" ;
     gw:code "app/core/deps.py" ;
     gw:doc "docs/architecture.md#authentication" .
@@ -98,6 +98,22 @@ gw:ApiKey a owl:Class ;
                "完整的 key 只在 /dashboard 顯示、只由 POST /auth/api-key 給出；帳號端點一律遮罩。"@zh-TW ;
     gw:notToConfuseWith gw:SsoSignIn .
 
+gw:ApiToken a owl:Class ;
+    rdfs:subClassOf gw:Credential ;
+    owl:disjointWith gw:ApiKey ;
+    rdfs:label "API token"@en , "API token"@zh-TW ;
+    skos:altLabel "short-lived token"@en , "Keycloak access token in the key's place"@en ;
+    rdfs:comment "Optional, off by default: a short-lived Keycloak access token a program sends where the API key goes, on the model API. It is the token of the gateway's own sign-in client, the one an SSO sign-in is, with no client of its own. It names a person (who must hold the gateway's read role), and the request is then that person's account's exactly as by its key: the same budget, IP allowlist and bill."@en ,
+                 "選用，預設關閉：程式呼叫模型 API 時，在放 API key 的位置改送的 Keycloak 短期 access token。它就是 gateway 自己那個登入用 client 的 token，也就是 SSO 登入的那一張，不另外開 client。它代表一個人（要有 gateway 的 read 角色），請求就算在那個人的帳號上，和用 key 完全一樣：同樣的額度、IP 白名單和帳單。"@zh-TW ;
+    gw:area "identity" ;
+    gw:setting "API_KEYCLOAK_TOKEN_ENABLED" ;
+    gw:code "app/core/api_token.py" , "app/core/deps.py" , "app/core/auth.py" ;
+    gw:doc "docs/architecture.md#authentication" , "docs/keycloak-setup.md#11-api-tokens-optional" ;
+    gw:test "tests/test_api_token.py" ;
+    gw:caution "The same token as an SSO sign-in, judged differently: on the model API as the key (IP allowlist, a disabled account refused), on the account endpoints as the sign-in it always was. A write another site's page sent is refused, since a browser's session is such a token. Another client's token (the MCP gateway's) is none. A dead token is a 401 and is not counted as a wrong key. Served only while SSO_PROVIDER is keycloak; the gateway issues and renews none."@en ,
+               "和 SSO 登入是同一張 token，只是待遇不同：在模型 API 上照 key 的規則（IP 白名單、停用的帳號拒絕），在帳號端點上仍是原本的登入。瀏覽器的 session 就是這種 token，所以別的網站的網頁送來的寫入請求會被拒絕。別的 client 的 token（例如 MCP gateway 的）不算。失效的 token 是 401，不算成錯誤的 key。只有 SSO_PROVIDER 是 keycloak 時才提供；gateway 不核發也不換新。"@zh-TW ;
+    gw:notToConfuseWith gw:SsoSignIn , gw:ApiKey .
+
 gw:SsoSignIn a owl:Class ;
     rdfs:subClassOf gw:Credential ;
     rdfs:label "SSO sign-in"@en , "SSO 登入"@zh-TW ;
@@ -109,8 +125,8 @@ gw:SsoSignIn a owl:Class ;
     gw:code "app/core/auth.py" , "app/core/keycloak.py" , "deploy/docker-compose.yml" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" ;
-    gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API never takes it. The MCP gateway takes a Keycloak access token too, but one issued for its own audience: the web sign-in's token does not open it, nor the other way round. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
-               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 不收。MCP gateway 也收 Keycloak 的 access token，但必須是發給它自己 audience 的：網頁登入的 token 打不開它，反過來也一樣。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
+    gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API takes it only where a site has switched API tokens on, and then in the key's place. The MCP gateway takes this same token (it has no client of its own): a token that opens one opens the other. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
+               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 收的也是這張 token（它沒有自己的 client）：能進其中一個的 token 就能進另一個。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
 
 gw:AdminScope a owl:Class ;
     rdfs:label "Admin scope"@en , "管理員權限"@zh-TW ;

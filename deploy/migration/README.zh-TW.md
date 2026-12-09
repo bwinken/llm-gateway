@@ -216,6 +216,7 @@ BACKUP_GPG_RECIPIENT_FILE=~/opt/llm-gateway/keys/backup.pub.asc bash deploy/migr
 - `LANGFUSE_*`：演練的請求會混進正式的觀測資料；
 - `USAGE_LOG_RETENTION_DAYS`：保留期工作會刪掉演練資料庫的資料；
 - `OFFBOARDING_*`：離職者檢查會用正式環境的 client 登入 Keycloak，`enforce` 時還會停用演練資料庫裡的帳號；
+- `MCP_*` 與 `KEYCLOAK_CLIENT_SECRET`：MCP gateway 會用正式環境的 client 和密鑰向 Keycloak 換 token，演練機器不該拿著那把密鑰；
 - `DATABASE_URL` 與主機路徑：演練環境自己產生。
 
 演練包裡有所有 API key 與下游密鑰，所以**一定要加密**（和備份用同一把公鑰）；沒設公鑰時腳本會拒絕執行。中途失敗的話，做到一半的目錄會被刪掉。

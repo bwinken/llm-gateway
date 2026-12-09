@@ -8,14 +8,16 @@ page's backend), in front of the MCP servers of other applications. The
 design, the sign-in flow and the phases are in ``docs/design/mcp-gateway.md``;
 what is served so far is in ``app/services/mcp_gateway.py``.
 
-Sign-in is a Keycloak access token issued for the gateway's MCP audience
-(``MCP_KEYCLOAK_CLIENT_ID``), and nothing else:
+Sign-in is a Keycloak access token issued for the gateway's own client
+(``KEYCLOAK_CLIENT_ID``, the one people sign in to the gateway with), and
+nothing else:
 
 - not an API key: a key is long-lived, and what this endpoint will open is
   the data a person may read in other applications, not a budget;
-- not the token of the web sign-in client (``KEYCLOAK_CLIENT_ID``): that one
-  opens the dashboard's data and ``POST /auth/api-key``, and a token on a
-  desk for MCP must open MCP only. The two are told apart by audience.
+- there is no client of its own for MCP (the owner's decision, 2026-12: one
+  client for the gateway). A token that opens MCP is one the web sign-in
+  accepts, and the other way round: who holds the gateway's access token
+  is signed in to the gateway, here as there.
 
 An unauthenticated request is answered ``401`` with the address of the
 sign-in metadata (``GET /.well-known/oauth-protected-resource/mcp``, served
@@ -41,12 +43,12 @@ from app.core.logger import logger
 from app.services import mcp_gateway
 
 _ERRORS: dict[int | str, dict] = {
-    401: {"description": "No access token, or one that is expired, was not issued for the gateway's MCP "
-                         "audience, or is not a token at all (an API key is not accepted here). The "
+    401: {"description": "No access token, or one that is expired, was not issued for the gateway's "
+                         "client, or is not a token at all (an API key is not accepted here). The "
                          "`WWW-Authenticate` header names the sign-in metadata (`resource_metadata`)."},
     403: {"description": "The person lacks the gateway's `read` role; the account is disabled; the name is a "
                          "service account's; the program that signed the person in is not one this gateway "
-                         "accepts (`MCP_ALLOWED_CLIENTS`); or the token would also pass as a web sign-in."},
+                         "accepts (`MCP_ALLOWED_CLIENTS`)."},
     404: {"description": "The MCP gateway is not switched on at this site."},
 }
 
@@ -86,12 +88,8 @@ def get_mcp_caller(
     ``auth._sync_user``, the one place accounts are made, which also refuses
     a service account's name.
 
-    The token carries those roles and still must not *be* a web sign-in: one
-    whose ``aud`` also names the web sign-in's client would open the
-    dashboard's data and ``POST /auth/api-key`` (an API key) from wherever
-    an MCP client keeps it. That is a mistake in the realm (the ``roles``
-    client scope left on the sign-in client adds it), and it is refused
-    here so that it shows the first time the set-up is tried.
+    The token is the gateway's own client's, as the web sign-in's is: it
+    was two clients once, and is one by the owner's decision.
     """
     s = mcp_gateway.settings()
     if mcp_gateway.unavailable_reason(s) is not None:
@@ -108,21 +106,13 @@ def get_mcp_caller(
     # asks too; here each becomes its answer and its log line.
     refused = mcp_gateway.sign_in_refusal(payload, s)
     if refused == mcp_gateway.REFUSED_CLIENT:
-        logger.warning("MCP sign-in rejected: client not accepted | user={} client={!r}", payload["sub"], client)
+        # Both names in one line: a list that still holds a client's former
+        # name refuses everyone, and this is where it shows.
+        logger.warning("MCP sign-in rejected: client not accepted | user={} client={!r} MCP_ALLOWED_CLIENTS={}",
+                       payload["sub"], client, ",".join(s["allowed_clients"]))
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The program that signed you in is not one this gateway accepts.",
-        )
-    if refused == mcp_gateway.REFUSED_WEB_SIGN_IN:
-        logger.error(
-            "MCP sign-in rejected: the token's aud also names the web sign-in client '{}' | user={} client={!r}. "
-            "Such a token opens the dashboard's data and POST /auth/api-key: take the 'roles' client scope "
-            "(its audience resolve mapper) off the client that signs people in for MCP.",
-            s["sign_in_client"], payload["sub"], client,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This token would also pass as a web sign-in. The realm's set-up for MCP needs correcting.",
         )
     if refused is not None:
         logger.warning("MCP sign-in rejected: no 'read' role | user={} client={!r}", payload["sub"], client)
@@ -143,9 +133,9 @@ async def mcp_endpoint(
 ) -> Response:
     """One MCP message in, its answer out: what an MCP client (a coding agent, a desktop app) connects to.
 
-    **Sign-in.** A Keycloak access token issued for the gateway's MCP audience, of a person who holds
-    the gateway's `read` role (the one the dashboard asks for):
-    `Authorization: Bearer <access token>`. Not an API key, and not the token of the web sign-in. A
+    **Sign-in.** `Authorization: Bearer <access token>`: a Keycloak access token issued for the
+    gateway's own client, the one the web sign-in takes, of a person who holds the gateway's `read`
+    role (the one the dashboard asks for). Not an API key. A
     client finds where to sign in from the `401`: its `WWW-Authenticate` header names
     `GET /.well-known/oauth-protected-resource/mcp`.
 
@@ -195,8 +185,8 @@ async def mcp_endpoint(
     | Status | When |
     |---|---|
     | 400 | The body is not JSON (a JSON-RPC `-32700`) |
-    | 401 | No token, or one that does not verify or is for another audience |
-    | 403 | No `read` role; a disabled account; a service account's name; a sign-in program the gateway does not accept; a token that would also pass as a web sign-in |
+    | 401 | No token, or one that does not verify or was not issued for the gateway's client |
+    | 403 | No `read` role; a disabled account; a service account's name; a sign-in program the gateway does not accept |
     | 404 | The MCP gateway is not switched on |
     | 413 | A body over 1 MB |
     """

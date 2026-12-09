@@ -347,3 +347,43 @@ systemctl --user restart llm-gateway
 3. 同樣兩個指令套用。
 
 帳號、key、用量都不會因為切換或退回而改變。離職檢查不受影響，可以繼續開著。
+
+## 11. API token（選用）
+
+不屬於切換登入的一部分，前面的步驟也不依賴它。它讓程式可以**在放 API key 的位置改送 Keycloak 的短期 access token**，用在模型 API（`/v1/*`、`/azure/v1/*`、`/aws/v1/*`）。API key 照常可用。前提是登入已經切到 Keycloak（第 9 步）。
+
+**Keycloak 不需要新增任何東西。** 這張 token 就是 gateway 自己的：第 2 步那個登入用 client `llm_gateway` 的 access token，而且這個人有第 3 步的 `read` 角色。gateway 驗它的方式和驗網頁登入完全一樣。沒有第二個 client，沒有要設定的 audience，也沒有 client scope。
+
+請求算在這個人自己的帳號上，和用 key 完全一樣：同樣的每日額度、雲端權限、IP 白名單和帳單。不同的只有憑證：它幾分鐘後自己過期，由程式向 Keycloak 更新。
+
+1. **打開**：在 `.env` 加上下面這行並重啟 gateway。只有這一個設定：
+
+   ```bash
+   API_KEYCLOAK_TOKEN_ENABLED=true
+   ```
+
+   啟動時 log 會寫 `API tokens: accepted on the model API | client=llm_gateway`，或寫出為什麼不收。nginx 不用改：token 走的是 key 原本的路。
+2. **試一次**：用測試帳號真正簽過的 access token（第 7 步 *Evaluate* 顯示的 JSON 不算：它沒有簽章）：
+
+   ```bash
+   curl https://<gateway>/v1/models -H "Authorization: Bearer $ACCESS_TOKEN"
+   ```
+
+   `200` 並回傳這個人的模型。`401`：過期、不是 access token，或不是發給 `llm_gateway` 的。`403`：訊息會說是哪一種：沒有 `read` 角色、帳號被停用、位址不在 IP 白名單內，或是別的網站的網頁送來的寫入請求。
+
+**程式怎麼拿到這張 token。** gateway 收的就是登入會收的那一種：access token（不是 ID token），發給 `llm_gateway`（`azp`）或 `aud` 裡有 `llm_gateway`，而且 `resource_access.llm_gateway.roles` 裡有 `read`。現在拿 token 去 `POST /auth/api-key` 換 key 的程式，手上已經有這張 token，可以直接送到模型 API。誰拿得到，要看第 2 步那個 client 的設定：
+
+| 誰 | 怎麼拿 |
+|---|---|
+| 從 gateway 同一個網域提供的網頁 | 不用做任何事：人已經登入，proxy 會把 session cookie 換成 token（nginx 範例的 `location /dashboard/v1/`） |
+| 能保管 client secret 的伺服器端程式 | 直接用 `llm_gateway` 讓人登入：把它的 callback 加進 *Valid redirect URIs*，或在 client 上勾選 *OAuth 2.0 Device Authorization Grant* |
+| 裝在使用者電腦上的工具 | 沒辦法保管 secret，而 `llm_gateway` 開了 client authentication。它要用現在呼叫 `POST /auth/api-key` 的那種方式取得；別的 client 發的 token，只有 `aud` 裡有 `llm_gateway` 而且帶著它的角色時才收。gateway 給這類工具登入用的公開 client（`llm_gateway_tools`：沒有密鑰，靠 PKCE；建立步驟見 [design/mcp-gateway.md](design/mcp-gateway.md#階段-0keycloak-設定與驗證不寫程式)）就是這樣設的，Claude Code 這類 MCP client 也是用它登入：MCP gateway 沒有自己的 client，它收的就是這張 token |
+
+要知道的事：
+
+- 瀏覽器的 session 就是這樣的一張 token。開了這個功能、又啟用 `location /dashboard/v1/` 那段時，gateway 同網域的網頁可以替登入中的人呼叫模型，算在他的額度上。別的網站的網頁送來的寫入請求會被拒絕（403）；用 API key 的請求不會被問這件事。
+- 在模型 API 上，token 的待遇和 key 一樣：IP 白名單照樣適用，帳號被停用就拒絕，不管 token 帶什麼角色。在帳號端點（`/v1/me` 等）上，同一張 token 本來就是登入，現在也還是，照 dashboard 的規則；那裡沒有任何改變。
+- token 的有效時間是 realm 的 *Access Token Lifespan*（預設 5 分鐘；client 的 *Advanced* 頁可以另外設）。gateway 用 realm 的簽章金鑰離線驗證，不會每次去問 Keycloak，所以人在 Keycloak 被停用後，已發出的 token 在過期前仍然有效。在 gateway 停用帳號則立刻生效。
+- 已經在串流的請求不會因為 token 過期被切斷：token 只在請求開始時檢查。
+- 這是給人用的。client-credentials token 沒有指向任何人，什麼都開不了；程式繼續用它的 service account 的 API key。
+- 要關掉就拿掉 `API_KEYCLOAK_TOKEN_ENABLED` 並重啟。不論開關，key 都不受影響。

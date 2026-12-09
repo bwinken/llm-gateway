@@ -34,15 +34,16 @@ The account is the username, as with AuthCenter, so existing accounts are
 found again after the switch as long as Keycloak knows people by the same
 usernames. Keycloak's own ``sub`` is a UUID and is not used.
 
-``decode_for`` is the same check for a token issued for another audience of
-the same realm: the MCP gateway's (``app/routers/mcp_api.py``). Signature,
-issuer, expiry and type are verified by the one function both share
-(``_verified_claims``); what differs is who the token must be for. There the
-audience must be named in ``aud`` (being the ``azp`` is not enough: the
-client that signs a person in and the audience are two clients), and the
-answer keeps every client's roles, because which applications the person
-has a role in is what the MCP gateway routes by. The two do not overlap: a
-token for one audience is refused by the other check.
+``decode_for`` is the same check with a fuller answer, for the MCP gateway
+(``app/routers/mcp_api.py``), which asks it about the gateway's own client
+too: one client for the gateway, so a token the sign-in accepts is one the
+MCP gateway accepts (the owner's decision, 2026-12). Signature, issuer,
+expiry and type are verified by the one function both share
+(``_verified_claims``), and who the token is for by the one rule
+(``_issued_for``: the client in ``aud``, or as the ``azp``). What differs is
+what is read from it: the answer keeps every client's roles, because which
+applications the person has a role in is what the MCP gateway routes by,
+and the client that signed the person in.
 """
 
 from __future__ import annotations
@@ -220,8 +221,9 @@ def _issued_for(claims: dict, client_id: str) -> bool:
 def _verified_claims(token: str, s: dict[str, str]) -> dict | None:
     """The claims of a token the realm signed: signature, issuer, expiry,
     and that it is an access token. Who it was issued for is the caller's
-    question (``decode``: this gateway's sign-in client; ``decode_for``:
-    another audience of the same realm)."""
+    question, and both callers ask ``_issued_for`` (``decode`` for this
+    gateway's client; ``decode_for`` for the client it is given, which the
+    MCP gateway makes the same one)."""
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as e:
@@ -307,15 +309,13 @@ def decode(token: str) -> dict | None:
 
 
 def decode_for(token: str, audience: str) -> dict | None:
-    """Verify an access token of the same realm that was issued for another
-    audience than the gateway's sign-in client: the MCP gateway's
-    (``app/services/mcp_gateway.py``). The signature, the keys, the issuer
-    and the expiry are checked by the code ``decode`` uses; what differs is
-    who the token is for and what is read from it.
-
-    ``audience`` must be in the token's ``aud``. The ``azp`` is not enough
-    here: Keycloak exchanges a token only for a client named in its ``aud``,
-    and a token a client obtained for itself is no person's.
+    """Verify an access token issued for ``audience`` and say more of it
+    than ``decode`` does, for the MCP gateway
+    (``app/services/mcp_gateway.py``), whose audience is the gateway's own
+    sign-in client. The signature, the keys, the issuer and the expiry are
+    checked by the code ``decode`` uses, and "issued for" is ``decode``'s
+    rule too (``_issued_for``: ``audience`` in the token's ``aud``, or as
+    its ``azp``); what differs is what is read from it.
 
     Returns ``sub`` (the username), ``display_name``, ``org_code``,
     ``client`` (the ``azp``: the program that signed the person in),
@@ -329,7 +329,7 @@ def decode_for(token: str, audience: str) -> dict | None:
     if claims is None:
         return None
     audiences = _audiences(claims)
-    if audience not in audiences:
+    if not _issued_for(claims, audience):
         logger.warning("JWT audience mismatch: not issued for '{}'", audience)
         return None
     username = _text(claims.get(s["username_claim"]))
