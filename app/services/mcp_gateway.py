@@ -417,8 +417,10 @@ class Tool:
 @dataclass(frozen=True)
 class Source:
     """A data source: one MCP server behind the gateway, or the gateway
-    itself. Its title, description and keywords are an admin's (or the
-    code's) text: what a model reads to decide where to look."""
+    itself. Its title, description and keywords are what a model reads to
+    decide where to look: the code's for the gateway's own source; for an
+    application (not built yet), what it reports of itself at ``initialize``
+    unless an admin wrote them (design D16)."""
 
     id: str
     title: str

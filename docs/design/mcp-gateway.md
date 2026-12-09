@@ -151,6 +151,7 @@ flowchart LR
 | D13 | 誰能用 MCP？ | **和 gateway 一致**：要有網頁登入 client（`llm_gateway`）的 `read` 角色（`admin` 也算），從 token 1 讀；沒有就 403，不建帳號 | 只要 token 有效就進得來，能看到什麼由各應用程式的角色決定 | MCP 是 gateway 的一個入口，不該是繞過 gateway 使用權限的路；沒有權限的人也不會因為連過一次就在 Users 表多一個帳號。代價：`mcp` scope 要多帶 `llm_gateway` 的角色（[第 5 節](#5-keycloak-裡有什麼)） |
 | D14 | 下游的工具怎麼給 client？（2026-12-06 改） | **meta-tool**：client 只看得到 gateway 自己的固定幾個工具，`gateway__search_tools`（找）和 `gateway__call_tool`（呼叫）。下游的工具仍然叫 `<server>__<tool>`，但只出現在搜尋結果和 `call_tool` 的參數裡 | 攤平：把有權限的下游工具全部列在 `tools/list`（原本的決定）；依賴 client 自己的延後載入（有些 client 有，例如 Claude Code，但自己寫的網頁和外面的軟體不一定有） | 資料來源會變得非常多，攤平會讓每個對話一開始就帶著幾百個工具的說明。代價要知道：每次使用多一輪（先找再叫）；client 不再替模型檢查參數格式，填錯要靠下游回錯誤；client 的權限提示只看得到「呼叫 gateway」，分不出是哪個工具（[Q12](#14-未決問題)）；找不找得到取決於搜尋的品質與下游的說明文字 |
 | D15 | 下游登記表放哪裡？（2026-12-09） | **自己的檔案 `mcp_servers.toml`**，放在 `CONFIG_DIR`（和 `config.toml` 同一個目錄），讀寫方式照 `client_settings.json` | `config.toml` 的 `[mcp_servers.*]` 區段 | `config.toml` 一存檔就重建模型區段、重載全部的路由和定價；beta 的 MCP 改一個下游的說明，不該碰得到模型請求。獨立檔案可以照現成的做法：檔案變了各 worker 自己重讀、檔案壞了沿用上一份正確的內容。Models 頁是整份載入再整份存回的編輯器，不必為不相干的區段改它。容器掛的是整個目錄，compose 不用動。登記表裡沒有密鑰，用不到 `config.toml` 的密鑰遮蔽 |
+| D16 | 資料來源那一行說明誰寫？（2026-12-09） | **預設用下游自己回報的，管理者可覆寫**：名稱取下游 `initialize` 回的 `serverInfo.title`（沒有就用 `name`），說明取它的 `instructions`（截到固定長度）；登記表有填 `title` / `description` 時用登記表的 | 只由管理者寫、必填 | 登記一個下游只要位址和 Keycloak client id；說明不會和下游實際的內容脫節。工具自己的說明本來就來自下游的 `tools/list`，信任程度相同。代價：這一行是每個有角色的人一連線就送給模型的（不像工具說明要搜尋到才出現），而且 gateway 還沒連過那個下游時拿不到它，所以要截長度、管理者要看得到實際送出的文字，沒抓到之前只有代號（見[第 10 節](#還沒有的階段-2-之後的方向不是定案)） |
 
 ## 4. 角色與名詞
 
@@ -383,11 +384,11 @@ client 的 `tools/list` 永遠只有 gateway 自己的工具，和後面接了�
 | 工具 | 做什麼 | 回什麼 |
 |---|---|---|
 | `gateway__search_tools`（`query`、選填 `source`、`limit`） | 在**這個人用得到的**資料來源裡找工具 | 最多 `limit` 個（預設 5、上限 10）：工具全名 `<server>__<tool>`、來自哪個資料來源、說明、參數格式（inputSchema） |
-| `gateway__list_sources` | 這個人用得到哪些資料來源 | 代號、名稱、管理者寫的一行說明、工具數 |
+| `gateway__list_sources` | 這個人用得到哪些資料來源 | 代號、名稱、一行說明（下游自己回報的，或管理者覆寫的，[D16](#3-決策紀錄)）、工具數 |
 | `gateway__call_tool`（`name`、`arguments`） | 呼叫一個找到的工具（[7.4](#74-呼叫工具階段-2)） | 下游的結果，原樣 |
 | （不在清單裡）`gateway__whoami`、`gateway__exchange_check` | 診斷用（可關）。它們是 gateway 自己這個資料來源（代號 `gateway`）的工具，和下游的工具一樣**要先搜尋、再經 `gateway__call_tool` 呼叫** | 見[第 10 節](#已經有的階段-1) |
 
-**模型怎麼知道後面有什麼資料來源**：寫在 `gateway__search_tools` 的說明裡，而且是**這個人自己的**清單（每個資料來源一行：名稱與管理者寫的說明）。資料來源多到放不下時（超過約 20 個）只列數量，請模型先呼叫 `gateway__list_sources`。這份說明只來自管理者登記時寫的文字，不來自下游。
+**模型怎麼知道後面有什麼資料來源**：寫在 `gateway__search_tools` 的說明裡，而且是**這個人自己的**清單（每個資料來源一行：名稱與說明）。資料來源多到放不下時（超過約 20 個）只列數量，請模型先呼叫 `gateway__list_sources`。這一行預設是下游自己在 `initialize` 回報的名稱與使用說明（`serverInfo.title`、`instructions`，截到固定長度），管理者在登記表有填就用管理者的（[D16](#3-決策紀錄)）。它講的是整個資料來源，不是各個工具：工具各自的說明來自下游的 `tools/list`，搜尋到才交給模型。
 
 ```mermaid
 sequenceDiagram
@@ -610,9 +611,9 @@ sequenceDiagram
 | 2 | **用 Keycloak 的 access token 驗證**：簽章、issuer、期限，以及 `aud` 包含自己的 client id | 和它的網頁 API 同一套。**不能**要求 `azp` 等於自己：token 2 的 `azp` 是 `llm_gateway` |
 | 3 | **從 token 讀使用者與角色，自己決定資料權限** | gateway 只知道「他在這個應用程式有角色」，不知道他能看哪幾筆 |
 | 4 | **無狀態**：不依賴 `Mcp-Session-Id`，每個請求自己完整 | gateway 多個 worker，同一個人的兩個請求可能從不同 worker 出去 |
-| 5 | **只提供 tools**，而且 `tools/list` **對所有人回同一份** | gateway 每個下游快取一份工具目錄來搜尋。因人而異的是資料，不是工具清單 |
+| 5 | **只提供 tools**，而且 `tools/list` **對所有人回同一份**；`initialize` 回的名稱與 `instructions` 也是 | gateway 每個下游快取一份工具目錄來搜尋，下游的名稱與使用說明跟著那一份。因人而異的是資料，不是工具清單 |
 | 6 | **只接受 gateway 的連線**：網路層限制來源 | 否則使用者可以繞過 gateway 的管控直接連。`azp=llm_gateway` 只能當輔助：瀏覽器登入 gateway 拿到的 token 也是這個 `azp`，`llm_gateway` 保留 `roles` scope 時它的 `aud` 還會帶著這個人有角色的應用程式，所以光看 `azp` 分不出「gateway 換來的 token 2」和「網頁登入的 token」（[第 11 節](#11-安全考量)） |
-| 7 | 工具的說明文字由該團隊負責，上線前給 gateway 的管理者看過。**說明要寫給搜尋看**：第一句說這個工具查什麼資料、什麼時候該用它，帶上使用者會用的詞（中英都寫） | 模型是靠搜尋找到工具的，說明寫得含糊就找不到。說明會出現在搜尋結果裡、進到模型的 context，也是 prompt injection 的入口 |
+| 7 | 工具的說明文字，以及 `initialize` 回的 `serverInfo.title` 與 `instructions`（一兩句話說這裡有什麼資料、什麼問題該來這裡找；gateway 只取開頭一行的量），由該團隊負責，上線前給 gateway 的管理者看過。**說明要寫給搜尋看**：第一句說這個工具查什麼資料、什麼時候該用它，帶上使用者會用的詞（中英都寫） | 模型是靠搜尋找到工具的，說明寫得含糊就找不到。說明會出現在搜尋結果裡、進到模型的 context，也是 prompt injection 的入口 |
 | 9 | **自己檢查參數**，錯誤訊息要說清楚哪個欄位不對 | 經過 `gateway__call_tool` 之後，client 不會替模型檢查參數格式；模型靠錯誤訊息修正 |
 | 10 | 工具名稱穩定，改名或下架前先通知 | 模型可能用對話裡較早找到的名稱再呼叫一次 |
 | 8 | 回應時間有上限（建議 60 秒內） | beta 沒有串流進度；長時間的工具之後再看 |
@@ -705,16 +706,23 @@ flowchart TB
 [servers.app-a]
 url      = "https://app-a.company.com/mcp"
 audience = "app-a"        # 它的 Keycloak client id：token 2 的 aud，也是看角色的地方
-title    = "App A 知識庫"
-description = "客戶、訂單與出貨紀錄。查某個客戶的訂單或出貨狀態時用。"   # 一行：模型靠它知道這裡有什麼
-keywords = ["訂單", "出貨", "order", "shipment"]                        # 選填：補搜尋用的詞
 enabled  = true
+# 以下都是選填。title / description 不填 = 用下游自己回報的（D16）
+# title    = "App A 知識庫"
+# description = "客戶、訂單與出貨紀錄。查某個客戶的訂單或出貨狀態時用。"   # 一行：模型靠它知道這裡有什麼
+# keywords = ["訂單", "出貨", "order", "shipment"]                        # 補搜尋用的詞
 # roles = ["viewer", "editor"]   # 選填：只有這些角色找得到、叫得動。不填 = 在該 client 有任何角色
 # timeout_s = 60
 ```
 
 - 代號（`app-a`）就是工具名稱的前綴，要短、只能是英數與 `-`。
-- `title` 和 `description` 會出現在 `gateway__search_tools` 的說明與 `gateway__list_sources` 裡，是模型判斷「該去哪裡找」的依據。只由管理者寫，要求必填。
+- 必填的只有 `url` 和 `audience`。
+- 資料來源的名稱和一行說明會出現在 `gateway__search_tools` 的說明、`initialize` 的指示與 `gateway__list_sources` 裡，是模型判斷「該去哪裡找」的依據（[D16](#3-決策紀錄)）：
+  - 預設用下游的：gateway 抓工具目錄時先對下游 `initialize`，名稱取 `serverInfo.title`（沒有就 `name`），說明取 `instructions`，和工具目錄一起快取。`initialize` 不會帶工具的說明：那是另一個呼叫 `tools/list` 回的。
+  - 登記表有填 `title` / `description` 就用登記表的，下游回報的不看。
+  - 下游的 `instructions` 可能很長，只取開頭固定長度（一行的量）；整體仍受來源清單的上限管（超過約 20 個或太長時只列數量）。
+  - **還沒連過這個下游時**（worker 剛啟動、快取過期而下游又連不上）拿不到它回報的文字：這時那一行只有代號（或管理者填的），第一次有人搜尋、抓到目錄之後才補上。想要一開始就有說明的下游，管理者自己填。
+  - 下游沒回 `instructions`、管理者也沒填：只有名稱。preflight 和之後的管理頁要指出來，並顯示每個來源實際送給模型的那一行，讓管理者看得到下游寫了什麼。
 - URL 只能由管理者設定，gateway 不會連使用者給的位址。
 - 密鑰不在這裡：gateway 對下游的憑證就是 token 2。
 - 讀寫照 `client_settings.json` 的做法，不經過 `config.toml` 的 `save_config`：每個讀取的地方都走同一個 `load`，檔案的修改時間變了就重讀（各 worker 自己跟上，不必互相通知）；檔案壞掉或某一筆不合格時沿用上一份正確的內容並寫 log，不會讓 `/mcp` 掛掉或清空。寫入是同目錄的暫存檔再 `os.replace`（所以容器掛的是目錄，不是單一檔案）。檔案不存在 = 沒有下游，只有 gateway 自己的診斷工具。
@@ -742,7 +750,7 @@ enabled  = true
 | **沒有 gateway 使用權限的人經由 MCP 進來** | 和 dashboard 同一個條件：要有 `llm_gateway` 的 `read`。先檢查、後建帳號 |
 | **API key 外洩** | 打不開 MCP：這個入口不收 key |
 | **繞過 gateway 直接連下游** | 下游只接受 gateway 的連線（契約第 6 點）；token 1 的 `aud` 不含下游，直接拿去也會被拒 |
-| **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游。client 的 `tools/list` 裡只有 gateway 自己和管理者寫的文字；下游的說明只在搜尋結果裡出現 |
+| **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游。工具的說明只在搜尋結果裡出現。client 的 `tools/list` 與 `initialize` 裡除了 gateway 自己的文字，還有每個資料來源的一行（[D16](#3-決策紀錄)）：預設是下游回報的，所以它截到一行的量、只給有角色的人、管理者看得到實際送出的文字，覺得不妥就在登記表覆寫 |
 | **一次同意就全部放行**：client 的權限提示只看得到 `gateway__call_tool` | 使用者按一次「永遠允許」，之後任何下游的任何工具都不再詢問。唯讀的資料查詢可以接受；有寫入型的工具時要分開（[Q12](#14-未決問題)） |
 | **用搜尋打聽有哪些系統** | 搜尋、`list_sources`、說明文字的範圍都先用這個人的角色篩過；沒有權限的下游不會以任何形式出現 |
 | **工具結果裡的 prompt injection** | gateway 不檢查內容（guardrail 只看地端的模型流量）。靠 client 的權限設定與下游的資料品質；之後視需要再評估 |
@@ -1038,7 +1046,7 @@ sequenceDiagram
 
 **做什麼**
 
-- 下游登記（`CONFIG_DIR` 裡的 `mcp_servers.toml`，`[servers.*]`；讀取時檢查代號不叫 `gateway`、格式正確，`title` 與 `description` 必填，不合格的沿用上一份）。
+- 下游登記（`CONFIG_DIR` 裡的 `mcp_servers.toml`，`[servers.*]`；讀取時檢查代號不叫 `gateway`、格式正確，`url` 與 `audience` 必填，不合格的沿用上一份；名稱與說明預設取下游 `initialize` 回報的，登記表有填就覆寫，[D16](#3-決策紀錄)）。
 - 三個 meta-tool 的外殼、關鍵字搜尋、`initialize` 的 `instructions` 已經在階段 1 做了（只有 gateway 自己這個資料來源）。這裡接上真的下游：
 - `sources_for`：登記的下游 ∩ 這個人有角色的。`catalog_for`：各自的工具目錄（快取）。搜尋與列來源不用改。
 - `gateway__call_tool`：依前綴找下游 → 再查一次角色 → 取得 token 2（快取）→ 轉發 → 原樣回傳。
