@@ -184,8 +184,8 @@ sequenceDiagram
 
     T->>T: 照上面的要求寫好 MCP server，部署成獨立的服務
     T->>GA: 提出：網址、Keycloak client id（app-a）、<br/>哪些角色可以用、工具說明請管理者看過
-    GA->>KA: 請把 app-a 的角色加進 mcp scope
-    KA->>KA: mcp scope 的 Scope 分頁：加入 app-a 的角色<br/>（token 1 才會帶著這個人在 app-a 的角色）
+    GA->>KA: 請把 app-a 的角色加進 llm-gateway-access scope
+    KA->>KA: llm-gateway-access scope 的 Scope 分頁：加入 app-a 的角色<br/>（token 1 才會帶著這個人在 app-a 的角色）
     T->>A: 網路只放行 gateway 的主機
 
     Note over GA,G: 先驗 Keycloak 這一段，不必等 gateway 接上
@@ -208,7 +208,7 @@ sequenceDiagram
 |---|---|---|---|
 | 1 | 應用程式團隊 | 照 [要求](#要求) 寫 MCP server；用一張 `aud` 是自己的 token 直接測通 | 能 |
 | 2 | 應用程式團隊 → gateway 管理者 | 提供網址、Keycloak client id、可以使用的角色、工具說明 | 能 |
-| 3 | Keycloak 管理者 | `mcp` scope 的 Scope 分頁加入這個應用程式的角色（[Keycloak 設定的步驟 2](keycloak.md#步驟)）。應用程式自己的 client 不用改 | 能 |
+| 3 | Keycloak 管理者 | `llm-gateway-access` scope 的 Scope 分頁加入這個應用程式的角色（[Keycloak 設定的步驟 2](keycloak.md#步驟)）。應用程式自己的 client 不用改 | 能 |
 | 4 | 應用程式團隊 | 網路層只讓 gateway 的主機連進來 | 能 |
 | 5 | gateway 管理者 | 驗證換得到 token：preflight 的 `--exchange app-a`，或 `gateway__exchange_check` | 能 |
 | 6 | gateway 管理者 | 在 `mcp_servers.toml` 加一筆（[下游登記表](#下游登記表)） | 階段 2 |

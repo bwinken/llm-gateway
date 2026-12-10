@@ -385,7 +385,7 @@ Check the list against what you know: a person who left last month should be on 
 - **A cap.** `enforce` disables at most `OFFBOARDING_MAX_PER_RUN` (20) accounts in one check. With more due it disables none and lists them: that many at once is more likely a mistake at the source.
 - **A person who comes back** is enabled again by an admin, after Keycloak has enabled them. The job never enables an account. In `enforce`, an account you enable while Keycloak still reports the person disabled is disabled again at the next check: make the exception in Keycloak.
 - **Service accounts** are never touched. When an owner is disabled, the service account is listed under *Needs attention* as having an owner to review; regenerate its key if that person should no longer have it.
-- **`the client sees no users`**: the client has `query-users` but not `view-users`. **`HTTP 401`** on the client's sign-in: wrong secret, or *Service accounts roles* is off. **`HTTP 403`** on the user list: the role is missing.
+- **`the client sees no users`**: the client has `query-users` but not `view-users`. **`HTTP 401`** on the client's sign-in: wrong secret, or *Service accounts roles* is off. **`HTTP 403`** on the user list: the role is missing. **`HTTP 401`** on the user list, after a sign-in that worked: Keycloak 26.8 and later want the client scope `kc-admin-api` on the client as Default ([docs/keycloak-setup.md](../docs/keycloak-setup.md)); the role is not the cause.
 
 ### People who changed department
 

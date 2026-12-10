@@ -165,6 +165,8 @@ After saving:
 
 All three only read. Without the last two the preflight marks those checks `skip`, never as passed.
 
+3. **Keycloak 26.8 and later:** *Client scopes* (the client's tab) → *Add client scope* → tick `kc-admin-api` → *Add* → **Default**. From that version the Admin API takes only a token issued for it, and an upgrade gives this scope to Keycloak's own clients (`admin-cli`, `security-admin-console`), not to one you made. Without it the client signs in and the user list is then refused with **HTTP 401**, whatever roles it holds (a missing role is a 403). Seen on 26.8.2; an older Keycloak has no such scope and needs nothing here.
+
 ## 7. Settings, and the preflight
 
 In the gateway's `.env` (**leave `SSO_PROVIDER` alone**: sign-in stays with AuthCenter):
@@ -371,7 +373,7 @@ The request is the person's own account's, exactly as with their key: the same d
 |---|---|
 | A page served from the gateway's own origin | nothing to do: the person is signed in, and the proxy turns the session cookie into the token (`location /dashboard/v1/` in the nginx example) |
 | A server-side program that can keep the client secret | signs the person in with `llm_gateway` itself: add its callback to *Valid redirect URIs*, or tick *OAuth 2.0 Device Authorization Grant* on the client |
-| A tool installed on people's machines | cannot keep a secret, and `llm_gateway` has client authentication on. It needs whatever it uses for `POST /auth/api-key`; a token of another client is taken only when it names `llm_gateway` in `aud` and carries its roles. The gateway's public client for such tools (`llm_gateway_tools`: no secret, PKCE; how to make it is in [mcp-gateway/keycloak.md](mcp-gateway/keycloak.md#逐步設定與驗證)) is set up exactly so, and is the one an MCP client such as Claude Code signs a person in with: the MCP gateway has no client of its own, and its token is this one |
+| A tool installed on people's machines | cannot keep a secret, and `llm_gateway` has client authentication on. It needs whatever it uses for `POST /auth/api-key`; a token of another client is taken only when it names `llm_gateway` in `aud` and carries its roles. The gateway's public client for such tools (`llm_gateway_tools`: no secret, PKCE; how to make it is in [mcp-gateway/keycloak.md](mcp-gateway/keycloak.md#逐步設定與驗證), steps 2, 3 and 5: the client scope `llm-gateway-access` and this client; for API tokens alone, token exchange stays off and the scope needs no other application's roles) is set up exactly so, and is the one an MCP client such as Claude Code signs a person in with: the MCP gateway has no client of its own, and its token is this one |
 
 Things to know:
 

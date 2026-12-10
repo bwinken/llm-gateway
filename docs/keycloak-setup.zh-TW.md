@@ -167,6 +167,8 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 
 這三個都是唯讀，改不了任何東西。後兩個只有 preflight 用得到；沒給的話 preflight 會把那幾項標成 `skip`，不會當成通過。
 
+3. **Keycloak 26.8 以上：** client 的 *Client scopes* 分頁 → *Add client scope* → 勾 `kc-admin-api` → *Add* → 選 **Default**。從這個版本起，Admin API 只接受「發給 Admin API」的 token；升級時 Keycloak 只幫自己的 client（`admin-cli`、`security-admin-console`）加上這個 scope，自己建的 client 不會有。沒加的話 client 登入成功，讀使用者清單卻回 **HTTP 401**，角色給再多也一樣（少角色是 403）。在 26.8.2 上遇過；較舊的 Keycloak 沒有這個 scope，這一步不用做。
+
 ## 7. 填入設定，跑 preflight
 
 在 gateway 主機的 `.env` 加上（**`SSO_PROVIDER` 先不要動**，登入還是 AuthCenter）：
@@ -377,7 +379,7 @@ systemctl --user restart llm-gateway
 |---|---|
 | 從 gateway 同一個網域提供的網頁 | 不用做任何事：人已經登入，proxy 會把 session cookie 換成 token（nginx 範例的 `location /dashboard/v1/`） |
 | 能保管 client secret 的伺服器端程式 | 直接用 `llm_gateway` 讓人登入：把它的 callback 加進 *Valid redirect URIs*，或在 client 上勾選 *OAuth 2.0 Device Authorization Grant* |
-| 裝在使用者電腦上的工具 | 沒辦法保管 secret，而 `llm_gateway` 開了 client authentication。它要用現在呼叫 `POST /auth/api-key` 的那種方式取得；別的 client 發的 token，只有 `aud` 裡有 `llm_gateway` 而且帶著它的角色時才收。gateway 給這類工具登入用的公開 client（`llm_gateway_tools`：沒有密鑰，靠 PKCE；建立步驟見 [mcp-gateway/keycloak.md](mcp-gateway/keycloak.md#逐步設定與驗證)）就是這樣設的，Claude Code 這類 MCP client 也是用它登入：MCP gateway 沒有自己的 client，它收的就是這張 token |
+| 裝在使用者電腦上的工具 | 沒辦法保管 secret，而 `llm_gateway` 開了 client authentication。它要用現在呼叫 `POST /auth/api-key` 的那種方式取得；別的 client 發的 token，只有 `aud` 裡有 `llm_gateway` 而且帶著它的角色時才收。gateway 給這類工具登入用的公開 client（`llm_gateway_tools`：沒有密鑰，靠 PKCE；建立步驟見 [mcp-gateway/keycloak.md](mcp-gateway/keycloak.md#逐步設定與驗證) 的第 2、3、5 步：client scope `llm-gateway-access` 和這個 client；只為了 API token 的話，不必開 token exchange，scope 裡也不必放其他應用程式的角色）就是這樣設的，Claude Code 這類 MCP client 也是用它登入：MCP gateway 沒有自己的 client，它收的就是這張 token |
 
 要知道的事：
 
