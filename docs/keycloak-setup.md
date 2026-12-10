@@ -165,6 +165,8 @@ After saving:
 
 All three only read. Without the last two the preflight marks those checks `skip`, never as passed.
 
+3. **Keycloak 26.8 and later:** *Client scopes* (the client's tab) → *Add client scope* → tick `kc-admin-api` → *Add* → **Default**. From that version the Admin API takes only a token issued for it, and an upgrade gives this scope to Keycloak's own clients (`admin-cli`, `security-admin-console`), not to one you made. Without it the client signs in and the user list is then refused with **HTTP 401**, whatever roles it holds (a missing role is a 403). Seen on 26.8.2; an older Keycloak has no such scope and needs nothing here.
+
 ## 7. Settings, and the preflight
 
 In the gateway's `.env` (**leave `SSO_PROVIDER` alone**: sign-in stays with AuthCenter):

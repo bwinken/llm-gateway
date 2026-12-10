@@ -167,6 +167,8 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 
 這三個都是唯讀，改不了任何東西。後兩個只有 preflight 用得到；沒給的話 preflight 會把那幾項標成 `skip`，不會當成通過。
 
+3. **Keycloak 26.8 以上：** client 的 *Client scopes* 分頁 → *Add client scope* → 勾 `kc-admin-api` → *Add* → 選 **Default**。從這個版本起，Admin API 只接受「發給 Admin API」的 token；升級時 Keycloak 只幫自己的 client（`admin-cli`、`security-admin-console`）加上這個 scope，自己建的 client 不會有。沒加的話 client 登入成功，讀使用者清單卻回 **HTTP 401**，角色給再多也一樣（少角色是 403）。在 26.8.2 上遇過；較舊的 Keycloak 沒有這個 scope，這一步不用做。
+
 ## 7. 填入設定，跑 preflight
 
 在 gateway 主機的 `.env` 加上（**`SSO_PROVIDER` 先不要動**，登入還是 AuthCenter）：

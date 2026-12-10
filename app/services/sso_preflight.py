@@ -952,7 +952,9 @@ def run(session: Session | None = None, *, token_text: str = "", repo_root: Path
             reading = offboarding.read(ob, everyone=True)
         except offboarding.OffboardingError as exc:
             checks.append(Check("accounts", "Keycloak's users", FAIL, f"not read: {exc}",
-                                "The client needs Service accounts roles on and realm-management → view-users"))
+                                "The client needs Service accounts roles on, realm-management → view-users and, "
+                                f"on Keycloak 26.8 and later, the client scope {offboarding.ADMIN_API_SCOPE} as "
+                                "Default: docs/keycloak-setup.md, the client for the leaver check"))
         else:
             checks.append(Check("accounts", "Keycloak's users", OK,
                                 f"{len(reading.usernames)} users read, {len(reading.disabled)} disabled"))

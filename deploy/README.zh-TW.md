@@ -359,7 +359,7 @@ uv run python scripts/offboarding_check.py
 - **單次上限。** `enforce` 一次最多停用 `OFFBOARDING_MAX_PER_RUN`（20）個帳號。超過就一個都不停用，只列出來：一次這麼多，比較可能是來源出錯。
 - **回任的人**要等 Keycloak 先恢復，再由 admin 手動啟用帳號；這個工作不會啟用任何帳號。`enforce` 模式下，Keycloak 還回報停用的人，就算你手動啟用，下一次檢查也會再被停用：例外請在 Keycloak 處理。
 - **Service account** 不受影響。擁有者被停用後，該 service account 會列在 *Needs attention* 的「擁有者待檢視」；如果那個人不該再持有 key，請重新產生。
-- **`the client sees no users`**：client 只有 `query-users`，沒有 `view-users`。client 登入回 **`HTTP 401`**：secret 不對，或沒開 *Service accounts roles*。讀使用者清單回 **`HTTP 403`**：沒有指派角色。
+- **`the client sees no users`**：client 只有 `query-users`，沒有 `view-users`。client 登入回 **`HTTP 401`**：secret 不對，或沒開 *Service accounts roles*。讀使用者清單回 **`HTTP 403`**：沒有指派角色。登入成功、讀使用者清單卻回 **`HTTP 401`**：Keycloak 26.8 以上要在 client 上加 client scope `kc-admin-api`（Default），見 [docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md)；和角色無關。
 
 ### 換部門的人
 

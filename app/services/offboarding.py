@@ -143,11 +143,26 @@ def _http(s: dict[str, Any]) -> httpx.Client:
     return httpx.Client(timeout=_TIMEOUT_S, verify=verify)
 
 
-def _json(resp: httpx.Response, what: str) -> Any:
+# Why the Admin API refuses a client whose sign-in worked. The two are not
+# the same fault: a missing role is a 403, while a 401 says the token itself
+# is not taken there, which a role does not change.
+ADMIN_API_SCOPE = "kc-admin-api"
+_ADMIN_REFUSALS = {
+    401: (
+        "the client signed in, but the Admin API does not take its token. Keycloak 26.8 and later "
+        f"take only a token issued for the Admin API: add the client scope '{ADMIN_API_SCOPE}' to the "
+        "client as Default (Clients → the client → Client scopes). The role is not the cause"
+    ),
+    403: "the client's service account lacks the role: give it realm-management → view-users",
+}
+
+
+def _json(resp: httpx.Response, what: str, *, admin_api: bool = False) -> Any:
     if resp.status_code >= 400:
         # The status only: the body of a failed token request may echo the
         # client's credentials back.
-        raise OffboardingError(f"Keycloak refused {what}: HTTP {resp.status_code}")
+        why = _ADMIN_REFUSALS.get(resp.status_code) if admin_api else None
+        raise OffboardingError(f"Keycloak refused {what}: HTTP {resp.status_code}" + (f": {why}" if why else ""))
     try:
         return resp.json()
     except ValueError as exc:
@@ -213,7 +228,7 @@ def read(s: dict[str, Any] | None = None, *, everyone: bool | None = None) -> Re
         with _http(s) as http:
             auth = sign_in(http, s)
 
-            probe = _json(http.get(users_url, params={"first": 0, "max": 1}, headers=auth), "the user list")
+            probe = _json(http.get(users_url, params={"first": 0, "max": 1}, headers=auth), "the user list", admin_api=True)
             if not isinstance(probe, list) or not probe:
                 raise OffboardingError(
                     "the client sees no users in the realm: give it realm-management → view-users"
@@ -227,7 +242,7 @@ def read(s: dict[str, Any] | None = None, *, everyone: bool | None = None) -> Re
                 params: dict[str, Any] = {"first": page * _PAGE, "max": _PAGE}
                 if not everyone:
                     params["enabled"] = "false"
-                rows = _json(http.get(users_url, params=params, headers=auth), "the users")
+                rows = _json(http.get(users_url, params=params, headers=auth), "the users", admin_api=True)
                 if not isinstance(rows, list):
                     raise OffboardingError("Keycloak's user list is not a list")
                 for row in rows:

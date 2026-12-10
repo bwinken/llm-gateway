@@ -190,6 +190,20 @@ class TestReadDisabled:
         with pytest.raises(offboarding.OffboardingError, match="view-users"):
             offboarding.read_disabled()
 
+    @pytest.mark.parametrize("status, says, not_this", [
+        # Keycloak 26.8+: the sign-in works and the Admin API takes no token
+        # without the kc-admin-api scope. A role does not change that.
+        (401, "kc-admin-api", "give it realm-management"),
+        (403, "view-users", "kc-admin-api"),
+    ])
+    def test_a_refused_user_list_says_which_of_the_two_it_is(self, keycloak, status, says, not_this):
+        keycloak.users_status = status
+        with pytest.raises(offboarding.OffboardingError) as refused:
+            offboarding.read_disabled()
+        message = str(refused.value)
+        assert f"HTTP {status}" in message and says in message and not_this not in message
+        assert "s3cret-value" not in message and "the-token" not in message
+
     def test_an_answer_without_the_field_is_not_believed(self, keycloak):
         keycloak.users = [{"id": "x", "username": "bob"}]
         keycloak.knows_the_filter = False
