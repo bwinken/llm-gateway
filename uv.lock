@@ -1212,7 +1212,7 @@ wheels = [
 
 [[package]]
 name = "llm-gateway"
-version = "0.6.0"
+version = "0.5.4"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
