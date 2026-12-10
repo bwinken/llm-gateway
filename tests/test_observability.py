@@ -18,6 +18,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from app.services.observability import (
+    TRACE_IO_PREVIEW_CHARS,
     GenerationRecord,
     StreamingChatOutput,
     build_scores,
@@ -25,6 +26,8 @@ from app.services.observability import (
     get_sample_rate,
     record_generation,
     reset_langfuse_cache,
+    trace_input_preview,
+    trace_output_preview,
 )
 
 
@@ -437,7 +440,7 @@ class TestRecordGeneration:
         # The endpoint stays where it was.
         assert first["name"] == "/v1/messages"
 
-    def test_captured_io_is_also_written_on_the_trace(self):
+    def test_the_trace_gets_a_preview_of_the_captured_io(self):
         # The Tracing list shows the trace's own input / output, not the
         # generation's: without this the page is blank with capture on.
         client = MagicMock()
@@ -453,10 +456,35 @@ class TestRecordGeneration:
             ))
         # Before end(): a finished span takes no attributes.
         assert [name for name, _ in calls] == ["trace_io", "end"]
-        assert calls[0][1] == {
-            "input": [{"role": "user", "content": "hi"}],
-            "output": {"role": "assistant", "content": "hello"},
+        assert calls[0][1] == {"input": "hi", "output": "hello"}
+        # The generation holds the content itself, in the endpoint's shape.
+        kwargs = client.start_observation.call_args.kwargs
+        assert kwargs["input"] == [{"role": "user", "content": "hi"}]
+        assert kwargs["output"] == {"role": "assistant", "content": "hello"}
+
+    def test_the_content_is_stored_once(self):
+        # A Claude Code request is its system prompt, its tool schemas and
+        # the whole conversation: written on the trace as well, every prompt
+        # was in Langfuse twice.
+        payload = {
+            "system": [{"type": "text", "text": "s" * 14_000}],
+            "tools": [{"name": f"T{i}", "description": "d" * 3_000} for i in range(18)],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "first question"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "a" * 5_000}]},
+                {"role": "user", "content": [{"type": "text", "text": "the newest question"}]},
+            ],
         }
+        client = MagicMock()
+        gen = client.start_observation.return_value
+        with patch("app.services.observability.get_langfuse", return_value=client), \
+             patch("langfuse.propagate_attributes", lambda **kw: contextlib.nullcontext()):
+            record_generation(_make_record(input_payload=payload, output_payload=[{"type": "text", "text": "o" * 9_000}]))
+        assert client.start_observation.call_args.kwargs["input"] is payload
+        on_trace = gen.set_trace_io.call_args.kwargs
+        assert on_trace["input"] == "the newest question"
+        assert len(on_trace["output"]) < TRACE_IO_PREVIEW_CHARS + 100
+        assert on_trace["output"].startswith("o" * TRACE_IO_PREVIEW_CHARS + "… [7000 more characters")
 
     def test_no_trace_io_without_captured_content(self):
         client = MagicMock()
@@ -504,6 +532,96 @@ class TestRecordGeneration:
             record_generation(_make_record(latency_ms=None))
         assert gen.end.call_args.kwargs == {}
         assert "latency_ms" not in client.start_observation.call_args.kwargs["metadata"]
+
+
+class TestTheTraceKeepsAPreview:
+    """With I/O capture on the content is on the generation; the trace has a
+    short text of it, for the Tracing list."""
+
+    def test_the_newest_user_turn_in_each_endpoints_shape(self):
+        # OpenAI chat
+        assert trace_input_preview([
+            {"role": "system", "content": "be brief"},
+            {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "1"},
+            {"role": "user", "content": [{"type": "text", "text": "two"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]},
+        ]) == "two\n[image_url]"
+        # Anthropic Messages, with its system prompt and tools beside
+        assert trace_input_preview({
+            "system": "s" * 50_000, "tools": [{"name": "Read"}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "fix the test"}]}],
+        }) == "fix the test"
+        # The Responses API: a string, or items
+        assert trace_input_preview("just a string") == "just a string"
+        assert trace_input_preview([
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "run it"}]},
+        ]) == "run it"
+
+    def test_a_tool_result_is_named_as_one(self):
+        # Most of an agent's requests end in a tool's output, not a question.
+        assert trace_input_preview([
+            {"role": "user", "content": "read the file"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"path": "a.py"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "print(1)"}]}]},
+        ]) == "[tool_result] print(1)"
+        assert trace_input_preview([
+            {"type": "function_call", "name": "shell", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+        ]) == "[tool_result] ok"
+
+    def test_an_image_or_a_file_is_never_copied(self):
+        data = "A" * 100_000
+        preview = trace_input_preview([{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
+            {"type": "document", "source": {"type": "base64", "data": data}},
+            {"type": "text", "text": "what is this?"},
+        ]}])
+        assert preview == "[image]\n[document]\nwhat is this?"
+
+    def test_it_is_cut_and_says_so(self):
+        preview = trace_input_preview([{"role": "user", "content": "x" * 10_000}])
+        assert preview.startswith("x" * TRACE_IO_PREVIEW_CHARS + "… [8000 more characters")
+        assert len(preview) < TRACE_IO_PREVIEW_CHARS + 100
+        # Many parts: it stops once there is more than it holds.
+        many = [{"type": "text", "text": "y" * 500} for _ in range(1_000)]
+        assert len(trace_input_preview([{"role": "user", "content": many}])) < TRACE_IO_PREVIEW_CHARS + 1_000
+
+    def test_the_answer_in_each_endpoints_shape(self):
+        # An OpenAI assistant message, with its tool calls
+        assert trace_output_preview({
+            "role": "assistant", "content": "done", "reasoning_content": "hmm",
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "Read", "arguments": '{"path": "a.py"}'}}],
+        }) == 'done\n[tool_use Read] {"path": "a.py"}'
+        # Anthropic content blocks: the answer, not the thinking
+        assert trace_output_preview([
+            {"type": "thinking", "thinking": "let me see", "signature": "sig"},
+            {"type": "text", "text": "here it is"},
+            {"type": "tool_use", "id": "t1", "name": "Edit", "input": {"path": "a.py"}},
+        ]) == 'here it is\n[tool_use Edit] {"path": "a.py"}'
+        assert trace_output_preview({"role": "assistant", "content": [{"type": "text", "text": "hi"}]}) == "hi"
+        # The Responses API's output items
+        assert trace_output_preview([
+            {"type": "reasoning", "summary": []},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "42"}]},
+            {"type": "function_call", "name": "shell", "arguments": '{"cmd": "ls"}'},
+        ]) == '42\n[tool_use shell] {"cmd": "ls"}'
+
+    def test_a_shape_of_its_own_is_its_json_cut(self):
+        # /v1/systemone: {state, questions} in, answers out.
+        assert trace_input_preview({"state": {"a": 1}, "questions": ["q"]}) == '{"state": {"a": 1}, "questions": ["q"]}'
+        assert trace_output_preview({"q": "yes"}) == '{"q": "yes"}'
+        # An answer that is reasoning only still shows something.
+        assert "reasoning_content" in trace_output_preview({"role": "assistant", "content": None, "reasoning_content": "r"})
+
+    def test_nothing_in_nothing_out_and_it_never_raises(self):
+        assert trace_input_preview(None) is None and trace_output_preview(None) is None
+
+        class Broken(dict):
+            def get(self, *a, **kw):
+                raise RuntimeError("boom")
+
+        assert trace_input_preview(Broken(messages=[])) is None
+        assert trace_output_preview(Broken(content="x")) is None
 
 
 class TestStreamingChatOutput:
