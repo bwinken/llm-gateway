@@ -125,7 +125,7 @@ flowchart LR
 | **Claude Code**（有瀏覽器的機器） | 內建的 MCP OAuth，預先建立的 client id | 設定一次；第一次用時瀏覽器閃一下 | 依官方文件；階段 1 實測 |
 | **Claude Code**（SSH 進去的 Linux 主機） | 同上，但它印出網址，在自己電腦的瀏覽器開、把轉回來的網址貼回去 | 多一個複製貼上。主機本身不需要 Kerberos ticket：登入發生在自己電腦的瀏覽器 | 依官方文件；階段 2 實測 |
 | **Claude Desktop** | 只有「第三方部署模式」會從使用者的電腦直接連（管理者派送 `managedMcpServers`）；一般的自訂 connector 是從 Anthropic 的雲端連，連不到內網的 gateway | 管理者派送設定，使用者不用做事 | 依官方文件，**未實測**；先確認公司的 Desktop 是不是這個模式（[Q2](design.md#未決問題)） |
-| **自己寫的網頁**（類 ChatGPT；給開發者的範例在 [connect-web.md](connect-web.md)） | 網頁本來就讓使用者用 Keycloak 登入。把 `mcp` scope 指給網頁的 client，它後端拿到的 token 就帶 `aud=llm_gateway`，直接帶去打 `/mcp`。那個 client 和 `llm_gateway_tools` 一樣拿掉 `roles` scope、Full scope allowed Off，`aud` 才不會多出各應用程式 | 無（和登入網頁是同一次） | 設計；階段 4 |
+| **自己寫的網頁**（類 ChatGPT；給開發者的範例在 [connect-web.md](connect-web.md)） | 網頁本來就讓使用者用 Keycloak 登入。把 `llm-gateway-access` scope 指給網頁的 client，它後端拿到的 token 就帶 `aud=llm_gateway`，直接帶去打 `/mcp`。那個 client 和 `llm_gateway_tools` 一樣拿掉 `roles` scope、Full scope allowed Off，`aud` 才不會多出各應用程式 | 無（和登入網頁是同一次） | 設計；階段 4 |
 | **外面的軟體** | 要支援 MCP 的 OAuth，並且能填預先建立的 client id | 依軟體而定。每種軟體在 Keycloak 建一個 client（N + M 的 N） | 逐一確認（[Q6](design.md#未決問題)） |
 | **沒有人在場的程式**（排程、`claude -p`、CI） | beta 不支援：它們跑不了瀏覽器登入 | – | 之後另外設計 |
 

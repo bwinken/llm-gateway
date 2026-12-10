@@ -6,7 +6,7 @@
 
 ## Keycloak 裡有什麼
 
-全部在**同一個 realm**。各應用程式的 client 與角色不動；gateway 既有的 client `llm_gateway`（網頁登入用的那個）多開一個能力（Standard token exchange）；新增兩樣：一個給人登入的公開 client（`llm_gateway_tools`）、一個 client scope（`mcp`）。**MCP 沒有自己的 client**（[D6](design.md#決策紀錄)）。
+全部在**同一個 realm**。各應用程式的 client 與角色不動；gateway 既有的 client `llm_gateway`（網頁登入用的那個）多開一個能力（Standard token exchange）；新增兩樣：一個給人登入的公開 client（`llm_gateway_tools`）、一個 client scope（`llm-gateway-access`）。**MCP 沒有自己的 client**（[D6](design.md#決策紀錄)）。
 
 **誰能用 MCP，和誰能用 gateway 一致**：這個人要有 `llm_gateway` 的 `read` 角色（`admin` 也算），和 dashboard、帳號端點、`POST /auth/api-key` 同一個條件。沒有的人即使在某個應用程式有角色，也會被 403，gateway 不會替他建帳號。所以 token 1 除了應用程式的角色，還要帶著 `llm_gateway` 的角色（放在 `resource_access.llm_gateway.roles`），`aud` 寫 `llm_gateway`。這張 token 和網頁登入的 token 是同一種：gateway 的每個收 SSO token 的入口都收它。
 
@@ -51,7 +51,7 @@ flowchart LR
         c1["llm_gateway_tools<br/>（Claude Code + Desktop）"]
         c2["chat-web<br/>（自己寫的網頁）"]
     end
-    s["client scope: mcp"]
+    s["client scope: llm-gateway-access"]
     subgraph m["M 個下游：各登記一次"]
         d1["app-a"]
         d2["app-b"]
@@ -64,8 +64,8 @@ flowchart LR
     s --> d3
 ```
 
-- 新增一種 client：建一個 client，把 `mcp` scope 指給它。**不必碰任何下游。**
-- 新增一個下游：把它的角色加進 `mcp` scope 的對應、在 gateway 的設定加一筆。**不必碰任何 client。**
+- 新增一種 client：建一個 client，把 `llm-gateway-access` scope 指給它。**不必碰任何下游。**
+- 新增一個下游：把它的角色加進 `llm-gateway-access` scope 的對應、在 gateway 的設定加一筆。**不必碰任何 client。**
 - 給某人某個下游的權限：在該應用程式的 client 上給他角色，和今天給網頁權限的動作一樣。
 - 讓某人能用 MCP：他本來就要有 `llm_gateway` 的 `read`（能開 dashboard 的人都有），不必另外給。
 
@@ -73,9 +73,9 @@ flowchart LR
 
 | Client | 類型 | 重點設定 | 為什麼 |
 |---|---|---|---|
-| `llm_gateway_tools` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `mcp`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE，也因此不能直接用 `llm_gateway` 登入。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `llm_gateway`（那個 scope 的 audience resolve 會把有角色的 client 都加進 `aud`，token 1 就能直接拿去打 App A，繞過 gateway） |
-| `llm_gateway`（既有） | 機密（Client authentication **On**） | 登入的設定不動（它本來就是 oauth2-proxy 用的）；**Standard token exchange On**；要拿得到 app-a/b/c 的角色（Full scope allowed 是預設的 On 就有；關掉的話把 `mcp` scope 也指給它） | 它是 token 1 的 audience，也是換 token 的請求者。token 2 的內容是照**這個** client 的 scope 算出來的，所以它要拿得到下游的角色。密鑰就是 oauth2-proxy 用的那一把，gateway 另外放在 `KEYCLOAK_CLIENT_SECRET` |
-| `mcp`（client scope） | Default | Mapper 1：Audience → `llm_gateway`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 `llm_gateway` 的 `read`、`admin`，以及 app-a/b/c 的角色 | 一個 scope 同時決定「token 是給 gateway 的」、「這個人能不能用 gateway」和「帶哪些應用程式的角色」 |
+| `llm_gateway_tools` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `llm-gateway-access`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE，也因此不能直接用 `llm_gateway` 登入。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `llm_gateway`（那個 scope 的 audience resolve 會把有角色的 client 都加進 `aud`，token 1 就能直接拿去打 App A，繞過 gateway） |
+| `llm_gateway`（既有） | 機密（Client authentication **On**） | 登入的設定不動（它本來就是 oauth2-proxy 用的）；**Standard token exchange On**；要拿得到 app-a/b/c 的角色（Full scope allowed 是預設的 On 就有；關掉的話把 `llm-gateway-access` scope 也指給它） | 它是 token 1 的 audience，也是換 token 的請求者。token 2 的內容是照**這個** client 的 scope 算出來的，所以它要拿得到下游的角色。密鑰就是 oauth2-proxy 用的那一把，gateway 另外放在 `KEYCLOAK_CLIENT_SECRET` |
+| `llm-gateway-access`（client scope） | Default | Mapper 1：Audience → `llm_gateway`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 `llm_gateway` 的 `read`、`admin`，以及 app-a/b/c 的角色 | 一個 scope 同時決定「token 是給 gateway 的」、「這個人能不能用 gateway」和「帶哪些應用程式的角色」 |
 | `app-a` … | 既有 | 不動。**要確認的只有一件事**：它驗證 token 時看的是 `aud` 包含自己（token 2 會符合），而不是 `azp` 等於自己（token 2 的 `azp` 是 `llm_gateway`，不會符合） | 見[未決問題 Q1](design.md#未決問題) |
 
 ## 逐步設定與驗證
@@ -94,7 +94,7 @@ sequenceDiagram
     participant K as Keycloak
     participant A as App A 既有的 API
 
-    Note over Y,K: 先在管理介面設好 llm_gateway、mcp scope、llm_gateway_tools（步驟 1 到 5）
+    Note over Y,K: 先在管理介面設好 llm_gateway、llm-gateway-access scope、llm_gateway_tools（步驟 1 到 5）
 
     Y->>K: 用 llm_gateway_tools 登入（瀏覽器，PKCE）
     K-->>Y: code → 換到 token 1
@@ -123,12 +123,15 @@ sequenceDiagram
 ### 步驟
 
 1. 在既有的 `llm_gateway`（網頁登入用的 client）上，把 Capability config 裡的 **Standard Token Exchange** 打開。其餘不動；它的密鑰就是 oauth2-proxy 在用的那一把（Credentials 分頁）。不必另外建 client。
-2. 建 client scope `mcp`（類型 Default）：
+2. 建 client scope `llm-gateway-access`（類型 Default）：
    - Mapper：Audience，Included Client Audience = `llm_gateway`，Add to access token On。
    - Mapper：User Client Role，Token Claim Name = `resource_access.${client_id}.roles`，Multivalued On，Add to access token On。
    - Scope 分頁：加入 `llm_gateway` 的 `read` 和 `admin`（gateway 用它判斷這個人能不能用 MCP），以及 `app-a`、`app-b`、`app-c` 的角色。
-3. 建 `llm_gateway_tools`：Client authentication Off，只開 Standard flow，Valid redirect URIs `http://localhost/callback` 和 `http://127.0.0.1/callback`，PKCE Method `S256`，Consent Off。Client scopes：加入 `mcp`（Default），**移除 `roles`**。Dedicated scope 的 Full scope allowed Off。
-4. 確認 `llm_gateway` 拿得到下游的角色：它的 Full scope allowed 是 On（預設）就可以；關掉的話，把 `mcp` scope 也加給它（Default）。保留它預設的 `roles` scope。
+3. 建 `llm_gateway_tools`：Client authentication Off，只開 Standard flow，Valid redirect URIs `http://localhost/callback` 和 `http://127.0.0.1/callback`，PKCE Method `S256`，Consent Off。Client scopes：加入 `llm-gateway-access`（Default），**移除 `roles`**。Dedicated scope 的 Full scope allowed Off。
+4. 確認 `llm_gateway` 拿得到下游的角色：它的 Full scope allowed 是 On（預設）就可以；關掉的話，把 `llm-gateway-access` scope 也加給它（Default）。保留它預設的 `roles` scope。
+   scope 的名稱只是給管理者看的標籤：gateway 不讀它，只看 token 的 `aud`、`azp` 和角色。叫 `llm-gateway-access` 是因為它做的事就是「帶著它的 token 可以用 gateway」，不只 MCP：同一張 token 也讀這個人的帳號端點，開了 API token 時也呼叫模型（[keycloak-setup.zh-TW.md](../keycloak-setup.zh-TW.md#11-api-token選用)）。只要讓工具拿 token 打模型 API、還沒有下游時，Scope 分頁只放 `llm_gateway` 的 `read` 和 `admin` 就夠了。
+
+   應用程式的角色也可以另外放在第二個 scope（例如 `mcp-gateway-access`），只指給會用 MCP 的 client：那個 scope **只設 Scope 分頁**（各應用程式的角色），不加 mapper。角色由 `llm-gateway-access` 的 User Client Role mapper 寫進 token，兩個 scope 各放一個同樣的 mapper 會對同一個 claim 寫兩次。這樣分的話，下面寫「把角色加進 `llm-gateway-access` scope」的地方改加進第二個 scope，第 5 步的檢查不變。
 5. 用 `llm_gateway_tools` 的 **Client scopes → Evaluate**，選一個測試使用者，看 Generated access token：`aud` 應該只有 `llm_gateway`（出現 `app-a` 之類的應用程式，就是 `roles` scope 沒拿掉），`resource_access` 有 `llm_gateway: ["read"]` 和他有角色的應用程式。
 6. 手動走一次登入拿真的 token 1：
 
@@ -188,7 +191,7 @@ sequenceDiagram
 | 5 | App A 收 token 2 | 200，而且認得是這個人 |
 | 6 | **應該失敗**：App A 收 token 1 | 401 / 403（`aud` 不對）。如果通過，代表 App A 沒檢查 `aud`，要先修 |
 | 7 | **應該失敗**：`exchange "$T1" app-b`（這個人在 app-b 沒有角色） | 400，`Requested audience not available` |
-| 8 | **應該失敗**：用別的 client 拿到、`aud` 沒有 `llm_gateway` 的 token 當 subject_token（例如拿掉 `mcp` scope 的測試 client） | 被拒：`llm_gateway` 不在它的 `aud` 裡 |
+| 8 | **應該失敗**：用別的 client 拿到、`aud` 沒有 `llm_gateway` 的 token 當 subject_token（例如拿掉 `llm-gateway-access` scope 的測試 client） | 被拒：`llm_gateway` 不在它的 `aud` 裡 |
 | 9 | **應該失敗**：在 Keycloak 停用這個使用者後再換一次 | 被拒 |
 
 ### 用 preflight 一次看完
@@ -212,8 +215,8 @@ rm /tmp/t1.txt
 | 讓某個人能用 MCP | 他有 `llm_gateway` 的 `read` 角色就可以（能開 dashboard 的人都有） | 無 |
 | 讓某個人用得到某個應用程式的工具 | 在該應用程式的 client 上給他角色，和給網頁權限的動作一樣 | 無 |
 | 多一種裝在使用者電腦上的工具 | 通常不用：共用 `llm_gateway_tools` | 無 |
-| 多一個網頁型的 client（例如公司自己的聊天網頁） | 把 `mcp` scope 指給它的 client（Default），拿掉它的 `roles` scope，Full scope allowed Off | 把它的 client id 加進 `MCP_ALLOWED_CLIENTS`（[setup.md](setup.md#設定一覽)） |
-| 多一個下游 | 把它的角色加進 `mcp` scope 的 Scope 分頁 | 在登記表加一筆（[downstream.md](downstream.md#下游登記表)，階段 2） |
+| 多一個網頁型的 client（例如公司自己的聊天網頁） | 把 `llm-gateway-access` scope 指給它的 client（Default），拿掉它的 `roles` scope，Full scope allowed Off | 把它的 client id 加進 `MCP_ALLOWED_CLIENTS`（[setup.md](setup.md#設定一覽)） |
+| 多一個下游 | 把它的角色加進 `llm-gateway-access` scope 的 Scope 分頁 | 在登記表加一筆（[downstream.md](downstream.md#下游登記表)，階段 2） |
 
 ## Keycloak 方面要注意的設定
 

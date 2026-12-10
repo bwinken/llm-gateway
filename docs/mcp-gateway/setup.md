@@ -68,7 +68,7 @@ sequenceDiagram
 | `KEYCLOAK_CLIENT_SECRET` | 無 | gateway 的 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的密鑰，和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 同一把。沒設：連得上，但換不了 token。名稱和 `KEYCLOAK_CLIENT_ID` 成對，因為就是那個 client 的密鑰 |
 | `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `llm_gateway_tools,chat-web`） |
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
-| `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`mcp` 是預設 scope 時留空 |
+| `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`llm-gateway-access` 是預設 scope 時留空 |
 | `MCP_KEYCLOAK_TOKEN_URL` | 跟著金鑰位址 | Keycloak 的 token 端點 |
 | `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具（三個 meta-tool 還在，只是沒有東西可找） |
 
@@ -187,7 +187,7 @@ sequenceDiagram
 
 | 工具 | 看什麼 | 對應到哪個驗證 |
 |---|---|---|
-| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、各應用程式的角色、在 gateway 的角色（`gateway_roles`）、剩餘秒數 | 登入、`mcp` scope 的兩個 mapper |
+| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、各應用程式的角色、在 gateway 的角色（`gateway_roles`）、剩餘秒數 | 登入、`llm-gateway-access` scope 的兩個 mapper |
 | `gateway__exchange_check`（`audience`） | Keycloak 肯不肯為這個人換一張給該應用程式的 token；成功時顯示 token 2 的 `azp`、`aud`、角色 | `llm_gateway` 的 token exchange 設定 |
 
 兩個都不會顯示 token 本身，`exchange_check` 也不會去連應用程式。
@@ -216,9 +216,9 @@ grep 'MCP gateway (beta)' <LOG_DIR>/*.log | tail
 | client 顯示連不上，沒有跳出登入 | nginx 把 `/mcp` 交給了 oauth2-proxy，回的是 302 | `curl -si -X POST https://<gateway>/mcp` 應該是 401。補上範例設定的兩個 location |
 | client 讀不到登入資訊 | 少了 `/.well-known/oauth-protected-resource` 的 location | `curl https://<gateway>/.well-known/oauth-protected-resource/mcp` 應該回 JSON |
 | 登入資訊裡的位址不對（`http://`、內部主機名稱） | gateway 看不到對外的位址 | 設 `MCP_PUBLIC_URL` |
-| 每個人登入後都是 401 | token 不是發給 `llm_gateway` 的 | `mcp` scope 的 Audience mapper，或 `llm_gateway_tools` 沒帶這個 scope（[keycloak.md](keycloak.md#步驟) 步驟 2、3） |
+| 每個人登入後都是 401 | token 不是發給 `llm_gateway` 的 | `llm-gateway-access` scope 的 Audience mapper，或 `llm_gateway_tools` 沒帶這個 scope（[keycloak.md](keycloak.md#步驟) 步驟 2、3） |
 | 每個人登入後都是 403 `The program that signed you in is not one this gateway accepts.` | `MCP_ALLOWED_CLIENTS` 和 Keycloak 上的 client id 不一致 | 兩邊要一字不差 |
-| 某個人 403 `Insufficient scope: 'read' required.` | 他沒有 `llm_gateway` 的 `read` 角色，或 `mcp` scope 沒把這個角色帶進 token | 給角色；或檢查 `mcp` scope 的 Scope 分頁 |
+| 某個人 403 `Insufficient scope: 'read' required.` | 他沒有 `llm_gateway` 的 `read` 角色，或 `llm-gateway-access` scope 沒把這個角色帶進 token | 給角色；或檢查 `llm-gateway-access` scope 的 Scope 分頁 |
 | `gateway__exchange_check` 回 `not_configured` | 沒設 `KEYCLOAK_CLIENT_SECRET` | 設定後重啟 |
 | `gateway__exchange_check` 回 Keycloak 的拒絕 | `llm_gateway` 沒開 Standard Token Exchange、這個人在該應用程式沒有角色，或密鑰不對 | 訊息裡有 Keycloak 的原因；跑 `scripts/mcp_preflight.py --token <檔案> --exchange <應用程式>` |
 | `gateway__whoami` 的 `token_audiences` 多出各應用程式 | `llm_gateway_tools` 的 `roles` scope 沒拿掉 | 照 [keycloak.md](keycloak.md#步驟) 步驟 3 移除 |

@@ -119,7 +119,7 @@ claude mcp add --transport http --client-id llm_gateway_tools company https://yo
 | 你看到的 | 原因 | 怎麼辦 |
 |---|---|---|
 | `401` | 沒有 token、token 過期，或放的是 API key | 重新登入或換新 token；把設定裡的 key 拿掉 |
-| `401`，而且剛登入完還是這樣 | token 不是發給 gateway 的 | 找管理員：登入用的 client 沒有帶 `mcp` scope |
+| `401`，而且剛登入完還是這樣 | token 不是發給 gateway 的 | 找管理員：登入用的 client 沒有帶 `llm-gateway-access` scope |
 | `403` `Insufficient scope: 'read' required.` | 你沒有 gateway 的使用權限 | 申請 gateway 的 `read` 角色 |
 | `403` `The program that signed you in is not one this gateway accepts.` | 登入用的 client 不在 gateway 允許的名單裡 | 找管理員 |
 | `403`（帳號停用） | 你的 gateway 帳號被停用 | 找管理員 |

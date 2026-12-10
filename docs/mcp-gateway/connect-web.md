@@ -8,7 +8,7 @@
 
 ## 先請管理員做三件事
 
-1. 在 Keycloak 把 `mcp` 這個 client scope 指給你網頁的 client（設成 Default）。這樣使用者登入後拿到的 token 才是「發給 gateway 的」，並且帶著他的角色。
+1. 在 Keycloak 把 `llm-gateway-access` 這個 client scope 指給你網頁的 client（設成 Default）。這樣使用者登入後拿到的 token 才是「發給 gateway 的」，並且帶著他的角色。
 2. 把你網頁的 client id 加進 gateway 的 `MCP_ALLOWED_CLIENTS`。沒加的話每個人都是 `403`。
 3. 確認使用者有 gateway 的 `read` 角色。
 
@@ -218,7 +218,7 @@ sequenceDiagram
 
     U->>W: 登入網頁
     W->>K: 網頁自己的 client（chat-web）
-    K-->>W: wang 的 token（帶 mcp scope → aud 含 llm_gateway）
+    K-->>W: wang 的 token（帶 llm-gateway-access scope → aud 含 llm_gateway）
 
     U->>W: 「幫我查上週的報告」
     W->>M: tools/list（wang 的 Keycloak token）
@@ -256,7 +256,7 @@ sequenceDiagram
 | 你收到的 | 原因 | 怎麼辦 |
 |---|---|---|
 | `401`，header 有 `WWW-Authenticate` | 沒有 token，或 token 過期、無效 | 用 refresh token 換新的再送一次；換不到就請使用者重新登入 |
-| `401`，剛登入完也一樣 | token 不是發給 gateway 的 | 你的 client 沒有帶 `mcp` scope：找 Keycloak 管理者 |
+| `401`，剛登入完也一樣 | token 不是發給 gateway 的 | 你的 client 沒有帶 `llm-gateway-access` scope：找 Keycloak 管理者 |
 | `403` `Insufficient scope: 'read' required.` | 這個人沒有 gateway 的使用權限 | 把 `detail` 顯示給使用者；請他申請 gateway 的 `read` 角色 |
 | `403` `The program that signed you in is not one this gateway accepts.` | 你的 client id 不在 `MCP_ALLOWED_CLIENTS` | 找 gateway 管理者 |
 | `404` | 站台沒有開 MCP gateway | 找 gateway 管理者 |

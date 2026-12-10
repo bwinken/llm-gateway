@@ -271,7 +271,7 @@ sequenceDiagram
 | 設定裡放了 API key | 401 | 連不上。把 key 拿掉，改用登入 |
 | nginx 沒有 `/mcp` 的 location | 302 到登入頁（不是 gateway 回的） | client 顯示連不上。補 nginx 設定 |
 | 這個人沒有 gateway 的 `read` 角色 | 403 `Insufficient scope: 'read' required.` | 登入成功但連不上。先申請 gateway 的使用權限（和開 dashboard 同一個） |
-| token 不是發給 `llm_gateway` 的（`aud` 沒有它，`azp` 也不是它） | 401 | 每個人都連不上：`mcp` scope 的 Audience mapper 沒設成 `llm_gateway`，或 `llm_gateway_tools` 沒帶這個 scope |
+| token 不是發給 `llm_gateway` 的（`aud` 沒有它，`azp` 也不是它） | 401 | 每個人都連不上：`llm-gateway-access` scope 的 Audience mapper 沒設成 `llm_gateway`，或 `llm_gateway_tools` 沒帶這個 scope |
 | 登入用的 client 不在 `MCP_ALLOWED_CLIENTS` | 403 `The program that signed you in is not one this gateway accepts.` | 每個人都連不上：`.env` 的名單和 Keycloak 上的 client id 不一致 |
 | 這個人沒有任何下游的角色 | 200，搜尋沒有結果，`list_sources` 是空的 | 連得上，但找不到工具。去申請該應用程式的角色 |
 | 呼叫了沒有權限或不存在的工具 | 工具錯誤 `Unknown tool` | 模型會重新搜尋或改用別的做法 |
