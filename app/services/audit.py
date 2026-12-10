@@ -252,6 +252,31 @@ def record_job(job: str, *, user_id: int, username: str, **fields: Any) -> None:
     })
 
 
+def record_on_behalf_account(
+    service_account: str, *, user_id: int, username: str, client: str = "", **fields: Any,
+) -> None:
+    """An account the gateway made because a service account named a person
+    who had none and Keycloak said they may use the gateway
+    (``app/services/on_behalf_lookup.py``). It happens on a model request,
+    which the middleware does not record, so the auth path writes the row
+    itself: the actor is the service account that named the person, the path
+    the new account's, so the account's history shows how it came to be.
+
+    Only for an account that was made: a refused name writes nothing, or an
+    application could fill the append-only table with names. Blocking;
+    never raises, like every audit write.
+    """
+    _write({
+        "actor": service_account,
+        "method": "API",
+        "route": "on-behalf:account-created",
+        "path": f"/admin/users/{user_id}",
+        "status": 201,
+        "client": client,
+        "detail": {"target": username, **redact(fields)},
+    })
+
+
 class AuditMiddleware:
     """Pure ASGI: tees the request body as the app reads it (nothing is
     buffered ahead or replayed) and the start of a JSON reply."""

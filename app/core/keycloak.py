@@ -11,6 +11,7 @@ signed it:
     ---------------------------------------------  ----------------------
     preferred_username  (KEYCLOAK_USERNAME_CLAIM)   sub           the account
     resource_access.<client>.roles                  scopes        read / admin
+                                                    affiliation   parent / subsidiary
     name                                            display_name
     org_code            (KEYCLOAK_ORG_CLAIM)        org_code
 
@@ -26,9 +27,24 @@ What is checked:
   is the ``azp`` (a Keycloak access token names its own client in ``azp``
   and not in ``aud`` unless an audience mapper adds it).
 
-Permissions are the **client's** roles (``read``, ``admin``), never realm
-roles: a realm-wide role called ``admin`` is somebody else's permission for
-something else, and must not open the gateway's admin pages.
+Permissions are the **client's** roles, never realm roles: a realm-wide
+role called ``admin`` is somebody else's permission for something else, and
+must not open the gateway's admin pages.
+
+Which of the client's roles give what is the site's to name, in three lists
+(``role_settings``; ``.env``), because a realm's roles are named by whoever
+runs the realm and get renamed:
+
+    KEYCLOAK_ADMIN_ROLES        admin      an admin (scope ``admin``)
+    KEYCLOAK_USER_ROLES         read       a person of the parent company (scope ``read``)
+    KEYCLOAK_SUBSIDIARY_ROLES   (none)     a person of a subsidiary (scope ``read``)
+
+Any role of a list counts, so a rename is a list that holds the old name and
+the new one until nobody has the old one. The gateway's own two scopes stay
+``read`` and ``admin``: ``access_of`` is the one place a Keycloak role
+becomes one, and nothing after it knows a role's name. Parent company or
+subsidiary is the person's ``affiliation``, kept on their account
+(``users.affiliation``); both are let in alike.
 
 The account is the username, as with AuthCenter, so existing accounts are
 found again after the switch as long as Keycloak knows people by the same
@@ -99,6 +115,91 @@ def settings() -> dict[str, str]:
 def missing_settings() -> list[str]:
     """Names of the settings Keycloak sign-in cannot work without."""
     return [] if settings()["issuer"] else ["KEYCLOAK_ISSUER_URL"]
+
+
+# ---------------------------------------------------------------------------
+# Which roles of the client give what
+# ---------------------------------------------------------------------------
+
+# The gateway's own two scopes: what every check after ``access_of`` reads.
+SCOPE_USER = "read"
+SCOPE_ADMIN = "admin"
+# Whose employee a person is, by the list their role is in.
+AFFILIATION_PARENT = "parent"
+AFFILIATION_SUBSIDIARY = "subsidiary"
+AFFILIATIONS: tuple[str, ...] = (AFFILIATION_PARENT, AFFILIATION_SUBSIDIARY)
+
+_ROLE_SETTINGS = {
+    "admin": ("KEYCLOAK_ADMIN_ROLES", ("admin",)),
+    "user": ("KEYCLOAK_USER_ROLES", ("read",)),
+    "subsidiary": ("KEYCLOAK_SUBSIDIARY_ROLES", ()),
+}
+
+
+def _role_list(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """A comma-separated list of role names, in the order written. Not set,
+    or nothing in it, is the default: an empty value must not be "nobody is
+    an admin" by a typo."""
+    seen: list[str] = []
+    for part in os.getenv(name, "").split(","):
+        role = part.strip()
+        if role and role not in seen:
+            seen.append(role)
+    return tuple(seen) or default
+
+
+def role_settings() -> dict[str, Any]:
+    """The three role lists, read from the environment on each call, and
+    what is wrong with them (``problems``).
+
+    A role may be in one list only, and a role that is in two is given the
+    lesser of them: one in the admin list and in a list of users is **not**
+    an admin's (a typo must not make every user an admin), and one in both
+    lists of users is a subsidiary's.
+    """
+    lists = {key: _role_list(name, default) for key, (name, default) in _ROLE_SETTINGS.items()}
+    problems: list[str] = []
+    users = set(lists["user"]) | set(lists["subsidiary"])
+    both = [r for r in lists["admin"] if r in users]
+    if both:
+        problems.append(
+            f"{', '.join(both)}: in KEYCLOAK_ADMIN_ROLES and in a list of users. "
+            "It is not taken as an admin's role; name it in one list only"
+        )
+        lists["admin"] = tuple(r for r in lists["admin"] if r not in users)
+    both = [r for r in lists["user"] if r in lists["subsidiary"]]
+    if both:
+        problems.append(
+            f"{', '.join(both)}: in KEYCLOAK_USER_ROLES and in KEYCLOAK_SUBSIDIARY_ROLES. "
+            "It is taken as a subsidiary's role; name it in one list only"
+        )
+        lists["user"] = tuple(r for r in lists["user"] if r not in lists["subsidiary"])
+    return {**lists, "problems": problems}
+
+
+def access_of(roles: Any, lists: dict[str, Any] | None = None) -> tuple[list[str], str]:
+    """What a person's roles of the gateway's client give: the gateway's
+    scopes (``read``, ``admin``) and the person's affiliation (``parent``,
+    ``subsidiary`` or, when no list of users names a role of theirs, "").
+
+    The one place a Keycloak role's name is read. A person with a role of
+    each list of users is a subsidiary's: while a role is being renamed the
+    subsidiary's people still hold the old one, which is the parent
+    company's list.
+    """
+    lists = lists or role_settings()
+    held = {r for r in roles if isinstance(r, str)} if isinstance(roles, (list, tuple, set, frozenset)) else set()
+    scopes: list[str] = []
+    affiliation = ""
+    if held.intersection(lists["subsidiary"]):
+        affiliation = AFFILIATION_SUBSIDIARY
+    elif held.intersection(lists["user"]):
+        affiliation = AFFILIATION_PARENT
+    if affiliation:
+        scopes.append(SCOPE_USER)
+    if held.intersection(lists["admin"]):
+        scopes.append(SCOPE_ADMIN)
+    return scopes, affiliation
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +384,8 @@ def _client_roles(claims: dict) -> dict[str, list[str]]:
 
 def decode(token: str) -> dict | None:
     """Verify a Keycloak access token. Returns the payload in AuthCenter's
-    shape (``sub``, ``scopes``, ``display_name``, ``org_code``) or None."""
+    shape (``sub``, ``scopes``, ``display_name``, ``org_code``) or None,
+    with the person's ``affiliation`` beside it (``access_of``)."""
     s = settings()
     if not s["issuer"]:
         logger.error("SSO_PROVIDER=keycloak but KEYCLOAK_ISSUER_URL is not set: every sign-in is refused")
@@ -300,9 +402,11 @@ def decode(token: str) -> dict | None:
         logger.warning("JWT validation failed: no '{}' claim to name the account", s["username_claim"])
         return None
 
+    scopes, affiliation = access_of(_client_roles(claims).get(s["client_id"], []))
     return {
         "sub": username,
-        "scopes": _client_roles(claims).get(s["client_id"], []),
+        "scopes": scopes,
+        "affiliation": affiliation,
         "display_name": _text(claims.get("name")),
         "org_code": _text(claims.get(s["org_claim"])),
     }
@@ -320,7 +424,9 @@ def decode_for(token: str, audience: str) -> dict | None:
     Returns ``sub`` (the username), ``display_name``, ``org_code``,
     ``client`` (the ``azp``: the program that signed the person in),
     ``audiences``, ``roles`` (client -> the person's roles there, as the
-    token carries them) and ``expires_at`` (epoch seconds), or None.
+    token carries them), ``scopes`` and ``affiliation`` (what their roles
+    of ``audience`` give, ``access_of``: the same answer ``decode`` gives)
+    and ``expires_at`` (epoch seconds), or None.
     """
     s = settings()
     if not s["issuer"] or not audience:
@@ -337,12 +443,16 @@ def decode_for(token: str, audience: str) -> dict | None:
         logger.warning("JWT validation failed: no '{}' claim to name the account", s["username_claim"])
         return None
     exp = claims.get("exp")
+    roles = _client_roles(claims)
+    scopes, affiliation = access_of(roles.get(audience, []))
     return {
         "sub": username,
         "display_name": _text(claims.get("name")),
         "org_code": _text(claims.get(s["org_claim"])),
         "client": _text(claims.get("azp")),
         "audiences": audiences,
-        "roles": _client_roles(claims),
+        "roles": roles,
+        "scopes": scopes,
+        "affiliation": affiliation,
         "expires_at": int(exp) if isinstance(exp, (int, float)) else 0,
     }

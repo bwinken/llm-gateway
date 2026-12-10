@@ -771,6 +771,143 @@ def trace_metadata(rec: GenerationRecord) -> dict[str, str]:
     return out
 
 
+# What the trace keeps of a captured input and of a captured output: this
+# many characters of text each, never a second copy of the payload.
+TRACE_IO_PREVIEW_CHARS = 2000
+
+# Parts whose text is the model's reasoning: the preview shows the answer.
+_PREVIEW_SKIPPED_PARTS = frozenset({"thinking", "redacted_thinking", "reasoning"})
+_PREVIEW_TEXT_PARTS = frozenset({"text", "input_text", "output_text"})
+
+
+def _preview_cut(text: str) -> str:
+    if len(text) <= TRACE_IO_PREVIEW_CHARS:
+        return text
+    return (
+        f"{text[:TRACE_IO_PREVIEW_CHARS]}… "
+        f"[{len(text) - TRACE_IO_PREVIEW_CHARS} more characters: in full on the generation]"
+    )
+
+
+def _preview_json(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _preview_part(part: Any) -> str:
+    """One content part (OpenAI's, Anthropic's or the Responses API's) as a
+    line of text. What is not text is named, never copied: an image or a
+    file is ``[image]``, not its base64."""
+    if isinstance(part, str):
+        return part
+    if not isinstance(part, dict):
+        return ""
+    kind = part.get("type")
+    if kind in _PREVIEW_SKIPPED_PARTS:
+        return ""
+    if kind in _PREVIEW_TEXT_PARTS or (kind is None and isinstance(part.get("text"), str)):
+        text = part.get("text")
+        return text if isinstance(text, str) else ""
+    if kind == "tool_result":
+        return f"[tool_result] {_preview_content(part.get('content'))}".rstrip()
+    if kind == "function_call_output":
+        return f"[tool_result] {_preview_json(part.get('output'))[:TRACE_IO_PREVIEW_CHARS]}".rstrip()
+    if kind == "tool_use":
+        return f"[tool_use {part.get('name')}] {_preview_json(part.get('input'))[:TRACE_IO_PREVIEW_CHARS]}"
+    if kind == "function_call":
+        return f"[tool_use {part.get('name')}] {_preview_json(part.get('arguments'))[:TRACE_IO_PREVIEW_CHARS]}"
+    if kind == "message" or (kind is None and "content" in part):
+        return _preview_content(part.get("content"))
+    return f"[{kind}]" if isinstance(kind, str) and kind else ""
+
+
+def _preview_content(content: Any) -> str:
+    """A message's content as text: a string, or its parts one per line.
+    Stops reading once there is more than the preview holds."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        content = [content]
+    if not isinstance(content, list):
+        return ""
+    lines: list[str] = []
+    size = 0
+    for part in content:
+        line = _preview_part(part)
+        if not line:
+            continue
+        lines.append(line)
+        size += len(line)
+        if size > TRACE_IO_PREVIEW_CHARS:
+            break
+    return "\n".join(lines)
+
+
+def trace_input_preview(payload: Any) -> str | None:
+    """What the TRACE shows of a captured input: the newest user turn as
+    text, cut at ``TRACE_IO_PREVIEW_CHARS``.
+
+    The whole input (every message, the system prompt, the tool schemas) is
+    on the generation and nowhere else. It used to be written on the trace as
+    well, which stored every prompt twice; the Tracing list only needs to say
+    what a request was about. Never raises (None then).
+    """
+    try:
+        if payload is None:
+            return None
+        if isinstance(payload, str):
+            return _preview_cut(payload)
+        messages = payload.get("messages") if isinstance(payload, dict) else payload
+        if isinstance(messages, list) and messages:
+            for item in reversed(messages):
+                if isinstance(item, dict) and item.get("role") == "user":
+                    text = _preview_content(item.get("content"))
+                    if text:
+                        return _preview_cut(text)
+            # No user turn with anything to show (a Responses input that ends
+            # in a tool's output, say): the newest item.
+            text = _preview_part(messages[-1])
+            if text:
+                return _preview_cut(text)
+        return _preview_cut(_preview_json(payload))
+    except Exception:
+        return None
+
+
+def trace_output_preview(payload: Any) -> str | None:
+    """What the TRACE shows of a captured output: the answer's text, with a
+    tool call as ``[tool_use <name>] <arguments>``, cut at
+    ``TRACE_IO_PREVIEW_CHARS``. The whole output is on the generation. Never
+    raises (None then)."""
+    try:
+        if payload is None:
+            return None
+        if isinstance(payload, str):
+            return _preview_cut(payload)
+        lines: list[str] = []
+        if isinstance(payload, dict) and ("content" in payload or "tool_calls" in payload):
+            text = _preview_content(payload.get("content"))
+            if text:
+                lines.append(text)
+            for call in payload.get("tool_calls") or []:
+                fn = (call.get("function") if isinstance(call, dict) else None) or {}
+                lines.append(
+                    f"[tool_use {fn.get('name')}] "
+                    f"{_preview_json(fn.get('arguments'))[:TRACE_IO_PREVIEW_CHARS]}"
+                )
+        elif isinstance(payload, list):
+            text = _preview_content(payload)
+            if text:
+                lines.append(text)
+        if lines:
+            return _preview_cut("\n".join(lines))
+        # Nothing but reasoning, or a shape of its own (systemone's answers).
+        return _preview_cut(_preview_json(payload))
+    except Exception:
+        return None
+
+
 def record_generation(rec: GenerationRecord) -> None:
     """Fire-and-forget: emit one Langfuse generation for a completed request.
 
@@ -888,11 +1025,16 @@ def record_generation(rec: GenerationRecord) -> None:
             # The Tracing list and a trace's top node show the TRACE's own
             # input / output, which the Langfuse server does not reliably
             # copy from the generation: write them explicitly (before end():
-            # a finished span takes no attributes). Its own try, so an SDK
-            # that drops this legacy call still records the generation.
+            # a finished span takes no attributes). A short text of each,
+            # not the payload again: the content is stored once, on the
+            # generation above. Its own try, so an SDK that drops this
+            # legacy call still records the generation.
             if rec.input_payload is not None or rec.output_payload is not None:
                 try:
-                    gen.set_trace_io(input=rec.input_payload, output=rec.output_payload)
+                    gen.set_trace_io(
+                        input=trace_input_preview(rec.input_payload),
+                        output=trace_output_preview(rec.output_payload),
+                    )
                 except Exception as exc:
                     logger.warning("Langfuse trace input/output not set: {}", exc)
             # Stamp the span's duration with the real request latency so

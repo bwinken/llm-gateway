@@ -61,6 +61,16 @@ gw:q.security.leavers a owl:NamedIndividual , gw:Concern ;
     gw:caution "Yes until the account is disabled: disabling the sign-in does not stop the key. The leaver check tells, or disables."@en ,
         "在帳號被停用前都還能用：停用 SSO 登入擋不住 key。離職檢查會通知管理員，或直接停用。"@zh-TW .
 
+gw:q.security.on-behalf-lookup a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "Can an application get an account made for a person who never signed in?"@en ,
+        "應用程式可以讓一個從沒登入過的人被建立帳號嗎？"@zh-TW ;
+    gw:involves gw:OnBehalfLookup , gw:ServiceAccount , gw:PersonalAccount ;
+    gw:answeredAt "POST /v1/chat/completions" ;
+    gw:answeredBy "scripts/offboarding_check.py" ;
+    gw:caution "Not unless ON_BEHALF_LOOKUP_ENABLED is on, and then only for a name Keycloak confirms: an enabled user of exactly that name with a role that lets them use the gateway. Each account made this way is in the audit log under the service account. The application's key can then spend any such person's daily limit: give its server an IP allowlist rule."@en ,
+        "除非打開 ON_BEHALF_LOOKUP_ENABLED，而且只限 Keycloak 確認過的名字：名稱完全相同、啟用中、有可以使用 gateway 的角色。這樣建立的每個帳號都會記在稽核紀錄裡，記在那個 service account 名下。打開後，應用程式的 key 可以花掉任何這類人的每日額度：請替它的伺服器設 IP 白名單規則。"@zh-TW .
+
 gw:q.security.unused-keys a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "Do keys nobody uses any more still work?"@en ,

@@ -187,6 +187,14 @@ class User(SQLModel, table=True):
     # (``in_department``). The IP allowlist does not read it there
     # (``ip_allowlist.check``): a rule for a department admits its people.
     org_code: str = Field(default="")
+    # Whose employee a person is, by the Keycloak role that lets them in:
+    # ``parent`` (a role in KEYCLOAK_USER_ROLES) or ``subsidiary`` (one in
+    # KEYCLOAK_SUBSIDIARY_ROLES); see ``keycloak.access_of``. Written where
+    # the provider says it (a sign-in, an on-behalf lookup), never by an
+    # admin. Empty until then, for a service account and under AuthCenter.
+    # A record only: both are let in alike, and nothing on the request path
+    # reads it to decide anything.
+    affiliation: str = Field(default="", sa_column_kwargs={"server_default": ""})
     created_at: NaiveDatetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     # When the current API key was issued (NULL: before this was tracked and
     # not recoverable from the key) and when it last authenticated, at most

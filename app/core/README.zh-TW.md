@@ -123,7 +123,7 @@ Browser → nginx → oauth2-proxy (驗證 session cookie)
 | `_decode_jwt(token)` | `dict \| None` | 唯一的 SSO token 檢查。AuthCenter（預設）：RS256 解碼 + audience/issuer 驗證（5 秒 leeway）。`SSO_PROVIDER=keycloak` 時改走 `keycloak.decode`，回傳相同形狀的 payload |
 | `sso_provider()` / `check_sso_settings()` | `str` / `None` | 呼叫時讀取 `SSO_PROVIDER`；設定值不認得、或 Keycloak 沒有 `KEYCLOAK_ISSUER_URL` 時，lifespan 拒絕啟動 |
 | `_load_public_key()` | `str` | 讀取公鑰，mtime 改變時重新讀取（輪替金鑰不必重啟） |
-| `_sync_user(session, username, display_name, org_code)` | `User` | 查找或建立使用者（新使用者額度為 `get_default_daily_limit()`），同步 IdP 欄位 |
+| `_sync_user(session, username, display_name, org_code, *, affiliation="", source="JWT")` | `User` | 查找或建立使用者（新使用者額度為 `get_default_daily_limit()`），同步 IdP 欄位。`affiliation` 是依這個人的 Keycloak 角色判定的 `parent` / `subsidiary`（`keycloak.access_of`；空值不會覆蓋既有的）；`source` 只用在 log，說明新帳號是怎麼來的 |
 | `AccountDisabledError(username)` | 例外類別 | 由 `get_web_user` 與 `deps.py` 的每個 API key dependency 在 `user.is_disabled=True` 時丟出。`app/main.py` 內的全域 handler 在 `Accept: text/html` 時 render `templates/disabled.html`，其他則回 JSON 403 |
 
 **用法：**

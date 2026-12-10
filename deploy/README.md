@@ -233,7 +233,7 @@ The gateway signs people in through AuthCenter unless `.env` says `SSO_PROVIDER=
 | What | Setting |
 |---|---|
 | Client | OpenID Connect, *Client authentication* on, *Standard flow*; valid redirect URI `https://<domain>/oauth2/callback`. Its ID is `KEYCLOAK_CLIENT_ID` / `OAUTH2_CLIENT_ID` |
-| Permissions | Two **client roles** on that client: `read` (may use the web UI and sign in from a terminal tool) and `admin` (the admin pages). To give everyone `read`, add it to the realm's default roles. Realm roles are not read |
+| Permissions | Two **client roles** on that client: `read` (may use the web UI and sign in from a terminal tool) and `admin` (the admin pages). To give everyone `read`, add it to the realm's default roles. Realm roles are not read. Other names, several names while a role is renamed, and a role of its own for a subsidiary's people are three lists in `.env` (`KEYCLOAK_ADMIN_ROLES`, `KEYCLOAK_USER_ROLES`, `KEYCLOAK_SUBSIDIARY_ROLES`): [docs/keycloak-setup.md](../docs/keycloak-setup.md#other-role-names-a-subsidiarys-people-and-renaming-a-role) |
 | Usernames | A person's Keycloak username must equal their gateway username: that is how their account is found. Keycloak lowercases usernames, so check first: `SELECT username FROM users WHERE username <> lower(username) AND NOT is_service_account;`. A name that differs signs in to a new, empty account. `uv run python scripts/offboarding_check.py --everyone` lists the accounts with no Keycloak user of the same name (see [Accounts of people who left](#before-switching-sign-in-to-keycloak)) |
 | Who may choose a username | Nobody but the directory: keep *User registration* and *Edit username* off (*Realm settings* → *Login*). Whoever can take a username gets that account, API key included |
 | Org code (optional) | A *User Attribute* mapper on the client's dedicated scope: token claim `org_code`, added to the access token. IP allowlist rules by org code need it |
@@ -281,7 +281,7 @@ Everyone signs in again. Then check: the dashboard opens under your existing acc
 - **Logout does nothing** (the next page is signed in again without a password): Keycloak's session is still there. See [Logout that ends the Keycloak session](#logout-that-ends-the-keycloak-session). A cookie under the old name after `OAUTH2_COOKIE_NAME` was changed is not read by oauth2-proxy and signs nobody in.
 - **401 on every page after a few minutes**: `OAUTH2_COOKIE_REFRESH` is not shorter than the access token lifespan.
 - **401 right away**: the gateway log says why (`JWT issuer mismatch`: `KEYCLOAK_ISSUER_URL` is not the token's `iss`; `Keycloak signing keys not read`: the gateway cannot reach Keycloak or does not trust its certificate; `JWT audience mismatch`: `KEYCLOAK_CLIENT_ID` is not the client oauth2-proxy uses).
-- **403 `Insufficient scope`**: the account lacks the client role `read`.
+- **403 `Insufficient scope`**: the account lacks the client role `read` (or, where `KEYCLOAK_USER_ROLES` / `KEYCLOAK_SUBSIDIARY_ROLES` name others, every role of those lists).
 - **Terminal tools** (`POST /auth/api-key`) then send a Keycloak access token. A tool with its own (public) client needs an *Audience* mapper adding the gateway's client to `aud`, and the gateway client's roles in its tokens.
 - **Going back**: remove `SSO_PROVIDER` from `.env`, restore the AuthCenter values in `deploy/.env` (and remove `OAUTH2_COOKIE_REFRESH`), apply both again.
 
@@ -357,14 +357,14 @@ Disabling a person's sign-in (AuthCenter, Keycloak) does not stop their API key:
 | `monitor` | Listed on the admin page under *Needs attention*, and under the Users table's filter *Sign-in disabled, account still active*. You disable the account (tick the rows → *Disable*). Start here |
 | `enforce` | The same, and the gateway disables the account itself, with a row in the audit log (actor `job:offboarding`) |
 
-**1. In Keycloak (realm admin)**: a client of its own, for example `llm-gateway-offboarding`: OpenID Connect, *Client authentication* on, *Service accounts roles* on, every other flow off. Under *Service accounts roles* → *Assign role* → client roles, search for the role's name, `view-users` (it belongs to the client `realm-management`; the search does not find a client's name), and assign nothing else: it reads, it cannot change a user.
+**1. In Keycloak (realm admin)**: a client of its own, for example `llm-gateway-directory` (the gateway's read-only client for the realm's users: this check, the preflight and the optional on-behalf lookup all read with it; one made earlier as `llm-gateway-offboarding` can be renamed in place, see [docs/keycloak-setup.md](../docs/keycloak-setup.md#6-the-checking-client)): OpenID Connect, *Client authentication* on, *Service accounts roles* on, every other flow off. Under *Service accounts roles* → *Assign role* → client roles, search for the role's name, `view-users` (it belongs to the client `realm-management`; the search does not find a client's name), and assign nothing else: it reads, it cannot change a user.
 
 **2. Gateway (`.env`)**
 
 ```bash
 OFFBOARDING_MODE=monitor
 OFFBOARDING_KEYCLOAK_URL=https://keycloak.company.com/realms/company
-OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-offboarding
+OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-directory
 OFFBOARDING_KEYCLOAK_CLIENT_SECRET=<the client's secret>
 # OFFBOARDING_KEYCLOAK_CA_FILE=/etc/ssl/company-ca.pem    # Keycloak certificate from an internal CA
 ```

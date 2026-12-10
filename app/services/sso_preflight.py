@@ -78,6 +78,15 @@ class Check:
     fix: str = ""
 
 
+def _and(items: list[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}" if items else "none"
+
+
+def _or(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} or {items[-1]}" if items else "(none listed)"
+
+
 def _names(items: list[str], limit: int = _LIST_LIMIT) -> str:
     shown = ", ".join(items[:limit])
     return shown + (f" and {len(items) - limit} more" if len(items) > limit else "")
@@ -561,33 +570,65 @@ def check_client(
     if names is None:
         out.append(Check("client", "client roles", SKIP, f"roles not read: HTTP {status}"))
     else:
-        missing = [r for r in ("read", "admin") if r not in names]
-        out.append(Check("client", "client roles", FAIL if missing else OK,
-                         f"missing: {', '.join(missing)}" if missing else "read and admin exist",
-                         "Create them as roles of this client (not realm roles): the gateway reads no other" if missing else ""))
-        for role, nobody in (("admin", FAIL), ("read", WARN)):
-            if role not in names:
-                continue
+        # Which roles let whom in is the site's to name (``keycloak.role_settings``):
+        # every list is checked as the gateway reads it.
+        lists = keycloak.role_settings()
+        for problem in lists["problems"]:
+            out.append(Check("client", "role lists", FAIL, problem, "Correct the KEYCLOAK_*_ROLES lists in .env"))
+        wanted = [r for key in ("user", "subsidiary", "admin") for r in lists[key]]
+        present = [r for r in wanted if r in names]
+        absent = [r for r in wanted if r not in names]
+        # A list none of whose roles exists lets nobody in by it. One with
+        # some of them missing is a rename under way, or a typo.
+        dead = [
+            setting for key, setting in (("user", "KEYCLOAK_USER_ROLES"), ("admin", "KEYCLOAK_ADMIN_ROLES"))
+            if not any(r in names for r in lists[key])
+        ]
+        if dead:
+            out.append(Check("client", "client roles", FAIL, f"missing: {', '.join(absent)}",
+                             "Create them as roles of this client (not realm roles): the gateway reads no other. "
+                             f"No role of {' / '.join(dead)} exists, so nobody would be let in by it"))
+        elif absent:
+            out.append(Check("client", "client roles", WARN,
+                             f"{_and(present)} exist; not in Keycloak: {', '.join(absent)}",
+                             "A role a list names that Keycloak does not have lets nobody in: a typo, a role not "
+                             "made yet, or one already removed after a rename (then take it out of the list)"))
+        else:
+            out.append(Check("client", "client roles", OK, f"{_and(present)} exist"))
+        admins = set(lists["admin"])
+        nobody_at_all = {"admin": True, "user": True}
+        for role in present:
+            is_admin = role in admins
             s1, users = _admin_get(http, f"{base}/clients/{uuid}/roles/{role}/users", auth, max=200)
             s2, groups = _admin_get(http, f"{base}/clients/{uuid}/roles/{role}/groups", auth, max=200)
             if s1 != 200 or not isinstance(users, list):
                 out.append(Check("client", f"who has {role}", SKIP, f"not read: HTTP {s1}"))
+                nobody_at_all["admin" if is_admin else "user"] = False
                 continue
             group_names = [g.get("name", "?") for g in groups if isinstance(g, dict)] if s2 == 200 and isinstance(groups, list) else []
             user_names = [u.get("username", "?") for u in users if isinstance(u, dict)]
             if not user_names and not group_names:
+                # One role of several without anyone is a rename under way;
+                # the only one of its list is nobody being let in.
+                alone = len(lists["admin"]) == 1 if is_admin else len(lists["user"]) + len(lists["subsidiary"]) == 1
                 out.append(Check(
-                    "client", f"who has {role}", nobody, "no user and no group has it directly",
-                    "Nobody could open the admin pages after the switch" if role == "admin"
-                    else "Unless it is in the realm's default roles, nobody can open the dashboard (403 Insufficient scope)",
+                    "client", f"who has {role}", (FAIL if is_admin else WARN) if alone else WARN,
+                    "no user and no group has it directly",
+                    "Nobody could open the admin pages after the switch" if is_admin and alone
+                    else "Unless it is in the realm's default roles, nobody can open the dashboard (403 Insufficient scope)" if alone
+                    else "Nobody is let in by this role yet (the other roles of its list still count)",
                 ))
             else:
+                nobody_at_all["admin" if is_admin else "user"] = False
                 held = []
                 if group_names:
                     held.append(f"groups: {_names(group_names, 5)}")
                 if user_names:
-                    held.append(f"{len(user_names)} user(s) directly" + (f": {_names(user_names, 10)}" if role == "admin" else ""))
+                    held.append(f"{len(user_names)} user(s) directly" + (f": {_names(user_names, 10)}" if is_admin else ""))
                 out.append(Check("client", f"who has {role}", OK, "; ".join(held)))
+        if len(lists["admin"]) > 1 and nobody_at_all["admin"] and any(r in names for r in lists["admin"]):
+            out.append(Check("client", "who can be an admin", FAIL, "no admin role has anyone",
+                             "Nobody could open the admin pages after the switch"))
 
     mappers = [m for m in client.get("protocolMappers") or [] if isinstance(m, dict)]
     org = [m for m in mappers if (m.get("config") or {}).get("claim.name") == kc["org_claim"]]
@@ -704,15 +745,22 @@ def check_token(text: str, kc: dict[str, str], session: Session | None = None) -
     access = claims.get("resource_access")
     roles = ((access.get(client_id) or {}).get("roles") if isinstance(access, dict) else None) or []
     realm_roles = ((claims.get("realm_access") or {}).get("roles") if isinstance(claims.get("realm_access"), dict) else None) or []
-    if "read" in roles or "admin" in roles:
+    # Read as the gateway reads them (``keycloak.access_of``): which roles
+    # count is the site's lists, KEYCLOAK_*_ROLES.
+    lists = keycloak.role_settings()
+    scopes, affiliation = keycloak.access_of(roles, lists)
+    counted = [r for key in ("user", "subsidiary", "admin") for r in lists[key]]
+    if scopes:
         out.append(Check("token", "roles", OK, f"client roles of {client_id}: {', '.join(sorted(map(str, roles)))}"
-                         + (" → an admin" if "admin" in roles else " → a user, not an admin")))
+                         + (" → an admin" if keycloak.SCOPE_ADMIN in scopes else " → a user, not an admin")
+                         + (f" ({'a subsidiary' if affiliation == keycloak.AFFILIATION_SUBSIDIARY else 'the parent company'})"
+                            if affiliation and lists["subsidiary"] else "")))
     else:
         hint = ""
-        if "read" in realm_roles or "admin" in realm_roles:
-            hint = " (read / admin are there as realm roles, which the gateway does not read)"
+        if set(counted).intersection(realm_roles):
+            hint = f" ({' / '.join(counted)} are there as realm roles, which the gateway does not read)"
         out.append(Check("token", "roles", FAIL,
-                         f"no client role read or admin of {client_id} in resource_access{hint}",
+                         f"no client role {_or(counted)} of {client_id} in resource_access{hint}",
                          "Assign the client's role to the person or their group; the 'roles' client scope must be a default scope"))
     org = keycloak._text(claims.get(kc["org_claim"]))
     out.append(Check("token", kc["org_claim"], OK if org else WARN, org or "not in the token",

@@ -997,6 +997,9 @@ gw:AdminPanel gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/
 gw:AdminScope gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.keycloak ;
     gw:inTable gw:table.users .
 
+gw:Affiliation gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.keycloak , gw:mod.app.routers.admin.users ;
+    gw:inTable gw:table.users .
+
 gw:AnomalyFinding gw:implementedIn gw:mod.app.services.anomaly_scan ;
     gw:inTable gw:table.anomaly_events .
 
@@ -1139,6 +1142,8 @@ gw:OffPeak gw:implementedIn gw:mod.app.services.concurrency .
 
 gw:OffboardingMark gw:implementedIn gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
+
+gw:OnBehalfLookup gw:implementedIn gw:mod.app.core.deps , gw:mod.app.services.on_behalf_lookup .
 
 gw:OsFamily gw:implementedIn gw:mod.app.services.client_events ;
     gw:inTable gw:table.client_events .
@@ -1765,6 +1770,11 @@ gw:mod.app.services.offboarding a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/offboarding.py" ;
     rdfs:label "app/services/offboarding.py" .
+
+gw:mod.app.services.on_behalf_lookup a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/on_behalf_lookup.py" ;
+    rdfs:label "app/services/on_behalf_lookup.py" .
 
 gw:mod.app.services.overflow a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

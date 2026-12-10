@@ -20,10 +20,20 @@ only, and then also prints:
   value), to find the one that holds the department;
 - with ``OFFBOARDING_KEYCLOAK_ORG_ATTR`` set, whose department differs.
 
+``--lookup USERNAME`` asks about one person instead, the way the gateway
+does when an application names them in ``X-On-Behalf-Of`` and they have no
+account yet (app/services/on_behalf_lookup.py): whether Keycloak knows the
+name, whether the user is enabled, and which roles of the gateway's client
+they hold, through groups included. It prints what the gateway would do and
+writes nothing; it works while ``ON_BEHALF_LOOKUP_ENABLED`` is still off.
+Try it with a person who has the role only through a group before switching
+the lookup on.
+
 Usage:
     uv run python scripts/offboarding_check.py              # print only
     uv run python scripts/offboarding_check.py --everyone   # ... and usernames, attributes, departments
     uv run python scripts/offboarding_check.py --apply      # one run now, in OFFBOARDING_MODE
+    uv run python scripts/offboarding_check.py --lookup alice   # what an on-behalf lookup would say
 """
 
 from __future__ import annotations
@@ -38,7 +48,40 @@ from sqlmodel import Session, select  # noqa: E402
 
 from app.core.database import engine  # noqa: E402
 from app.models.schema import User, service_account_clause  # noqa: E402
-from app.services import offboarding  # noqa: E402
+from app.core import keycloak  # noqa: E402
+from app.services import offboarding, on_behalf_lookup  # noqa: E402
+
+
+def lookup(username: str) -> int:
+    """What the gateway would be told about ``username``. Reads only."""
+    s = on_behalf_lookup.settings()
+    roles = keycloak.role_settings()
+    print(f"[lookup] realm={s['realm_url'] or '(not set)'} checking client={s['client_id'] or '(not set)'} "
+          f"roles of={s['gateway_client']}")
+    print(f"[lookup] roles that let a person in: parent company={','.join(roles['user']) or '-'} "
+          f"subsidiary={','.join(roles['subsidiary']) or '-'} admin={','.join(roles['admin']) or '-'}")
+    for problem in roles["problems"]:
+        print(f"[lookup] role lists: {problem}")
+    reason = on_behalf_lookup.unavailable_reason(s)
+    print("[lookup] the gateway looks people up" if reason is None
+          else f"[lookup] the gateway does not look people up yet: {reason}")
+    try:
+        verdict = on_behalf_lookup.ask(username, s)
+    except on_behalf_lookup.LookupFailed as exc:
+        print(f"[lookup] Keycloak could not be asked: {exc}")
+        return 1
+    print(f"[lookup] '{username}': {verdict.status} ({verdict.detail})")
+    if verdict.found:
+        print(f"[lookup] an account would be made: username={verdict.username} "
+              f"name={verdict.display_name or '(none)'} department={verdict.org_code or '(none)'} "
+              f"affiliation={verdict.affiliation or '(none: an admin role only)'}")
+        with Session(engine) as session:
+            if session.exec(select(User.id).where(User.username == verdict.username)).first() is not None:
+                print("[lookup] they already have an account here: the gateway would not have asked")
+    else:
+        print("[lookup] no account would be made: the request would be refused (403)")
+    print("[lookup] print only: nothing written")
+    return 0
 
 
 def main() -> int:
@@ -47,7 +90,11 @@ def main() -> int:
                         help="Run once as the job would, in OFFBOARDING_MODE (default: print only).")
     parser.add_argument("--everyone", action="store_true",
                         help="List every user: also print unknown usernames, attribute names and departments.")
+    parser.add_argument("--lookup", metavar="USERNAME",
+                        help="Ask about one person, as an on-behalf lookup would. Reads only.")
     args = parser.parse_args()
+    if args.lookup:
+        return lookup(args.lookup)
 
     s = offboarding.settings()
     print(f"[offboarding] mode={s['mode']} realm={s['realm_url'] or '(not set)'} client={s['client_id'] or '(not set)'}")

@@ -148,6 +148,30 @@ class TestFiltersAndSort:
         assert _row_order(_panel(client, admin_user, kind="users", status="waived"), names) == ["busy"]
         assert len(_row_order(_panel(client, admin_user, kind="users", status="bogus"), names)) == 4
 
+    def test_parent_company_and_subsidiary_are_filters(self, client, db_session, admin_user, test_user):
+        # What the person's sign-in said (``users.affiliation``); the admin
+        # reads it and cannot set it.
+        _user(db_session, "pat", affiliation="parent")
+        _user(db_session, "sue", affiliation="subsidiary")
+        _user(db_session, "bot", is_service_account=True)
+        names = ["testuser", "pat", "sue", "bot"]
+
+        assert _row_order(_panel(client, admin_user, kind="users", status="parent"), names) == ["pat"]
+        assert _row_order(_panel(client, admin_user, kind="users", status="subsidiary"), names) == ["sue"]
+        assert _row_order(_panel(client, admin_user, kind="users", status="no_affiliation"), names) == ["testuser"]
+        # People only: a service account is nobody's employee.
+        for status in ("parent", "subsidiary", "no_affiliation"):
+            assert _row_order(_panel(client, admin_user, kind="apps", status=status), names) == []
+
+    def test_a_subsidiarys_person_is_marked_in_the_row(self, client, db_session, admin_user, test_user):
+        _user(db_session, "pat", affiliation="parent")
+        _user(db_session, "sue", affiliation="subsidiary")
+        body = _panel(client, admin_user, kind="users")
+        assert 'data-affiliation="subsidiary"' in _row(body, "sue")
+        assert "data-affiliation" not in _row(body, "pat") and "data-affiliation" not in _row(body, "testuser")
+        # It shows and changes nothing: no control sets it.
+        assert 'name="affiliation"' not in body
+
     def test_sort_by_spend(self, client, db_session, admin_user, test_user):
         low, high = _user(db_session, "low"), _user(db_session, "high")
         _spend(db_session, low, 1)

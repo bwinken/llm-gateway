@@ -17,8 +17,8 @@ API 使用者完全不受影響：他們用的是 API key，帳號、key、額�
 
 | Client | 用途 | 誰拿它的 secret | 權限 |
 |---|---|---|---|
-| `llm_gateway` | 人的登入 | oauth2-proxy（`deploy/.env`） | 兩個 client role：`read`、`admin` |
-| `llm-gateway-offboarding` | 查詢誰被停用、誰換部門，以及 preflight | gateway（`.env`） | 唯讀：`view-users` |
+| `llm_gateway` | 人的登入 | oauth2-proxy（`deploy/.env`） | 它的 client role：`read`、`admin`（或你在第 3 步列出的名稱） |
+| `llm-gateway-directory` | 讀 realm 的使用者：誰被停用、誰換部門、preflight，以及（選用，第 12 步）應用程式指名的使用者能不能用 gateway | gateway（`.env`） | 唯讀：`view-users`、`view-clients`、`view-realm` |
 
 **建議的順序**：Keycloak 端一次設定好（第 1 ~ 6 步），preflight 全部通過後，再分兩次上線。
 
@@ -76,7 +76,7 @@ SELECT username FROM users WHERE username <> lower(username) AND NOT is_service_
 | `read` | 可以登入 dashboard、用終端工具換取自己的 API key | `LLM Gateway: sign in to the dashboard` |
 | `admin` | 可以開啟 admin 頁面 | `LLM Gateway: administer accounts, limits and models` |
 
-**名稱要一字不差**：gateway 讀的就是這個 client 底下名為 `read` 和 `admin` 的角色。
+沒有另外設定的話，gateway 讀的就是這兩個名稱。要用別的名稱、同一個權限要認好幾個名稱，或是要給子公司的人一個自己的角色：見下面的〈換角色名稱〉。
 
 ### 角色名稱要不要取得正式一點？
 
@@ -94,7 +94,44 @@ SELECT username FROM users WHERE username <> lower(username) AND NOT is_service_
 | 每個 role 和群組都填 Description | 之後做存取審查時，看得出這個權限是什麼 |
 | 異動走申請流程 | 誰加入 admin 群組，在 Keycloak 的 Admin events 會留紀錄（Realm settings → Events 要開啟） |
 
-如果公司的 Keycloak 有強制的角色命名規則（例如一定要有前綴），告訴我，gateway 可以加一個設定來對應，不需要你遷就。
+如果公司的 Keycloak 有強制的角色命名規則（例如一定要有前綴），不必遷就，把你的名稱寫進 gateway 的設定就好：見下一節。
+
+### 換角色名稱、子公司的人、過渡期
+
+`llm_gateway` 的哪些角色讓誰進來，是 gateway `.env` 裡的三份清單，各是用逗號分隔的角色名稱，寫法要和 Keycloak 裡一樣（大小寫有別）：
+
+| 設定 | 預設 | 有其中任何一個角色的人 |
+|---|---|---|
+| `KEYCLOAK_ADMIN_ROLES` | `admin` | 可以開啟 admin 頁面 |
+| `KEYCLOAK_USER_ROLES` | `read` | 可以使用 gateway：**主公司**的人 |
+| `KEYCLOAK_SUBSIDIARY_ROLES` | （無） | 可以使用 gateway：**子公司**的人 |
+
+兩種使用者目前的權限完全一樣。差別只在紀錄：這個人是哪一種，會在登入時寫在他的 gateway 帳號上，管理員看得到（Users 表格裡的 *Subsidiary* 標記，以及 *Parent company* / *Subsidiary* / *not known yet* 三個篩選）。所以可以現在就先把子公司的人掛上自己的角色，之後要區別對待時資料已經在了。
+
+```bash
+KEYCLOAK_ADMIN_ROLES=admin
+KEYCLOAK_USER_ROLES=read,user-parent
+KEYCLOAK_SUBSIDIARY_ROLES=user-subsidiary
+```
+
+要知道的規則：
+
+- **清單裡任何一個角色都算數。** 清單留空等於預設值，不會變成「沒有人」。
+- 同時有兩份使用者清單裡的角色的人，算**子公司**。下面的改名流程就是靠這一點：子公司的人在拿到 `user-subsidiary` 的時候，手上還有舊的 `read`。
+- 同一個角色同時寫在 admin 清單**和**使用者清單裡，**不會**被當成 admin（打錯字不能讓所有人變成管理員）。gateway 啟動時會在 log 寫出來，preflight 會標成 `FAIL`。
+- admin 不需要另外有使用者角色。只有 admin 角色的人，會顯示成 *not known yet*。
+- 這些設定在啟動時讀取：改了要**重啟**。
+
+**換角色名稱而不把任何人擋在外面**（以 `read` → `user-parent`，並新增 `user-subsidiary` 為例）：
+
+1. 在 Keycloak 的 *Clients* → `llm_gateway` → *Roles* 建立新的 client role。舊的先留著。
+2. 在 `.env` 把新舊名稱都列上（如上面的範例）並重啟。從這一刻起兩個名稱都有效。跑 preflight：`client roles` 會說清單裡哪些角色存在，`who has <role>` 會說每個角色有誰。
+3. 在 Keycloak 把新角色掛到群組上（或預設角色）：子公司的群組掛 `user-subsidiary`，其他人掛 `user-parent`。這段期間沒有人會失去權限，因為舊角色還算數。
+4. 等 preflight 顯示已經沒有人只靠舊角色進來，再把舊角色從群組拿掉，然後從 `.env` 拿掉（重啟），最後在 Keycloak 刪除。順序不能反：`.env` 先拿掉名稱、而還有人只有那個角色的話，他們會被擋下（403）。
+
+已經發出的 token 帶的是發出當時的角色，會在 realm 的 *Access Token Lifespan*（預設 5 分鐘）內被新的取代。
+
+在 Keycloak **直接改角色的名稱**（編輯 role 的 name）也可以，這時所有持有的人會同時換成新名稱：請**先**在 `.env` 把新舊名稱都列上並重啟，再去改名，token 一開始帶新名稱 gateway 就認得。
 
 ### 把角色掛到群組上
 
@@ -149,7 +186,8 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 
 | 頁面 | 欄位 | 值 |
 |---|---|---|
-| General settings | Client ID | `llm-gateway-offboarding` |
+| General settings | Client ID | `llm-gateway-directory` |
+| | Description | `LLM Gateway, read-only: who left, who changed department, the preflight, and the on-behalf lookup`（離職、調職、preflight、on-behalf 查詢） |
 | Capability config | Client authentication | **On** |
 | | Service accounts roles | **勾選** |
 | | Standard flow、Direct access grants | **都取消勾選** |
@@ -162,10 +200,12 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 | Role | 用途 | 什麼時候可以拿掉 |
 |---|---|---|
 | `view-users` | 讀使用者清單（誰被停用、部門） | 一直要留 |
-| `view-clients` | preflight 檢查登入 client 的設定 | 切換完成後 |
+| `view-clients` | preflight 檢查登入 client 的設定；開了 on-behalf 查詢（第 12 步）時，讀某個使用者有 `llm_gateway` 的哪些角色 | 切換完成後，除非有開第 12 步 |
 | `view-realm` | preflight 檢查 token 效期與 realm 開關 | 切換完成後 |
 
-這三個都是唯讀，改不了任何東西。後兩個只有 preflight 用得到；沒給的話 preflight 會把那幾項標成 `skip`，不會當成通過。
+這三個都是唯讀，改不了任何東西。後兩個沒給的話，preflight 會把那幾項標成 `skip`，不會當成通過。
+
+**之前用舊名稱 `llm-gateway-offboarding` 建好的 client** 可以直接改名：*Clients* → 點進去 → *Settings* → 把 *Client ID* 改成 `llm-gateway-directory`，順便更新 *Description* → *Save*。secret 和角色都不會變。接著在 gateway 的 `.env` 設 `OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-directory` 並重啟；兩個步驟之間，每小時的檢查最多失敗一次（admin 頁面會顯示），不會改動任何東西。設定名稱維持 `OFFBOARDING_KEYCLOAK_*` 不變。
 
 3. **Keycloak 26.8 以上：** client 的 *Client scopes* 分頁 → *Add client scope* → 勾 `kc-admin-api` → *Add* → 選 **Default**。從這個版本起，Admin API 只接受「發給 Admin API」的 token；升級時 Keycloak 只幫自己的 client（`admin-cli`、`security-admin-console`）加上這個 scope，自己建的 client 不會有。沒加的話 client 登入成功，讀使用者清單卻回 **HTTP 401**，角色給再多也一樣（少角色是 403）。在 26.8.2 上遇過；較舊的 Keycloak 沒有這個 scope，這一步不用做。
 
@@ -180,7 +220,7 @@ KEYCLOAK_CLIENT_ID=llm_gateway
 
 # 離職與調職檢查
 OFFBOARDING_KEYCLOAK_URL=https://<keycloak>/realms/<realm>
-OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-offboarding
+OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-directory
 OFFBOARDING_KEYCLOAK_CLIENT_SECRET=<第 6 步的 secret>
 ```
 
@@ -389,3 +429,42 @@ systemctl --user restart llm-gateway
 - 已經在串流的請求不會因為 token 過期被切斷：token 只在請求開始時檢查。
 - 這是給人用的。client-credentials token 沒有指向任何人，什麼都開不了；程式繼續用它的 service account 的 API key。
 - 要關掉就拿掉 `API_KEYCLOAK_TOKEN_ENABLED` 並重啟。不論開關，key 都不受影響。
+
+## 12. 應用程式指名的使用者（選用）
+
+給「代替使用者送請求」的 service account 用（`X-On-Behalf-Of`，見 [architecture.md](architecture.md#acting-for-a-user-x-on-behalf-of)）。這類應用程式每個請求都會指名是替誰送的，而 gateway 會拒絕它沒有帳號的名字。帳號是在本人第一次登入時建立的，所以從沒開過 dashboard 的人，透過應用程式會拿到 403。
+
+打開這個功能後，gateway 遇到沒有帳號的名字會去問 Keycloak，三件事都成立才建立帳號：
+
+- Keycloak 有一個名稱**完全相同**的使用者（包含大小寫），
+- 這個使用者是**啟用**的，
+- 這個使用者有 `llm_gateway` 底下讓人進來的角色：第 3 步三份清單裡的任何一個，直接指派、**透過群組**或透過 composite role 都算。
+
+這就是第一次登入本來會要求的條件。其他人和以前一樣被拒絕。
+
+**Keycloak 端：**不用新增任何東西。由第 6 步的檢查用 client 去問，它除了 `view-users` 還需要 `view-clients`（切換完成後要留著）。
+
+**先拿一個名字試。** 只讀不寫，開關還沒打開時也能跑：
+
+```bash
+uv run python scripts/offboarding_check.py --lookup <username>
+```
+
+它會印出 Keycloak 的回答，以及會不會建立帳號。請試一個**只透過群組**拿到角色的人、一個沒有角色的人，以及一個故意寫成大寫的名字。
+
+**打開**：在 `.env` 加上下面這行並重啟 gateway：
+
+```bash
+ON_BEHALF_LOOKUP_ENABLED=true
+```
+
+啟動時 log 會寫 `On-behalf lookup: a named user without an account is looked up at Keycloak`，或寫出為什麼不查。前提是登入已經切到 Keycloak（第 9 步），以及三個 `OFFBOARDING_KEYCLOAK_*` 連線設定；`OFFBOARDING_MODE` 可以維持關閉。
+
+要知道的事：
+
+- **應用程式會收到什麼。** 帳號建好後是 `200`。Keycloak 不認得這個名字、名字的寫法不同、帳號被停用，或沒有角色，都是 `403`，四種情況是同一句訊息，所以拿應用程式的 key 沒辦法探出誰被停用；實際是哪一種寫在 gateway 的 log。問不到 Keycloak 時是 `503` 加 `Retry-After`：讀取失敗絕不會建立帳號。
+- **建出來的帳號**和第一次登入建的一樣：預設的每日額度、沒有雲端權限、這個人的姓名，以及部門（`OFFBOARDING_KEYCLOAK_ORG_ATTR` 有指定屬性時）。每一個都會記在稽核紀錄裡，記在造成它的 service account 名下。這個人之後登入，進的就是同一個帳號。
+- **每個人只會問 Keycloak 一次**，在他第一次透過應用程式送請求時。已經有帳號的人不會被查，Keycloak 停擺時也照常服務。「不行」的答案會記 5 分鐘，所以剛拿到角色的人最多要等這麼久。
+- **它不能證明什麼。** Keycloak 只確認這個名字是公司裡可以用 gateway 的人，沒辦法確認坐在應用程式前面的就是他。打開之後，拿到 service account key 的人可以花掉**任何**可以用 gateway 的人的每日額度，不再只限於已經登入過的人。請替應用程式的伺服器設一條 IP 白名單規則。
+- **角色只在建立帳號時檢查，之後不會再查。** 之後角色被拿掉的人，帳號仍然有效，直到管理員停用。登入被停用的人則由離職檢查（第 8 步）處理。
+- 要關掉就拿掉 `ON_BEHALF_LOOKUP_ENABLED` 並重啟。已經建立的帳號會保留。

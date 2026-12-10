@@ -40,6 +40,8 @@
                     {% if is_self %}<span class="gw-badge gw-badge-muted">You</span>{% endif %}
                     <span class="gw-badge gw-badge-off um-disabled-badge {{ '' if u.is_disabled else 'hidden' }}">Disabled</span>
                     {% if d.sso_disabled_since %}<span class="gw-badge gw-badge-muted">Sign-in disabled</span>{% endif %}
+                    {# Whose employee, by the Keycloak role that lets them in. A record: both are let in alike. #}
+                    {% if d.affiliation %}<span class="gw-badge gw-badge-muted" data-ud-affiliation title="By the Keycloak role that lets this person in. Both are let in alike.">{{ 'Subsidiary' if d.affiliation == 'subsidiary' else 'Parent company' }}</span>{% endif %}
                 </div>
             </div>
         </div>

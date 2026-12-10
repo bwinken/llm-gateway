@@ -35,6 +35,10 @@
                 {% if u.org_code %}
                 <span class="ml-1 text-[10px] text-t4 bg-n3 px-1 py-0.5 rounded">{{ u.org_code }}</span>
                 {% endif %}
+                {# Whose employee, by their Keycloak role: only the one that is not the usual. #}
+                {% if u.affiliation == 'subsidiary' %}
+                <span class="ml-1 gw-badge gw-badge-muted" data-affiliation="subsidiary" title="A person of a subsidiary, by the Keycloak role that lets them in">Subsidiary</span>
+                {% endif %}
                 {% if u.is_self %}<span class="ml-1 gw-badge gw-badge-muted">You</span>{% endif %}
                 <span class="ml-1 gw-badge gw-badge-off um-disabled-badge {{ '' if u.is_disabled else 'hidden' }}">Disabled</span>
                 {# What the identity provider said (the offboarding job): the person left, or was suspended. #}

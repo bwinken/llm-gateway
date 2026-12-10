@@ -85,6 +85,16 @@ def check_sso_settings() -> None:
             raise RuntimeError(f"SSO_PROVIDER=keycloak needs {', '.join(missing)} in .env.")
         s = keycloak.settings()
         logger.info("SSO provider: Keycloak | issuer={} client={}", s["issuer"], s["client_id"])
+        roles = keycloak.role_settings()
+        # Which roles of the client let whom in, as they are read: a list
+        # that is not what was meant shows here, not at the first refusal.
+        logger.info(
+            "Keycloak roles of '{}': admin={} | users (parent company)={} | users (subsidiary)={}",
+            s["client_id"], ",".join(roles["admin"]) or "-", ",".join(roles["user"]) or "-",
+            ",".join(roles["subsidiary"]) or "-",
+        )
+        for problem in roles["problems"]:
+            logger.error("Keycloak role lists: {}", problem)
     else:
         logger.info("SSO provider: AuthCenter | issuer={} audience={}", AUTH_BASE_URL, AUTH_CENTER_APP_ID)
 
@@ -129,20 +139,32 @@ def _decode_jwt(token: str) -> dict | None:
         return None
 
 
-def _sync_user(session: Session, username: str, display_name: str, org_code: str) -> User:
-    """Find or auto-provision a user, syncing IdP fields."""
+def _sync_user(
+    session: Session, username: str, display_name: str, org_code: str, *,
+    affiliation: str = "", source: str = "JWT",
+) -> User:
+    """Find or auto-provision a user, syncing IdP fields.
+
+    ``affiliation`` is what the provider said of the person (``parent`` /
+    ``subsidiary``, ``keycloak.access_of``); like the other fields, an empty
+    one never overwrites what is known. ``source`` only says in the log how
+    a new account came to be.
+    """
+    if affiliation not in keycloak.AFFILIATIONS:
+        affiliation = ""
     user = session.exec(select(User).where(User.username == username)).first()
     if user is None:
         user = User(
             username=username,
             display_name=display_name,
             org_code=org_code,
+            affiliation=affiliation,
             daily_limit_usd=get_default_daily_limit(),
         )
         session.add(user)
         session.commit()
         session.refresh(user)
-        logger.info("Auto-provisioned user '{}' via JWT", username)
+        logger.info("Auto-provisioned user '{}' via {}", username, source)
     else:
         if user.is_service_account:
             # A service account is a program's: API key only. Its name is no
@@ -160,6 +182,9 @@ def _sync_user(session: Session, username: str, display_name: str, org_code: str
             changed = True
         if org_code and user.org_code != org_code:
             user.org_code = org_code
+            changed = True
+        if affiliation and user.affiliation != affiliation:
+            user.affiliation = affiliation
             changed = True
         if changed:
             session.add(user)
@@ -203,7 +228,7 @@ def get_web_user(
                         detail=f"Insufficient scope: '{scope}' required.",
                     )
 
-    user = _sync_user(session, username, display_name, org_code)
+    user = _sync_user(session, username, display_name, org_code, affiliation=str(payload.get("affiliation") or ""))
     user.is_admin = "admin" in token_scopes
     if user.is_disabled and not user.is_admin:
         # Admins keep web-UI access even when their own row is flagged

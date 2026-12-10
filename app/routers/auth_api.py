@@ -154,6 +154,7 @@ def api_key_for_token(
             username,
             str(payload.get("display_name") or ""),
             str(payload.get("org_id") or payload.get("org_code") or ""),
+            affiliation=str(payload.get("affiliation") or ""),
         )
     # A disabled account gets no key, unless AuthCenter says it is an admin:
     # who is an admin is decided there (the token's scope), as on the web UI

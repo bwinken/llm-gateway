@@ -513,6 +513,48 @@ class TestClient:
         assert checks["who has admin"].status == "fail"
         assert checks["who has read"].status == "warn" and "default roles" in checks["who has read"].fix
 
+    def test_the_roles_checked_are_the_sites_lists(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "gateway-admin")
+        admin = Admin()
+        # The realm still has the old names only.
+        check = admin.checks()["client roles"]
+        assert check.status == "fail" and "user-parent" in check.detail and "KEYCLOAK_USER_ROLES" in check.fix
+        admin.roles = ["user-parent", "user-subsidiary", "gateway-admin"]
+        admin.holders = {
+            "gateway-admin": (["carol"], []), "user-parent": ([], ["hq"]), "user-subsidiary": ([], ["branch"]),
+        }
+        checks = admin.checks()
+        assert {c.status for c in checks.values()} == {"ok"}
+        assert "branch" in checks["who has user-subsidiary"].detail and "carol" in checks["who has gateway-admin"].detail
+
+    def test_a_rename_under_way_is_a_warning_not_a_fault(self, monkeypatch):
+        # Both names listed; the new role is made and nobody has it yet.
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "read,user-parent")
+        admin = Admin()
+        check = admin.checks()["client roles"]
+        assert check.status == "warn" and "user-parent" in check.detail
+        admin.roles = ["read", "admin", "user-parent"]
+        admin.holders["user-parent"] = ([], [])
+        checks = admin.checks()
+        assert checks["client roles"].status == "ok"
+        assert checks["who has user-parent"].status == "warn" and "other roles of its list" in checks["who has user-parent"].fix
+
+    def test_several_admin_roles_and_nobody_in_any(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "admin,gateway-admin")
+        admin = Admin()
+        admin.roles = ["read", "admin", "gateway-admin"]
+        admin.holders["gateway-admin"] = ([], [])
+        assert "who can be an admin" not in admin.checks()
+        admin.holders["admin"] = ([], [])
+        assert admin.checks()["who can be an admin"].status == "fail"
+
+    def test_lists_that_contradict_each_other_are_a_fault(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "admin,read")
+        check = Admin().checks()["role lists"]
+        assert check.status == "fail" and "read" in check.detail
+
     def test_no_mapper_for_the_org_code(self):
         admin = Admin()
         admin.client["protocolMappers"] = [{"name": "org", "config": {"claim.name": "org_code", "access.token.claim": "false"}}]
@@ -603,6 +645,16 @@ class TestToken:
     def test_an_admin(self, realm):
         token = _token(resource_access={CLIENT: {"roles": ["read", "admin"]}})
         assert "an admin" in _by_name(preflight.check_token(token, realm))["roles"].detail
+
+    def test_a_tokens_roles_are_read_by_the_sites_lists(self, realm, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        token = _token(resource_access={CLIENT: {"roles": ["user-subsidiary"]}})
+        check = _by_name(preflight.check_token(token, realm))["roles"]
+        assert check.status == "ok" and "a subsidiary" in check.detail
+        # The old name is in no list any more: this person would get a 403.
+        check = _by_name(preflight.check_token(_token(), realm))["roles"]
+        assert check.status == "fail" and "user-parent" in check.detail
 
     def test_roles_given_as_realm_roles_are_said_to_be_the_wrong_kind(self, realm):
         token = _token(resource_access=None, realm_access={"roles": ["admin", "read"]})

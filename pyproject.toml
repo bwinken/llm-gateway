@@ -1,6 +1,6 @@
 [project]
 name = "llm-gateway"
-version = "0.5.3"
+version = "0.5.4"
 description = "OpenAI-compatible reverse proxy gateway for vLLM clusters"
 readme = "README.md"
 requires-python = ">=3.11"

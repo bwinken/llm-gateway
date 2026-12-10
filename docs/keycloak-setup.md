@@ -17,8 +17,8 @@ Two **clients** in Keycloak, for two purposes. Don't share one:
 
 | Client | For | Who holds its secret | Permissions |
 |---|---|---|---|
-| `llm_gateway` | people signing in | oauth2-proxy (`deploy/.env`) | two client roles: `read`, `admin` |
-| `llm-gateway-offboarding` | asking who is disabled and who moved, and the preflight | the gateway (`.env`) | read-only: `view-users` |
+| `llm_gateway` | people signing in | oauth2-proxy (`deploy/.env`) | its client roles: `read`, `admin` (or the names you list, step 3) |
+| `llm-gateway-directory` | reading the realm's users: who is disabled, who moved, the preflight, and (optional, step 12) whether a user an application names may use the gateway | the gateway (`.env`) | read-only: `view-users`, `view-clients`, `view-realm` |
 
 **Suggested order**: set Keycloak up in one go (steps 1 to 6), get the preflight clean, then go live in two moves.
 
@@ -74,7 +74,7 @@ After saving, copy the **Client secret** from the *Credentials* tab: it is `OAUT
 | `read` | may sign in to the dashboard and trade a sign-in for their own API key from a terminal tool | `LLM Gateway: sign in to the dashboard` |
 | `admin` | may open the admin pages | `LLM Gateway: administer accounts, limits and models` |
 
-**Exactly these names**: the gateway reads the roles called `read` and `admin` of this client.
+These are the names the gateway reads unless told otherwise. Other names, more than one name for a permission, or a role of its own for a subsidiary's people: see *Other role names* below.
 
 ### Should the role names be more formal?
 
@@ -92,7 +92,44 @@ What deserves formality is **how they are given**, not what they are called:
 | Fill in the description of every role and group | An access review can then tell what a permission is |
 | Changes go through a request | Who joined the admin group is in Keycloak's admin events (Realm settings → Events must be on) |
 
-If your Keycloak enforces a naming rule for roles (a prefix, say), the gateway can be given a setting that maps your names; you need not bend to it.
+If your Keycloak enforces a naming rule for roles (a prefix, say), name yours in the gateway's settings instead of bending to it: next section.
+
+### Other role names, a subsidiary's people, and renaming a role
+
+Which roles of `llm_gateway` let whom in is three lists in the gateway's `.env`, each a comma-separated list of role names as Keycloak spells them (capitals count):
+
+| Setting | Default | A person holding one of them |
+|---|---|---|
+| `KEYCLOAK_ADMIN_ROLES` | `admin` | may open the admin pages |
+| `KEYCLOAK_USER_ROLES` | `read` | may use the gateway: a person of the **parent company** |
+| `KEYCLOAK_SUBSIDIARY_ROLES` | (none) | may use the gateway: a person of a **subsidiary** |
+
+Both kinds of user get the same access today. Which of the two a person is, is written on their gateway account when they sign in, and admins see it (a *Subsidiary* badge in the Users table, and the filters *Parent company* / *Subsidiary* / *not known yet*). So a subsidiary's people can be given their own role now, before anything treats them differently.
+
+```bash
+KEYCLOAK_ADMIN_ROLES=admin
+KEYCLOAK_USER_ROLES=read,user-parent
+KEYCLOAK_SUBSIDIARY_ROLES=user-subsidiary
+```
+
+Rules worth knowing:
+
+- **Any role of a list counts.** A list left empty is its default, never "nobody".
+- A person with a role of each list of users counts as a **subsidiary's**. That is what makes the rename below work: the subsidiary's people still hold the old `read` while they are given `user-subsidiary`.
+- A role named in the admin list **and** in a list of users is **not** an admin's (a typo must not make every user an admin). The gateway says so in its log at startup, and the preflight marks it `FAIL`.
+- An admin needs no user role as well. A person with an admin role only is shown as *not known yet*.
+- The settings are read at startup: **restart** after changing one.
+
+**Renaming a role without locking anyone out** (here `read` → `user-parent`, with a new `user-subsidiary`):
+
+1. In Keycloak, create the new client roles under *Clients* → `llm_gateway` → *Roles*. Leave the old ones.
+2. In `.env`, list the old and the new names (as in the example above) and restart. From now on either name works. Run the preflight: `client roles` says which listed roles exist, and `who has <role>` who holds each.
+3. In Keycloak, put the new roles on the groups (or the default roles): the subsidiary's groups get `user-subsidiary`, everyone else `user-parent`. Nobody loses access meanwhile, because the old role still counts.
+4. When the preflight shows nobody is let in by the old role alone, take the old role off the groups, then out of `.env` (restart), then delete it in Keycloak. In that order: a name removed from `.env` while people still hold only that role locks them out (403).
+
+A token already issued carries the roles the person had when it was issued; it is replaced within the realm's *Access Token Lifespan* (5 minutes by default).
+
+Renaming a role **in place** in Keycloak (editing the role's name) also works, and then every holder changes at once: list both names in `.env` and restart **before** you rename, so the gateway accepts the new name the moment tokens start carrying it.
 
 ### Putting a role on a group
 
@@ -147,7 +184,8 @@ With users synchronised from AD / LDAP both are usually off already.
 
 | Page | Field | Value |
 |---|---|---|
-| General settings | Client ID | `llm-gateway-offboarding` |
+| General settings | Client ID | `llm-gateway-directory` |
+| | Description | `LLM Gateway, read-only: who left, who changed department, the preflight, and the on-behalf lookup` |
 | Capability config | Client authentication | **On** |
 | | Service accounts roles | **ticked** |
 | | Standard flow, Direct access grants | **unticked** |
@@ -160,10 +198,12 @@ After saving:
 | Role | For | When it can go |
 |---|---|---|
 | `view-users` | reading the users (who is disabled, departments) | never: the check needs it |
-| `view-clients` | the preflight's look at the sign-in client | after the switch |
+| `view-clients` | the preflight's look at the sign-in client; with the on-behalf lookup on (step 12), reading which roles of `llm_gateway` a user holds | after the switch, unless step 12 is on |
 | `view-realm` | the preflight's look at the token lifespan and the realm switches | after the switch |
 
 All three only read. Without the last two the preflight marks those checks `skip`, never as passed.
+
+**A client made under the earlier name `llm-gateway-offboarding`** can simply be renamed: *Clients* → open it → *Settings* → change *Client ID* to `llm-gateway-directory` and update its *Description* → *Save*. Its secret and its roles stay as they are. Then set `OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-directory` in the gateway's `.env` and restart; between the two steps the hourly check fails once at most (it says so on the admin page) and changes nothing. The settings keep their `OFFBOARDING_KEYCLOAK_*` names.
 
 3. **Keycloak 26.8 and later:** *Client scopes* (the client's tab) → *Add client scope* → tick `kc-admin-api` → *Add* → **Default**. From that version the Admin API takes only a token issued for it, and an upgrade gives this scope to Keycloak's own clients (`admin-cli`, `security-admin-console`), not to one you made. Without it the client signs in and the user list is then refused with **HTTP 401**, whatever roles it holds (a missing role is a 403). Seen on 26.8.2; an older Keycloak has no such scope and needs nothing here.
 
@@ -178,7 +218,7 @@ KEYCLOAK_CLIENT_ID=llm_gateway
 
 # The leaver and department check
 OFFBOARDING_KEYCLOAK_URL=https://<keycloak>/realms/<realm>
-OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-offboarding
+OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-directory
 OFFBOARDING_KEYCLOAK_CLIENT_SECRET=<the secret from step 6>
 ```
 
@@ -383,3 +423,42 @@ Things to know:
 - A request already streaming is not cut when its token expires: the token is checked when the request starts.
 - It is for people. A client-credentials token names no person and opens nothing; programs keep their service account's API key.
 - To switch it off, remove `API_KEYCLOAK_TOKEN_ENABLED` and restart. Keys are unaffected either way.
+
+## 12. Users an application names (optional)
+
+For a service account that acts for its users (`X-On-Behalf-Of`, see [architecture.md](architecture.md#acting-for-a-user-x-on-behalf-of)). Such an application names the person each request is for, and the gateway refuses a name it has no account for. An account is made by a person's first sign-in, so people who never opened the dashboard get a 403 through the application.
+
+With this on, the gateway asks Keycloak about a name it has no account for, and makes the account when Keycloak says all three:
+
+- it knows a user of **exactly** that name (capitals included),
+- the user is **enabled**,
+- the user holds a role of `llm_gateway` that lets a person in: one of the three lists of step 3, directly, **through a group**, or through a composite role.
+
+That is what a first sign-in would have required. Anyone else is refused as before.
+
+**In Keycloak:** nothing new. The checking client of step 6 does the asking, and needs `view-clients` beside `view-users` (keep it after the switch).
+
+**Try one name first.** It reads only, and works while the switch is still off:
+
+```bash
+uv run python scripts/offboarding_check.py --lookup <username>
+```
+
+It prints what Keycloak said and whether an account would be made. Try a person who has the role **only through a group**, a person without the role, and a name spelt with a capital.
+
+**Switch it on**, in `.env`, and restart the gateway:
+
+```bash
+ON_BEHALF_LOOKUP_ENABLED=true
+```
+
+The log says `On-behalf lookup: a named user without an account is looked up at Keycloak` at startup, or why nobody is looked up. It needs sign-in on Keycloak (step 9) and the three `OFFBOARDING_KEYCLOAK_*` connection settings; `OFFBOARDING_MODE` may stay off.
+
+Things to know:
+
+- **What the application gets.** `200` once the account is made. `403` for a name Keycloak does not know, knows under another spelling, has disabled, or that holds no role: one message for all four, so an application's key cannot be used to find out who is disabled; which it was is in the gateway's log. `503` with `Retry-After` when Keycloak cannot be asked: nobody is given an account on a failed read.
+- **The account** is what a first sign-in makes: the default daily limit, no cloud access, the person's name, and the department when `OFFBOARDING_KEYCLOAK_ORG_ATTR` names its attribute. Each one is in the audit log under the service account that caused it. The person later signs in to that same account.
+- **Keycloak is asked once per person**, at their first request through an application. People who already have an account are never looked up, and are served as ever while Keycloak is down. A "no" is remembered for 5 minutes, so a person just given the role may wait that long.
+- **What it does not prove.** Keycloak confirms the name is one of the company's people; it cannot confirm that person is the one using the application. With this on, whoever holds a service account's key can spend the daily limit of **anyone** who may use the gateway, not only of the people who already signed in. Give the application's server an IP allowlist rule.
+- **The role is checked when the account is made, not again.** A person whose role is removed later keeps their account until an admin disables it. A person whose sign-in is disabled is caught by the leaver check (step 8).
+- To switch it off, remove `ON_BEHALF_LOOKUP_ENABLED` and restart. Accounts already made stay.

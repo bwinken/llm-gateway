@@ -28,7 +28,7 @@ from app.core import static_assets
 from app.routers import (
     account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui,
 )
-from app.services import mcp_gateway, metrics
+from app.services import mcp_gateway, metrics, on_behalf_lookup
 from app.services.health import health_check_loop
 
 _templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -50,6 +50,8 @@ async def lifespan(app: FastAPI):
     mcp_gateway.log_status()
     # API tokens (a Keycloak token in the API key's place): the same, one line.
     api_token.log_status()
+    # A user an application names who has no account yet, asked at Keycloak: the same.
+    on_behalf_lookup.log_status()
     init_db()
     await init_client()
 
