@@ -277,7 +277,10 @@ def sign_in_refusal(payload: dict, s: dict[str, Any] | None = None) -> str | Non
     s = s or settings()
     if s["allowed_clients"] and (payload.get("client") or "") not in s["allowed_clients"]:
         return REFUSED_CLIENT
-    if not GATEWAY_ROLES & set((payload.get("roles") or {}).get(s["client_id"], [])):
+    # Which of the client's roles let a person in is the site's to name
+    # (``keycloak.access_of``): the same reading the web sign-in makes.
+    scopes, _ = keycloak.access_of((payload.get("roles") or {}).get(s["client_id"], []))
+    if not GATEWAY_ROLES & set(scopes):
         return REFUSED_NO_READ
     return None
 

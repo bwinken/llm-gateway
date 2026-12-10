@@ -515,13 +515,17 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
         out.append(Check("token", kc["username_claim"], OK, seen["sub"]))
 
     own = seen["roles"].get(sign_in, [])
-    if mcp_gateway.GATEWAY_ROLES & set(own):
+    # Which roles let a person in is the site's lists (KEYCLOAK_*_ROLES),
+    # read as the endpoint reads them (``keycloak.access_of``).
+    lists = keycloak.role_settings()
+    counted = [r for key in ("user", "subsidiary", "admin") for r in lists[key]]
+    if mcp_gateway.GATEWAY_ROLES & set(keycloak.access_of(own, lists)[0]):
         out.append(Check("token", "the gateway's read role", OK, f"roles of {sign_in}: {', '.join(sorted(own))}"))
     else:
         out.append(Check("token", "the gateway's read role", FAIL,
-                         f"no read or admin role of {sign_in} in resource_access" + (f" (it has: {', '.join(own)})" if own else ""),
+                         f"no {' or '.join(counted)} role of {sign_in} in resource_access" + (f" (it has: {', '.join(own)})" if own else ""),
                          f"The gateway answers 403 and makes no account. Either the person lacks the role, or the MCP "
-                         f"client scope does not map it: Client scopes → the scope → Scope → add {sign_in}'s read and admin"))
+                         f"client scope does not map it: Client scopes → the scope → Scope → add {sign_in}'s {' and '.join(counted)}"))
 
     apps = {c: r for c, r in seen["roles"].items() if c != sign_in and r}
     if apps:

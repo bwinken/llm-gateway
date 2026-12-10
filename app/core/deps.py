@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 import anyio
 from fastapi import Depends, Header, HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, func, select, update
 from urllib.parse import unquote
 from starlette.concurrency import run_in_threadpool
@@ -38,7 +39,7 @@ from app.models.schema import (
     set_request_tags,
     set_via_service_account,
 )
-from app.services import auth_throttle, ip_allowlist, metrics
+from app.services import audit, auth_throttle, ip_allowlist, metrics, on_behalf_lookup
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -370,9 +371,15 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
     the service account (``schema.via_service_account``).
 
     Refused, never guessed: no header (400), a name the gateway has no
-    account for (403: nobody is provisioned on an application's word, the
-    person signs in to the dashboard once), another service account (403: it
-    would move spending between applications) and a disabled person (403).
+    account for (403: nobody is provisioned on an application's word alone),
+    another service account (403: it would move spending between
+    applications) and a disabled person (403).
+
+    A name with no account gets one in two ways: the person signs in to the
+    dashboard once, or, where the site switched it on
+    (``ON_BEHALF_LOOKUP_ENABLED``), Keycloak says the name is an enabled
+    user who may use the gateway (``_looked_up``). The application's word is
+    never enough by itself.
 
     The request's ``X-Gateway-Tags`` ride along on the returned account
     (``schema.request_tags``); a malformed one is a 400.
@@ -397,6 +404,8 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
             ),
         )
     person = session.exec(select(User).where(User.username == name)).first()
+    if person is None and on_behalf_lookup.is_enabled():
+        person = _looked_up(session, name, service_account, request)
     if person is None:
         reason = f"'{name}' has no account on the gateway. They sign in to the dashboard once to get one."
     elif person.is_service_account:
@@ -412,6 +421,72 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
     )
     metrics.observe_rejection("on_behalf")
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+
+
+def _looked_up(session: Session, name: str, service_account: User, request: Request | None) -> User | None:
+    """The account of a person ``service_account`` named who had none, made
+    because Keycloak says they are an enabled user holding a role that lets
+    them use the gateway (``app/services/on_behalf_lookup.py``): what their
+    first sign-in would have required, asked without it.
+
+    Refused otherwise, and the application is not told which of Keycloak's
+    answers it was (no such user, disabled, no role): the log line is. A
+    Keycloak that could not be asked is a 503 the application can retry,
+    never an account.
+
+    The account is made by ``auth._sync_user``, the one place one is, and
+    has its row in the audit log, under the service account that named it.
+    """
+    client_addr = request.client.host if request is not None and request.client else ""
+    # Nothing is held while Keycloak answers. The session opens a new
+    # transaction when it is used again.
+    session.close()
+    verdict = on_behalf_lookup.resolve(name)
+    if verdict.status == on_behalf_lookup.UNAVAILABLE:
+        logger.warning(
+            "On-behalf rejected: '{}' has no account and Keycloak could not be asked ({}) | service_account={}",
+            name, verdict.detail, service_account.username,
+        )
+        metrics.observe_rejection("on_behalf")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"'{name}' has no account on the gateway yet, and whether to make one could not be "
+                "checked just now. Try again shortly."
+            ),
+            headers={"Retry-After": str(int(on_behalf_lookup.BREAKER_S))},
+        )
+    if not verdict.found:
+        logger.warning(
+            "On-behalf rejected: '{}' has no account and gets none: {} | service_account={}",
+            name, verdict.detail, service_account.username,
+        )
+        metrics.observe_rejection("on_behalf")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"'{name}' has no account on the gateway, and the company's sign-in does not list that "
+                "name as someone who may use it (names are case-sensitive). Ask an administrator."
+            ),
+        )
+    existing = session.exec(select(User).where(User.username == name)).first()
+    if existing is not None:
+        # Made while Keycloak was answering (the application's first
+        # requests for a person arrive together): that request has the row.
+        return existing
+    try:
+        person = auth._sync_user(
+            session, verdict.username, verdict.display_name, verdict.org_code,
+            affiliation=verdict.affiliation, source=f"an on-behalf lookup for '{service_account.username}'",
+        )
+    except IntegrityError:
+        session.rollback()
+        return session.exec(select(User).where(User.username == name)).first()
+    audit.record_on_behalf_account(
+        service_account.username, user_id=person.id, username=person.username, client=client_addr,
+        org_code=person.org_code, affiliation=person.affiliation,
+    )
+    return person
 
 
 def _api_token_account(
@@ -469,6 +544,7 @@ def _api_token_account(
         username,
         str(payload.get("display_name") or ""),
         str(payload.get("org_id") or payload.get("org_code") or ""),
+        affiliation=str(payload.get("affiliation") or ""),
     )
 
 
@@ -851,6 +927,7 @@ def _authenticate_sso(payload: dict, request: Request) -> User:
             username,
             str(payload.get("display_name") or ""),
             str(payload.get("org_id") or payload.get("org_code") or ""),
+            affiliation=str(payload.get("affiliation") or ""),
         )
     user.is_admin = "admin" in scopes
     if user.is_disabled and not user.is_admin:

@@ -127,6 +127,19 @@ class TestContent:
         person = _detail(client, admin_user, test_user)
         assert "Owns:" in person and "data-owner-picker" not in person   # only a service account has owners
 
+    def test_parent_company_or_subsidiary_is_shown_and_not_set_here(self, client, db_session, admin_user, test_user):
+        assert "data-ud-affiliation" not in _detail(client, admin_user, test_user)
+        test_user.affiliation = "subsidiary"
+        db_session.add(test_user)
+        db_session.commit()
+        body = _detail(client, admin_user, test_user)
+        assert "data-ud-affiliation" in body and "Subsidiary" in body
+        test_user.affiliation = "parent"
+        db_session.add(test_user)
+        db_session.commit()
+        body = _detail(client, admin_user, test_user)
+        assert "Parent company" in body and 'name="affiliation"' not in body
+
     def test_usage_of_nothing(self, client, admin_user, test_user):
         assert "No requests in the last 30 days." in _detail(client, admin_user, test_user)
 

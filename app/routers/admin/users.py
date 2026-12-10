@@ -18,6 +18,7 @@ from sqlalchemy import case, delete, exists, false as sa_false, update
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, func, select
 
+from app.core import keycloak
 from app.core.auth import get_web_user
 from app.core.config import get_cloud_daily_limit
 from app.core.database import get_session
@@ -92,6 +93,12 @@ USER_TABLE_STATUSES: dict[str, str] = {
     # Not a permission: people the identity provider reports as disabled
     # (they left) whose account here still works (``offboarding.pending_clause``).
     "sso_disabled": "Sign-in disabled, account still active",
+    # Not a permission: whose employee a person is, by the Keycloak role that
+    # lets them in (``users.affiliation``, ``keycloak.access_of``). Both are
+    # let in alike; the last one is who has not been seen with a role yet.
+    "parent": "Parent company",
+    "subsidiary": "Subsidiary",
+    "no_affiliation": "Parent company or subsidiary not known yet",
     # Not a permission: tracks how many keys still predate the current format
     # (schema.is_legacy_api_key). Deliberately not in SPECIAL_ACCESS_KEYS.
     "legacy_key": "Older-format API key",
@@ -172,6 +179,9 @@ def _status_clause(status: str, is_apps: bool):
         "disabled": User.is_disabled == True,  # noqa: E712
         "owner_review": _owner_review_clause() if is_apps else sa_false(),
         "sso_disabled": sa_false() if is_apps else offboarding.pending_clause(),
+        "parent": sa_false() if is_apps else (User.affiliation == keycloak.AFFILIATION_PARENT),
+        "subsidiary": sa_false() if is_apps else (User.affiliation == keycloak.AFFILIATION_SUBSIDIARY),
+        "no_affiliation": sa_false() if is_apps else User.affiliation.not_in(keycloak.AFFILIATIONS),  # type: ignore[attr-defined]
         "legacy_key": legacy_api_key_clause(),
         "stale_key": _stale_key_clause(),
         "key_due": sa_false() if is_apps else unused_keys.due_clause(),
@@ -322,6 +332,8 @@ def _user_table(
             "display_name": u.display_name,
             "description": u.description,
             "org_code": u.org_code,
+            # Whose employee, by their Keycloak role ("" = not known yet).
+            "affiliation": u.affiliation if u.affiliation in keycloak.AFFILIATIONS else "",
             "daily_limit_usd": u.daily_limit_usd,
             "cloud_daily_limit_usd": u.cloud_daily_limit_usd,
             "is_self": u.id == admin_user.id,
@@ -493,6 +505,8 @@ def _account_detail(session: Session, target: User) -> dict:
         "created": _local_label(target.created_at),
         # The identity provider reports this person's sign-in as disabled (offboarding job).
         "sso_disabled_since": _local_label(target.sso_disabled_at),
+        # Whose employee, by their Keycloak role ("" = not known yet).
+        "affiliation": target.affiliation if target.affiliation in keycloak.AFFILIATIONS else "",
         "audit": _audit_rows(session, limit=_DETAIL_AUDIT_ROWS, about=target),
         "local_label": _local_label,
     }

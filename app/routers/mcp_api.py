@@ -119,7 +119,10 @@ def get_mcp_caller(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: 'read' required.")
 
     with Session(deps.engine) as session:
-        user = auth._sync_user(session, payload["sub"], payload.get("display_name") or "", payload.get("org_code") or "")
+        user = auth._sync_user(
+            session, payload["sub"], payload.get("display_name") or "", payload.get("org_code") or "",
+            affiliation=payload.get("affiliation") or "",
+        )
     if user.is_disabled:
         logger.warning("MCP sign-in rejected: user '{}' is disabled", user.username)
         raise auth.AccountDisabledError(user.username)

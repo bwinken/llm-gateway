@@ -470,6 +470,14 @@ class TestToken:
         assert own.status == pf.FAIL and mcp_gateway.REFUSED_NO_READ in own.detail
         assert accepted == ""
 
+    def test_the_read_role_is_whichever_the_site_lists(self, mcp_env):
+        mcp_env.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        checks, accepted = pf.check_token(_token(), mcp_gateway.settings())
+        assert _by(checks, "the gateway's read role").status == pf.FAIL and accepted == ""
+        roles = {SIGN_IN_CLIENT: {"roles": ["user-parent"]}}
+        checks, accepted = pf.check_token(_token(resource_access=roles), mcp_gateway.settings())
+        assert _by(checks, "the gateway's read role").status == pf.OK and accepted
+
     def test_an_admin_is_let_in(self, mcp_env):
         roles = {SIGN_IN_CLIENT: {"roles": ["admin"]}}
         checks, accepted = pf.check_token(_token(resource_access=roles), mcp_gateway.settings())

@@ -123,7 +123,7 @@ Browser → nginx → oauth2-proxy (validates session cookie)
 | `_decode_jwt(token)` | `dict \| None` | The one SSO token check. AuthCenter (default): RS256 decode + audience/issuer validation (5 s leeway). With `SSO_PROVIDER=keycloak`: `keycloak.decode`, which returns the same payload shape |
 | `sso_provider()` / `check_sso_settings()` | `str` / `None` | `SSO_PROVIDER` read at call time; the lifespan's refusal to start on an unknown provider or a Keycloak without `KEYCLOAK_ISSUER_URL` |
 | `_load_public_key()` | `str` | Reads the public key, re-reading when its mtime changes (key rotation without restart) |
-| `_sync_user(session, username, display_name, org_code)` | `User` | Find or create user (new users get `get_default_daily_limit()`), sync IdP fields |
+| `_sync_user(session, username, display_name, org_code, *, affiliation="", source="JWT")` | `User` | Find or create user (new users get `get_default_daily_limit()`), sync IdP fields. `affiliation` is `parent` / `subsidiary` by the person's Keycloak role (`keycloak.access_of`; an empty one never overwrites); `source` only names in the log how a new account came to be |
 | `AccountDisabledError(username)` | exception | Raised by `get_web_user` and by every API-key dependency in `deps.py` when `user.is_disabled=True`. Caught by a global handler in `app/main.py` that renders `templates/disabled.html` for `Accept: text/html` requests and returns JSON 403 otherwise |
 
 **Usage:**

@@ -32,6 +32,13 @@ os.environ["MCP_GATEWAY_ENABLED"] = ""
 # API tokens (a Keycloak token in the API key's place) too: off, a bearer value
 # is an API key and nothing else, unless a test turns them on.
 os.environ["API_KEYCLOAK_TOKEN_ENABLED"] = ""
+# The on-behalf lookup at Keycloak too: a name with no account is a 403, as
+# before it existed, unless a test turns it on. And the role lists are the
+# defaults (read / admin), whatever a developer's .env names.
+os.environ["ON_BEHALF_LOOKUP_ENABLED"] = ""
+os.environ["KEYCLOAK_ADMIN_ROLES"] = ""
+os.environ["KEYCLOAK_USER_ROLES"] = ""
+os.environ["KEYCLOAK_SUBSIDIARY_ROLES"] = ""
 
 from datetime import datetime, timedelta, timezone
 

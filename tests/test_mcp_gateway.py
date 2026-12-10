@@ -275,6 +275,15 @@ class TestSignIn:
             assert r.status_code == 403 and "read" in r.json()["detail"], roles
         assert db_session.exec(select(User).where(User.username == "alice")).first() is None
 
+    def test_the_roles_that_let_a_person_in_are_the_sites_lists(self, client, mcp_env, db_session):
+        # One reading of a role's name for every sign-in: ``keycloak.access_of``.
+        mcp_env.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        mcp_env.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        assert _call(client, "ping").status_code == 403          # the old name left the list
+        sub = _token(resource_access={SIGN_IN_CLIENT: {"roles": ["user-subsidiary"]}})
+        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(sub)).status_code == 200
+        assert db_session.exec(select(User).where(User.username == "alice")).one().affiliation == "subsidiary"
+
     def test_an_admin_is_let_in_as_on_the_web_ui(self, client, mcp_env):
         admin = _token(resource_access={SIGN_IN_CLIENT: {"roles": ["admin"]}})
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer(admin)).status_code == 200

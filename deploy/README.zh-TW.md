@@ -207,7 +207,7 @@ scrape_configs:
 | 項目 | 設定 |
 |---|---|
 | Client | OpenID Connect，開啟 *Client authentication*，使用 *Standard flow*；valid redirect URI 填 `https://<domain>/oauth2/callback`。它的 ID 就是 `KEYCLOAK_CLIENT_ID` / `OAUTH2_CLIENT_ID` |
-| 權限 | 在這個 client 上建兩個 **client role**：`read`（可以用 Web UI、可以從終端機工具登入）與 `admin`（管理頁）。要讓所有人都有 `read`，把它加進 realm 的 default roles。gateway 不讀 realm role |
+| 權限 | 在這個 client 上建兩個 **client role**：`read`（可以用 Web UI、可以從終端機工具登入）與 `admin`（管理頁）。要讓所有人都有 `read`，把它加進 realm 的 default roles。gateway 不讀 realm role。要用別的名稱、改名過渡期同時認新舊名稱，或給子公司的人自己的角色，是 `.env` 裡的三份清單（`KEYCLOAK_ADMIN_ROLES`、`KEYCLOAK_USER_ROLES`、`KEYCLOAK_SUBSIDIARY_ROLES`）：見 [docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md#換角色名稱子公司的人過渡期) |
 | 使用者名稱 | 每個人在 Keycloak 的 username 必須和在 gateway 的 username 相同，帳號就是靠它對應的。Keycloak 會把 username 轉成小寫，請先檢查：`SELECT username FROM users WHERE username <> lower(username) AND NOT is_service_account;`。名稱不同的人登入後會是一個全新的空帳號。`uv run python scripts/offboarding_check.py --everyone` 會列出在 Keycloak 找不到同名使用者的帳號（見[離職者的帳號](#之後要把登入換成-keycloak)） |
 | 誰能決定 username | 只有目錄服務：*Realm settings* → *Login* 的 *User registration* 與 *Edit username* 都保持關閉。能拿到某個 username 的人，就拿到那個帳號，包含它的 API key |
 | 部門代碼（選用） | 在 client 的 dedicated scope 加一個 *User Attribute* mapper：token claim 名稱 `org_code`，加進 access token。以部門代碼設的 IP 白名單規則需要它 |
@@ -255,7 +255,7 @@ systemctl --user restart llm-gateway
 - **按 Logout 沒反應**（下一頁不用輸密碼又登入了）：Keycloak 的登入還在。見[讓登出也結束 Keycloak 的登入](#讓登出也結束-keycloak-的登入)。改過 `OAUTH2_COOKIE_NAME` 之後留在瀏覽器裡的舊名稱 cookie，oauth2-proxy 不會讀，不會讓任何人保持登入。
 - **幾分鐘後每一頁都變成 401**：`OAUTH2_COOKIE_REFRESH` 沒有比 access token 的壽命短。
 - **一登入就是 401**：gateway 的 log 會寫原因（`JWT issuer mismatch`：`KEYCLOAK_ISSUER_URL` 和 token 的 `iss` 不同；`Keycloak signing keys not read`：gateway 連不到 Keycloak 或不信任它的憑證；`JWT audience mismatch`：`KEYCLOAK_CLIENT_ID` 不是 oauth2-proxy 用的那個 client）。
-- **403 `Insufficient scope`**：這個帳號沒有 client role `read`。
+- **403 `Insufficient scope`**：這個帳號沒有 client role `read`（`KEYCLOAK_USER_ROLES` / `KEYCLOAK_SUBSIDIARY_ROLES` 列了別的名稱時，是清單裡的角色一個都沒有）。
 - **終端機工具**（`POST /auth/api-key`）之後要送 Keycloak 的 access token。工具若用自己的（public）client，需要一個 *Audience* mapper 把 gateway 的 client 加進 `aud`，並讓它的 token 帶有 gateway client 的 role。
 - **換回去**：把 `.env` 的 `SSO_PROVIDER` 拿掉、`deploy/.env` 還原成 AuthCenter 的值（並拿掉 `OAUTH2_COOKIE_REFRESH`），兩邊再套用一次。
 
@@ -331,14 +331,14 @@ docker logs llm-gateway-oauth2-proxy --tail 20                    # 重啟後沒
 | `monitor` | 列在 admin 頁面的 *Needs attention*，以及 Users 表格的篩選 *Sign-in disabled, account still active*。由你停用帳號（勾選後按 *Disable*）。先從這個開始 |
 | `enforce` | 同上，另外 gateway 會自己停用帳號，並寫一筆稽核紀錄（actor 是 `job:offboarding`） |
 
-**1. Keycloak 端（realm 管理員）**：建一個專用的 client，例如 `llm-gateway-offboarding`：OpenID Connect，開啟 *Client authentication* 與 *Service accounts roles*，其他 flow 都關閉。在 *Service accounts roles* → *Assign role* → 選 client roles，搜尋角色名稱 `view-users`（它屬於 `realm-management` 這個 client；搜尋框找不到 client 的名稱），只要這一個：它只能讀，不能改任何使用者。
+**1. Keycloak 端（realm 管理員）**：建一個專用的 client，例如 `llm-gateway-directory`（gateway 用來唯讀查詢 realm 使用者的 client：這個檢查、preflight 和選用的 on-behalf 查詢都用它；之前以 `llm-gateway-offboarding` 建好的可以直接改名，見 [docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md#6-建立檢查用的-client)）：OpenID Connect，開啟 *Client authentication* 與 *Service accounts roles*，其他 flow 都關閉。在 *Service accounts roles* → *Assign role* → 選 client roles，搜尋角色名稱 `view-users`（它屬於 `realm-management` 這個 client；搜尋框找不到 client 的名稱），只要這一個：它只能讀，不能改任何使用者。
 
 **2. Gateway（`.env`）**
 
 ```bash
 OFFBOARDING_MODE=monitor
 OFFBOARDING_KEYCLOAK_URL=https://keycloak.company.com/realms/company
-OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-offboarding
+OFFBOARDING_KEYCLOAK_CLIENT_ID=llm-gateway-directory
 OFFBOARDING_KEYCLOAK_CLIENT_SECRET=<這個 client 的 secret>
 # OFFBOARDING_KEYCLOAK_CA_FILE=/etc/ssl/company-ca.pem    # Keycloak 憑證由內部 CA 簽發時
 ```

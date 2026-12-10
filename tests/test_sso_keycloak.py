@@ -93,9 +93,11 @@ def _keycloak(monkeypatch):
 
 class TestToken:
     def test_an_access_token_comes_out_in_authcenters_shape(self):
-        # Callers read sub / scopes / display_name / org_code and nothing else.
+        # Callers read sub / scopes / display_name / org_code, and the
+        # affiliation Keycloak's roles give beside them.
         assert keycloak.decode(_token()) == {
-            "sub": "alice", "scopes": ["read"], "display_name": "Alice Chen", "org_code": "RD-7",
+            "sub": "alice", "scopes": ["read"], "affiliation": "parent",
+            "display_name": "Alice Chen", "org_code": "RD-7",
         }
 
     def test_the_account_is_the_username_not_keycloaks_uuid(self):
@@ -131,6 +133,101 @@ class TestToken:
     def test_no_roles_at_all(self):
         assert keycloak.decode(_token(resource_access=None))["scopes"] == []
         assert keycloak.decode(_token(resource_access={CLIENT: {"roles": "admin"}}))["scopes"] == []
+
+
+def _roles(*names: str) -> dict:
+    return {CLIENT: {"roles": list(names)}}
+
+
+class TestRoleLists:
+    """Which of the client's roles give what is the site's to name
+    (``KEYCLOAK_ADMIN_ROLES``, ``KEYCLOAK_USER_ROLES``,
+    ``KEYCLOAK_SUBSIDIARY_ROLES``)."""
+
+    def test_unset_they_are_the_two_roles_the_gateway_always_had(self):
+        assert keycloak.role_settings() == {"admin": ("admin",), "user": ("read",), "subsidiary": (), "problems": []}
+
+    @pytest.mark.parametrize("raw", ["", "  ", ",", " , ,"])
+    def test_a_list_with_nothing_in_it_is_its_default(self, monkeypatch, raw):
+        # An empty value must not be "nobody is an admin" by a typo.
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", raw)
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", raw)
+        lists = keycloak.role_settings()
+        assert (lists["admin"], lists["user"], lists["subsidiary"]) == (("admin",), ("read",), ())
+
+    def test_a_list_is_comma_separated_in_the_order_written(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", " read , user-parent,read ,")
+        assert keycloak.role_settings()["user"] == ("read", "user-parent")
+
+    def test_any_role_of_a_list_counts_so_a_rename_keeps_both(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "read,user-parent")
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "admin,gateway-admin")
+        for role in ("read", "user-parent"):
+            assert keycloak.access_of([role]) == (["read"], "parent")
+        for role in ("admin", "gateway-admin"):
+            assert keycloak.access_of([role]) == (["admin"], "")
+        assert keycloak.access_of(["user-parent", "gateway-admin"]) == (["read", "admin"], "parent")
+
+    def test_the_old_name_stops_counting_once_it_leaves_the_list(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        assert keycloak.access_of(["read"]) == ([], "")
+        assert keycloak.decode(_token())["scopes"] == []
+
+    def test_a_subsidiarys_role_lets_a_person_in_like_any_user(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        assert keycloak.access_of(["user-subsidiary"]) == (["read"], "subsidiary")
+
+    def test_a_role_of_each_list_of_users_is_a_subsidiarys(self, monkeypatch):
+        # While a role is renamed, a subsidiary's people still hold the old
+        # one, which is the parent company's list.
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        assert keycloak.access_of(["read", "user-subsidiary"]) == (["read"], "subsidiary")
+
+    def test_a_role_in_the_admin_list_and_a_users_list_is_not_an_admins(self, monkeypatch):
+        # A typo must not make every user an admin.
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "admin,read")
+        lists = keycloak.role_settings()
+        assert lists["admin"] == ("admin",) and "read" in lists["problems"][0]
+        assert keycloak.access_of(["read"]) == (["read"], "parent")
+        assert keycloak.access_of(["admin"]) == (["admin"], "")
+
+    def test_a_role_in_both_lists_of_users_is_a_subsidiarys(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "read,staff")
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "staff")
+        lists = keycloak.role_settings()
+        assert lists["user"] == ("read",) and "staff" in lists["problems"][0]
+        assert keycloak.access_of(["staff"]) == (["read"], "subsidiary")
+
+    def test_role_names_are_matched_as_written(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "User-Parent")
+        assert keycloak.access_of(["user-parent"]) == ([], "")
+        assert keycloak.access_of(["User-Parent"]) == (["read"], "parent")
+
+    @pytest.mark.parametrize("roles", [None, "read", {"read": True}, [1, None, {"name": "read"}]])
+    def test_roles_that_are_no_list_of_names_give_nothing(self, roles):
+        assert keycloak.access_of(roles) == ([], "")
+
+    def test_the_scopes_are_always_the_gateways_own_two(self, monkeypatch):
+        # Nothing after the token check knows what a role is called.
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "gateway-admin")
+        got = keycloak.decode(_token(resource_access=_roles("user-parent", "gateway-admin", "something-else")))
+        assert got["scopes"] == ["read", "admin"] and got["affiliation"] == "parent"
+
+    def test_both_token_checks_give_the_same_answer(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        token = _token(resource_access=_roles("user-subsidiary"))
+        one, other = keycloak.decode(token), keycloak.decode_for(token, CLIENT)
+        assert (one["scopes"], one["affiliation"]) == (other["scopes"], other["affiliation"]) == (["read"], "subsidiary")
+        # The roles as the token carries them are still there to show.
+        assert other["roles"][CLIENT] == ["user-subsidiary"]
+
+    def test_the_lists_are_said_at_startup_with_what_is_wrong(self, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "admin,read")
+        with patch.object(auth.logger, "info") as info, patch.object(auth.logger, "error") as error:
+            auth.check_sso_settings()
+        assert any("Keycloak roles of" in str(c.args[0]) for c in info.call_args_list)
+        assert "read" in str(error.call_args.args)
 
 
 class TestWhatIsRefused:
@@ -396,3 +493,46 @@ class TestSignedInThroughKeycloak:
         db_session.expire_all()
         rows = db_session.exec(select(AuditLog).where(AuditLog.path == "/auth/api-key")).all()
         assert [r.actor for r in rows] == ["testuser"]
+
+    def test_a_renamed_role_opens_what_the_old_one_did(self, client, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_USER_ROLES", "read,user-parent")
+        monkeypatch.setenv("KEYCLOAK_ADMIN_ROLES", "gateway-admin")
+        assert client.get("/dashboard", headers=_bearer(resource_access=_roles("user-parent"))).status_code == 200
+        assert client.get("/dashboard", headers=_bearer()).status_code == 200
+        # The old admin role is no longer in its list.
+        assert client.get("/admin", headers=_bearer(resource_access=_roles("admin"))).status_code == 403
+        assert client.get("/admin", headers=_bearer(resource_access=_roles("gateway-admin"))).status_code == 200
+
+    def test_the_account_says_parent_company_or_subsidiary(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        assert client.get("/dashboard", headers=_bearer()).status_code == 200
+        sub = _bearer(preferred_username="dave", resource_access=_roles("user-subsidiary"))
+        assert client.get("/dashboard", headers=sub).status_code == 200
+        db_session.expire_all()
+        got = {u.username: u.affiliation for u in db_session.exec(select(User)).all()}
+        assert (got["alice"], got["dave"]) == ("parent", "subsidiary")
+
+    def test_it_follows_the_persons_role_and_an_admin_role_alone_leaves_it(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        client.get("/dashboard", headers=_bearer(resource_access=_roles("user-subsidiary")))
+        # Signing in with the admin role only says nothing of whose employee.
+        assert client.get("/admin", headers=_bearer(resource_access=_roles("admin"))).status_code == 200
+        db_session.expire_all()
+        assert db_session.exec(select(User).where(User.username == "alice")).one().affiliation == "subsidiary"
+        client.get("/dashboard", headers=_bearer())
+        db_session.expire_all()
+        assert db_session.exec(select(User).where(User.username == "alice")).one().affiliation == "parent"
+
+    def test_the_other_sign_ins_record_it_too(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("KEYCLOAK_SUBSIDIARY_ROLES", "user-subsidiary")
+        sub = _bearer(preferred_username="dave", resource_access=_roles("user-subsidiary"))
+        assert client.post("/auth/api-key", headers=sub).status_code == 200
+        erin = _bearer(preferred_username="erin", resource_access=_roles("user-subsidiary"))
+        assert client.get("/v1/me", headers=erin).status_code == 200
+        db_session.expire_all()
+        got = {u.username: u.affiliation for u in db_session.exec(select(User)).all()}
+        assert (got["dave"], got["erin"]) == ("subsidiary", "subsidiary")
+
+    def test_an_affiliation_that_is_none_of_the_two_is_not_stored(self, db_session):
+        user = auth._sync_user(db_session, "frank", "Frank", "RD-1", affiliation="contractor")
+        assert user.affiliation == ""

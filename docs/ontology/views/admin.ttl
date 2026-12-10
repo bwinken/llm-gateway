@@ -24,6 +24,16 @@ gw:q.admin.accounts a owl:NamedIndividual , gw:Concern ;
     gw:caution "A person's account is created by their first sign-in, not here; this creates service accounts."@en ,
         "人的帳號是第一次登入時建立的，不在這裡建；這裡建立的是服務帳號。"@zh-TW .
 
+gw:q.admin.affiliation a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "Which accounts are the parent company's people and which a subsidiary's, and how do I rename a Keycloak role without locking anyone out?"@en ,
+        "哪些帳號是主公司的人、哪些是子公司的人？Keycloak 的角色要改名，怎麼做才不會把人擋在外面？"@zh-TW ;
+    gw:involves gw:Affiliation , gw:PersonalAccount , gw:SsoSignIn ;
+    gw:answeredAt "GET /admin/user-table" ;
+    gw:answeredBy "docs/keycloak-setup.md" ;
+    gw:caution "The Users table's Parent company / Subsidiary filters read what each person's last sign-in said. Both get the same access. A role is renamed by listing the old and the new name in .env until nobody holds the old one."@en ,
+        "Users 表格的 Parent company / Subsidiary 篩選，讀的是每個人上次登入時的結果。兩種人的權限相同。角色改名的做法是在 .env 同時列出新舊名稱，直到沒有人還拿著舊的。"@zh-TW .
+
 gw:q.admin.admins a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.admin ;
     rdfs:label "Who is an admin, and where is that decided?"@en ,

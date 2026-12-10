@@ -36,8 +36,8 @@ gw:PersonalAccount a owl:Class ;
     rdfs:subClassOf gw:Account ;
     rdfs:label "Personal account"@en , "個人帳號"@zh-TW ;
     skos:altLabel "Person"@en , "使用者（人）"@zh-TW ;
-    rdfs:comment "The account of a human: created on the first SSO sign-in, by auth._sync_user and nowhere else. The account, not the human: the code and CLAUDE.md say person for it."@en ,
-                 "某個人的帳號：第一次 SSO 登入時由 auth._sync_user 建立，沒有別的建立方式。指的是帳號而不是那個人本身；程式碼和 CLAUDE.md 稱它 person。"@zh-TW ;
+    rdfs:comment "The account of a human: created on the first SSO sign-in (or, where the on-behalf lookup is on, when an application names the person and Keycloak confirms them), by auth._sync_user and nowhere else. The account, not the human: the code and CLAUDE.md say person for it."@en ,
+                 "某個人的帳號：第一次 SSO 登入時建立（有開 on-behalf 查詢時，也可能是應用程式指名這個人、Keycloak 確認之後），都是由 auth._sync_user 建立，沒有別的建立方式。指的是帳號而不是那個人本身；程式碼和 CLAUDE.md 稱它 person。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users.is_service_account" , "users.display_name" ;
     gw:code "app/core/auth.py" ;
@@ -73,6 +73,33 @@ gw:Department a owl:Class ;
     gw:test "tests/test_service_account_department.py" ;
     gw:caution "A service account's department opens no address in the IP allowlist: a rule for a department admits its people only."@en ,
                "服務帳號的部門不會讓它通過 IP 白名單：以部門開的規則只放行那個部門的人。"@zh-TW .
+
+gw:Affiliation a owl:Class ;
+    rdfs:label "Affiliation"@en , "所屬公司"@zh-TW ;
+    skos:altLabel "parent company or subsidiary"@en , "主公司 / 子公司"@zh-TW , "users.affiliation"@en ;
+    rdfs:comment "Whose employee a person is, by the Keycloak role that lets them in: parent (a role KEYCLOAK_USER_ROLES names) or subsidiary (one KEYCLOAK_SUBSIDIARY_ROLES names). Written on the account at sign-in; admins read it and cannot set it."@en ,
+                 "這個人是誰的員工，依讓他進來的 Keycloak 角色判定：parent（列在 KEYCLOAK_USER_ROLES 的角色）或 subsidiary（列在 KEYCLOAK_SUBSIDIARY_ROLES 的角色）。登入時寫在帳號上；管理員看得到，不能自己設定。"@zh-TW ;
+    gw:area "identity" ;
+    gw:storedIn "users.affiliation" ;
+    gw:setting "KEYCLOAK_USER_ROLES" , "KEYCLOAK_SUBSIDIARY_ROLES" ;
+    gw:code "app/core/keycloak.py" , "app/core/auth.py" , "app/routers/admin/users.py" ;
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:test "tests/test_sso_keycloak.py" ;
+    gw:caution "A record only: both are let in alike, and nothing routes, limits or bills by it. A person holding a role of each list is a subsidiary's; empty until the person is next seen with a role, and always with AuthCenter."@en ,
+               "只是紀錄：兩種人的權限完全一樣，沒有任何路由、限制或計費依它決定。同時有兩份清單裡的角色的人算子公司；在這個人下次帶著角色出現之前是空的，用 AuthCenter 時永遠是空的。"@zh-TW .
+
+gw:OnBehalfLookup a owl:Class ;
+    rdfs:label "On-behalf lookup"@en , "on-behalf 查詢"@zh-TW ;
+    skos:altLabel "lookup at Keycloak"@en , "向 Keycloak 查證使用者"@zh-TW ;
+    rdfs:comment "A person an application names in X-On-Behalf-Of who has no account yet is asked about at Keycloak: an enabled user of exactly that name, holding a role that lets them use the gateway, gets the account a first sign-in would make. Off by default."@en ,
+                 "應用程式在 X-On-Behalf-Of 指名、但還沒有帳號的人，gateway 會去問 Keycloak：名稱完全相同、啟用中、而且有可以使用 gateway 的角色，就建立和第一次登入一樣的帳號。預設關閉。"@zh-TW ;
+    gw:area "identity" ;
+    gw:setting "ON_BEHALF_LOOKUP_ENABLED" ;
+    gw:code "app/services/on_behalf_lookup.py" , "app/core/deps.py" ;
+    gw:doc "docs/architecture.md#acting-for-a-user-x-on-behalf-of" ;
+    gw:test "tests/test_on_behalf_lookup.py" ;
+    gw:caution "Keycloak confirms the name is one of the company's people, not that the person is at the application: with it on, a service account's key can spend the daily limit of anyone who may use the gateway. The role is checked when the account is made, not again. Keycloak not reached is a 503, never an account."@en ,
+               "Keycloak 只確認這個名字是公司裡的人，不能確認用應用程式的就是他：打開後，拿到 service account key 的人可以花掉任何可以用 gateway 的人的每日額度。角色只在建立帳號時檢查，之後不再查。問不到 Keycloak 是 503，絕不會建立帳號。"@zh-TW .
 
 gw:Credential a owl:Class ;
     rdfs:label "Credential"@en , "憑證"@zh-TW ;
@@ -131,10 +158,11 @@ gw:SsoSignIn a owl:Class ;
 gw:AdminScope a owl:Class ;
     rdfs:label "Admin scope"@en , "管理員權限"@zh-TW ;
     skos:altLabel "admin client role"@en , "users.is_admin (retired)"@en ;
-    rdfs:comment "The admin right: the admin scope in an AuthCenter token, or the admin role of the sign-in client in a Keycloak token. Nothing else grants it."@en ,
-                 "管理員權限：AuthCenter token 的 admin scope，或 Keycloak 登入 client 的 admin role。沒有別的來源。"@zh-TW ;
+    rdfs:comment "The admin right: the admin scope in an AuthCenter token, or, in a Keycloak token, a role of the sign-in client that KEYCLOAK_ADMIN_ROLES names (admin by default). Nothing else grants it."@en ,
+                 "管理員權限：AuthCenter token 的 admin scope，或 Keycloak token 裡登入 client 底下、列在 KEYCLOAK_ADMIN_ROLES 的角色（預設是 admin）。沒有別的來源。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users.is_admin" ;
+    gw:setting "KEYCLOAK_ADMIN_ROLES" ;
     gw:code "app/core/auth.py" , "app/core/keycloak.py" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_admin_flag_retired.py" ;
