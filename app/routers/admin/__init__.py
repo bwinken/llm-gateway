@@ -20,6 +20,7 @@ from app.routers.admin import (  # noqa: F401  (imported to register their route
     clients,
     security,
     settings,
+    mcp_panel,
     model_config,
     guide,
 )

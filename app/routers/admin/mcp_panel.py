@@ -1,0 +1,249 @@
+"""
+The admin's **MCP gateway** panel (``GET /admin/mcp``), a page of its own
+beside the LLM gateway's (``/admin``): what the MCP gateway depends on, as a
+row of lights and a card each (``system_status.MCP_CARDS``), and the MCP
+servers registered behind it (``mcp_servers.toml``): its entries and one
+server's *Test connection*. Everything of the MCP gateway an admin sets up is
+here, and nothing of it is on ``/admin``.
+"""
+
+from __future__ import annotations
+
+from fastapi import Depends, Form, HTTPException, Request, Security
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from sqlmodel import Session
+
+from app.core import keycloak
+from app.core.auth import get_web_user
+from app.core.database import get_session
+from app.core.logger import logger
+from app.models.schema import User
+from app.routers.admin.common import _wants_json, router, templates
+from app.services import audit, mcp_gateway, mcp_servers
+from app.services import system_status as status_view
+
+
+def _mcp_status(session: Session) -> dict:
+    """The panel's lights and cards. Never raises: a status that cannot be
+    read must not take the page, and its editor, down."""
+    try:
+        return status_view.build(session, cards_of=status_view.MCP_CARDS)
+    except Exception as exc:
+        logger.warning("MCP panel: status not read | error={}", type(exc).__name__)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        return status_view.empty()
+
+
+def mcp_attention(session: Session) -> int:
+    """How many rows of the MCP gateway panel are to look at: the count the
+    side navigation shows beside the panel's name on ``/admin``."""
+    return int(_mcp_status(session).get("attention") or 0)
+
+
+@router.get("/mcp", response_class=HTMLResponse)
+def mcp_panel(
+    request: Request,
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+    session: Session = Depends(get_session),
+):
+    """The MCP gateway panel. Reads only, and asks no server and no
+    Keycloak: the status is what is already known, as on the Status tab.
+    Plain ``def``: it reads the database and never awaits."""
+    health = _mcp_status(session)
+    try:
+        servers = _mcp_servers_view()
+    except Exception as exc:
+        logger.warning("MCP panel: registry not read | error={}", type(exc).__name__)
+        servers = None
+    return templates.TemplateResponse(request, "admin_mcp.html", {
+        "title": "MCP gateway",
+        "user": admin_user,
+        "health": health,
+        "mcp_attention": health["attention"],
+        "mcp_servers": servers,
+    })
+
+
+def _mcp_servers_view() -> dict:
+    """The *MCP servers* card: the registry file and its entries, as the
+    window's form shows them. Reads the file a worker has in force; asks no server
+    and no Keycloak."""
+    state = mcp_servers.status()
+    return {
+        "path": state["path"],
+        "exists": state["exists"],
+        "error": state["error"],
+        "gateway_off": mcp_gateway.unavailable_reason() or "",
+        "default_timeout_s": mcp_servers.DEFAULT_TIMEOUT_S,
+        "min_timeout_s": mcp_servers.MIN_TIMEOUT_S,
+        "max_timeout_s": mcp_servers.MAX_TIMEOUT_S,
+        "rows": [
+            {
+                "id": server.id, "url": server.url, "audience": server.audience, "enabled": server.enabled,
+                "title": server.title, "description": server.description,
+                "keywords": ", ".join(server.keywords), "roles": ", ".join(server.roles),
+                "timeout_s": f"{server.timeout_s:g}",
+                "custom_timeout": server.timeout_s != mcp_servers.DEFAULT_TIMEOUT_S,
+            }
+            for server in mcp_servers.load()
+        ],
+    }
+
+
+def _listed(text: str) -> list[str]:
+    """A form field of names separated by commas or lines."""
+    return [word.strip() for word in text.replace("\n", ",").split(",") if word.strip()]
+
+
+def _on_off(value: str, field: str) -> bool:
+    if value not in ("on", "off"):
+        raise HTTPException(status_code=400, detail=f"{field} must be on or off.")
+    return value == "on"
+
+
+def _mcp_refused(exc: ValueError) -> HTTPException:
+    text = str(exc)
+    return HTTPException(status_code=400, detail=text[:1].upper() + text[1:] + ("" if text.endswith(".") else "."))
+
+
+@router.get("/mcp-servers/card", response_class=HTMLResponse)
+def mcp_servers_card(request: Request):
+    """The *MCP servers* card alone: what the page's script puts in place of
+    the card after a change. Reads only."""
+    return templates.TemplateResponse(request, "_admin_mcp_servers.html", {"mcp": _mcp_servers_view()})
+
+
+@router.post("/mcp-servers")
+def save_mcp_server(
+    request: Request,
+    mode: str = Form("add"),
+    id: str = Form(""),
+    url: str = Form(""),
+    audience: str = Form(""),
+    title: str = Form(""),
+    description: str = Form(""),
+    keywords: str = Form(""),
+    roles: str = Form(""),
+    timeout_s: str = Form(""),
+    enabled: str = Form(""),
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Register an MCP server behind the MCP gateway (``mode=add``) or
+    change the entry of an id (``mode=edit``), in ``mcp_servers.toml``.
+    Validated by the file's own rules (``mcp_servers.entry``); a refused
+    entry writes nothing. ``enabled`` (``on`` / ``off``) is required when
+    adding; an edit keeps the entry's switch, which has its own route.
+    Every worker reads the new file at its next look. Plain ``def``: file
+    I/O, no await."""
+    if mode not in ("add", "edit"):
+        raise HTTPException(status_code=400, detail="mode must be add or edit.")
+    raw: dict = {"url": url, "audience": audience, "title": title, "description": description}
+    if _listed(keywords):
+        raw["keywords"] = _listed(keywords)
+    if _listed(roles):
+        raw["roles"] = _listed(roles)
+    if timeout_s.strip():
+        try:
+            raw["timeout_s"] = float(timeout_s)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="timeout_s must be a number of seconds.")
+    if mode == "add":
+        raw["enabled"] = _on_off(enabled, "enabled")
+    try:
+        server = mcp_servers.put(id.strip(), raw, new=mode == "add")
+    except ValueError as exc:
+        raise _mcp_refused(exc)
+    audit.note(mcp_server=server.id, mcp_server_change="added" if mode == "add" else "edited")
+    logger.info("MCP server {} | id={} audience={} enabled={} admin={}",
+                "registered" if mode == "add" else "changed", server.id, server.audience, server.enabled,
+                admin_user.username)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": server.id, "enabled": server.enabled})
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/mcp-servers/{server_id}/enabled")
+def switch_mcp_server(
+    server_id: str,
+    request: Request,
+    enabled: str = Form(""),
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Switch a registered MCP server on or off (``enabled=on|off``, never a
+    flip). Off: nobody is offered it and it is asked nothing; its entry
+    stays, and *Test connection* still tries it."""
+    try:
+        server = mcp_servers.set_enabled(server_id, _on_off(enabled, "enabled"))
+    except ValueError as exc:
+        raise _mcp_refused(exc)
+    audit.note(mcp_server=server.id, mcp_server_change="switched on" if server.enabled else "switched off")
+    logger.info("MCP server switched {} | id={} admin={}", "on" if server.enabled else "off", server.id,
+                admin_user.username)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": server.id, "enabled": server.enabled})
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/mcp-servers/{server_id}/delete")
+def delete_mcp_server(
+    server_id: str,
+    request: Request,
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Take an MCP server out of the registry. Its tools can be found and
+    called no more; nothing of the application itself is touched."""
+    try:
+        left = mcp_servers.remove(server_id)
+    except ValueError as exc:
+        raise _mcp_refused(exc)
+    audit.note(mcp_server=server_id, mcp_server_change="removed")
+    logger.info("MCP server removed | id={} left={} admin={}", server_id, len(left), admin_user.username)
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "id": server_id, "servers": len(left)})
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+def _admin_caller(request: Request) -> tuple[mcp_gateway.Caller | None, str]:
+    """The admin who pressed *Test connection*, as the MCP gateway would see
+    them: their own sign-in's token, read by the endpoint's own check
+    (``keycloak.decode_for``). None with the reason where there is no such
+    token (the MCP gateway is not served, sign-in is not Keycloak). Blocking
+    (the realm's keys may be read over HTTP): called in the threadpool."""
+    s = mcp_gateway.settings()
+    reason = mcp_gateway.unavailable_reason(s)
+    if reason is not None:
+        return None, f"The MCP gateway is not served here ({reason}), so only the address was asked."
+    scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
+    token = token.strip()
+    payload = keycloak.decode_for(token, s["client_id"]) if scheme.lower() == "bearer" and token else None
+    if payload is None:
+        return None, "Your sign-in's token could not be read as one of the gateway's client, so only the address was asked."
+    return mcp_gateway.caller_from(payload, token), ""
+
+
+@router.post("/mcp-servers/{server_id}/test")
+async def test_mcp_server(
+    server_id: str,
+    request: Request,
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """*Test connection* of one registered MCP server, switched on or not:
+    its address (one request without a token), and, when the admin's own
+    sign-in holds a role of the application's Keycloak client, the token
+    exchange and the server's tool list with the exchanged token
+    (``mcp_gateway.try_source``). No tool is called. The address is the
+    registry's: a server is tested by its id, never by an address the
+    request names. Writes nothing; the reply is the steps."""
+    server = mcp_servers.get(server_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail=f"No server '{server_id[:40]}' is registered.")
+    caller, why_not = await run_in_threadpool(_admin_caller, request)
+    result = await mcp_gateway.try_source(server, caller, why_not)
+    audit.note(mcp_server=server.id, mcp_server_test=result["proved"])
+    logger.info("MCP server tested | id={} proved={} ok={} admin={}", server.id, result["proved"], result["ok"],
+                admin_user.username)
+    return JSONResponse(result)

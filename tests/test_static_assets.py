@@ -107,7 +107,9 @@ _STYLESHEET = Path(__file__).resolve().parent.parent / "app" / "static" / "css" 
 # What each page is made of: its own file, base.html, and the partials rendered
 # into it. Their <style> blocks, with the built stylesheet, are all it loads.
 _PAGE_PARTS = {
-    "admin.html": ["_admin_tabs.html", "_admin_user_table.html", "_admin_user_detail.html", "_admin_macros.html"],
+    "admin.html": ["_admin_tabs.html", "_admin_user_table.html", "_admin_user_detail.html", "_admin_macros.html",
+                   "_admin_status.html"],
+    "admin_mcp.html": ["_admin_tabs.html", "_admin_status.html", "_admin_mcp_servers.html"],
     "admin_models.html": ["_admin_tabs.html"],
     "admin_guide.html": ["_admin_tabs.html"],
     "dashboard.html": ["_client_notices.html", "_model_changes.html"],

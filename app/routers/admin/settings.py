@@ -1,7 +1,7 @@
 """
 Admin *Limits* and *Settings* tabs: the gateway-wide limits (daily, cloud,
-concurrency, cloud-budget fallback, cloud overflow), the weekly reports and
-the site links.
+concurrency, cloud-budget fallback, cloud overflow), the weekly reports and the
+site links.
 """
 
 from __future__ import annotations

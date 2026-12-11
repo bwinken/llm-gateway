@@ -109,5 +109,5 @@ gw:q.governance.mcp-data a owl:NamedIndividual , gw:Concern ;
         "AI agent 可以透過 MCP gateway 替一個人讀到哪些應用程式的資料？由什麼決定？"@zh-TW ;
     gw:involves gw:McpGateway , gw:McpSource , gw:McpSourceTool , gw:TokenExchange ;
     gw:answeredBy "docs/mcp-gateway/design.md" , "docs/mcp-gateway/how-it-works.md" ;
-    gw:caution "The person's Keycloak client roles decide which data sources they can find and call; what they may read inside an application stays that application's decision, made on a token that names the person. The gateway keeps no permission table of its own. So far no application is behind it. A tool's result is not screened: the guardrail looks at local model traffic only."@en ,
-        "這個人在 Keycloak 的 client role 決定他找得到、叫得動哪些資料來源；在應用程式裡能讀什麼仍由那個應用程式決定，依據是一張寫著這個人是誰的 token。gateway 自己沒有權限表。目前後面還沒有任何應用程式。工具的結果不經過檢查：guardrail 只看地端模型的流量。"@zh-TW .
+    gw:caution "The person's Keycloak client roles decide which data sources they can find and call; what they may read inside an application stays that application's decision, made on a token that names the person. The gateway keeps no permission table of its own. Which applications are behind it is the admin's registry (mcp_servers.toml), where an entry may also narrow the roles that count. A tool's result is not screened: the guardrail looks at local model traffic only."@en ,
+        "這個人在 Keycloak 的 client role 決定他找得到、叫得動哪些資料來源；在應用程式裡能讀什麼仍由那個應用程式決定，依據是一張寫著這個人是誰的 token。gateway 自己沒有權限表。後面接哪些應用程式是管理者的登記表（mcp_servers.toml）決定的，登記時也可以限定只有哪些角色算數。工具的結果不經過檢查：guardrail 只看地端模型的流量。"@zh-TW .

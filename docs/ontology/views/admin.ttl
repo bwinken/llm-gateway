@@ -115,6 +115,16 @@ gw:q.admin.jobs a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:ScheduledJob ;
     gw:answeredAt "GET /admin" .
 
+gw:q.admin.mcp-servers a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.admin ;
+    rdfs:label "How do I put an application's MCP server behind the MCP gateway, and know it works before people are offered it?"@en ,
+        "怎麼把一個應用程式的 MCP server 接到 MCP gateway 後面？開放給使用者之前怎麼知道它能用？"@zh-TW ;
+    gw:involves gw:McpSource , gw:TokenExchange ;
+    gw:answeredAt "GET /admin/mcp" , "POST /admin/mcp-servers" , "POST /admin/mcp-servers/{server_id}/test" , "POST /admin/mcp-servers/{server_id}/enabled" ;
+    gw:answeredBy "docs/mcp-gateway/setup.md" , "docs/mcp-gateway/keycloak.md" ;
+    gw:caution "The test is made with the admin's own sign-in: without a role in the application only the server's address is asked. It calls no tool, so it proves the exchange and the tool list, not that a tool works."@en ,
+        "測試用的是管理者自己的登入：他在那個應用程式沒有 role 的話，只會問到下游的位址。它不呼叫任何工具，所以證明的是換 token 與工具清單，不是某個工具真的能用。"@zh-TW .
+
 gw:cq.admin.checks a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.admin ;
     rdfs:label "Which client checks are there?"@en ,

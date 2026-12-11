@@ -105,6 +105,37 @@ def new_client() -> httpx.Client:
     )
 
 
+PROBE_TIMEOUT_S = 4.0
+_PROJECTS_PATH = "/api/public/projects"
+
+
+def reachable() -> tuple[bool, str]:
+    """Whether Langfuse answers and takes the project's key pair, for the
+    background status check (``status_probe``): one cheap read of the project
+    the keys belong to. ``(ok, a short line)``. Blocking; never raises.
+
+    Only what proves a fault is one: the server not reached, a 5xx, or the
+    keys refused. Any other answer (a server without this endpoint) is a
+    server that is there, with the keys not verified."""
+    if not is_configured():
+        return False, "not configured"
+    try:
+        with httpx.Client(
+            base_url=host(), timeout=PROBE_TIMEOUT_S,
+            auth=(os.getenv("LANGFUSE_PUBLIC_KEY", ""), os.getenv("LANGFUSE_SECRET_KEY", "")),
+        ) as client:
+            status = client.get(_PROJECTS_PATH).status_code
+    except Exception as exc:
+        return False, f"not reached ({type(exc).__name__})"
+    if status in (401, 403):
+        return False, f"the key pair was refused (HTTP {status})"
+    if status >= 500:
+        return False, f"HTTP {status}"
+    if status == 200:
+        return True, "answered, key pair accepted"
+    return True, f"answered (HTTP {status}); the key pair was not verified"
+
+
 def _summary(response: httpx.Response) -> str:
     """Status and the server's own message, one line, bounded."""
     text = ""

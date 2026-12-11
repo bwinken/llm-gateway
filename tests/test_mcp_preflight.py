@@ -9,7 +9,9 @@ the gateway's public address) and Keycloak's token endpoint."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -17,11 +19,12 @@ import pytest
 
 from app.core import keycloak
 from app.models.schema import User
-from app.services import mcp_gateway
+from app.services import mcp_downstream, mcp_gateway, mcp_servers
 from app.services import mcp_preflight as pf
 
 from . import test_mcp_gateway as gw
 from .test_mcp_gateway import AUDIENCE, TOOLS, ISSUER, SIGN_IN_CLIENT, _claims, _token
+from .test_mcp_downstream import ORDERS, SHIP, FakeServer
 
 # The MCP tests' own environment (Keycloak as the sign-in, the endpoint on,
 # the realm's keys served), under the name the tests here ask for.
@@ -658,6 +661,221 @@ def quiet(mcp_env, monkeypatch):
         yield posts
 
 
+REGISTRY = '''
+[servers.app-a]
+url = "https://app-a.internal.test/mcp"
+audience = "app-a"
+
+[servers.app-b]
+url = "https://app-b.internal.test/mcp"
+audience = "app-b"
+'''
+
+
+@pytest.fixture
+def registered(quiet, tmp_path):
+    """Two servers in the registry, each a fake behind httpx's mock
+    transport, so the gateway's own client code is what asks them. The
+    tests' person (alice) holds a role of app-a's client and none of
+    app-b's."""
+    servers = {"app-a.internal.test": FakeServer(), "app-b.internal.test": FakeServer(title="App B", name="app-b")}
+    path = tmp_path / "mcp_servers.toml"
+
+    def register(text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        mcp_servers.reset_cache()
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        return servers[request.url.host].handle(request)
+
+    with patch.object(mcp_servers, "SERVERS_PATH", path), \
+            patch.object(mcp_downstream, "_http", lambda: httpx.AsyncClient(transport=httpx.MockTransport(transport))):
+        register(REGISTRY)
+        yield SimpleNamespace(a=servers["app-a.internal.test"], b=servers["app-b.internal.test"],
+                              register=register, posts=quiet, path=path)
+    mcp_servers.reset_cache()
+
+
+def _roles(**over) -> dict:
+    return keycloak._client_roles(_claims(**over))
+
+
+class TestRegistry:
+    def test_no_file_is_not_a_fault(self, quiet):
+        checks = pf.check_registry()
+        assert [c.status for c in checks] == [pf.OK]
+        assert "mcp_servers.toml.example" in checks[0].fix
+
+    def test_each_server_has_its_line(self, registered):
+        checks = pf.check_registry()
+        assert {c.status for c in checks} == {pf.OK}
+        assert "2 registered, 2 switched on" in _by(checks, "the registry file").detail
+        line = _by(checks, "app-a").detail
+        assert "https://app-a.internal.test/mcp" in line and "a role of app-a" in line
+
+    def test_a_file_that_is_refused_says_which_entry(self, registered):
+        assert len(mcp_servers.load()) == 2
+        # Edited in place, as an admin does: what was in force stays so.
+        registered.path.write_text(REGISTRY + '\n[servers.app-c]\nurl = "https://app-c.internal.test/mcp"\n', encoding="utf-8")
+        os.utime(registered.path, (registered.path.stat().st_atime, registered.path.stat().st_mtime + 5))
+        checks = pf.check_registry()
+        assert [c.status for c in checks] == [pf.FAIL]
+        assert "app-c" in checks[0].detail and "audience" in checks[0].detail
+        assert "stay in force" in checks[0].detail     # the two read before it broke
+
+    def test_plain_http_is_to_look_at_unless_it_is_this_host(self, registered):
+        registered.register(
+            '[servers.far]\nurl = "http://app.internal.test/mcp"\naudience = "app-a"\n'
+            '[servers.near]\nurl = "http://127.0.0.1:9000/mcp"\naudience = "app-b"\n')
+        checks = pf.check_registry()
+        assert _by(checks, "far").status == pf.WARN and "unencrypted" in _by(checks, "far").fix
+        assert _by(checks, "near").status == pf.OK
+
+    def test_a_server_switched_off_is_said(self, registered):
+        registered.register(REGISTRY + "enabled = false\n")
+        checks = pf.check_registry()
+        assert _by(checks, "app-b").status == pf.WARN and "--source" in _by(checks, "app-b").fix
+        assert "2 registered, 1 switched on" in _by(checks, "the registry file").detail
+
+    def test_the_roles_asked_for_are_said(self, registered):
+        registered.register(REGISTRY + 'roles = ["editor", "admin"]\n')
+        assert "among editor, admin" in _by(pf.check_registry(), "app-b").detail
+
+    def test_two_servers_taking_one_token_are_said(self, registered):
+        registered.register(REGISTRY.replace('audience = "app-b"', 'audience = "app-a"'))
+        shared = _by(pf.check_registry(), "audience app-a")
+        assert shared.status == pf.WARN and "app-a, app-b" in shared.detail
+
+
+class TestSource:
+    def test_the_whole_way_short_of_a_call(self, registered):
+        person = _token()
+        checks = pf.check_source(person, "app-a", _roles())
+        assert {c.status for c in checks} == {pf.OK}, _text(checks)
+        assert "viewer of app-a" in _by(checks, "app-a: this person").detail
+        answered = _by(checks, "app-a: the server").detail
+        assert "2 tool(s)" in answered and "search_orders" in answered and "create_shipment" in answered
+        assert _by(checks, "app-a: what a model is told").detail == "App A 知識庫: 客戶、訂單與出貨紀錄。"
+        # Two reads, and nothing called.
+        assert [r["method"] for r in registered.a.requests] == ["initialize", "tools/list"]
+
+    def test_the_server_is_sent_the_exchanged_token_never_the_persons(self, registered):
+        import jwt
+        person = _token()
+        pf.check_source(person, "app-a", _roles())
+        sent = {r["headers"]["authorization"] for r in registered.a.requests}
+        assert len(sent) == 1 and f"Bearer {person}" not in sent
+        claims = jwt.decode(sent.pop().removeprefix("Bearer "), options={"verify_signature": False})
+        assert claims["aud"] == "app-a"
+
+    def test_no_token_is_in_any_line(self, registered):
+        person = _token()
+        with patch.object(mcp_gateway, "_post_token",
+                          return_value=_response(200, {"access_token": "second.token.value", "expires_in": 300})):
+            checks = pf.check_source(person, "app-a", _roles())
+        text = _text(checks)
+        assert person not in text and "second.token.value" not in text and SECRET not in text
+
+    def test_an_id_that_is_not_registered(self, registered):
+        checks = pf.check_source(_token(), "app-z", _roles())
+        assert [c.status for c in checks] == [pf.FAIL]
+        assert "app-a, app-b" in checks[0].detail
+        assert registered.posts == [] and registered.a.requests == []
+
+    def test_a_person_without_a_role_there_is_asked_about_nowhere(self, registered):
+        """The gateway answers such a person as if the server did not exist,
+        so the preflight asks neither Keycloak nor the server for them."""
+        checks = pf.check_source(_token(), "app-b", _roles())
+        refused = _by(checks, "app-b: this person")
+        assert refused.status == pf.FAIL and "no role of app-b" in refused.detail and "any role" in refused.detail
+        assert registered.posts == [] and registered.b.requests == []
+
+    def test_the_registrys_roles_narrow_it(self, registered):
+        registered.register(REGISTRY.replace('audience = "app-a"', 'audience = "app-a"\nroles = ["editor"]'))
+        refused = _by(pf.check_source(_token(), "app-a", _roles()), "app-a: this person")
+        assert refused.status == pf.FAIL and "holds viewer of app-a" in refused.detail and "one of editor" in refused.detail
+        assert registered.a.requests == []
+
+    def test_its_verdict_is_the_gateways(self, registered):
+        """Whoever the preflight says is offered a server is who the
+        gateway offers it, and nobody else."""
+        from .test_mcp_gateway import _bearer, _rpc
+        for roles in ({"app-a": {"roles": ["viewer"]}}, {"app-b": {"roles": ["x"]}}, {}):
+            access = {SIGN_IN_CLIENT: {"roles": ["read"]}, **roles}
+            caller = mcp_gateway.caller_from(
+                keycloak.decode_for(_token(resource_access=access), mcp_gateway.settings()["client_id"]),
+                "t")
+            offered = {server.id for server in mcp_gateway.servers_for(caller)}
+            for server_id in ("app-a", "app-b"):
+                checks = pf.check_source(_token(resource_access=access), server_id, _roles(resource_access=access))
+                assert (_by(checks, f"{server_id}: this person").status == pf.OK) == (server_id in offered)
+        assert _bearer and _rpc
+
+    def test_a_server_switched_off_is_checked_all_the_same(self, registered):
+        """How a server is tried before people are offered it."""
+        registered.register(REGISTRY.replace('audience = "app-a"', 'audience = "app-a"\nenabled = false'))
+        checks = pf.check_source(_token(), "app-a", _roles())
+        assert _by(checks, "app-a: switched on").status == pf.WARN
+        assert _by(checks, "app-a: the server").status == pf.OK
+        assert pf.FAIL not in {c.status for c in checks}
+
+    def test_an_exchange_keycloak_refuses_reaches_no_server(self, registered):
+        with patch.object(mcp_gateway, "_post_token", return_value=_response(
+                400, {"error": "invalid_request", "error_description": "Requested audience not available: app-a"})):
+            checks = pf.check_source(_token(), "app-a", _roles())
+        refused = _by(checks, "app-a: the exchange")
+        assert refused.status == pf.FAIL and "invalid_request" in refused.detail and refused.fix
+        assert registered.a.requests == []
+
+    @pytest.mark.parametrize("answer, said, fix", [
+        (httpx.Response(401, json={"error": "invalid_token"}), "refused the exchanged token", "aud"),
+        (httpx.Response(403), "HTTP 403", "role"),
+        (httpx.Response(503), "5xx", "log"),
+        (httpx.Response(404), "status other than 200", "MCP endpoint"),
+        (httpx.Response(200, text="<html>sign in</html>"), "not JSON", "log"),
+        (httpx.Response(200, headers={"content-type": "text/event-stream"}, text="data: {}\n\n"),
+         "event stream", "JSON"),
+        (httpx.ConnectError("no route to app-a.internal.test"), "not reached", "MCP_CA_FILE"),
+        (httpx.ReadTimeout("slow"), "in time", "5 s"),
+    ])
+    def test_what_the_server_did_is_said_by_its_kind(self, registered, answer, said, fix):
+        registered.a.script = lambda message, request: answer
+        checks = pf.check_source(_token(), "app-a", _roles())
+        failed = _by(checks, "app-a: the server")
+        assert failed.status == pf.FAIL and said in failed.detail and fix in failed.fix, (failed.detail, failed.fix)
+        # A kind, and the address from the registry: never the server's or the exception's own text.
+        assert "no route" not in _text(checks) and "sign in" not in _text(checks) and "invalid_token" not in _text(checks)
+
+    def test_a_server_that_lists_nothing_is_to_look_at(self, registered):
+        registered.a.tools = []
+        assert _by(pf.check_source(_token(), "app-a", _roles()), "app-a: the server").status == pf.WARN
+
+    def test_tools_that_cannot_be_offered_are_counted(self, registered):
+        registered.a.tools = [ORDERS, dict(ORDERS), {"name": "bad name!", "inputSchema": {"type": "object"}},
+                              {"name": "bare", "inputSchema": {"type": "object"}}]
+        checks = pf.check_source(_token(), "app-a", _roles())
+        assert _by(checks, "app-a: tools left out").status == pf.WARN and "2 of" in _by(checks, "app-a: tools left out").detail
+        bare = _by(checks, "app-a: descriptions")
+        assert bare.status == pf.WARN and "bare" in bare.detail
+
+    def test_a_source_nobody_described_is_to_look_at(self, registered):
+        registered.a.instructions = ""
+        told = _by(pf.check_source(_token(), "app-a", _roles()), "app-a: what a model is told")
+        assert told.status == pf.WARN and "registry" in told.fix
+
+    def test_the_admins_words_come_before_the_servers(self, registered):
+        registered.register(REGISTRY.replace(
+            'audience = "app-a"', 'audience = "app-a"\ntitle = "Orders"\ndescription = "Orders and shipments."'))
+        told = _by(pf.check_source(_token(), "app-a", _roles()), "app-a: what a model is told")
+        assert told.status == pf.OK and told.detail == "Orders: Orders and shipments."
+
+    def test_the_gateways_memory_of_the_server_is_left_alone(self, registered):
+        """A script's run keeps nothing: no catalogue, no cached token."""
+        pf.check_source(_token(), "app-a", _roles())
+        assert mcp_downstream.status() == {}
+        assert SHIP["name"] == "create_shipment"
+
+
 class TestRun:
     def test_without_a_token_nothing_fails_and_what_was_not_checked_is_a_skip(self, quiet):
         checks = pf.run(None, url=URL)
@@ -719,6 +937,28 @@ class TestRun:
             checks = pf.run(None, url=URL)
         assert _by(checks, "Keycloak's clients").status == pf.SKIP
 
+    def test_a_registered_server_the_whole_way(self, registered, db_session):
+        checks = pf.run(db_session, token_text=_token(), sources=["app-a"], url=URL)
+        assert pf.FAIL not in {c.status for c in checks}, _text([c for c in checks if c.status == pf.FAIL])
+        assert _by(checks, "app-a: the server").status == pf.OK
+        assert [d["audience"] for d in registered.posts] == [AUDIENCE, "app-a"]
+
+    def test_a_token_the_gateway_refuses_reaches_no_server(self, registered):
+        checks = pf.run(None, token_text=_token(resource_access={}), sources=["app-a"], url=URL)
+        assert _by(checks, "a registered server").status == pf.SKIP
+        assert [d["audience"] for d in registered.posts] == [AUDIENCE]
+        assert registered.a.requests == []
+
+    def test_servers_registered_and_none_named_is_a_skip(self, registered):
+        checks = pf.run(None, token_text=_token(), url=URL)
+        assert _by(checks, "a registered server").status == pf.SKIP
+        assert registered.a.requests == []
+
+    def test_no_registry_is_no_fault_and_asks_for_no_source(self, quiet):
+        checks = pf.run(None, token_text=_token(), url=URL)
+        assert _by(checks, "the registry file").status == pf.OK
+        assert "source" not in {c.area for c in checks}
+
     def test_no_realm_set_stops_after_the_settings(self, quiet, monkeypatch):
         monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "")
         checks = pf.run(None, url=URL)
@@ -756,9 +996,20 @@ class TestItOnlyReads:
         assert 'metavar="FILE"' in script and "sys.stdin.read()" in script
         assert "print(token" not in script and "access_token" not in script
 
+    def test_no_tool_of_a_server_is_ever_called(self):
+        """A registered server is asked what it has (the gateway's own two
+        reads) and nothing more: a tool may write."""
+        source = Path(pf.__file__).read_text(encoding="utf-8")
+        assert "tools/call" not in source and "mcp_downstream.call(" not in source
+        assert "mcp_downstream.token_for(" not in source and "mcp_downstream.load(" not in source
+        root = Path(pf.__file__).resolve().parents[2]
+        script = (root / "scripts" / "mcp_preflight.py").read_text(encoding="utf-8")
+        assert '"--source"' in script and "tools/call" not in script
+
     def test_the_gateways_own_check_is_asked_not_copied(self):
         source = Path(pf.__file__).read_text(encoding="utf-8")
         for name in ("mcp_gateway.unavailable_reason(", "keycloak.decode_for(", "mcp_gateway.sign_in_refusal(",
-                     "mcp_gateway.exchange(", "keycloak._issued_for("):
+                     "mcp_gateway.exchange(", "keycloak._issued_for(", "mcp_servers.status(",
+                     "mcp_gateway.may_use(", "mcp_downstream.fetch_catalog("):
             assert name in source, name
         assert keycloak.decode_for is not None

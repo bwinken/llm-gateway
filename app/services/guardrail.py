@@ -286,9 +286,40 @@ def clip(text: str, max_chars: int) -> str:
 # The guard call
 # ---------------------------------------------------------------------------
 
+# For the admin's Status tab (``last_call``): how this worker's last call to
+# the guard went, as (time.monotonic(), the verdict's status, a detail that
+# is safe to show). Replaced as a whole; nothing of the screened text.
+_last_call: tuple[float, str, str] | None = None
+_NOT_JUDGED = frozenset({STATUS_TIMEOUT, STATUS_ERROR, STATUS_PARSE_ERROR})
+
+
 async def evaluate(settings: dict[str, Any], text: str) -> GuardVerdict:
     """Ask the guard model about ``text``. Never raises: timeouts, HTTP and
     parse failures come back as a verdict with action ``pass``."""
+    global _last_call
+    verdict = await _evaluate(settings, text)
+    try:
+        # A parse error's detail is a piece of the guard's own reply: not kept.
+        detail = verdict.detail if verdict.status in (STATUS_TIMEOUT, STATUS_ERROR) else ""
+        _last_call = (time.monotonic(), verdict.status, str(detail or "")[:80])
+    except Exception:
+        pass
+    return verdict
+
+
+def last_call() -> dict[str, Any]:
+    """How this worker's last call to the guard went, for the admin page:
+    ``s_ago`` (None: none yet), ``judged`` (the guard gave a verdict),
+    ``status`` (``timeout`` / ``error`` / ``parse_error`` when it did not)
+    and ``detail`` (the exception's type or ``HTTP <status>``). Never raises."""
+    last = _last_call
+    if last is None:
+        return {"s_ago": None, "judged": False, "status": "", "detail": ""}
+    return {"s_ago": max(0.0, time.monotonic() - last[0]), "judged": last[1] not in _NOT_JUDGED,
+            "status": last[1], "detail": last[2]}
+
+
+async def _evaluate(settings: dict[str, Any], text: str) -> GuardVerdict:
     headers = {"Content-Type": "application/json"}
     if settings.get("api_key"):
         headers["Authorization"] = f"Bearer {settings['api_key']}"

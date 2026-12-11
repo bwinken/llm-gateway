@@ -3,6 +3,7 @@ __pycache__/
 .env
 config.toml
 client_settings.json
+mcp_servers.toml
 /config/
 *.db
 pgdata/

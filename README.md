@@ -129,7 +129,7 @@ AWS Bedrock only, for accounts with AWS access.
 
 | Endpoint | What it is for |
 |---|---|
-| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the gateway's own client (the token the web sign-in takes; MCP has no client of its own), not an API key, of a person who holds the gateway's `read` role (as the dashboard asks). Off unless `MCP_GATEWAY_ENABLED=true`; a client is listed three tools (find a tool, list the data sources, call a tool that was found), and so far the one data source behind them is the gateway's own two diagnostic tools, for testing the Keycloak set-up. How to connect Claude Code or a web backend of your own, with examples: [Client Guide](docs/client-guide.md#connecting-to-the-mcp-gateway-beta). Set-up step by step, the flows, and the design with its phases (zh-TW): [docs/mcp-gateway/](docs/mcp-gateway/README.md) |
+| `POST /mcp` | One MCP endpoint (Streamable HTTP) for MCP clients such as Claude Code. Takes a Keycloak access token issued for the gateway's own client (the token the web sign-in takes; MCP has no client of its own), not an API key, of a person who holds the gateway's `read` role (as the dashboard asks). Off unless `MCP_GATEWAY_ENABLED=true`; a client is listed three tools (find a tool, list the data sources, call a tool that was found), and behind them are the gateway's own two diagnostic tools (for testing the Keycloak set-up) and the MCP servers of other applications that are registered in `mcp_servers.toml`, each called with a token Keycloak exchanged for that application and that person. How to connect Claude Code or a web backend of your own, with examples: [Client Guide](docs/client-guide.md#connecting-to-the-mcp-gateway-beta). Set-up step by step, the flows, and the design with its phases (zh-TW): [docs/mcp-gateway/](docs/mcp-gateway/README.md) |
 | `GET /.well-known/oauth-protected-resource/mcp` | Where an MCP client signs in (the Keycloak realm). No credential |
 
 ### `health`
@@ -346,6 +346,7 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | | `MCP_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
 | | `MCP_PUBLIC_URL`, `MCP_SCOPES` | optional (from the request; none) | The endpoint's public address and the scopes named in its sign-in metadata |
 | | `MCP_KEYCLOAK_TOKEN_URL`, `MCP_DIAGNOSTIC_TOOLS` | optional (beside the signing keys; `true`) | Keycloak's token endpoint; `false` removes the two diagnostic tools (the gateway's own data source) |
+| | `MCP_CA_FILE` | optional (`KEYCLOAK_CA_FILE`, else the system's CAs) | The CA file for the MCP servers behind the gateway, when their certificates are an internal CA's. The servers themselves are registered in `mcp_servers.toml` in `CONFIG_DIR` (from `mcp_servers.toml.example`), not in `.env` |
 
 ### Optional
 
@@ -364,10 +365,11 @@ All have a working default; set one only to change the behaviour.
 | `GUARDRAIL_MAX_CONNECTIONS` | `200` | Connection pool to the guard model server |
 | `USAGE_ROLLUP_INTERVAL_S` | `600` | Seconds between runs of the daily usage rollup (`0` = off; reports stay correct, slower) |
 | `ANOMALY_SCAN_INTERVAL_S` | `3600` | Seconds between usage-anomaly scans (`0` = off) |
+| `STATUS_PROBE_INTERVAL_S` | `300` | Seconds between status checks of the outside services (Keycloak's public keys, Langfuse, the guard server, each Azure endpoint; reads only) for the lights on **Admin → Status** (`0` = off) |
 | `LOG_DIR`, `LOG_LEVEL`, `LOG_ROTATION`, `LOG_RETENTION` | `./logs`, `WARNING`, `100 MB`, `14 days` | Log files (one per worker) |
 | `LOG_REQUEST_BODIES` | `false` | Log raw request bodies on a downstream error. Debugging only: it writes prompts to disk |
 | `SLOW_REQUEST_WARN_S` | `120` | Warn in the log about requests slower than this (`0` = off) |
-| `CONFIG_DIR` | project root | Directory holding `config.toml` and `client_settings.json`; set by the container deployment |
+| `CONFIG_DIR` | project root | Directory holding `config.toml`, `client_settings.json` and, where MCP servers are registered behind the MCP gateway, `mcp_servers.toml`; set by the container deployment |
 
 Not in this file: SSO itself (OIDC issuer, client secret) and the PostgreSQL container are configured in `deploy/.env` (see [deploy/README.md](deploy/README.md)); the container deployment has its own `gateway.env` (see [deploy/migration/README.md](deploy/migration/README.md)). Model servers, prices, limits and the guardrail live in `config.toml` or the admin panel, not in `.env`.
 

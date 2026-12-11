@@ -211,6 +211,7 @@ class _Keys(NamedTuple):
     by_kid: dict[str, Any]  # kid -> jwt.PyJWK
     fetched_at: float  # time.monotonic() of the last successful read
     attempted_at: float  # ... of the last read, successful or not
+    error: str = ""  # what kind of failure the last read was; "" when it worked
 
 
 _NEVER = float("-inf")
@@ -254,6 +255,14 @@ def _on_event_loop() -> bool:
     return True
 
 
+def _failure_kind(exc: Exception) -> str:
+    """A failed read in a word, for the admin page: the status Keycloak
+    answered, else the exception's type. Never its text (a URL, a host)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__
+
+
 def _read_keys(previous: _Keys, s: dict[str, str]) -> _Keys:
     now = time.monotonic()
     try:
@@ -265,7 +274,7 @@ def _read_keys(previous: _Keys, s: dict[str, str]) -> _Keys:
             "Keycloak signing keys not read | url={} error={}: {} | known_keys={}",
             s["jwks_url"], type(exc).__name__, exc, len(previous.by_kid),
         )
-        return previous._replace(attempted_at=now)
+        return previous._replace(attempted_at=now, error=_failure_kind(exc))
     return _Keys(s["jwks_url"], by_kid, now, now)
 
 
@@ -302,6 +311,27 @@ def reset_keys() -> None:
     """Forget the cached keys (tests)."""
     global _keys
     _keys = _Keys("", {}, _NEVER, _NEVER)
+
+
+def keys_status() -> dict[str, Any]:
+    """What this worker knows of the realm's signing keys, for the admin
+    page (*Keycloak connections*). It reads what is already here and asks
+    Keycloak nothing; each worker has its own.
+
+    ``known``: how many keys are trusted now. ``read_s_ago``: seconds since
+    the last read that worked (None: never). ``failed_s_ago`` / ``error``:
+    set while the newest read is one that failed, in which case the keys
+    read before it are still the ones used.
+    """
+    keys = _keys
+    now = time.monotonic()
+    failed = keys.attempted_at > keys.fetched_at
+    return {
+        "known": len(keys.by_kid),
+        "read_s_ago": None if keys.fetched_at == _NEVER else max(0.0, now - keys.fetched_at),
+        "failed_s_ago": max(0.0, now - keys.attempted_at) if failed else None,
+        "error": keys.error if failed else "",
+    }
 
 
 # ---------------------------------------------------------------------------

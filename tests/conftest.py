@@ -501,6 +501,9 @@ _ALL_PATCHES = [
     # /v1/settings reads a per-site file: tests see the shipped example, never a
     # developer's own client_settings.json (tests of the file patch this again).
     lambda: patch("app.services.client_settings.SETTINGS_PATH", Path("/nonexistent/client_settings.json")),
+    # The MCP gateway's registry is a per-site file too: none in the tests,
+    # unless a test writes one and points this at it.
+    lambda: patch("app.services.mcp_servers.SERVERS_PATH", Path("/nonexistent/mcp_servers.toml")),
     lambda: patch("app.services.ip_allowlist.get_ip_allowlist_settings", return_value=dict(IP_ALLOWLIST_OFF)),
     # Peak overflow stays off whatever a local config.toml says; its tests
     # patch in their own settings (tests/test_overflow.py).
@@ -530,6 +533,12 @@ def _patch_all():
     client_rules.reset()  # so are the client rules and their write throttles
     import app.services.client_settings as client_settings
     client_settings.reset_cache()  # and the settings file each worker caches
+    import app.services.mcp_downstream as mcp_downstream
+    import app.services.mcp_gateway as mcp_gateway
+    import app.services.mcp_servers as mcp_servers
+    mcp_servers.reset_cache()  # so is the registry of MCP servers,
+    mcp_downstream.reset()  # what a worker keeps of each (tokens, catalogues, failures)
+    mcp_gateway._exchange_pending = 0  # and how many token exchanges are under way
     auth_throttle.reset()  # so are failed-auth counts and locks
     from app.core.deps import reset_key_use_cache
     reset_key_use_cache()  # and which users' key use was stamped recently

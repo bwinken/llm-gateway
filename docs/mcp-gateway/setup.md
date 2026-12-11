@@ -57,6 +57,7 @@ sequenceDiagram
 - **它不決定誰能用**。誰進得來是 token 和 `read` 角色決定的；哪些 client 可以帶人進來是 `MCP_ALLOWED_CLIENTS`。
 - **要緊急關掉**：把它拿掉或設成 `false`，重啟。已登入的 client 下一個請求就收到 404；模型 API 和 dashboard 完全不受影響。
 - **檢查設定對不對**：`uv run python scripts/mcp_preflight.py`，只讀不寫，會說三個條件哪一個不成立。
+- **在 admin 頁面看狀態**：Admin → *MCP gateway* 面板（`/admin/mcp`）的 *MCP gateway* 卡片，會說它有沒有開、開了但不能用的原因、`KEYCLOAK_CLIENT_SECRET` 有沒有設，以及畫這一頁的那個 worker 上一次換 token 的結果。開頁面時不會去問 Keycloak，所以還沒有人換過 token 時它寫的是「還沒試過」，不是「正常」；要從頭到尾驗證仍然是 preflight 加 `--token`、`--exchange`。
 
 ## 設定一覽
 
@@ -70,7 +71,10 @@ sequenceDiagram
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
 | `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`llm-gateway-access` 是預設 scope 時留空 |
 | `MCP_KEYCLOAK_TOKEN_URL` | 跟著金鑰位址 | Keycloak 的 token 端點 |
-| `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具（三個 meta-tool 還在，只是沒有東西可找） |
+| `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具（三個 meta-tool 還在；沒有登記下游時就沒有東西可找） |
+| `MCP_CA_FILE` | 用 `KEYCLOAK_CA_FILE` | 下游 MCP 的憑證由公司內部 CA 簽發時，那個 CA 的檔案。兩個都沒設就只信任系統的 CA |
+
+後面接哪些下游不在 `.env`，在 `CONFIG_DIR` 的 `mcp_servers.toml`（[把下游接上來](#把下游接上來)）；那個檔案改了**不用重啟**。
 
 ## 開啟與驗證
 
@@ -192,6 +196,86 @@ sequenceDiagram
 
 兩個都不會顯示 token 本身，`exchange_check` 也不會去連應用程式。
 
+## 把下游接上來
+
+下游是一個一個接的，而且**可以先試再開**。應用程式團隊要做的事在 [downstream.md](downstream.md)；這裡是 gateway 管理者這一邊。沒有登記任何下游時，gateway 的行為和以前完全一樣。
+
+```mermaid
+flowchart LR
+    a["1 登記，先關著<br/>管理頁的卡片，或改檔案"] --> b["2 測試<br/>卡片的 Test，或 preflight --source<br/>換 token 2、讀工具清單<br/>（不呼叫工具）"]
+    b -->|"都 ok"| c["3 打開<br/>Switch on / enabled = true"]
+    b -->|"有 ✕ 或 FAIL"| fix["照那一行的說明修"] --> b
+    c --> d["4 Status 頁那顆燈<br/>背景檢查，5 分鐘內"]
+    d --> e["5 從真的 client<br/>搜尋、呼叫一個工具"]
+```
+
+1. **登記**。兩種做法，寫的是同一個檔案（`CONFIG_DIR/mcp_servers.toml`，和 `config.toml` 同一個目錄）：
+
+   - **在管理頁上**：Admin → *MCP gateway* 面板（`/admin/mcp`）→ *MCP servers* → *+ Add server*，會彈出一個視窗。必填三項：代號（ID）、位址、該應用程式的 Keycloak client ID；其餘收在 *More options* 裡，都是選填（每一欄是做什麼的見[下游登記表](downstream.md#下游登記表)，視窗上每一欄底下也有說明）；預設是 *switched off*。存檔之後卡片上多一列，有 *Test*、*Switch on*、*Edit*、*Remove*。每一次修改都進稽核紀錄。
+   - **改檔案**：把 repo 根目錄的 `mcp_servers.toml.example` 複製過去，加一筆，先寫 `enabled = false`。
+
+   頁面存檔時會把整個檔案重寫一次，**檔案裡的註解不會保留**。頁面是從磁碟上的檔案出發的：檔案被手改壞了（某一筆不合格）時，頁面不會覆蓋它，卡片上會說哪裡要先改好。
+
+   ```toml
+   [servers.orders]
+   url      = "https://orders.company.com/mcp"
+   audience = "orders-app"      # 那個應用程式的 Keycloak client id
+   enabled  = false
+   ```
+
+   每個欄位的意思與限制在[下游登記表](downstream.md#下游登記表)。存檔之後各 worker 自己重讀，不用重啟。關著的下游沒有人看得到、也叫不動。
+
+2. **測試**。兩種做法，問的是同一件事，都不呼叫任何工具，關著的下游也照樣測：
+
+   **在管理頁上**：按那一列的 *Test*。它用**按的人自己的登入**（管理頁收到的那張 token），依序做四件事，每一步一行：
+
+   | 步驟 | 做什麼 | ✕ 或沒做時通常是 |
+   |---|---|---|
+   | 位址 | 對登記的位址送一個**不帶 token** 的請求，只看狀態碼 | 連不上（位址、防火牆、憑證：`MCP_CA_FILE`）、5xx。這一步沒過就不往下做 |
+   | 你的角色 | 你在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一），gateway 自己的規則 | 你沒有角色：這時 gateway 本來就不會把這個下游給你，所以**不會用你的名義再問任何東西**，只測到位址。要測完整條路，用有角色的人的 token 跑下面的 script。你明明有角色卻說沒有：gateway 的 token 沒帶應用程式的角色（[keycloak.md](keycloak.md#每接一個下游keycloak-要有的東西)） |
+   | 換 token | 以 gateway 的身分向 Keycloak 換一張 `aud` 是它的 token 2 | Keycloak 的錯誤代碼原樣顯示：`llm_gateway` 沒開 Standard Token Exchange、密鑰不對、`audience` 不是 realm 裡的 client |
+   | 工具清單 | 帶著 token 2 對下游送 `initialize` 和 `tools/list`，列出工具名稱 | 401（下游沒認 `aud`，或要求 `azp` 是自己）、回的是 event stream 或登入頁、不是 MCP 的回應 |
+
+   測試不改變 worker 記得的任何東西（不留工具目錄、不留 token，失敗也不會讓這個下游被暫停）。用換 token 的測試會在 Keycloak 的事件裡留下一筆以你為名的 token exchange，和從 MCP client 呼叫一次一樣。MCP gateway 沒開（或登入不是 Keycloak）的環境只會測位址。測的是**已存檔**的那一筆：頁面不會連到請求裡寫的位址，改了位址要先存再測。
+
+   **用 script**：用一張真的 token 1（存成檔案，不要貼在命令列上），而且那個人要在該應用程式有角色。適合用別人的 token 測、或管理者自己沒有那個應用程式的角色時：
+
+   ```bash
+   uv run python scripts/mcp_preflight.py --token token.txt --source orders
+   ```
+
+   它照 gateway 處理一次工具呼叫的順序走，只是不呼叫工具：
+
+   | 那一行 | 在檢查什麼 | FAIL 時通常是 |
+   |---|---|---|
+   | `orders: this person` | 這個人在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一）。用的是 gateway 自己的規則 | 沒給角色；或 `llm-gateway-access` scope 的 Scope 分頁沒加這個應用程式的角色，所以 token 1 沒帶（[keycloak.md](keycloak.md#步驟)） |
+   | `orders: the exchange` | Keycloak 肯不肯換一張 `aud` 是它的 token 2 | `llm_gateway` 沒開 Standard Token Exchange、密鑰不對、`audience` 打錯。`--exchange orders-app` 會把 token 2 的內容逐項列出來 |
+   | `orders: the server` | 帶著 token 2 對下游送 `initialize` 和 `tools/list`，它回了幾個工具 | 連不上（位址、防火牆、憑證：`MCP_CA_FILE`）；401（下游沒認 `aud`，或要求 `azp` 是自己）；回的是 event stream 或登入頁（位址不是 MCP 端點，或下游沒開 JSON 回應） |
+   | `orders: tools left out` | 有幾個工具因為名稱或參數格式不合格而不列入 | 見[契約](downstream.md#要求)第 14 點 |
+   | `orders: descriptions` | 哪些工具沒有說明 | 沒有說明的工具只能靠名稱被搜尋到 |
+   | `orders: what a model is told` | 模型會看到的那一行（名稱與說明）：登記表填的，否則下游自己回報的 | 兩邊都沒寫：在登記表補 `description` 和 `keywords` |
+
+   輸出裡不會有任何 token、密鑰或下游回應的內容。它不寫任何東西，也不會留下快取。
+
+3. **打開**：卡片上按 *Switch on*，或把檔案裡改成 `enabled = true`。
+
+4. **看燈**。Admin → *MCP gateway* 面板 → *MCP data sources*：第一列是登記表本身（檔案有沒有讀到、哪一筆寫錯），之後每個下游一列，最上面那排燈也各有一顆。
+
+   | 燈 | 意思 |
+   |---|---|
+   | 綠 *Working* | 畫這一頁的 worker 上一次抓工具目錄或呼叫成功 |
+   | 綠 *Answering* | 背景檢查敲得到它（或它回了一個拒絕），但這個 worker 還沒有人用過它 |
+   | 環 *On, not used yet* | 開著，還沒有任何證據：背景檢查還沒跑到，也沒有人用過 |
+   | 紅 *Not answering* | 背景檢查連不上它或它回 5xx。所有 worker 看到的都一樣，也會列在頁面最上方的 *Needs attention* |
+   | 紅 *Failing* / *Paused* | 這個 worker 上一次抓目錄或呼叫失敗（原因寫在那一列），或連續失敗後暫停中 |
+   | 灰 *Switched off* | `enabled = false` |
+
+   背景檢查（`status_probe`，每 5 分鐘、只有一個 worker 跑）對每個開著的下游位址做一次**不帶 token** 的 `GET`，只看狀態碼：有回應（包含 401、405）就是活著，連不上或 5xx 才是紅燈。它不換 token、不呼叫工具，所以綠燈只代表「位址有東西在回應」；整條路通不通仍然是第 2 步的測試。開 Status 頁本身不會去問任何下游。
+
+5. **從真的 client 試**：用有角色的帳號 `gateway__list_sources` 看得到它、搜尋得到工具、呼叫成功；換一個沒有角色的帳號，看不到，硬呼叫回 Unknown tool。
+
+**要讓一個下游先停下來**：卡片上按 *Switch off*（或把檔案裡的 `enabled` 改成 `false`、整筆拿掉），不用重啟，其他下游不受影響。
+
 ## 啟動 log 與排除問題
 
 重啟之後先看 log：
@@ -222,6 +306,19 @@ grep 'MCP gateway (beta)' <LOG_DIR>/*.log | tail
 | `gateway__exchange_check` 回 `not_configured` | 沒設 `KEYCLOAK_CLIENT_SECRET` | 設定後重啟 |
 | `gateway__exchange_check` 回 Keycloak 的拒絕 | `llm_gateway` 沒開 Standard Token Exchange、這個人在該應用程式沒有角色，或密鑰不對 | 訊息裡有 Keycloak 的原因；跑 `scripts/mcp_preflight.py --token <檔案> --exchange <應用程式>` |
 | `gateway__whoami` 的 `token_audiences` 多出各應用程式 | `llm_gateway_tools` 的 `roles` scope 沒拿掉 | 照 [keycloak.md](keycloak.md#步驟) 步驟 3 移除 |
+
+接了下游之後：
+
+| 現象 | 原因 | 怎麼確認與處理 |
+|---|---|---|
+| Status 頁 *Registry* 那一列是紅的 | `mcp_servers.toml` 有一筆寫錯；整個檔案沒被採用，沿用上一份 | 那一列（和 `scripts/mcp_preflight.py`）會說是哪一筆、哪個欄位 |
+| 某個人在 `gateway__list_sources` 看不到某個下游 | 他的 token 1 沒有那個應用程式的角色，或下游是關著的 | `gateway__whoami` 看 token 1 帶了哪些角色；preflight 的 `--source` |
+| 搜尋結果有 `not_loaded` | 那幾個下游的工具目錄這次沒抓到（太慢、連不上、換不到 token） | 稍後再搜尋；一直如此就看 Status 頁那一列的原因 |
+| 呼叫回 `source_refused_credential` | 下游回 401：它不接受 token 2 | `audience` 是否就是下游檢查的那個 client id；下游是否要求 `azp` 是自己（[契約](downstream.md#要求)第 2 點） |
+| 呼叫回 `no_credential` | Keycloak 拒絕交換 | preflight 的 `--exchange <audience>` |
+| 呼叫回 `source_timeout` | 下游超過 `timeout_s` 沒回 | 那次呼叫**可能已經執行**，gateway 不會重送。工具真的需要更久就調高 `timeout_s`（最多 240） |
+| 呼叫回 `source_unavailable` | 連不上、5xx、回的不是 JSON，或連續失敗後暫停中 | Status 頁那一列寫著種類；log 裡 `MCP tool call` 那一行有 `kind=` |
+| 呼叫回 `result_too_large` | 下游一次回超過 1 MB | 請應用程式團隊讓工具分頁或少回欄位 |
 
 每一種回應使用者會看到什麼，在 [how-it-works.md](how-it-works.md#出錯時使用者看到什麼)。
 

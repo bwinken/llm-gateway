@@ -78,11 +78,12 @@ async def lifespan(app: FastAPI):
     from app.services.anomaly_scan import SCAN_JOB
     from app.services.scheduler import job_loop
     from app.services.usage_retention import RETENTION_JOB
-    from app.services import client_mail, client_rules, offboarding, unused_keys, weekly_reports
+    from app.services import client_mail, client_rules, offboarding, status_probe, unused_keys, weekly_reports
     job_tasks = [
         asyncio.create_task(job_loop(job))
         for job in (
             SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
+            status_probe.JOB,
         )
     ]
 
@@ -122,6 +123,9 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
     await close_client()
+    # The MCP gateway's connections to the registered servers (none unless it was used).
+    from app.services import mcp_downstream
+    await mcp_downstream.aclose()
     from app.services.observability import flush_langfuse
     flush_langfuse()
     metrics.shutdown()

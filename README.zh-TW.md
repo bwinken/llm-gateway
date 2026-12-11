@@ -352,7 +352,7 @@ Gateway 會讀取的所有變數，分成三組：一定要設的、某個功能
 | `LOG_DIR`、`LOG_LEVEL`、`LOG_ROTATION`、`LOG_RETENTION` | `./logs`、`WARNING`、`100 MB`、`14 days` | Log 檔（每個 worker 一份） |
 | `LOG_REQUEST_BODIES` | `false` | 下游出錯時記錄完整的請求內容。只用於除錯：會把 prompt 寫到磁碟 |
 | `SLOW_REQUEST_WARN_S` | `120` | 請求慢於這個秒數時在 log 警告（`0` = 關閉） |
-| `CONFIG_DIR` | 專案根目錄 | 放 `config.toml` 與 `client_settings.json` 的目錄；容器部署時會設定 |
+| `CONFIG_DIR` | 專案根目錄 | 放 `config.toml`、`client_settings.json`，以及（MCP gateway 後面有登記下游時）`mcp_servers.toml` 的目錄；容器部署時會設定 |
 
 不在這個檔案裡的：SSO 本身（OIDC issuer、client secret）與 PostgreSQL 容器在 `deploy/.env` 設定（見 [deploy/README.zh-TW.md](deploy/README.zh-TW.md)）；容器部署有自己的 `gateway.env`（見 [deploy/migration/README.md](deploy/migration/README.md)）。模型伺服器、價格、上限與 guardrail 在 `config.toml` 或管理面板設定，不在 `.env`。
 

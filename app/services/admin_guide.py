@@ -567,6 +567,7 @@ SECTIONS: tuple[Section, ...] = (
                     "The application cannot give a person more than they have: a cloud model is served only to a user with that cloud access, and a user over their limit gets the usual 429.",
                     "The header is honoured from a service account with this switch on, and from nobody else. A person's key that sends it is served as that person.",
                     "The key, its last use and the IP allowlist stay the application's; the concurrency limit counts on the person, together with what they send themselves.",
+                    "While the switch is on, the account's own daily limit, cloud cap, Azure / AWS access and concurrency waiver are not in force: each request uses the named user's. The account's panel shows them greyed and does not take a value, and the table reads \"each user's own\". They are kept, and apply again once the switch is turned off. There is no total cap per application: what bounds it is each user's own limit.",
                     "The header is for model requests only. On behalf of a user the application sends requests and reads the model list (/v1/models). It cannot read anything about the user's account: /v1/me, /v1/status, usage history, notices and settings answer 403 with the header, and without it they answer about the service account itself.",
                     "The model list it gets is the named user's own: the models that user would see with their own key. Which models are listed at all is one tick per model for everyone, Listed in GET /v1/models on the Models page; there is no list per application.",
                     "Client rules ignore these requests: what they show is the application's setup, not the person's client.",
@@ -691,6 +692,214 @@ SECTIONS: tuple[Section, ...] = (
                     "It fails open even in Block: a guard that times out or errors lets the request through. The guard misjudges and goes down; the service should not go down with it.",
                     "Block waits for the verdict, so every screened request is slower by the guard's answer time.",
                     "Local traffic only, and never requests moved to the cloud by overflow. The guard's own tokens are not billed.",
+                ),
+            ),
+        ),
+    ),
+    Section(
+        id="status",
+        title="Status tab",
+        where="Status",
+        href="/admin#status",
+        intro=(
+            "Everything the gateway depends on, and whether each looks right: the on-prem servers, the cloud "
+            "backends, the database, the background jobs, the outside services and Keycloak. It changes nothing. "
+            "The MCP gateway's own lights are on its panel (/admin/mcp)."
+        ),
+        entries=(
+            Entry(
+                id="status-tab",
+                name="What a light on the Status tab can and cannot tell",
+                keys=(
+                    "STATUS_PROBE_INTERVAL_S (.env)", "status_probes", "scheduled_jobs", "usage_rollup_state",
+                    "usage_logs (today)", "client_mail_log", ".env", "config.toml",
+                ),
+                default="checked every 5 minutes",
+                what=(
+                    "A row of lights, one per thing the gateway depends on: green is working, red is something "
+                    "to look at, a ring is on but not seen working yet, grey is off. Hold the pointer over a light "
+                    "for what it is and what is known of it; click it for its card underneath, which has the "
+                    "details and where the proof from end to end is (a Test connection button, a test mail, a "
+                    "script). A card with nothing to look at starts folded. The tab's badge counts the red lights."
+                ),
+                why=(
+                    "What can break was spread over the startup log, the job records and each feature's own "
+                    "card, and a downstream that stopped answering showed only as failed requests. Here it is in "
+                    "one place, and what does not depend on the worker is also listed under Needs attention."
+                ),
+                tradeoffs=(
+                    "Opening the page asks no service anything. The asking is a background job: every 5 minutes "
+                    "(STATUS_PROBE_INTERVAL_S in .env, in seconds; 0 turns it off) one worker makes one read per "
+                    "outside service and keeps the answer, which every worker then shows. So a light can be up to "
+                    "5 minutes behind, and the tab says when the last check was.",
+                    "What is asked is a read, nothing more. Keycloak: the realm's public signing keys, the same "
+                    "read the token check makes, with no client, no secret, no sign-in and nothing about a user. "
+                    "Langfuse: the project its key pair belongs to. The guard model: the list of models its "
+                    "server serves. Azure: each endpoint's list of models, with its key. No model is called, so "
+                    "nothing is billed, and nothing is written anywhere.",
+                    "Not asked: AWS Bedrock (it has no read that costs nothing and needs no further permission) "
+                    "and the mail server (the mail log is its evidence). Their lights go by what was really "
+                    "served or sent, so one nothing has used yet is a ring, not green.",
+                    "A light turns red only on a proven fault: the service was not reached, answered with a "
+                    "server error, or refused the key. One failed read is tried again a second later before it "
+                    "is believed. Any other answer counts as the service being there.",
+                    "Green means the service answers a read, not that everything behind it works: Keycloak's "
+                    "light does not see oauth2-proxy's own connection (where the browser sign-in happens) or "
+                    "anyone's roles; Langfuse's does not prove that every record sent arrives; Azure's does not "
+                    "prove a deployment or its quota. The scripts and buttons each row names prove those.",
+                    "The on-prem servers' lights are this worker's own health check (every 30 seconds), and a "
+                    "few rows still show what the worker that drew the page saw itself (its last request to a "
+                    "backend, its last guard call): reload to ask another worker.",
+                    "Needs attention gets only what is the same on every worker: a service the status check "
+                    "found not answering, a job that failed or stopped running, a rollup days behind, a schema "
+                    "that does not match the code, mail failing several times in a row, a setting that cannot work.",
+                    "A background job is called not running when it has not started for three times its "
+                    "interval (and at least 15 minutes more than it): the job loops look for work about once a minute.",
+                ),
+                decided=(
+                    "The owner asked for a row of lights with the explanation on hover, and that the check of "
+                    "Keycloak be a health check only: it reads the public keys and never signs in."
+                ),
+            ),
+            Entry(
+                id="keycloak-connections",
+                name="What the Keycloak connections card can and cannot tell",
+                keys=(
+                    "SSO_PROVIDER (.env)", "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
+                    "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)",
+                ),
+                default="read-only",
+                what=(
+                    "One row per connection: the sign-in's token check (the realm's signing keys), the read-only "
+                    "directory client (the leaver check and the on-behalf lookup read Keycloak's users with it), "
+                    "the on-behalf lookup and API tokens on the model API. The MCP gateway's own sign-in and "
+                    "token exchange are on its panel (/admin/mcp), as a card of their own. A row says whether it is on, why it cannot work when it cannot, what was last seen "
+                    "of it, and the script that proves it from end to end. Every setting behind it is in .env "
+                    "and needs a restart."
+                ),
+                why=(
+                    "A setting that asks for something which cannot work is one error line in the startup log, "
+                    "and the gateway starts all the same; a connection that stops working later shows only as "
+                    "refused requests. The card keeps both in sight, and a setting that cannot work as written "
+                    "is also listed under Needs attention."
+                ),
+                tradeoffs=(
+                    "Whether Keycloak answers is the background status check's one read of the realm's public "
+                    "signing keys, every 5 minutes, with no credential. Everything else on the card is settings "
+                    "and what the gateway has seen in use: the page reads no Admin API and signs in nowhere, so "
+                    "the directory client and the lookup say \"not used yet\" until "
+                    "something used them, not \"working\".",
+                    "What a worker has seen itself (its signing keys, its last lookup, its last token exchange) "
+                    "is that worker's own, and the page is drawn by whichever worker answered: reload to ask "
+                    "another. The leaver check's result is kept in the database and is the same on every worker.",
+                    "It does not see oauth2-proxy's own connection to Keycloak, where the browser sign-in "
+                    "happens, nor which roles a person holds. The preflight scripts check both, with a real token.",
+                ),
+            ),
+        ),
+    ),
+    Section(
+        id="mcp-gateway",
+        title="MCP gateway panel",
+        where="MCP gateway",
+        href="/admin/mcp",
+        intro=(
+            "The MCP gateway (beta) has a panel of its own, /admin/mcp, beside the LLM gateway's /admin: its "
+            "lights and cards, and the MCP servers registered behind it. Accounts, sign-in and the audit log "
+            "are shared by the two gateways and stay on /admin."
+        ),
+        entries=(
+            Entry(
+                id="mcp-data-sources",
+                name="MCP data sources: adding a server behind the MCP gateway",
+                keys=("mcp_servers.toml (CONFIG_DIR)", "MCP_GATEWAY_ENABLED (.env)", "KEYCLOAK_CLIENT_SECRET (.env)",
+                      "MCP_CA_FILE (.env)"),
+                default="no file: no server",
+                what=(
+                    "The MCP gateway (beta) stands in front of the MCP servers of other applications. Which ones "
+                    "is a file, mcp_servers.toml beside config.toml: one [servers.<id>] entry per server, with "
+                    "its address (url) and the application's Keycloak client id (audience). The id is the prefix "
+                    "of its tools (app-a__search_orders). A person finds and calls a server's tools only while "
+                    "they hold a role of that Keycloak client (any role, or one of the entry's roles list). The "
+                    "file is read again when it changes, without a restart; it is edited by hand or on the "
+                    "MCP servers card. Both cards are on the admin's MCP gateway panel (/admin/mcp), a page of "
+                    "its own beside the LLM gateway's /admin: MCP data sources shows what is registered, whether "
+                    "each server answers, and the line a model is told about it."
+                ),
+                why=(
+                    "A server is added one at a time and tried before people rely on it: register it switched "
+                    "off, press Test on the MCP servers card (or run the MCP preflight script with --token FILE "
+                    "--source <id>), which exchanges a real token and reads the server's tools without calling "
+                    "any, then switch it on and see its light turn green."
+                ),
+                tradeoffs=(
+                    "What a server is sent is a token Keycloak exchanged for that application and that person, "
+                    "never the person's own token and never a key: the server decides what the person may see, "
+                    "as it does for its own users. So KEYCLOAK_CLIENT_SECRET must be set, and the application's "
+                    "roles must be in the gateway's token (docs/mcp-gateway/keycloak.md).",
+                    "The gateway connects only to the addresses in this file. A file with a mistake in it is not "
+                    "taken into use: the last good one stays, and the card says what is wrong.",
+                    "The light is the background status check: one request without a token, of which only the "
+                    "status is read. A server that asks for a token is one that is there. It does not prove that "
+                    "the server accepts the exchanged token: the first search does, and the script.",
+                    "A server's tools are read with the token of whoever searches, about every ten minutes a "
+                    "worker, and kept for everyone who may use it: a server must list the same tools to everyone. "
+                    "What a worker has seen of a server (its tools, its last call) is that worker's own.",
+                    "A call is sent once. After a timeout it is not sent again (the tool may have run); a server "
+                    "that fails five times in a row is left alone for 30 seconds, and the other sources go on.",
+                    "A server must answer each request with one JSON body, hold no session, and have a "
+                    "certificate the gateway trusts (MCP_CA_FILE names a company CA; without it the one given "
+                    "for Keycloak is used). docs/mcp-gateway/downstream.md is the contract for its team.",
+                    "Nothing of a call is kept but who called which tool and whether it worked, in the gateway's "
+                    "log: never the arguments or the result.",
+                ),
+            ),
+            Entry(
+                id="mcp-servers",
+                name="MCP servers: registering, testing and switching one on",
+                keys=("mcp_servers.toml (CONFIG_DIR)",),
+                default="no file: no server",
+                what=(
+                    "The MCP servers card, on the admin's MCP gateway panel (/admin/mcp), edits the registry "
+                    "file. Add server opens a window "
+                    "with three things to fill: an ID (a short name you choose, such as orders: the server's "
+                    "tools are named orders__<tool>, and the log and the Status tab call it by this), the "
+                    "address of its MCP endpoint, and the application's Keycloak client ID (the client the "
+                    "gateway asks Keycloak for a token for, and whose roles decide who is offered the server). "
+                    "The rest is optional: a title and a description (what a model reads of the source; empty, "
+                    "the server's own words are used), keywords (more words the tool search finds it by, such "
+                    "as what people call it in Chinese when the server describes itself in English), roles "
+                    "(only people holding one of these roles of the application's client; empty, any role of "
+                    "it) and the time a call may take. A row's buttons edit an entry, switch it on or off and "
+                    "remove it. Test tries one server now: its "
+                    "address without a token, and, when your own sign-in holds a role of the application's "
+                    "client, the token exchange at Keycloak and the server's tool list with the exchanged token."
+                ),
+                why=(
+                    "So that a server is added without a shell on the gateway's host, one at a time: registered "
+                    "switched off, tested, and only then offered to people. While an entry is off nobody is "
+                    "offered it and nothing is sent to it, but Test still tries it."
+                ),
+                tradeoffs=(
+                    "Test never calls a tool: a tool may write. It proves the address, Keycloak's exchange and "
+                    "the tool list for you, not that every person's role is set up, nor that a tool works.",
+                    "Test runs with your own sign-in. Without a role of the application's client the gateway "
+                    "would not offer you the server, so nothing is asked in your name and only the address is "
+                    "checked; the preflight script with the token of someone who holds a role proves the rest.",
+                    "A test by exchange leaves a token exchange in your name in Keycloak's events, as a call "
+                    "from an MCP client would.",
+                    "A server is tested by its id, with the address the registry holds: the page never "
+                    "connects to an address typed into a request. Save first, then test.",
+                    "The page writes the whole file again, so comments in it are not kept. It starts from the "
+                    "file on disk: one that does not validate (a hand edit gone wrong) is not overwritten, and "
+                    "the card says what to correct.",
+                    "What Keycloak needs per server: the application's client with a role, that client's roles "
+                    "in the scope of the gateway's tokens, the role given to each person, and an application "
+                    "that checks a token's aud rather than its azp (docs/mcp-gateway/keycloak.md).",
+                    "Every change and every test is in the audit log.",
+                    "On the panel's MCP gateway card, a token exchange Keycloak refuses for one application (the "
+                    "person has no role in it) is shown as answered, not as failing: only Keycloak not being "
+                    "reached, or refusing the gateway's own client or secret, is a connection that does not work.",
                 ),
             ),
         ),

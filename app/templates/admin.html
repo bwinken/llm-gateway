@@ -18,6 +18,11 @@
     .gw-grant-waive.is-on   { background: rgb(var(--gw-ag) / 0.15);  border-color: rgb(var(--gw-ag) / 0.4);  color: rgb(var(--gw-ag)); }
     .gw-grant-overflow.is-on { background: rgb(var(--gw-ab) / 0.14); border-color: rgb(var(--gw-ab) / 0.4);  color: rgb(var(--gw-ab)); }
     .gw-grant-onbehalf.is-on { background: rgb(var(--gw-aa) / 0.14); border-color: rgb(var(--gw-aa) / 0.4);  color: rgb(var(--gw-aa)); }
+    /* Not in force: a service account that acts for its users (its own limit, cap, access and waiver are never read). */
+    .gw-grant.is-idle, .gw-grant.is-idle.is-on { background: transparent; border-color: rgb(var(--gw-t1) / 0.12); color: rgb(var(--gw-t4)); text-decoration: line-through; cursor: not-allowed; opacity: .75; }
+    [data-ud-idle] input:disabled { color: rgb(var(--gw-t4)); text-decoration: line-through; cursor: not-allowed; opacity: .75; }
+    .ud-idle-note { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; font-size: .75rem; line-height: 1.45; color: rgb(var(--gw-t2)); background: rgb(var(--gw-aa) / 0.1); border: 1px solid rgb(var(--gw-aa) / 0.35); }
+    .ud-idle-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; font-weight: 600; letter-spacing: 0; text-transform: none; color: rgb(var(--gw-aa)); background: rgb(var(--gw-aa) / 0.12); }
     .sa-chip { display: inline-flex; align-items: baseline; gap: .375rem; padding: .3rem .65rem; border-radius: .5rem;
                border: 1px solid rgb(var(--gw-t1) / 0.06); background: rgb(var(--gw-t1) / 0.02); font-size: .75rem; color: rgb(var(--gw-t2)); }
     .sa-chip:hover { border-color: rgb(var(--gw-ab) / 0.35); }
@@ -75,6 +80,7 @@
     .um-chip-waive    { background: rgb(var(--gw-ag) / 0.15);  border-color: rgb(var(--gw-ag) / 0.4);  color: rgb(var(--gw-ag)); }
     .um-chip-overflow { background: rgb(var(--gw-ab) / 0.14);  border-color: rgb(var(--gw-ab) / 0.4);  color: rgb(var(--gw-ab)); }
     .um-chip-onbehalf { background: rgb(var(--gw-aa) / 0.14);  border-color: rgb(var(--gw-aa) / 0.4);  color: rgb(var(--gw-aa)); }
+    .um-chip.um-chip-idle { background: transparent; border-color: rgb(var(--gw-t1) / 0.12); color: rgb(var(--gw-t4)); text-decoration: line-through; }
     /* The bar that changes the ticked accounts: floats at the foot of the
        table while any row is ticked. */
     .um-bulk { position: sticky; bottom: 14px; z-index: 20; margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
@@ -135,7 +141,7 @@
 
 {# ── Needs attention: anomalies, servers, budgets — what to act on first ── #}
 {% set n_crit = anomalies|selectattr('severity', 'equalto', 'critical')|list|length + system_status.down|length + budget_pressure|selectattr('percent', 'ge', 100)|list|length %}
-{% set n_attention = anomalies|length + system_status.down|length + system_status.queueing|length + budget_pressure|length + client_rule_attention|length + owner_review|length + leavers.pending|length + (1 if leavers.problem else 0) + leavers.notes|length + (1 if idle_keys.people_count else 0) + (1 if idle_keys.service_count else 0) + (1 if idle_keys.problem else 0) + idle_keys.notes|length %}
+{% set n_attention = anomalies|length + system_status.down|length + system_status.queueing|length + budget_pressure|length + client_rule_attention|length + owner_review|length + leavers.pending|length + (1 if leavers.problem else 0) + leavers.notes|length + health.problems|length + (1 if idle_keys.people_count else 0) + (1 if idle_keys.service_count else 0) + (1 if idle_keys.problem else 0) + idle_keys.notes|length %}
 {# A one-line strip on every tab; it opens to the details. Open by default
    on Overview, folded on the other tabs (see the script below), so the tab
    bar and the tab's own content are on screen when the page opens. #}
@@ -163,6 +169,7 @@
             {% if leavers.pending %}<span class="gw-att-chip gw-att-warn">{{ leavers.pending|length }} sign-in{{ '' if leavers.pending|length == 1 else 's' }} disabled, account still active</span>{% endif %}
             {% if leavers.problem %}<span class="gw-att-chip gw-att-warn">leaver check not working</span>{% endif %}
             {% if leavers.notes %}<span class="gw-att-chip gw-att-warn">leaver check: {{ leavers.notes|length }} to read</span>{% endif %}
+            {% if health.problems %}<span class="gw-att-chip gw-att-warn">{{ health.problems|length }} system status item{{ '' if health.problems|length == 1 else 's' }}</span>{% endif %}
             {% if idle_keys.people_count %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">{{ idle_keys.people_count }} unused API key{{ '' if idle_keys.people_count == 1 else 's' }}</span>{% endif %}
             {% if idle_keys.service_count %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">{{ idle_keys.service_count }} unused service account key{{ '' if idle_keys.service_count == 1 else 's' }}</span>{% endif %}
             {% if idle_keys.problem %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">unused-key check not working</span>{% endif %}
@@ -293,6 +300,22 @@
                     title="Key last used: {{ a.key_last_used_label or 'never' }}"><span class="font-mono">{{ a.username }}</span>{% if a.display_name and a.display_name != a.username %} {{ a.display_name }}{% endif %}{% if a.org_code %} ({{ a.org_code }}){% endif %} · since {{ a.since_label[:10] }}</button>
             {% endfor %}
         </div>
+    </div>
+    {% endif %}
+    {# What the Status tab found that is the same on every worker: a job that failed or stopped, a schema behind the code, a setting that cannot work #}
+    {% if health.problems %}
+    <div id="statusAttention" class="p-4" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-t3 gw-tip gw-tip-wide"
+                  data-tip="What the Status tab found that does not depend on which worker drew this page: a background job that failed or stopped running, a database schema that does not match the code, a setting in .env that cannot work as written. Each stays here until its cause is gone. What one worker alone has seen (a failed request, a server it does not reach) is on the Status tab.">System status</span>
+            <span class="ml-auto flex items-center gap-3 text-[11px] whitespace-nowrap">
+                <button type="button" class="text-ab hover:underline" onclick="gwAdminReveal('status-summary')">Open the Status tab</button>
+            </span>
+        </div>
+        {% for problem in health.problems %}
+        <button type="button" class="block text-left text-xs text-aa mb-1 hover:underline" data-status-problem
+                onclick="gwAdminReveal('{{ problem.card }}')">{{ problem.text }}</button>
+        {% endfor %}
     </div>
     {% endif %}
     {# API keys nobody has used for UNUSED_KEY_DAYS (the unused-key job): people's are replaced in enforce, service accounts' only listed #}
@@ -817,6 +840,11 @@ function submitExportCsv() {
 }
 </script>
 
+</div>
+
+<div data-panel="status">
+{# ── Status: everything the gateway depends on, read-only (app/services/system_status.py) ── #}
+{% include "_admin_status.html" %}
 </div>
 
 <div data-panel="users">
@@ -2482,27 +2510,6 @@ function submitExportCsv() {
         if (e.key === 'Escape' && !document.getElementById('keyModal').classList.contains('hidden')) closeKeyModal();
     });
 
-    /* ── POST helper: Accept: application/json, error detail as the message ── */
-    function gwPost(url, body) {
-        return fetch(url, {
-            method: 'POST',
-            headers: { 'Accept': 'application/json' },
-            body: body,
-            credentials: 'same-origin'
-        }).then(function(resp) {
-            return resp.text().then(function(text) {
-                var data = null;
-                try { data = text ? JSON.parse(text) : {}; } catch (e) {}
-                if (!resp.ok) {
-                    var detail = data && data.detail;
-                    if (detail && typeof detail !== 'string') detail = JSON.stringify(detail);
-                    throw new Error(detail || ('HTTP ' + resp.status));
-                }
-                return data || {};
-            });
-        });
-    }
-
     /* ── Users tab: Users / Apps panels ──
        The panels come from _admin_user_table.html. Search, sort, filter and
        paging fetch GET /admin/user-table (same query parameters as /admin)
@@ -3013,8 +3020,8 @@ function submitExportCsv() {
                        title: ['Always on-prem — click to allow cloud overflow', 'May be served by the cloud while on-prem is congested — click to keep this account on-prem'] },
             onbehalf: { key: 'acts_for_users',
                        ask: function(n, on) { return n + ': ' + (on
-                           ? 'stop acting for its users? Its requests are its own again, on its own daily limit, and X-On-Behalf-Of is ignored.'
-                           : 'make it act for its users? Every request must then name a user in X-On-Behalf-Of and is billed to that user: whoever holds this key can spend any user\'s daily budget. Requests without the header are refused.'); },
+                           ? 'stop acting for its users? Its requests are its own again, on its own daily limit, cloud cap and Azure / AWS access, and X-On-Behalf-Of is ignored.'
+                           : 'make it act for its users? Every request must then name a user in X-On-Behalf-Of and is billed to that user: whoever holds this key can spend any user\'s daily budget. Requests without the header are refused. Its own daily limit, cloud cap, Azure / AWS access and concurrency waiver are then not in force: each user\'s own applies.'); },
                        title: ['Requests are its own — click to make it act for its users (X-On-Behalf-Of)', 'Every request names its user in X-On-Behalf-Of and is billed to that user — click to turn off'] }
         };
 
@@ -3071,7 +3078,13 @@ function submitExportCsv() {
         function apply(form, action, data) {
             var box = host(form), name = box.dataset.username, kind = box.dataset.umKind || um.kind();
             um.load(kind);   // the row behind the drawer
-            if (TOGGLE[action]) return paintToggle(form, action, !!data[TOGGLE[action].key]);
+            if (TOGGLE[action]) {
+                paintToggle(form, action, !!data[TOGGLE[action].key]);
+                // Acting for its users decides whether the account's own limits and access are in force:
+                // read the drawer again, so they are greyed out (or back).
+                if (action === 'onbehalf' && document.body.contains(box)) window.gwOpenAccount(box.dataset.udUser, null, true);
+                return;
+            }
             if (action === 'disable') return paintDisabled(form, !!data.is_disabled);
             if (action === 'delete') {
                 gwToast(name + ' deleted.', 'ok');

@@ -160,6 +160,18 @@
     gw:path "/admin/guide" ;
     rdfs:label "GET /admin/guide" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/mcp-servers/card> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-servers/card" ;
+    rdfs:label "GET /admin/mcp-servers/card" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/mcp> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp" ;
+    rdfs:label "GET /admin/mcp" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/model-changes/%7Bchange_id%7D/mail-preview> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.clients ;
     gw:onSurface gw:AdminPanel ;
@@ -537,6 +549,30 @@
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/ip-allowlist" ;
     rdfs:label "POST /admin/ip-allowlist" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/delete> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-servers/{server_id}/delete" ;
+    rdfs:label "POST /admin/mcp-servers/{server_id}/delete" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/enabled> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-servers/{server_id}/enabled" ;
+    rdfs:label "POST /admin/mcp-servers/{server_id}/enabled" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/test> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-servers/{server_id}/test" ;
+    rdfs:label "POST /admin/mcp-servers/{server_id}/test" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-servers" ;
+    rdfs:label "POST /admin/mcp-servers" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/model-changes/%7Bchange_id%7D/mail> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.clients ;
@@ -1109,9 +1145,9 @@ gw:McpMethod gw:implementedIn gw:mod.app.routers.mcp_api , gw:mod.app.services.m
 
 gw:McpProtocolVersion gw:implementedIn gw:mod.app.services.mcp_gateway .
 
-gw:McpSource gw:implementedIn gw:mod.app.services.mcp_gateway .
+gw:McpSource gw:implementedIn gw:mod.app.routers.admin.mcp_panel , gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_servers .
 
-gw:McpSourceTool gw:implementedIn gw:mod.app.services.mcp_gateway .
+gw:McpSourceTool gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway .
 
 gw:McpTool gw:implementedIn gw:mod.app.services.mcp_gateway .
 
@@ -1178,6 +1214,9 @@ gw:SsoSignIn gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.keycloak .
 gw:StandIn gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
     gw:implementedIn gw:mod.app.services.model_fallback , gw:mod.app.services.vllm_proxy .
 
+gw:StatusCheck gw:implementedIn gw:mod.app.services.status_probe , gw:mod.app.services.system_status ;
+    gw:inTable gw:table.status_probes .
+
 gw:Surface gw:implementedIn gw:pkg.app.routers .
 
 gw:Table gw:implementedIn gw:mod.app.models.schema .
@@ -1185,7 +1224,7 @@ gw:Table gw:implementedIn gw:mod.app.models.schema .
 gw:Tier gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/settings> ;
     gw:implementedIn gw:mod.app.services.client_rules , gw:mod.app.services.client_settings , gw:mod.app.services.model_changes .
 
-gw:TokenExchange gw:implementedIn gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_preflight .
+gw:TokenExchange gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_preflight .
 
 gw:UnusedKeyReplacement gw:implementedIn gw:mod.app.services.unused_keys ;
     gw:inTable gw:table.users .
@@ -1329,6 +1368,10 @@ gw:job.cloud_overflow a gw:ScheduledJob , owl:NamedIndividual ;
 gw:job.offboarding a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/offboarding.py" ;
     rdfs:label "offboarding" .
+
+gw:job.status_probe a gw:ScheduledJob , owl:NamedIndividual ;
+    gw:code "app/services/status_probe.py" ;
+    rdfs:label "status_probe" .
 
 gw:job.unused_keys a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/unused_keys.py" ;
@@ -1495,6 +1538,11 @@ gw:mod.app.routers.admin.guide a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers.admin ;
     gw:path "app/routers/admin/guide.py" ;
     rdfs:label "app/routers/admin/guide.py" .
+
+gw:mod.app.routers.admin.mcp_panel a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers.admin ;
+    gw:path "app/routers/admin/mcp_panel.py" ;
+    rdfs:label "app/routers/admin/mcp_panel.py" .
 
 gw:mod.app.routers.admin.model_config a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers.admin ;
@@ -1726,6 +1774,11 @@ gw:mod.app.services.mailer a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/mailer.py" ;
     rdfs:label "app/services/mailer.py" .
 
+gw:mod.app.services.mcp_downstream a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_downstream.py" ;
+    rdfs:label "app/services/mcp_downstream.py" .
+
 gw:mod.app.services.mcp_gateway a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_gateway.py" ;
@@ -1735,6 +1788,11 @@ gw:mod.app.services.mcp_preflight a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_preflight.py" ;
     rdfs:label "app/services/mcp_preflight.py" .
+
+gw:mod.app.services.mcp_servers a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_servers.py" ;
+    rdfs:label "app/services/mcp_servers.py" .
 
 gw:mod.app.services.metrics a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
@@ -1825,6 +1883,16 @@ gw:mod.app.services.stats a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/stats.py" ;
     rdfs:label "app/services/stats.py" .
+
+gw:mod.app.services.status_probe a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/status_probe.py" ;
+    rdfs:label "app/services/status_probe.py" .
+
+gw:mod.app.services.system_status a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/system_status.py" ;
+    rdfs:label "app/services/system_status.py" .
 
 gw:mod.app.services.unused_keys a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
@@ -2020,6 +2088,10 @@ gw:table.report_schedules a gw:Table , owl:NamedIndividual ;
 gw:table.scheduled_jobs a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;
     rdfs:label "scheduled_jobs" .
+
+gw:table.status_probes a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "status_probes" .
 
 gw:table.usage_daily a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;

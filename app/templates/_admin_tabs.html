@@ -1,4 +1,4 @@
-{# The admin panel's side navigation, shared by /admin, /admin/models and /admin/guide
+{# The admin's side navigation, shared by /admin, /admin/models, /admin/guide and /admin/mcp
    (base.html's gwSideNav and its .gw-shell / .gw-side-* styles). The page puts it first
    inside <div class="gw-shell">, and its own content in <div class="gw-shell-main">.
 
@@ -12,18 +12,25 @@
 
    Badges render only where their data exists (the /admin context).
 
+   The admin has two panels, and the two links at the top switch between them: the
+   LLM gateway's (/admin with Models; everything above) and the MCP gateway's
+   (/admin/mcp, admin_section = 'mcp'), a page of its own whose parts are listed as
+   jumps (admin_nav.MCP_SECTIONS). The Guide is shared by both.
+
    The quick search (the Search item, Ctrl+K) is on all three pages: sections,
    accounts, models, Guide entries, from one list (app/services/admin_nav.py, the
    admin_nav_index global). gwAdminReveal(id) is the one way to jump to an element of
    /admin: it switches tab, unfolds the card, opens a <details> and scrolls. #}
 {# admin_section: 'guide' on /admin/guide; otherwise a page that is not /admin is Models. #}
 {% set guide_active = admin_section is defined and admin_section == 'guide' %}
-{% set models_active = not on_admin_page and not guide_active %}
+{% set mcp_active = admin_section is defined and admin_section == 'mcp' %}
+{% set models_active = not on_admin_page and not guide_active and not mcp_active %}
 {% set nav_index = admin_nav_index() %}
 {# Folded to its icons before the page is drawn, when that is what this browser chose. #}
 <script>try { if (localStorage.getItem('gw-side') === 'rail') document.currentScript.parentNode.classList.add('gw-shell-rail'); } catch (e) {}</script>
 {% set tab_icons = {
     'overview': '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+    'status': '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
     'users': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
     'clients': '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9l2.5 2L7 13M12 13h4"/>',
     'security': '<path d="M12 3l8 3v5.5c0 4.7-3.4 8.4-8 9.5-4.6-1.1-8-4.8-8-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
@@ -44,8 +51,33 @@
         <span class="gw-side-label">Search</span>
         <kbd class="gw-pal-kbd">Ctrl K</kbd>
     </button>
+    {# The two panels of the admin: which gateway is being looked at #}
+    <div class="gw-side-panels" role="group" aria-label="Which gateway">
+        <a class="gw-side-link {{ 'gw-side-panel-on' if not mcp_active }}" href="/admin" data-admin-panel="llm"{% if not mcp_active %} aria-current="true"{% endif %}>
+            {{ icon('<path d="M12 3l8.5 4.5L12 12 3.5 7.5z"/><path d="M3.5 12L12 16.5 20.5 12M3.5 16.5L12 21l8.5-4.5"/>') }}
+            <span class="gw-side-label">LLM gateway</span>
+        </a>
+        <a class="gw-side-link {{ 'gw-side-panel-on' if mcp_active }}" href="/admin/mcp" data-admin-panel="mcp"{% if mcp_active %} aria-current="true"{% endif %}>
+            {{ icon('<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-3.9M8.3 13l7.4 3.9"/>') }}
+            <span class="gw-side-label">MCP gateway</span>
+            {% if mcp_attention is defined and mcp_attention %}<span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Rows of the MCP gateway panel that need a look, as the worker that drew this page sees them">{{ mcp_attention }} to look at</span>{% endif %}
+        </a>
+    </div>
     <nav id="adminTabs" class="gw-side-nav mt-2" role="tablist" aria-orientation="vertical">
-        {% for name, label in [('overview', 'Overview'), ('users', 'Users'), ('clients', 'Clients'), ('security', 'Security'), ('limits', 'Limits'), ('settings', 'Settings')] %}
+        {% if mcp_active %}
+        <div class="gw-side-group gw-side-open">
+            <a class="gw-side-tab gw-tab-on" href="/admin/mcp" role="tab" aria-selected="true">
+                {{ icon('<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>') }}
+                <span class="gw-side-label">Status and servers</span>
+            </a>
+            <div class="gw-side-subs">
+                {% for s in nav_index.sections if s.tab == 'mcp' %}
+                <button type="button" class="gw-side-sub" data-jump="{{ s.id }}">{{ s.title }}</button>
+                {% endfor %}
+            </div>
+        </div>
+        {% else %}
+        {% for name, label in [('overview', 'Overview'), ('status', 'Status'), ('users', 'Users'), ('clients', 'Clients'), ('security', 'Security'), ('limits', 'Limits'), ('settings', 'Settings')] %}
         <div class="gw-side-group" data-side-group="{{ name }}">
             {% if on_admin_page %}
             <button type="button" class="gw-side-tab" data-tab="{{ name }}" role="tab">
@@ -59,6 +91,8 @@
                     {% if n_blocked %}<span class="gw-tab-count gw-tab-count-crit gw-tip" data-tip="Accounts that hit their daily limit today">{{ n_blocked }} blocked</span>
                     {% elif budget_pressure %}<span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Accounts above 90% of their daily limit">{{ budget_pressure|length }} near limit</span>
                     {% else %}<span class="gw-tab-count">{{ user_total + app_total }}</span>{% endif %}
+                {% elif name == 'status' and health is defined and health.attention %}
+                    <span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Rows on the Status tab that need a look, as the worker that drew this page sees them">{{ health.attention }} to look at</span>
                 {% elif name == 'clients' and client_rule_attention is defined and client_rule_attention %}
                     <span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Client rules with accounts violating them in the last {{ client_rule_days }} days">{{ client_rule_attention|length }} violated</span>
                 {% elif name == 'security' and ip_allowlist is defined and ip_allowlist and ip_allowlist.mode != 'off' %}
@@ -79,7 +113,9 @@
             {% endif %}
         </div>
         {% endfor %}
+        {% endif %}
         <div class="gw-side-rule" role="presentation"></div>
+        {% if not mcp_active %}
         <div class="gw-side-group">
             <a class="gw-side-tab {{ 'gw-tab-on' if models_active }}" href="/admin/models" role="tab"
                aria-selected="{{ 'true' if models_active else 'false' }}">
@@ -88,6 +124,7 @@
                 {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="Opens the model configuration editor (routing, pricing, fallbacks)">config</span>{% endif %}
             </a>
         </div>
+        {% endif %}
         <div class="gw-side-group {{ 'gw-side-open' if guide_active }}">
             <a class="gw-side-tab {{ 'gw-tab-on' if guide_active }}" href="/admin/guide" role="tab"
                aria-selected="{{ 'true' if guide_active else 'false' }}">
@@ -114,6 +151,9 @@
     /* ── The admin menu's own parts ── */
     .gw-side-rule { height: 1px; margin: 8px 12px; background: rgb(var(--gw-n4)); }
     .gw-side-search .gw-pal-kbd { margin-left: auto; }
+    /* The two panels (LLM gateway, MCP gateway): the one being looked at is filled. */
+    .gw-side-panels { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-bottom: 8px; border-bottom: 1px solid rgb(var(--gw-n4)); }
+    .gw-side-panel-on, .gw-side-panel-on:hover { color: rgb(var(--gw-ab)); background: rgb(var(--gw-ab) / 0.10); font-weight: 600; }
     .gw-side-sub.is-folded { font-style: italic; opacity: 0.7; }
     .gw-side-foldall { font-size: 12px; color: rgb(var(--gw-t4)); }
     @media (min-width: 1024px) { .gw-shell-rail .gw-side-search .gw-pal-kbd { display: none; } }
@@ -179,6 +219,7 @@
     var INDEX = JSON.parse(document.getElementById('adminNavIndex').textContent);
     var ON_ADMIN = {{ 'true' if on_admin_page else 'false' }};
     var ON_MODELS = {{ 'true' if models_active else 'false' }};
+    var ON_MCP = {{ 'true' if mcp_active else 'false' }};
     var bar = document.getElementById('adminTabs');
 
     function store(kind, key, value) {
@@ -195,6 +236,11 @@
     var CHEVRON = function (d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>'; };
     var CHEVRON_UP = CHEVRON('M6 15l6-6 6 6'), CHEVRON_DOWN = CHEVRON('M6 9l6 6 6-6');
     function foldedIds() { try { return JSON.parse(store('local', FOLD_KEY) || '[]'); } catch (e) { return []; } }
+    // A card that starts folded (data-fold-default: the Status tab's details) is remembered the
+    // other way round, by the ones opened.
+    var OPEN_KEY = 'adminOpened';
+    function openedIds() { try { return JSON.parse(store('local', OPEN_KEY) || '[]'); } catch (e) { return []; } }
+    function foldsByDefault(card) { return !!card && card.hasAttribute('data-fold-default'); }
     function setFolded(card, on, keep) {
         if (!card || !card.querySelector(':scope > .gw-fold-bar')) return;
         if (card.classList.contains('gw-folded') === on) return;
@@ -202,9 +248,10 @@
         var btn = card.querySelector('.gw-fold-btn');
         if (btn) btn.setAttribute('aria-expanded', on ? 'false' : 'true');
         if (keep !== false) {
-            var ids = foldedIds().filter(function (id) { return id !== card.id; });
-            if (on) ids.push(card.id);
-            store('local', FOLD_KEY, JSON.stringify(ids));
+            var byDefault = foldsByDefault(card);
+            var ids = (byDefault ? openedIds() : foldedIds()).filter(function (id) { return id !== card.id; });
+            if (on !== byDefault) ids.push(card.id);
+            store('local', byDefault ? OPEN_KEY : FOLD_KEY, JSON.stringify(ids));
         }
         if (!on) window.dispatchEvent(new Event('resize'));  // charts drawn while hidden have no size
         paintChips();
@@ -220,7 +267,9 @@
             var tab = bar.querySelector('[data-tab="' + panel.dataset.panel + '"]');
             if (tab) tab.click();
         }
-        setFolded(el.closest('[data-section]'), false);
+        // A jump shows the card; one that starts folded is folded again at the next visit.
+        var section = el.closest('[data-section]');
+        setFolded(section, false, foldsByDefault(section) ? false : undefined);
         for (var d = el; d; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
         el.style.scrollMarginTop = '80px';
         requestAnimationFrame(function () {
@@ -256,7 +305,7 @@
             tabSections(all.dataset.foldAll).forEach(function (s) { if (s.fold) setFolded(document.getElementById(s.id), fold); });
         });
         document.addEventListener('DOMContentLoaded', function () {
-            var stored = foldedIds();
+            var stored = foldedIds(), opened = openedIds();
             INDEX.sections.forEach(function (s) {
                 var card = document.getElementById(s.id), h = card && card.querySelector('h2');
                 if (!s.fold || !h) return;
@@ -276,7 +325,7 @@
                 line.appendChild(name); line.appendChild(more);
                 line.addEventListener('click', function () { setFolded(card, false); });
                 card.insertBefore(line, card.firstChild);
-                if (stored.indexOf(s.id) !== -1) setFolded(card, true, false);
+                if (foldsByDefault(card) ? opened.indexOf(s.id) === -1 : stored.indexOf(s.id) !== -1) setFolded(card, true, false);
             });
             // A jump asked for on another page (the quick search on Models or Guide).
             var goto = store('session', 'adminGoto'), account = store('session', 'adminOpenAccount');
@@ -286,9 +335,16 @@
             paintChips();
         });
     } else {
-        // Models and Guide: the menu's items are links; only the fold toggle and, on the
-        // Guide, its sections (plain jumps) are the script's.
+        // Models, Guide and the MCP gateway panel: the menu's items are links; only the
+        // fold toggle and, on the Guide and the MCP panel, the page's parts (plain jumps)
+        // are the script's.
         gwSideNav('adminTabs', null, null);
+        if (ON_MCP) document.addEventListener('DOMContentLoaded', function () {
+            // A jump asked for on another page (the quick search, a link on /admin).
+            var goto = store('session', 'adminGoto');
+            store('session', 'adminGoto', null);
+            if (goto) setTimeout(function () { window.gwAdminReveal(goto); }, 80);
+        });
     }
 
     /* ── Quick search ── */
@@ -442,9 +498,11 @@
     function go(item) {
         close();
         if (item.kind === 'section') {
-            if (ON_ADMIN) return void window.gwAdminReveal(item.data.id);
+            // A part of the MCP gateway panel is on its own page.
+            var there = item.data.tab === 'mcp' ? ON_MCP : ON_ADMIN;
+            if (there) return void window.gwAdminReveal(item.data.id);
             store('session', 'adminGoto', item.data.id);
-            location.href = '/admin#' + item.data.tab;
+            location.href = item.data.tab === 'mcp' ? '/admin/mcp' : '/admin#' + item.data.tab;
         } else if (item.kind === 'account') {
             if (ON_ADMIN && window.gwOpenAccount) return void window.gwOpenAccount(item.data.id, null);
             store('session', 'adminOpenAccount', String(item.data.id));

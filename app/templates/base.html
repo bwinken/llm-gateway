@@ -227,6 +227,27 @@
         var n = Number(amount) || 0;
         return '$' + n.toFixed(n > 0 && n < 0.01 ? 4 : 2);
     };
+    /* ── POST helper of the admin pages' in-place actions: Accept: application/json, the error's detail as the message ── */
+    window.gwPost = function (url, body) {
+        return fetch(url, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json' },
+            body: body,
+            credentials: 'same-origin'
+        }).then(function(resp) {
+            return resp.text().then(function(text) {
+                var data = null;
+                try { data = text ? JSON.parse(text) : {}; } catch (e) {}
+                if (!resp.ok) {
+                    var detail = data && data.detail;
+                    if (detail && typeof detail !== 'string') detail = JSON.stringify(detail);
+                    throw new Error(detail || ('HTTP ' + resp.status));
+                }
+                return data || {};
+            });
+        });
+    };
+
     window.gwToast = function (message, kind) {
         var box = document.getElementById('gwToasts');
         if (!box) {
@@ -515,6 +536,15 @@
         /* ── Status ── */
         .gw-dot-on { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--gw-ag)); }
         .gw-dot-off { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--gw-ar)); }
+        /* A status light of the admin's status pages: one per thing depended on. The state is also its shape
+           (a ring for "on, not seen working yet") and its label, never the colour alone. */
+        .gw-light { display: inline-block; width: 14px; height: 14px; padding: 0; border-radius: 9999px; flex: none;
+            border: 2px solid transparent; background: rgb(var(--gw-t4) / 0.35); }
+        button.gw-light { cursor: pointer; }
+        .gw-light[data-state="ok"] { background: rgb(var(--gw-ag)); }
+        .gw-light[data-state="attention"] { background: rgb(var(--gw-ar)); box-shadow: 0 0 0 3px rgb(var(--gw-ar) / 0.22); }
+        .gw-light[data-state="idle"] { background: transparent; border-color: rgb(var(--gw-t4)); }
+        button.gw-light:hover, button.gw-light:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 2px; }
 
         /* ── Animations ── */
         @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -526,6 +556,7 @@
 
         /* ── Tooltip: dark on the light theme, light on the dark one ── */
         .gw-tip { cursor: help; }
+        .gw-tip-lines { cursor: pointer; }   /* a status light: its tooltip keeps its lines (.gw-tipbox.lines) */
         .gw-tipbox {
             position: fixed; z-index: 9999; pointer-events: none;
             padding: 6px 10px; border-radius: 6px; font-size: 12px; font-weight: 400; line-height: 1.45;
@@ -535,6 +566,8 @@
         }
         .gw-tipbox.show { opacity: 1; }
         .gw-tipbox.wide { white-space: normal; width: 240px; text-align: center; }
+        /* Several lines, as written in data-tip (a status light's: what it is, its state, what is known) */
+        .gw-tipbox.lines { white-space: pre-line; width: 340px; max-width: 90vw; text-align: left; }
 
         /* ── Page tabs (dashboard / admin) — sticky under the fixed navbar ── */
         .gw-tabs {
@@ -824,7 +857,7 @@
         var el = e.target && e.target.closest ? e.target.closest('.gw-tip') : null;
         if (!el || !el.dataset.tip) return;
         box.textContent = el.dataset.tip;
-        box.className = 'gw-tipbox' + (el.classList.contains('gw-tip-wide') ? ' wide' : '');
+        box.className = 'gw-tipbox' + (el.classList.contains('gw-tip-wide') ? ' wide' : '') + (el.classList.contains('gw-tip-lines') ? ' lines' : '');
         var r = el.getBoundingClientRect();
         box.style.left = '0'; box.style.top = '0'; box.classList.add('show');
         var bw = box.offsetWidth, bh = box.offsetHeight;

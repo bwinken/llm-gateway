@@ -48,6 +48,16 @@ gw:q.operations.jobs a owl:NamedIndividual , gw:Concern ;
     gw:answeredAt "GET /admin" ;
     gw:answeredBy "scripts/rollup_usage_daily.py" .
 
+gw:q.operations.dependencies a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.operations ;
+    rdfs:label "Is everything the gateway depends on there and answering: Keycloak, Langfuse, the guard server, the cloud backends?"@en ,
+        "gateway 依賴的東西都在、都有回應嗎：Keycloak、Langfuse、guard 伺服器、雲端後端？"@zh-TW ;
+    gw:involves gw:StatusCheck , gw:ScheduledJob ;
+    gw:answeredAt "GET /admin" ;
+    gw:answeredBy "docs/architecture.md" ;
+    gw:caution "The Status tab's lights. The page asks no service anything: a background job makes one read per service every 5 minutes (STATUS_PROBE_INTERVAL_S, 0 = off). A green light says the service answered that read; the scripts each row names prove a connection from end to end."@en ,
+        "Status 分頁上的燈號。頁面本身不會去問任何服務：背景工作每 5 分鐘對每個服務做一次讀取（STATUS_PROBE_INTERVAL_S，0 = 關）。綠燈代表服務回應了那次讀取；要從頭到尾證明一條連線，用每一列寫的腳本。"@zh-TW .
+
 gw:q.operations.metrics a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.operations ;
     rdfs:label "What do the request and latency figures say?"@en ,
@@ -87,7 +97,7 @@ gw:cq.operations.jobs a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:sparql """
         SELECT ?answer WHERE { ?job a gw:ScheduledJob ; rdfs:label ?answer . }
     """ ;
-    gw:expects "anomaly_scan" , "client_rule_mail" , "cloud_overflow" , "offboarding" , "unused_keys" , "usage_log_retention" , "weekly_reports" .
+    gw:expects "anomaly_scan" , "client_rule_mail" , "cloud_overflow" , "offboarding" , "status_probe" , "unused_keys" , "usage_log_retention" , "weekly_reports" .
 
 gw:cq.operations.probes a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.operations ;

@@ -74,6 +74,52 @@ class TestTheListIsThePage:
             assert "<h2" in body[start:nxt], section.id
 
 
+class TestTwoPanels:
+    """The admin has two panels (the owner's decision): the LLM gateway's
+    (/admin, with Models) and the MCP gateway's (/admin/mcp), switched by two
+    links at the top of the side navigation, which every admin page has."""
+
+    def test_every_admin_page_switches_between_the_two(self, client, admin_user):
+        for path, on in (("/admin", "llm"), ("/admin/models", "llm"), ("/admin/guide", "llm"), ("/admin/mcp", "mcp")):
+            body = client.get(path, headers=_admin()).text
+            for panel, href in (("llm", "/admin"), ("mcp", "/admin/mcp")):
+                link = re.search(rf'<a [^>]*data-admin-panel="{panel}"[^>]*>', body)
+                assert link and f'href="{href}"' in link.group(0), (path, panel)
+                assert ("aria-current" in link.group(0)) == (panel == on), (path, panel)
+
+    def test_each_panel_lists_its_own_parts(self, client, admin_user):
+        from app.services import admin_nav
+
+        mcp = client.get("/admin/mcp", headers=_admin()).text
+        menu = mcp[mcp.index('id="adminTabs"'):mcp.index("</nav>", mcp.index('id="adminTabs"'))]
+        assert [m for m in re.findall(r'data-jump="([^"]+)"', menu)] == [s.id for s in admin_nav.MCP_SECTIONS]
+        # The LLM gateway's tabs and the Models page are not in the MCP panel's menu ...
+        assert 'data-tab="' not in menu and 'href="/admin#users"' not in menu and 'href="/admin/models"' not in menu
+        # ... and the MCP panel's parts are not in /admin's.
+        admin = client.get("/admin", headers=_admin()).text
+        for section in admin_nav.MCP_SECTIONS:
+            assert f'data-jump="{section.id}"' not in admin, section.id
+
+    def test_the_mcp_panel_is_its_list(self, client, admin_user):
+        from app.services import admin_nav
+
+        body = client.get("/admin/mcp", headers=_admin()).text
+        main = body[body.index('class="gw-shell-main"'):]
+        found = [re.search(r'id="([^"]+)"', tag).group(1)
+                 for tag in re.findall(r"<[a-z]+\b[^>]*\bdata-section\b[^>]*>", main)]
+        assert found == [s.id for s in admin_nav.MCP_SECTIONS]
+        ids = [s.id for s in (*admin_nav.SECTIONS, *admin_nav.MCP_SECTIONS)]
+        assert len(ids) == len(set(ids))
+
+    def test_the_search_goes_to_the_mcp_panel(self, client, admin_user):
+        index = _index(client.get("/admin", headers=_admin()).text)
+        mcp = [s for s in index["sections"] if s["tab"] == "mcp"]
+        assert {s["id"] for s in mcp} == {"mcp-status", "mcp-sign-in", "status-mcp", "mcp-servers"}
+        assert {s["tabLabel"] for s in mcp} == {"MCP gateway"}
+        body = client.get("/admin/mcp", headers=_admin()).text
+        assert 'id="adminSearchBtn"' in body and "location.href = item.data.tab === 'mcp' ? '/admin/mcp'" in body
+
+
 class TestTheIndex:
     def test_all_three_pages_carry_the_search(self, client, admin_user):
         for path in ("/admin", "/admin/models", "/admin/guide"):
@@ -96,7 +142,7 @@ class TestTheIndex:
         models = {(m["kind"], m["alias"]) for m in index["models"]}
         assert ("vllm", "test-llm") in models and ("azure", "azure-gpt-4") in models
         assert {m["kind"] for m in index["models"]} <= {"vllm", "azure", "bedrock"}
-        assert {p["href"] for p in index["pages"]} == {"/admin/models", "/admin/guide", "/dashboard"}
+        assert {p["href"] for p in index["pages"]} == {"/admin/models", "/admin/guide", "/admin/mcp", "/dashboard"}
 
     def test_a_broken_config_still_opens_the_search(self, client, admin_user):
         from unittest.mock import patch
