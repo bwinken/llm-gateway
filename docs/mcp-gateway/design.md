@@ -66,9 +66,9 @@ flowchart TB
         sync["auth._sync_user<br/>（唯一建立帳號的地方）"]
         svc["mcp_gateway<br/>handle：initialize / ping / tools/list / tools/call<br/>meta-tool：找工具、列來源、呼叫工具<br/>exchange：token 1 換 token 2<br/>診斷工具（第一個資料來源）"]
 
-        reg["下游登記<br/>mcp_servers.toml [servers.*]"]
-        cache["快取（每個 worker）<br/>工具目錄：每個下游<br/>token 2：每人 × 每個下游"]
-        fwd["轉發<br/>httpx client → 下游"]
+        reg["mcp_servers<br/>下游登記：mcp_servers.toml [servers.*]"]
+        cache["mcp_downstream 的記憶（每個 worker）<br/>工具目錄：每個下游<br/>token 2：每人 × 每個下游<br/>每個下游的並行數與暫停"]
+        fwd["mcp_downstream<br/>自己的 httpx client → 下游"]
         aud["稽核 / 指標 / 管理頁"]
     end
 
@@ -88,43 +88,52 @@ flowchart TB
     svc --> aud
 
     classDef planned stroke-dasharray:6 4
-    class reg,cache,fwd,aud,ds planned
+    class aud planned
 ```
 
-實線是**現在已經在 repo 裡**的；虛線是階段 2 之後。
+實線是**現在已經在 repo 裡**的；虛線是階段 3。
 
-### 已經有的（階段 1）
+### 已經有的（階段 1 與 2）
 
 | 檔案 | 內容 |
 |---|---|
 | `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證：token、gateway 的 `read` 角色、帳號） |
-| `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、三個 meta-tool（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）、關鍵字搜尋、token exchange、兩個診斷工具。不認得 request 也不認得 router |
+| `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、三個 meta-tool（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）、關鍵字搜尋、token exchange、兩個診斷工具；誰用得到哪個下游（`may_use`、`servers_for`），以及把下游的失敗轉成給模型看的工具錯誤。不認得 request 也不認得 router |
+| `app/services/mcp_servers.py` | 下游登記表：讀 `CONFIG_DIR` 的 `mcp_servers.toml`、檢查每一筆、檔案變了就重讀、壞掉時沿用上一份。只認得設定檔，不認得 Keycloak 也不認得下游 |
+| `app/services/mcp_downstream.py` | 對下游的一切：自己的 httpx client、`initialize` / `tools/list` / `tools/call` 三種請求、工具目錄與 token 2 的快取、每個下游的並行上限與暫停、每種失敗的種類。不認得 gateway 的帳號、request 或登入：換 token 的函式是呼叫的人交給它的 |
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，也是同一條「發給誰」的規則（`_issued_for`）；差別只在回傳的內容較完整（`azp`、所有 audience、每個 client 的角色、到期時間） |
 | `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
 | `tests/test_mcp_gateway.py` | 用真的 RS256 簽章測：誰進得來、誰進不來、協定、交換、不外洩 token |
-| `app/services/mcp_preflight.py`、`scripts/mcp_preflight.py` | 設定檢查（只讀不寫，不在 gateway 裡執行）：設定、realm、密鑰、Keycloak 上的 client、nginx、一張真的 token、換 token。判斷 token 放不放行用的是端點自己的函式（`mcp_gateway.sign_in_refusal`），兩邊不會說不一樣的話 |
+| `tests/test_mcp_servers.py`、`tests/test_mcp_downstream.py` | 登記表的每一種寫錯；假的下游（httpx 的 mock transport，所以跑的是 gateway 真的 client 程式）：誰找得到誰的工具、送給下游的是什麼、token 1 絕不出現、每一種失敗回什麼、快取、並行上限與暫停 |
+| `app/services/status_probe.py`、`system_status.py` | 背景的狀態檢查每 5 分鐘對每個登記的位址做一次不帶 token 的讀取；Admin → *Status* → *MCP data sources* 一個下游一列、一顆燈 |
+| `app/services/mcp_preflight.py`、`scripts/mcp_preflight.py` | 設定檢查（只讀不寫，不在 gateway 裡執行）：設定、realm、密鑰、Keycloak 上的 client、nginx、一張真的 token、換 token、登記表，以及用 `--source` 把一個登記的下游走到「拿到工具清單」為止（不呼叫工具）。判斷 token 放不放行、這個人用不用得到某個下游，用的是 gateway 自己的函式（`mcp_gateway.sign_in_refusal`、`may_use`），兩邊不會說不一樣的話 |
 | `tests/test_mcp_preflight.py` | 每一項檢查的每一種結果；preflight 對一張 token 的判斷和 `POST /mcp` 的一致 |
 
 設定在 [setup.md](setup.md#設定一覽)。
 
-**meta-tool 的外殼已經在了**（[找工具](how-it-works.md#找工具階段-2)、[呼叫工具](how-it-works.md#呼叫工具階段-2) 的三個工具）。現在唯一的資料來源是 gateway 自己（代號 `gateway`，裡面就是兩個診斷工具），所以還沒接任何應用程式就能從真的 client 驗證「模型會不會先搜尋、再呼叫」。階段 2 要補的是真的下游：登記、工具目錄的快取、換 token、轉發；`sources_for` / `catalog_for` 兩個函式是接點，搜尋、列來源、呼叫都從它們取資料，所以權限篩選只有一處。
+**資料來源有兩種**：gateway 自己（代號 `gateway`，裡面是兩個診斷工具，可用 `MCP_DIAGNOSTIC_TOOLS=false` 關掉），和登記表裡的下游。所以還沒接任何應用程式就能從真的 client 驗證「模型會不會先搜尋、再呼叫」。`sources_for` / `catalog_for` 兩個函式是唯一的接點：搜尋、列來源、呼叫都從它們取資料，權限篩選只有一處（`may_use`：登記的、開著的、這個人在該應用程式的 Keycloak client 有角色）。
 
-目前的搜尋：把問題拆成詞（英數照字，中文每兩個字一組），在工具的名稱、標題、說明和所屬資料來源的名稱、說明、關鍵字裡比對；工具自己的字比資料來源的字分數高。全在記憶體裡。
+搜尋：把問題拆成詞（英數照字，中文每兩個字一組），在工具的名稱、標題、說明和所屬資料來源的名稱、說明、關鍵字裡比對；工具自己的字比資料來源的字分數高。全在記憶體裡，不連資料庫；目錄已在快取時也不連下游。範圍永遠先用這個人的角色篩過。
 
-### 還沒有的（階段 2 之後的方向，不是定案）
+下游登記表（`mcp_servers.toml`）的格式與讀取方式在 [downstream.md](downstream.md#下游登記表)。
 
-下游登記表（`mcp_servers.toml`）的格式與讀寫方式在 [downstream.md](downstream.md#下游登記表)。
+**每個 worker 的記憶**（`mcp_downstream`），和 IP 白名單、overflow 的 snapshot 同一個模式，沒有表：
 
-**快取**：兩個都在 worker 的記憶體裡，和 IP 白名單、overflow 的 snapshot 同一個模式。
-
-| 快取 | key | 多久 | 失效 |
+| 記憶 | key | 多久 | 失效 |
 |---|---|---|---|
-| 工具目錄（搜尋用） | 下游 | 約 10 分鐘；過期後先回舊的、背景重抓 | 管理者改設定時清掉 |
-| token 2 | 帳號 × 下游 | 到它過期前 30 秒 | 交換被拒時刪掉 |
+| 工具目錄（搜尋用） | 下游 | 10 分鐘；過期後下一次搜尋重抓，重抓失敗沿用舊的（30 秒後再試） | 登記的位址或 `audience` 改了就不再用；下游說沒有某個工具時標成過期 |
+| token 2 | 帳號 × 下游 | 到它過期前 30 秒；最多 2000 筆，滿了先清過期的、再丟最舊的 | 下游回 401 時丟掉、重換一次 |
+| 每個下游的狀態 | 下游 | 同時進行的請求數（上限 8）、連續失敗次數（5 次暫停 30 秒）、上一次抓目錄與呼叫的結果種類 | worker 重啟 |
 
-**搜尋**：在 worker 的記憶體裡對快取的工具目錄做關鍵字比對，不連資料庫、不連下游（目錄已在快取時）。範圍永遠先用這個人的角色篩過。
+各 worker 各自抓目錄、各自計數：下游壞掉時每個 worker 各自發現、各自暫停。Status 頁上「這個 worker 看到的」是畫那一頁的 worker 的；所有 worker 一致的只有背景狀態檢查的結果（[安裝與設定](setup.md#把下游接上來)）。
 
-**記錄**：每次工具呼叫一筆（誰、經過哪個 client、哪個下游的哪個工具、成功與否、耗時、時間）。搜尋不逐筆記錄（只有計數），查詢的文字不寫進 log。**不記參數與結果**：那是使用者的查詢內容與應用程式的資料。放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。
+**記錄**：每次工具呼叫一行 log（誰、經過哪個 client、哪個下游的哪個工具、成功與否、耗時、失敗的種類）。**不記參數與結果**：那是使用者的查詢內容與應用程式的資料。查詢的文字也不寫進 log。
+
+### 還沒有的（階段 3 的方向，不是定案）
+
+**工具呼叫的紀錄**：現在只有 log。要放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。搜尋不逐筆記錄（只有計數）。
+
+**管理頁**：現在登記表只能手動編輯檔案；Status 頁只顯示、不能改。
 
 ## 安全考量
 
@@ -142,13 +151,13 @@ flowchart TB
 | **用搜尋打聽有哪些系統** | 搜尋、`list_sources`、說明文字的範圍都先用這個人的角色篩過；沒有權限的下游不會以任何形式出現 |
 | **工具結果裡的 prompt injection** | gateway 不檢查內容（guardrail 只看地端的模型流量）。靠 client 的權限設定與下游的資料品質；之後視需要再評估 |
 | **撞名 / 冒名**：兩個下游有同名工具 | 一律加前綴；`gateway__` 保留給 gateway 自己 |
-| **SSRF**：讓 gateway 去連任意位址 | 下游位址只來自管理者的設定，不來自請求 |
+| **SSRF**：讓 gateway 去連任意位址 | 下游位址只來自管理者的登記表（主機上的檔案），不來自請求；gateway 不跟下游回的轉址，所以下游也不能把它導到別處 |
 | **confused deputy**（OAuth proxy 的經典問題） | gateway 不是 OAuth proxy：它不代 client 向 Keycloak 註冊、不轉送授權碼。同意與轉址檢查都是 Keycloak 自己做 |
 | **瀏覽器裡的惡意網頁打 `/mcp`** | 這個入口不認 cookie，只認 header 裡的 token；CORS 不允許帶憑證 |
 | **log 外洩資料** | 不記 token、不記工具的參數與結果；不認得的工具名稱不照 client 送來的字寫進 log |
 | **離職者** | Keycloak 停用 → 續期與交換都失敗；gateway 的離職檢查停用帳號後直接 403 |
 | **濫用 / 打爆下游** | beta 沒有限流。階段 3 加（每人的並行數，沿用 concurrency 的做法） |
-| **MCP 出問題拖累 gateway 的其他端點** | 向 Keycloak 換 token 的呼叫用自己的小執行緒池（4 條），Keycloak 變慢或掛掉時只有 MCP 的請求排隊，不佔用寫用量紀錄、跑排程、驗證 API key 的執行緒。沒有背景工作、沒有自己的表、不持有資料庫連線。請求內容邊讀邊檢查 1 MB 上限。階段 2 轉發到下游時要維持同樣的隔離（獨立的 httpx client 與連線池） |
+| **MCP 出問題拖累 gateway 的其他端點** | 向 Keycloak 換 token 的呼叫用自己的小執行緒池（4 條），等待有總時限（15 秒）與人數上限（32），Keycloak 變慢或掛掉時只有 MCP 的請求受影響，不佔用寫用量紀錄、跑排程、驗證 API key 的執行緒。對下游用自己的 httpx client 與連線池，每個下游有並行上限（8）與暫停（連續 5 次失敗停 30 秒），回應邊讀邊檢查 1 MB 上限。沒有自己的表、不持有資料庫連線；背景只有狀態檢查對每個登記的位址做一次不帶 token 的讀取。進來的請求內容也是邊讀邊檢查 1 MB 上限 |
 
 Keycloak 方面要注意的設定在 [keycloak.md](keycloak.md#keycloak-方面要注意的設定)。
 
@@ -172,7 +181,7 @@ flowchart TB
         b4["whoami 與 exchange_check 正確"]
         b1 --> b2 --> b3 --> b4
     end
-    subgraph s2["階段 2：第一個下游"]
+    subgraph s2["階段 2：第一個下游（程式已完成）"]
         c1["下游登記、找工具（meta-tool）、轉發、快取"]
         c2["接第一個應用程式"]
         c3["兩個權限不同的人，查到不同資料"]
@@ -200,19 +209,20 @@ flowchart TB
 
 確認真的 MCP client 走得完整條登入，gateway 讀到的身分和角色正確，gateway 自己換得到 token 2。步驟與通過條件在 [setup.md](setup.md#開啟與驗證)。
 
-### 階段 2：第一個下游（meta-tool）
+### 階段 2：第一個下游（meta-tool；程式已完成，待接上真的下游驗證）
 
-**做什麼**
+**做了什麼**
 
 - 下游登記（`CONFIG_DIR` 裡的 `mcp_servers.toml`，`[servers.*]`；讀取時檢查代號不叫 `gateway`、格式正確，`url` 與 `audience` 必填，不合格的沿用上一份；名稱與說明預設取下游 `initialize` 回報的，登記表有填就覆寫，[D16](#決策紀錄)）。
-- 三個 meta-tool 的外殼、關鍵字搜尋、`initialize` 的 `instructions` 已經在階段 1 做了（只有 gateway 自己這個資料來源）。這裡接上真的下游：
+- 三個 meta-tool 的外殼、關鍵字搜尋、`initialize` 的 `instructions` 是階段 1 做的（只有 gateway 自己這個資料來源）。這裡接上真的下游：
 - `sources_for`：登記的下游 ∩ 這個人有角色的。`catalog_for`：各自的工具目錄（快取）。搜尋與列來源不用改。
 - `gateway__call_tool`：依前綴找下游 → 再查一次角色 → 取得 token 2（快取）→ 轉發 → 原樣回傳。
 - 下游用的 httpx client（獨立的連線池與逾時，不和模型的共用）。
-- 下游失敗的處理：逾時、非 200、交換被拒，各自回什麼，照 [逾時與失敗處理](how-it-works.md#逾時與失敗處理)；那裡「已知的缺口」列的項目在這裡補上。
+- 下游失敗的處理：逾時、非 200、交換被拒，各自回什麼，照 [逾時與失敗處理](how-it-works.md#逾時與失敗處理)；換 token 的排隊上限、token 2 快取的筆數上限、回應大小、每個下游的並行上限與暫停都在這裡訂了。
+- 一個一個接、接之前先試：登記表的 `enabled = false`、preflight 的 `--source`（走到工具清單為止）、Status 頁每個下游一顆燈（[接一個下游的步驟](downstream.md#接一個下游的步驟)）。
 - 測試：假的下游（和現有測試用假的 vLLM 一樣），涵蓋搜尋範圍只含有角色的下游、前綴、快取、token 不外洩、token 1 絕不出現在對下游的請求裡、紀錄寫的是裡面的工具名稱。
 
-**通過條件**
+**通過條件**（都還沒有在真的環境走過；1、2、4、5、11 有自動測試用假的下游涵蓋）
 
 | # | 檢查 | 預期 |
 |---|---|---|
@@ -232,11 +242,10 @@ flowchart TB
 
 ### 階段 3：管理與稽核
 
-- 管理頁：下游清單（狀態、最近的錯誤、工具數）、開關、測試連線；*Guide* 頁的說明。
+- 管理頁：在頁面上編輯登記表與開關（現在只能改檔案；狀態、最近的錯誤、工具數已經在 *Status* → *MCP data sources*，*Guide* 頁也有說明）。
 - 工具呼叫紀錄（表、保存期限、管理頁查詢與匯出）。
 - Prometheus 指標：每個下游的呼叫數、錯誤數、耗時（label 是下游代號和結果，**不是**使用者、也不是工具名稱以外 client 送來的字串）。
 - 每人的並行上限。
-- `scripts/mcp_preflight.py`（已在 repo）加上下游的檢查：每個登記的下游連不連得上、換不換得到它的 token。
 - 開放給幾位同仁試用，收集問題。
 
 **通過條件**：管理者能回答「上週誰透過哪個 client 用了哪個下游、幾次、失敗幾次」；某個下游異常時在管理頁看得出來。
@@ -262,7 +271,7 @@ flowchart TB
 
 ## 牽動規則
 
-這個功能動到 [CLAUDE.md](../../CLAUDE.md) *Rules* 裡的幾條。階段 1 已經照下面的方式處理並寫進 CLAUDE.md 的 *MCP gateway* 一節；之後的階段動工前先看一次。
+這個功能動到 [CLAUDE.md](../../CLAUDE.md) *Rules* 裡的幾條。階段 1 與 2 已經照下面的方式處理並寫進 CLAUDE.md 的 *MCP gateway* 一節；之後的階段動工前先看一次。
 
 | 既有的規則 | 這裡怎麼處理 |
 |---|---|
@@ -277,6 +286,8 @@ flowchart TB
 | 「有對外作用的新設定要加進 `ENV_STRIP_RE`」 | `MCP_*` 和 `KEYCLOAK_CLIENT_SECRET` 已加入，演練環境的 gateway 設定不會帶著換 token 用的那把密鑰 |
 | 「會破壞相容的改動是新版本」 | `/mcp` 是 beta，**不在 `v1` 的承諾內**，穩定之後才進 `api_versions` |
 | 「記錄與副作用不能讓請求失敗」 | 階段 3 的呼叫紀錄與指標照同樣的原則包起來 |
+| 「Status 頁不探測任何下游；問外部服務的只有背景的狀態檢查，而且只讀」 | 每個登記的下游是狀態檢查的一個對象：對它的位址做一次**不帶 token** 的 `GET`，只看狀態碼。不換 token（那會在 Keycloak 留下紀錄）、不呼叫工具。帶 token 的驗證是 preflight 的 `--source` |
+| 「preflight 只讀不寫，用 gateway 自己的程式判斷」 | `--source` 用的是 `mcp_gateway.may_use`、`mcp_gateway.exchange`、`mcp_downstream.fetch_catalog`，只送 `initialize` 與 `tools/list`，絕不送 `tools/call`（工具可能有寫入） |
 
 ## 未決問題
 
@@ -286,17 +297,17 @@ flowchart TB
 |---|---|---|---|
 | Q1 | App A / B / C 驗證 token 時檢查的是 `aud` 包含自己，還是 `azp` 等於自己？ | Keycloak 驗證的第 5 點 | [keycloak.md](keycloak.md#步驟) 的步驟 8 直接試；或看它們驗 JWT 的程式 |
 | Q2 | 公司的 Claude Desktop 是第三方部署模式（指向 gateway）嗎？ | 階段 4 的 Desktop | 看派送的設定有沒有 `inferenceProvider` |
-| Q3 | 「在應用程式有角色」就等於「可以讓 AI agent 代他查那個應用程式」嗎？還是要另一個專門的角色（例如 `mcp-user`）？ | 階段 2 的過濾規則 | 治理決定。要另一個角色的話，用登記裡的 `roles = [...]` |
-| Q4 | 下游做得到無狀態、只有 tools、對所有人同一份工具清單嗎？ | 階段 2 的快取設計 | 問第一個要接的應用程式團隊 |
+| Q3 | 「在應用程式有角色」就等於「可以讓 AI agent 代他查那個應用程式」嗎？還是要另一個專門的角色（例如 `mcp-user`）？ | 接每一個下游時 | 治理決定。程式兩種都支援：不填就是任何角色，要另一個角色就在登記裡寫 `roles = [...]` |
+| Q4 | 下游做得到無狀態、只有 tools、對所有人同一份工具清單、每個請求回一個 JSON 嗎？ | 接第一個下游 | 問第一個要接的應用程式團隊。現在的程式假設做得到；做不到要回來改快取設計（清單因人而異）或讀 event stream |
 | Q5 | Keycloak 的使用者是從 AD 同步的嗎？AD 停用有對應到 Keycloak 的 enabled 嗎？ | 離職生效時間 | 在 Keycloak 停用一個測試用的 AD 帳號後跑 [keycloak.md](keycloak.md#通過條件) 的第 9 點 |
 | Q6 | 要支援哪些外面的軟體？它們能填預先建立的 client id 嗎？ | 階段 4 | 逐一查它們的 MCP 設定 |
 | Q7 | Linux 主機上的使用者平常有 Kerberos ticket 嗎（`klist`）？ | 只影響體驗 | 沒有也能用：登入發生在自己電腦的瀏覽器 |
 | Q8 | refresh token / SSO session 要多久？要不要 `offline_access`？ | 使用者多久要重新登入一次 | realm 的 SSO Session Idle / Max。有 Kerberos 時重新登入也是無感的，不必為此拉長 |
 | Q9 | 工具呼叫紀錄保存多久、誰能看？ | 階段 3 | 治理決定；和 `usage_logs` 的保存期限一起看 |
-| Q10 | 第一個要接的下游是哪一個？ | 階段 2 | 建議選資料權限有差異、團隊願意配合的 |
+| Q10 | 第一個要接的下游是哪一個？ | 階段 2 的驗證 | 建議選資料權限有差異、團隊願意配合的 |
 | Q11 | 搜尋用關鍵字就夠，還是要語意搜尋？ | 階段 2 的第 8、9 點 | 先做關鍵字，用真的問題量；不夠再接 gateway 的 embedding 模型（多一個相依：搜尋會打地端模型） |
 | Q12 | 下游會有**寫入型**的工具嗎（建立、修改、刪除）？ | 階段 2 的工具設計 | 有的話建議分成兩個呼叫工具（唯讀一個、寫入一個），讓 client 的權限提示分得出來；全部是查詢就一個 |
-| Q13 | 工具目錄用誰的身分去抓？ | 資料來源很多時第一次搜尋的速度 | 先用搜尋者自己的 token 2（不必給 gateway 額外權限）。太慢再考慮讓 `llm_gateway` 用自己的身分定期抓，那需要每個應用程式多給它一個只能列工具的權限 |
+| Q13 | 工具目錄用誰的身分去抓？ | 資料來源很多時第一次搜尋的速度 | 現在用搜尋者自己的 token 2（不必給 gateway 額外權限）。太慢再考慮讓 `llm_gateway` 用自己的身分定期抓，那需要每個應用程式多給它一個只能列工具的權限 |
 
 ## 來源與確認程度
 

@@ -870,6 +870,7 @@ function submitExportCsv() {
     'status-jobs': 'The periodic work the gateway does itself: when each last ran and how it ended.',
     'status-services': 'What the gateway sends to or reads besides the models: traces, mail, the guard model, its own files.',
     'keycloak-status': 'Each connection the gateway has to Keycloak. Every setting behind it is in .env.',
+    'status-mcp': 'The MCP servers registered behind the MCP gateway (beta), from mcp_servers.toml: whether each answers, and what this worker knows of its tools.',
 } %}
 {% macro state_class(state) %}{{ 'text-ag' if state == 'ok' else 'text-ar' if state == 'attention' else 'text-t3' if state == 'idle' else 'text-t4' }}{% endmacro %}
 <div id="status-summary" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
@@ -921,6 +922,7 @@ function submitExportCsv() {
             <p class="text-xs text-t4">{{ status_hints.get(card.id, '') }}</p>
         </div>
         {% if card.id == 'keycloak-status' %}<a href="/admin/guide#keycloak-connections" class="text-xs text-ab hover:underline">What this can and cannot tell &rarr;</a>{% endif %}
+        {% if card.id == 'status-mcp' %}<a href="/admin/guide#mcp-data-sources" class="text-xs text-ab hover:underline">How a server is added &rarr;</a>{% endif %}
     </div>
     {% if card.error %}
     <p class="gw-empty">{{ card.error }}</p>
@@ -936,7 +938,9 @@ function submitExportCsv() {
                     <td class="align-top text-t1 font-semibold {{ 'font-mono' if card.id == 'status-servers' }}">{{ row.name }}</td>
                     <td class="align-top font-semibold {{ state_class(row.state) }}">{{ row.label }}</td>
                     <td class="align-top text-t3">{% for line in row.lines %}<div>{{ line }}</div>{% endfor %}</td>
-                    <td class="align-top text-t4 {{ 'font-mono' if status_proof.get(row.id) or row.check.startswith('uv run') or row.check.startswith('GET ') }}">{{ status_proof.get(row.id, row.check) }}</td>
+                    {# A registered MCP server (row id mcp:<id>) is proven by the MCP preflight, with a real token #}
+                    {% set proof = ('uv run python scripts/mcp_preflight.py --token FILE --source ' ~ row.id[4:]) if row.id.startswith('mcp:') else status_proof.get(row.id, row.check) %}
+                    <td class="align-top text-t4 {{ 'font-mono' if proof.startswith('uv run') or proof.startswith('GET ') }}">{{ proof }}</td>
                 </tr>
             {% endfor %}
             </tbody>

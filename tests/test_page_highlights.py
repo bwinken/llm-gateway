@@ -220,7 +220,7 @@ class TestTabs:
         assert panel_of("User Management") == "users" and panel_of('id="create-app"') == "users"
         for card in (
             'id="status-summary"', 'id="status-servers"', 'id="status-cloud"', 'id="status-database"', 'id="status-jobs"',
-            'id="status-services"', 'id="keycloak-status"',
+            'id="status-services"', 'id="keycloak-status"', 'id="status-mcp"',
         ):
             assert panel_of(card) == "status", card
         for card in ('id="client-rules"', 'id="model-changes"', 'id="client-setup"', 'id="client-installs"'):

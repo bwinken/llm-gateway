@@ -2,8 +2,10 @@
 MCP gateway (beta): one MCP endpoint in front of the MCP servers of other
 applications. Set-up, flows, design and phases: ``docs/mcp-gateway/``.
 
-What is here now is the part the Keycloak set-up is tested against, and
-nothing behind it yet (no downstream is forwarded to):
+What is here: who the caller is, the MCP messages, the tools a client is
+listed, and which data sources a caller may use. The servers behind it are
+the admin's registry (``mcp_servers``); what is sent to one, and kept of its
+answers, is ``mcp_downstream``.
 
 - who the caller is: a Keycloak access token issued for the gateway's own
   client, the one people sign in to the gateway with
@@ -17,12 +19,16 @@ nothing behind it yet (no downstream is forwarded to):
   ``gateway__search_tools`` finds a tool among the sources the caller may
   use, ``gateway__list_sources`` names those sources, ``gateway__call_tool``
   calls a tool that was found. A source's tools are never listed themselves;
-- one source so far, the gateway's own two diagnostic tools, so the whole
-  path (sign-in, find, call) can be seen from a client before any
-  application is connected: ``gateway__whoami`` (what the gateway read from
-  the token) and ``gateway__exchange_check`` (whether Keycloak exchanges the
-  caller's token for one a named application accepts: RFC 8693, the call the
-  gateway will make before it forwards a tool call).
+- the gateway's own source, two diagnostic tools, so the whole path
+  (sign-in, find, call) can be seen from a client before any application is
+  connected: ``gateway__whoami`` (what the gateway read from the token) and
+  ``gateway__exchange_check`` (whether Keycloak exchanges the caller's token
+  for one a named application accepts: RFC 8693, the call the gateway makes
+  before it forwards a tool call);
+- the registered servers the caller holds a Keycloak client role in: their
+  tools are found and called like the gateway's own, named
+  ``<server>__<tool>``, and a call is forwarded with a token Keycloak
+  exchanged for that application, never with the caller's own.
 
 Off unless ``MCP_GATEWAY_ENABLED`` is on and sign-in is Keycloak
 (``SSO_PROVIDER=keycloak``): the accounts are the ones the web UI's sign-in
@@ -52,6 +58,7 @@ import jwt
 from app.core import auth, keycloak
 from app.core.api_versions import GATEWAY_VERSION
 from app.core.logger import logger
+from app.services import mcp_downstream, mcp_servers
 
 # The MCP revisions this endpoint answers, newest first. A client that asks
 # for another one is offered the newest, as the specification says.
@@ -72,6 +79,11 @@ _TOKEN_TIMEOUT_S = 10.0
 # (asyncio's default executor) or authenticates on (FastAPI's threadpool).
 _EXCHANGE_THREADS = 4
 _exchange_pool = ThreadPoolExecutor(max_workers=_EXCHANGE_THREADS, thread_name_prefix="mcp-exchange")
+# How long one caller waits for an exchange, queueing included, and how many
+# may be queued or running at once: with Keycloak not answering, the ones
+# after that are told so at once instead of waiting behind the others.
+_EXCHANGE_WAIT_S = 15.0
+_EXCHANGE_PENDING_MAX = 32
 _DETAIL_MAX = 300
 
 # Searching. A result carries a tool's whole description and schema, so few
@@ -313,9 +325,34 @@ def _short(value: Any) -> str:
     return value.strip()[:_DETAIL_MAX] if isinstance(value, str) else ""
 
 
+_exchange_pending = 0
+BUSY = "busy"
+TIMED_OUT = "timeout"
+
+
+def _exchange_done(_future: Any) -> None:
+    global _exchange_pending
+    _exchange_pending = max(0, _exchange_pending - 1)
+
+
 async def exchange_async(subject_token: str, audience: str) -> dict[str, Any]:
-    """``exchange`` from the event loop, on the exchange's own threads."""
-    return await asyncio.get_running_loop().run_in_executor(_exchange_pool, exchange, subject_token, audience)
+    """``exchange`` from the event loop, on the exchange's own threads.
+    Bounded: at most ``_EXCHANGE_PENDING_MAX`` queued or running (one more
+    is ``busy`` at once), and a caller waits ``_EXCHANGE_WAIT_S`` at most
+    (``timeout``; the call to Keycloak ends by its own timeout). Never
+    raises."""
+    global _exchange_pending
+    if _exchange_pending >= _EXCHANGE_PENDING_MAX:
+        return {"ok": False, "error": BUSY,
+                "error_description": "Too many token exchanges are waiting for Keycloak."}
+    _exchange_pending += 1
+    future = asyncio.get_running_loop().run_in_executor(_exchange_pool, exchange, subject_token, audience)
+    # When the call itself ends, not when its caller stops waiting for it.
+    future.add_done_callback(_exchange_done)
+    try:
+        return await asyncio.wait_for(asyncio.shield(future), _EXCHANGE_WAIT_S)
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": TIMED_OUT, "error_description": "Keycloak did not answer in time."}
 
 
 # For the admin page (``exchange_status``): how this worker's last exchange
@@ -479,9 +516,9 @@ class Tool:
 class Source:
     """A data source: one MCP server behind the gateway, or the gateway
     itself. Its title, description and keywords are what a model reads to
-    decide where to look: the code's for the gateway's own source; for an
-    application (not built yet), what it reports of itself at ``initialize``
-    unless an admin wrote them (design D16)."""
+    decide where to look: the code's for the gateway's own source; for a
+    registered server, what it reports of itself at ``initialize`` unless
+    the admin wrote them in the registry (design D16)."""
 
     id: str
     title: str
@@ -537,19 +574,146 @@ DIAGNOSTIC_TOOLS: tuple[Tool, ...] = (
 # The catalogue: what can be found and called (never listed to a client)
 # ---------------------------------------------------------------------------
 
+def may_use(server: mcp_servers.Server, roles: dict[str, list[str]]) -> bool:
+    """Whether a person with these roles (Keycloak client -> roles, as their
+    token carries them) is offered the server: a role of the application's
+    client, one of the registry's ``roles`` when it names some. The one
+    rule: a search, a call and the preflight all ask it."""
+    held = roles.get(server.audience) or []
+    return bool(set(held) & set(server.roles)) if server.roles else bool(held)
+
+
+def servers_for(caller: Caller) -> list[mcp_servers.Server]:
+    """The registered servers this caller may use: switched on, and the
+    caller holds a role there (``may_use``), read from the caller's token."""
+    return [server for server in mcp_servers.enabled() if may_use(server, caller.roles)]
+
+
+def _source_of(server: mcp_servers.Server) -> Source:
+    """A registered server as a data source: the admin's words, else the
+    server's own once this worker has fetched them, else its id alone."""
+    kept = mcp_downstream.catalog(server)
+    return Source(
+        id=server.id,
+        title=server.title or (kept.title if kept else "") or server.id,
+        description=server.description or (kept.description if kept else ""),
+        keywords=server.keywords,
+    )
+
+
 def sources_for(caller: Caller) -> list[Source]:
     """The data sources this caller may use. Everything that finds, names or
     calls a tool starts from this list, so a source the caller holds no role
-    in appears nowhere. Until applications are registered: the gateway's own
-    (``MCP_DIAGNOSTIC_TOOLS``)."""
-    return [OWN_SOURCE] if settings()["diagnostics"] else []
+    in appears nowhere: the gateway's own (``MCP_DIAGNOSTIC_TOOLS``), then
+    the registered servers. Reads what the worker has; asks no server."""
+    own = [OWN_SOURCE] if settings()["diagnostics"] else []
+    return own + [_source_of(server) for server in servers_for(caller)]
+
+
+class Raw(dict):
+    """A result that is a server's own ``tools/call`` result, passed on as
+    it is and not wrapped as one of the gateway's."""
+
+
+class SourceFailed(dict):
+    """The gateway's answer for a call a server did not answer: what a model
+    reads, plus the kind and the status or exception type for the log."""
+
+    kind = ""
+    detail = ""
+
+
+# What a model is told when a call did not reach a result: a fixed sentence
+# per kind and the source's id. Never an address, a host or an exception's text.
+_FAILURES = {
+    mcp_downstream.TIMEOUT: (
+        "source_timeout",
+        "The data source '{id}' did not answer in time. The call may or may not have been carried out; "
+        "it was not sent again.",
+    ),
+    mcp_downstream.BUSY: ("source_busy", "The data source '{id}' is busy. Try again in a moment."),
+    mcp_downstream.TOO_LARGE: (
+        "result_too_large",
+        "The answer of '{id}' was too large to pass on. Ask for less: fewer rows, a filter, a page.",
+    ),
+    mcp_downstream.UNAUTHORIZED: (
+        "source_refused_credential", "The data source '{id}' did not accept the gateway's credential for you.",
+    ),
+    mcp_downstream.FORBIDDEN: ("source_refused", "The data source '{id}' refused this request for you."),
+    mcp_downstream.EXCHANGE_REFUSED: (
+        "no_credential", "The gateway could not get a credential for the data source '{id}' for you.",
+    ),
+    mcp_downstream.EXCHANGE_UNAVAILABLE: (
+        "credential_unavailable", "The gateway cannot get a credential for '{id}' right now. Try again later.",
+    ),
+    mcp_downstream.RPC_ERROR: (
+        "tool_refused",
+        "The data source '{id}' refused the call. The tool may have changed: find it again with "
+        "gateway__search_tools.",
+    ),
+}
+_UNAVAILABLE = (
+    "source_unavailable",
+    "The data source '{id}' is not available right now. Try again later, or use another source.",
+)
+
+
+def _failed(server_id: str, kind: str, detail: str = "", said: str = "") -> SourceFailed:
+    code, sentence = _FAILURES.get(kind, _UNAVAILABLE)
+    out = SourceFailed(error=code, source=server_id, message=sentence.format(id=server_id))
+    if said:
+        # The server's own JSON-RPC error text: its words for the model.
+        out["said"] = said
+    out.kind, out.detail = kind, detail
+    return out
+
+
+def _person(caller: Caller) -> mcp_downstream.Person:
+    return mcp_downstream.Person(username=caller.username, token=caller.token, exchange=exchange_async)
+
+
+def _forwarded(server: mcp_servers.Server, remote: mcp_downstream.RemoteTool) -> Tool:
+    """A server's tool as the catalogue holds it: the server's id in front
+    of its name, and a call that is forwarded."""
+
+    async def run(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+        outcome = await mcp_downstream.call(server, remote.name, arguments, _person(caller))
+        if outcome.result is not None:
+            return Raw(outcome.result), outcome.result.get("isError") is True
+        return _failed(server.id, outcome.kind, outcome.error, outcome.message), True
+
+    return Tool(
+        name=f"{server.id}{SEPARATOR}{remote.name}",
+        title=remote.title or remote.name,
+        description=remote.description,
+        input_schema=remote.input_schema,
+        run=run,
+        source=server.id,
+        read_only=remote.read_only,
+    )
 
 
 def catalog_for(caller: Caller) -> list[Tool]:
     """The tools of the caller's sources: what a search looks through and
-    what ``gateway__call_tool`` may call."""
+    what ``gateway__call_tool`` may call. Of a registered server: the tools
+    this worker has fetched (``load_catalogs`` fetches them)."""
     allowed = {source.id for source in sources_for(caller)}
-    return [tool for tool in DIAGNOSTIC_TOOLS if tool.source in allowed]
+    tools = [tool for tool in DIAGNOSTIC_TOOLS if tool.source in allowed]
+    for server in servers_for(caller):
+        kept = mcp_downstream.catalog(server)
+        if kept is not None:
+            tools.extend(_forwarded(server, remote) for remote in kept.tools)
+    return tools
+
+
+async def load_catalogs(caller: Caller, only: str = "") -> list[str]:
+    """See that this worker knows the tools of the caller's servers (of
+    ``only``, when given), fetching what it lacks with the caller's own
+    exchanged token. The ids of the sources it could not load. Called by the
+    tools that search, list and call: never by ``initialize`` or
+    ``tools/list``, which must answer without any server."""
+    servers = [server for server in servers_for(caller) if not only or server.id == only]
+    return await mcp_downstream.load(servers, _person(caller)) if servers else []
 
 
 _ASCII_WORD = re.compile(r"[a-z0-9]+")
@@ -585,7 +749,11 @@ def search(caller: Caller, query: str, source: str = "", limit: int = SEARCH_DEF
     and no query: that source's tools. In memory, over the catalogue: no
     database and no downstream call."""
     sources = {s.id: s for s in sources_for(caller)}
-    tools = [t for t in catalog_for(caller) if not source or t.source == source]
+    tools = [
+        t for t in catalog_for(caller)
+        # A server that is being left alone after failing is not offered.
+        if (not source or t.source == source) and not mcp_downstream.paused(t.source)
+    ]
     terms = _terms(query)
     if terms:
         scored = [(_score(terms, t, sources.get(t.source)), t) for t in tools]
@@ -612,13 +780,18 @@ def search(caller: Caller, query: str, source: str = "", limit: int = SEARCH_DEF
     return out
 
 
+def _source_line(source: Source) -> str:
+    said = ". ".join(part for part in (source.title if source.title != source.id else "", source.description) if part)
+    return f"- {source.id}: {said}" if said else f"- {source.id}"
+
+
 def sources_text(caller: Caller) -> str:
     """What a model is told of the caller's sources before it searches: one
     line each, or only the count when they are many."""
     sources = sources_for(caller)
     if not sources:
         return "No data source is available to you yet."
-    lines = [f"- {s.id}: {s.title}. {s.description}" for s in sources]
+    lines = [_source_line(s) for s in sources]
     text = "\n".join(lines)
     if len(sources) > _SOURCES_LISTED or len(text) > _SOURCES_TEXT_MAX:
         return f"You can use {len(sources)} data sources: list them with {LIST_SOURCES}."
@@ -652,17 +825,34 @@ async def _search_tools(caller: Caller, arguments: dict) -> tuple[dict, bool]:
         # caller may not use: a search must not tell which systems there are.
         return {"error": "unknown_source",
                 "message": f"Unknown data source. See yours with {LIST_SOURCES}."}, True
-    return search(caller, query, source, limit), False
+    missing = await load_catalogs(caller, source)
+    missing += [s.id for s in servers_for(caller)
+                if (not source or s.id == source) and s.id not in missing and mcp_downstream.paused(s.id)]
+    found = search(caller, query, source, limit)
+    if missing:
+        found["not_loaded"] = sorted(missing)
+        found["hint"] += (
+            f" {len(missing)} data source{'' if len(missing) == 1 else 's'} could not be reached just now "
+            "and was not searched: try again in a moment."
+        )
+    return found, False
 
 
 async def _list_sources(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+    missing = set(await load_catalogs(caller))
     counts: dict[str, int] = {}
     for tool in catalog_for(caller):
         counts[tool.source] = counts.get(tool.source, 0) + 1
-    return {"sources": [
-        {"id": s.id, "title": s.title, "description": s.description, "tools": counts.get(s.id, 0)}
-        for s in sources_for(caller)
-    ]}, False
+    sources = []
+    for s in sources_for(caller):
+        entry: dict[str, Any] = {"id": s.id, "title": s.title, "description": s.description,
+                                 "tools": counts.get(s.id, 0)}
+        if s.id in missing:
+            entry["note"] = "Could not be reached just now: its tools are not known yet."
+        elif mcp_downstream.paused(s.id):
+            entry["note"] = "Not answering just now."
+        sources.append(entry)
+    return {"sources": sources}, False
 
 
 async def _call_found_tool(caller: Caller, arguments: dict) -> tuple[dict, bool]:
@@ -675,20 +865,41 @@ async def _call_found_tool(caller: Caller, arguments: dict) -> tuple[dict, bool]
         inner = {}
     if not isinstance(name, str) or not isinstance(inner, dict):
         raise ToolError("'name' must be a tool's name and 'arguments' an object.")
+    # The source a name says it is of, when the caller may use it: this
+    # worker may not have its tools yet (the search ran on another one).
+    prefix = name.split(SEPARATOR, 1)[0] if SEPARATOR in name else ""
+    server = next((s for s in servers_for(caller) if s.id == prefix), None)
+    # A catalogue past its time is good enough to call from: only a missing
+    # one is fetched here, so a call does not wait for a refresh.
+    not_loaded = (
+        server is not None and mcp_downstream.catalog(server) is None
+        and bool(await load_catalogs(caller, server.id))
+    )
     tool = next((t for t in catalog_for(caller) if t.name == name), None)
+    if tool is None and server is not None and (not_loaded or mcp_downstream.paused(server.id)):
+        # Its tools could not be read, so whether this is one is not known.
+        logger.info("MCP tool call | user={} client={} tool=unknown source={} ok=False kind=not_loaded",
+                    caller.username, caller.client or "-", server.id)
+        return _failed(server.id, mcp_downstream.PAUSED), True
     if tool is None:
         # Not there and not allowed are one answer, and the name the client
         # sent is its text: not ours to log.
         logger.info("MCP tool call | user={} client={} tool=unknown", caller.username, caller.client or "-")
         return {"error": "unknown_tool",
                 "message": f"Unknown tool. Find tools with {SEARCH_TOOLS} and use the name it returns."}, True
+    started = time.monotonic()
     try:
         content, is_error = await tool.run(caller, inner)
     except ToolError as exc:
         content, is_error = {"error": "invalid_arguments", "message": str(exc)}, True
+    # One line a call, under the tool that ran: who, which tool, whether it
+    # worked, how long, and for a server that did not answer the kind of
+    # failure. Never the arguments or the result.
     logger.info(
-        "MCP tool call | user={} client={} tool={} ok={}",
+        "MCP tool call | user={} client={} tool={} ok={} ms={}{}",
         caller.username, caller.client or "-", tool.name, not is_error,
+        int((time.monotonic() - started) * 1000),
+        f" kind={content.kind} error={content.detail or '-'}" if isinstance(content, SourceFailed) else "",
     )
     return content, is_error
 
@@ -804,6 +1015,10 @@ async def _call_tool(params: dict, caller: Caller) -> dict:
             "MCP tool call | user={} client={} tool={} ok={}",
             caller.username, caller.client or "-", tool.name, not is_error,
         )
+    if isinstance(content, Raw):
+        # A server's own result, as it is: the gateway neither reads nor
+        # rewrites what a tool answered.
+        return dict(content)
     return {
         "content": [{"type": "text", "text": json.dumps(content, ensure_ascii=False, indent=2)}],
         "structuredContent": content,

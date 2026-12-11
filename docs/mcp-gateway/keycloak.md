@@ -216,7 +216,7 @@ rm /tmp/t1.txt
 | 讓某個人用得到某個應用程式的工具 | 在該應用程式的 client 上給他角色，和給網頁權限的動作一樣 | 無 |
 | 多一種裝在使用者電腦上的工具 | 通常不用：共用 `llm_gateway_tools` | 無 |
 | 多一個網頁型的 client（例如公司自己的聊天網頁） | 把 `llm-gateway-access` scope 指給它的 client（Default），拿掉它的 `roles` scope，Full scope allowed Off | 把它的 client id 加進 `MCP_ALLOWED_CLIENTS`（[setup.md](setup.md#設定一覽)） |
-| 多一個下游 | 把它的角色加進 `llm-gateway-access` scope 的 Scope 分頁 | 在登記表加一筆（[downstream.md](downstream.md#下游登記表)，階段 2） |
+| 多一個下游 | 把它的角色加進 `llm-gateway-access` scope 的 Scope 分頁 | 在登記表加一筆，並用 preflight 的 `--source` 檢查（[downstream.md](downstream.md#接一個下游的步驟)） |
 
 ## Keycloak 方面要注意的設定
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **狀態** | 登入、協定、三個 meta-tool 與兩個診斷工具已在 repo 裡（預設關閉）。下游的登記與轉發還沒做（階段 2） |
+| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。還沒有對真的 Keycloak 與真的下游驗證過；管理頁與稽核是階段 3 |
 | **今天程式實際做的事** | [architecture.md 的 MCP gateway 章節](../architecture.md#mcp-gateway-appservicesmcp_gatewaypy)（英文，跟著程式改） |
 | **Roadmap** | [MCP-1](../roadmap.md#主題mcp-gateway) |
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | README.md（這一份） | 所有人 | 一頁看懂、現在做到哪裡、各種 client 怎麼連、名詞 |
 | [keycloak.md](keycloak.md) | Keycloak 管理者 | Keycloak 裡要有什麼、逐步設定、每一步怎麼驗證 |
-| [setup.md](setup.md) | gateway 管理者 | 總開關、`.env`、nginx、部署後的檢查、診斷工具、排除問題 |
+| [setup.md](setup.md) | gateway 管理者 | 總開關、`.env`、nginx、部署後的檢查、診斷工具、把下游一個一個接上來並檢查、排除問題 |
 | [connect-claude-code.md](connect-claude-code.md) | 使用者 | Claude Code 怎麼設定與登入、連上之後有什麼、連不上時怎麼辦 |
 | [connect-web.md](connect-web.md) | 寫網頁或後端的開發者 | 自己的程式怎麼呼叫 `/mcp`（curl 與 Python 範例）、別人做的網頁型 client |
 | [how-it-works.md](how-it-works.md) | 想知道細節的人 | 兩張 token、每個流程的時序圖、token 的一生、逾時與失敗處理 |
@@ -96,7 +96,7 @@ flowchart LR
 1. **使用者只設定一次、只登入一次。** 一個 URL、一個 client id；登入走瀏覽器，Keycloak 已接 Kerberos，網域內的機器不用輸入帳密。
 2. **gateway 不發 token、不存密碼、不自己定義權限。** 登入是 Keycloak 的，權限是各應用程式在 Keycloak 上既有的 client role，資料層級的權限留在下游。gateway 只做「導流和管控」。
 3. **使用者的 token 不會被轉給下游。** gateway 用它向 Keycloak 換一張只給該應用程式的 token（token exchange，RFC 8693）。下游看到的是一張普通的 Keycloak token，寫著這個人是誰。
-4. **資料來源再多，client 看到的工具數不變。** 模型先用 `gateway__search_tools` 找出需要的工具，再用 `gateway__call_tool` 呼叫。下游的工具不會全部塞進模型的 context（[決策 D14](design.md#決策紀錄)、[找工具](how-it-works.md#找工具階段-2)）。
+4. **資料來源再多，client 看到的工具數不變。** 模型先用 `gateway__search_tools` 找出需要的工具，再用 `gateway__call_tool` 呼叫。下游的工具不會全部塞進模型的 context（[決策 D14](design.md#決策紀錄)、[找工具](how-it-works.md#找工具)）。
 
 ## 現在做到哪裡
 
@@ -112,18 +112,20 @@ flowchart LR
 
     classDef done stroke-width:3px
     classDef next stroke-dasharray:6 4
-    class p1 done
-    class p0,p2,p3,p4 next
+    class p1,p2 done
+    class p0,p3,p4 next
 ```
 
-粗框是**程式已經寫好**的部分（階段 1，預設關閉）；虛線是還沒做的。階段 0 不需要 gateway，階段 1 的端點就是為了讓階段 0 之後能用真的 client 驗證整條路。各階段的內容與通過條件在[分階段執行](design.md#分階段執行)。
+粗框是**程式已經寫好**的部分（階段 1 和階段 2，預設關閉）；虛線是還沒做的。「寫好」不等於「驗證過」：階段 0 的 Keycloak 設定、階段 1 的真實 client、階段 2 的第一個真的下游，都還要在環境裡照各階段的通過條件走一次（[分階段執行](design.md#分階段執行)）。
+
+下游是一個一個接上來的：在登記表加一筆（先關著），用 preflight 檢查到它的工具清單為止，再打開；Admin → *Status* 每個下游有一顆燈（[接一個下游的步驟](downstream.md#接一個下游的步驟)、[安裝與設定](setup.md#把下游接上來)）。
 
 ## 各種 client 怎麼連
 
 | Client | 登入方式 | 使用者要做的事 | 確認程度 |
 |---|---|---|---|
 | **Claude Code**（有瀏覽器的機器） | 內建的 MCP OAuth，預先建立的 client id | 設定一次；第一次用時瀏覽器閃一下 | 依官方文件；階段 1 實測 |
-| **Claude Code**（SSH 進去的 Linux 主機） | 同上，但它印出網址，在自己電腦的瀏覽器開、把轉回來的網址貼回去 | 多一個複製貼上。主機本身不需要 Kerberos ticket：登入發生在自己電腦的瀏覽器 | 依官方文件；階段 2 實測 |
+| **Claude Code**（SSH 進去的 Linux 主機） | 同上，但它印出網址，在自己電腦的瀏覽器開、把轉回來的網址貼回去 | 多一個複製貼上。主機本身不需要 Kerberos ticket：登入發生在自己電腦的瀏覽器 | 依官方文件，**未實測** |
 | **Claude Desktop** | 只有「第三方部署模式」會從使用者的電腦直接連（管理者派送 `managedMcpServers`）；一般的自訂 connector 是從 Anthropic 的雲端連，連不到內網的 gateway | 管理者派送設定，使用者不用做事 | 依官方文件，**未實測**；先確認公司的 Desktop 是不是這個模式（[Q2](design.md#未決問題)） |
 | **自己寫的網頁**（類 ChatGPT；給開發者的範例在 [connect-web.md](connect-web.md)） | 網頁本來就讓使用者用 Keycloak 登入。把 `llm-gateway-access` scope 指給網頁的 client，它後端拿到的 token 就帶 `aud=llm_gateway`，直接帶去打 `/mcp`。那個 client 和 `llm_gateway_tools` 一樣拿掉 `roles` scope、Full scope allowed Off，`aud` 才不會多出各應用程式 | 無（和登入網頁是同一次） | 設計；階段 4 |
 | **外面的軟體** | 要支援 MCP 的 OAuth，並且能填預先建立的 client id | 依軟體而定。每種軟體在 Keycloak 建一個 client（N + M 的 N） | 逐一確認（[Q6](design.md#未決問題)） |

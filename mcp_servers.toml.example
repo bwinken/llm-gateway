@@ -1,0 +1,22 @@
+# The MCP servers behind the MCP gateway (beta). Copy this file to
+# mcp_servers.toml in CONFIG_DIR (beside config.toml) and take the "#" off
+# the entries you need. No file, or no entry: the gateway has its own
+# diagnostic tools only. docs/mcp-gateway/downstream.md explains every field.
+#
+# The gateway reads the file again when it changes: no restart. A file with
+# a mistake in it is not taken into use (the last good one stays), and the
+# admin's Status tab says what is wrong.
+#
+# This example is never read by the gateway: every entry is commented out.
+
+# [servers.app-a]                           # the id: the prefix of its tools (app-a__search_orders)
+# url      = "https://app-a.company.com/mcp"   # required: the server's MCP endpoint (Streamable HTTP)
+# audience = "app-a"                        # required: the application's Keycloak client id
+# enabled  = true                           # false: registered, but not in use
+#
+# Optional. Without title / description, what the server says of itself is used.
+# title       = "App A 知識庫"
+# description = "客戶、訂單與出貨紀錄。查某個客戶的訂單或出貨狀態時用。"
+# keywords    = ["訂單", "出貨", "order", "shipment"]   # more words for the search
+# roles       = ["viewer", "editor"]        # only people with one of these roles of the client; without it: any role
+# timeout_s   = 60                          # the longest one tool call may take (1 to 240)

@@ -4,7 +4,8 @@
 Run it on the gateway host with the ``MCP_*`` and ``KEYCLOAK_*`` settings in
 ``.env`` (the secret for the exchange is ``KEYCLOAK_CLIENT_SECRET``), before a real client is tried and again whenever one does not get
 through. Nothing is written (not the database, not Keycloak, not a setting),
-and the endpoint is never called with a token. It reads:
+the endpoint is never called with a token, and no tool of a server is ever
+called. It reads:
 
 - the settings, and whether the gateway would serve the endpoint with them;
 - what the realm publishes for an MCP client (where its endpoints are found,
@@ -18,13 +19,20 @@ and the endpoint is never called with a token. It reads:
 - with ``--token``: one person's access token for the gateway's client (MCP
   has no client of its own), claim by claim and by the gateway's own check;
 - with ``--exchange``: whether Keycloak exchanges that token for one the
-  named application accepts, and what is in it.
+  named application accepts, and what is in it;
+- the registry of the MCP servers behind the gateway (``mcp_servers.toml``);
+- with ``--source``: one registered server the whole way a tool call goes,
+  short of calling a tool: whether that person is offered it, the exchange,
+  and the server's own answer to ``initialize`` and ``tools/list`` with the
+  exchanged token. A server that is switched off (``enabled = false``) is
+  checked all the same: that is how to try one before people are offered it.
 
 Usage:
     uv run python scripts/mcp_preflight.py
     uv run python scripts/mcp_preflight.py --url https://gateway.example.com/mcp
     uv run python scripts/mcp_preflight.py --token token.txt        # or: --token -   (read from stdin)
     uv run python scripts/mcp_preflight.py --token token.txt --exchange app-a --exchange app-b
+    uv run python scripts/mcp_preflight.py --token token.txt --source orders   # a [servers.orders] entry
 
 ``--token`` takes a file holding an access token a person got by signing in
 with the MCP client, or the JSON that the admin console shows under Clients
@@ -64,6 +72,8 @@ _AREAS = {
     "endpoint": "The endpoint, without a credential",
     "token": "A real token",
     "exchange": "The exchange for an application",
+    "servers": "The MCP servers behind the gateway (mcp_servers.toml)",
+    "source": "A registered server, as far as its tool list",
 }
 
 
@@ -75,6 +85,10 @@ def main() -> int:
     parser.add_argument("--exchange", metavar="CLIENT_ID", action="append", default=[],
                         help="An application's Keycloak client id: ask Keycloak for the token it would be sent "
                              "(needs --token with a real token). May be given several times.")
+    parser.add_argument("--source", metavar="ID", action="append", default=[],
+                        help="The id of a server in mcp_servers.toml: exchange the token for its audience and ask "
+                             "the server what tools it has (needs --token with a real token; no tool is called). "
+                             "May be given several times.")
     parser.add_argument("--url", metavar="URL", default="",
                         help="The address people configure in their MCP client (default: MCP_PUBLIC_URL).")
     args = parser.parse_args()
@@ -90,7 +104,8 @@ def main() -> int:
     # The one database read is the token's account, and it says so itself
     # when the database cannot be reached: the rest does not depend on it.
     with Session(engine) as session:
-        checks = preflight.run(session, token_text=token_text, applications=args.exchange, url=args.url)
+        checks = preflight.run(session, token_text=token_text, applications=args.exchange, url=args.url,
+                               sources=args.source)
 
     area = None
     for check in checks:

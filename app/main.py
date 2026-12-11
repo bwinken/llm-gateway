@@ -123,6 +123,9 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
     await close_client()
+    # The MCP gateway's connections to the registered servers (none unless it was used).
+    from app.services import mcp_downstream
+    await mcp_downstream.aclose()
     from app.services.observability import flush_langfuse
     flush_langfuse()
     metrics.shutdown()

@@ -34,7 +34,7 @@ gw:McpMetaTool a owl:Class ;
                  "gateway 自己的工具，tools/list 裡只有它們，資料來源再多也是這幾個：找工具（gateway__search_tools）、列資料來源（gateway__list_sources）、呼叫找到的工具（gateway__call_tool）。"@zh-TW ;
     gw:area "mcp" ;
     gw:code "app/services/mcp_gateway.py" ;
-    gw:doc "docs/mcp-gateway/how-it-works.md#找工具階段-2" ;
+    gw:doc "docs/mcp-gateway/how-it-works.md#找工具" ;
     gw:test "tests/test_mcp_gateway.py" ;
     gw:notToConfuseWith gw:McpSourceTool ;
     gw:caution "A client's permission prompt sees only gateway__call_tool, whatever tool it calls. A tool that is not there and arguments a tool refuses are results with isError, which the model reads, not JSON-RPC errors."@en ,
@@ -46,38 +46,39 @@ gw:McpSourceTool a owl:Class ;
         [ a owl:Restriction ; owl:onProperty gw:calledThrough ; owl:allValuesFrom gw:McpMetaTool ] ;
     rdfs:label "Data source tool"@en , "資料來源的工具"@zh-TW ;
     skos:altLabel "downstream tool"@en , "下游的工具"@zh-TW ;
-    rdfs:comment "A tool of a data source. Never an entry of tools/list: a model finds it with gateway__search_tools and calls it with gateway__call_tool. So far these are the gateway's own two diagnostic tools (gateway__whoami, gateway__exchange_check)."@en ,
-                 "某個資料來源的工具。不會出現在 tools/list：模型用 gateway__search_tools 找到它，再用 gateway__call_tool 呼叫。目前只有 gateway 自己的兩個診斷工具（gateway__whoami、gateway__exchange_check）。"@zh-TW ;
+    rdfs:comment "A tool of a data source. Never an entry of tools/list: a model finds it with gateway__search_tools and calls it with gateway__call_tool. They are the gateway's own two diagnostic tools (gateway__whoami, gateway__exchange_check) and the tools of each registered server, named <server id>__<the server's own name>; a registered server's tool is called with the arguments as they came and its result is returned as it is."@en ,
+                 "某個資料來源的工具。不會出現在 tools/list：模型用 gateway__search_tools 找到它，再用 gateway__call_tool 呼叫。有 gateway 自己的兩個診斷工具（gateway__whoami、gateway__exchange_check），以及每個已登記下游的工具，名稱是「下游代號__下游自己的名稱」；呼叫下游的工具時參數原樣轉送、結果原樣回傳。"@zh-TW ;
     gw:area "mcp" ;
     gw:setting "MCP_DIAGNOSTIC_TOOLS" ;
-    gw:code "app/services/mcp_gateway.py" ;
-    gw:doc "docs/mcp-gateway/how-it-works.md#呼叫工具階段-2" ;
-    gw:test "tests/test_mcp_gateway.py" ;
-    gw:caution "A tool of a source the caller may not use is answered exactly like a tool that does not exist."@en ,
-               "呼叫者不能用的資料來源的工具，回應和不存在的工具完全一樣。"@zh-TW .
+    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_downstream.py" ;
+    gw:doc "docs/mcp-gateway/how-it-works.md#呼叫工具" ;
+    gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_downstream.py" ;
+    gw:caution "A tool of a source the caller may not use is answered exactly like a tool that does not exist. A call to a registered server is never sent twice after a timeout (the tool may have run), and a server that fails is a tool error with a fixed sentence, never the server's address or an exception's text."@en ,
+               "呼叫者不能用的資料來源的工具，回應和不存在的工具完全一樣。對下游的呼叫逾時後絕不重送（工具可能已經執行）；下游失敗時回的是固定句子的工具錯誤，不含下游的位址或例外的文字。"@zh-TW .
 
 gw:McpSource a owl:Class ;
     rdfs:label "MCP data source"@en , "MCP 資料來源"@zh-TW ;
     skos:altLabel "downstream MCP"@en , "下游 MCP"@zh-TW ;
-    rdfs:comment "One MCP server behind the gateway: an application's, its own process, or the gateway itself. A person may use a source they hold a Keycloak client role in. So far the only one is the gateway's own (id gateway); the registry of applications (mcp_servers.toml) and the forwarding to them are not built."@en ,
-                 "gateway 後面的一個 MCP server：某個應用程式自己的獨立 process，或 gateway 自己。一個人能用他在 Keycloak 有 client role 的資料來源。目前只有 gateway 自己這一個（代號 gateway）；應用程式的登記表（mcp_servers.toml）和轉發都還沒做。"@zh-TW ;
+    rdfs:comment "One MCP server behind the gateway: an application's, its own process, or the gateway itself. A person may use a source they hold a Keycloak client role in. There is the gateway's own (id gateway) and each server an admin registered in mcp_servers.toml (a file in CONFIG_DIR, edited by hand: an id, the server's address and the application's Keycloak client id). A registered source can be switched off, and is added one at a time."@en ,
+                 "gateway 後面的一個 MCP server：某個應用程式自己的獨立 process，或 gateway 自己。一個人能用他在 Keycloak 有 client role 的資料來源。有 gateway 自己這一個（代號 gateway），以及管理者在 mcp_servers.toml 登記的每一個（CONFIG_DIR 裡的檔案，手動編輯：代號、下游的位址、應用程式的 Keycloak client id）。登記的資料來源可以個別關掉，一個一個接上來。"@zh-TW ;
     gw:area "mcp" ;
-    gw:code "app/services/mcp_gateway.py" ;
+    gw:setting "MCP_CA_FILE" ;
+    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_servers.py" , "app/services/mcp_downstream.py" ;
     gw:doc "docs/mcp-gateway/downstream.md#下游登記表" ;
-    gw:test "tests/test_mcp_gateway.py" ;
+    gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_servers.py" , "tests/test_mcp_downstream.py" ;
     gw:notToConfuseWith gw:Application ;
-    gw:caution "Whatever finds, names or calls a tool reads mcp_gateway.sources_for / catalog_for, the one place that says what a caller may use; a source the caller holds no role in appears nowhere, not even in a description."@en ,
-               "找工具、列來源、呼叫工具都讀 mcp_gateway.sources_for / catalog_for，那是唯一決定呼叫者能用什麼的地方；沒有角色的資料來源不會以任何形式出現，連說明文字裡也沒有。"@zh-TW .
+    gw:caution "Whatever finds, names or calls a tool reads mcp_gateway.sources_for / catalog_for, the one place that says what a caller may use; a source the caller holds no role in appears nowhere, not even in a description. A server's address comes from the registry only, never from a request, and one server that fails is left alone for a while without touching the others."@en ,
+               "找工具、列來源、呼叫工具都讀 mcp_gateway.sources_for / catalog_for，那是唯一決定呼叫者能用什麼的地方；沒有角色的資料來源不會以任何形式出現，連說明文字裡也沒有。下游的位址只來自登記表，不來自請求；一個下游壞了會被暫停一小段時間，不影響其他下游。"@zh-TW .
 
 gw:TokenExchange a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:exchangedFrom ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:SsoSignIn ] ;
     rdfs:label "Token exchange"@en , "Token 交換"@zh-TW ;
     skos:altLabel "RFC 8693"@en , "token 2"@en ;
-    rdfs:comment "What the gateway asks of Keycloak before it calls an application for a person (RFC 8693): as the gateway's own client, with its secret, the caller's access token for a token whose audience is that application. So far only the diagnostic tool gateway__exchange_check and the preflight ask for one: no application is called yet."@en ,
-                 "gateway 代某個人呼叫應用程式之前向 Keycloak 要的東西（RFC 8693）：以 gateway 自己的 client 和它的密鑰，拿呼叫者的 access token 換一張 audience 是那個應用程式的 token。目前只有診斷工具 gateway__exchange_check 和 preflight 會換：還沒有呼叫任何應用程式。"@zh-TW ;
+    rdfs:comment "What the gateway asks of Keycloak before it calls an application for a person (RFC 8693): as the gateway's own client, with its secret, the caller's access token for a token whose audience is that application. Asked before a registered server is read or called for a person (the token is kept per person and application until shortly before it expires), by the diagnostic tool gateway__exchange_check and by the preflight."@en ,
+                 "gateway 代某個人呼叫應用程式之前向 Keycloak 要的東西（RFC 8693）：以 gateway 自己的 client 和它的密鑰，拿呼叫者的 access token 換一張 audience 是那個應用程式的 token。替某個人讀取或呼叫已登記的下游之前會換（每人、每個應用程式各快取一張，到期前不久就不再用）；診斷工具 gateway__exchange_check 和 preflight 也會換。"@zh-TW ;
     gw:area "mcp" ;
     gw:setting "KEYCLOAK_CLIENT_SECRET" , "MCP_KEYCLOAK_TOKEN_URL" ;
-    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_preflight.py" ;
+    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_downstream.py" , "app/services/mcp_preflight.py" ;
     gw:doc "docs/mcp-gateway/how-it-works.md#兩張-token" ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_preflight.py" ;
     gw:notToConfuseWith gw:KeyForToken , gw:ApiToken ;

@@ -111,6 +111,87 @@ class TestTargets:
             assert list(status_probe.targets()) == ["langfuse"]
 
 
+_MCP_REGISTRY = '''
+[servers.app-a]
+url = "https://app-a.internal.test/mcp"
+audience = "app-a"
+
+[servers.app-off]
+url = "https://app-off.internal.test/mcp"
+audience = "app-off"
+enabled = false
+'''
+
+
+@pytest.fixture
+def mcp_registered(monkeypatch, tmp_path):
+    """The MCP gateway on, with one server in use and one switched off."""
+    from app.services import mcp_servers
+
+    _keycloak_sign_in(monkeypatch)
+    monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
+    path = tmp_path / "mcp_servers.toml"
+    path.write_text(_MCP_REGISTRY, encoding="utf-8")
+    with patch.object(mcp_servers, "SERVERS_PATH", path):
+        mcp_servers.reset_cache()
+        yield monkeypatch
+    mcp_servers.reset_cache()
+
+
+class TestMcpServers:
+    def _mcp(self) -> dict:
+        return {name: check for name, check in status_probe.targets().items() if name.startswith("mcp:")}
+
+    def test_a_registered_server_in_use_is_checked_while_the_mcp_gateway_is_on(self, mcp_registered):
+        assert list(self._mcp()) == ["mcp:app-a"]      # not the one switched off
+        mcp_registered.setenv("MCP_GATEWAY_ENABLED", "")
+        assert self._mcp() == {}                        # nothing would be forwarded to it either
+
+    def test_it_is_asked_without_a_token_and_asking_for_one_is_a_server_that_works(self, mcp_registered):
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(401, headers={"WWW-Authenticate": "Bearer"})
+
+        with patch.object(status_probe, "_http", _answers(handler)):
+            ok, line = self._mcp()["mcp:app-a"]()
+        assert ok is True and "asks for a token" in line
+        (call,) = calls
+        assert call.method == "GET" and str(call.url) == "https://app-a.internal.test/mcp"
+        # Nothing is presented: no token is exchanged for a health check.
+        assert "authorization" not in call.headers and call.content == b""
+
+    @pytest.mark.parametrize("status, ok, said", [
+        (403, True, "asks for a token"), (405, True, "answered (HTTP 405)"), (404, True, "answered (HTTP 404)"),
+        (200, True, "carried no token"), (502, False, "HTTP 502"), (503, False, "HTTP 503"),
+    ])
+    def test_what_an_answer_says_of_it(self, mcp_registered, status, ok, said):
+        with patch.object(status_probe, "_http", _answers(lambda r: httpx.Response(status, text="body"))):
+            outcome = status_probe._try(self._mcp()["mcp:app-a"])
+        assert outcome[0] is ok and said in outcome[1]
+
+    def test_one_that_is_not_reached_is_a_kind_and_no_address(self, mcp_registered):
+        def down(request):
+            raise httpx.ConnectError("no route to app-a.internal.test")
+
+        with patch.object(status_probe, "_http", _answers(down)):
+            assert status_probe._try(self._mcp()["mcp:app-a"]) == (False, "not reached (ConnectError)")
+
+    def test_its_answer_is_not_read(self, mcp_registered):
+        # A server that answers a request without a token may answer with a
+        # stream that never ends: the status line is all that is read.
+        class Endless(httpx.SyncByteStream):
+            def __iter__(self):
+                raise AssertionError("the body was read")
+
+        with patch.object(status_probe, "_http", _answers(
+            lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Endless())
+        )):
+            ok, line = self._mcp()["mcp:app-a"]()
+        assert ok is True and "carried no token" in line
+
+
 # ---------------------------------------------------------------------------
 # What an answer says
 # ---------------------------------------------------------------------------
@@ -406,9 +487,15 @@ class TestTheJob:
             (ast.unparse(node.func.value), node.func.attr)
             for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
         }
-        writes = {(on, name) for on, name in called if name in {"post", "put", "patch", "delete", "send", "request", "stream"}}
+        writes = {(on, name) for on, name in called if name in {"post", "put", "patch", "delete", "send", "request"}}
         assert writes == {("session", "delete")}    # its own table's row of a service no longer configured
         assert ("client", "get") in called
+        # The one request whose body is not read is a GET too.
+        streams = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "stream"
+        ]
+        assert [ast.unparse(node.args[0]) for node in streams] == ["'GET'"]
         imported = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):

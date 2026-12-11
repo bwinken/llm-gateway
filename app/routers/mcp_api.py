@@ -6,13 +6,14 @@ The MCP gateway's endpoint (beta).
 One endpoint for every MCP client (a coding agent, a desktop app, a chat
 page's backend), in front of the MCP servers of other applications. The
 set-up, the sign-in flow, the design and the phases are in ``docs/mcp-gateway/``;
-what is served so far is in ``app/services/mcp_gateway.py``.
+what is served is in ``app/services/mcp_gateway.py``, the servers behind it
+in ``mcp_servers.py`` (the registry) and ``mcp_downstream.py`` (the calls).
 
 Sign-in is a Keycloak access token issued for the gateway's own client
 (``KEYCLOAK_CLIENT_ID``, the one people sign in to the gateway with), and
 nothing else:
 
-- not an API key: a key is long-lived, and what this endpoint will open is
+- not an API key: a key is long-lived, and what this endpoint opens is
   the data a person may read in other applications, not a budget;
 - there is no client of its own for MCP (the owner's decision, 2026-12: one
   client for the gateway). A token that opens MCP is one the web sign-in
@@ -167,11 +168,21 @@ async def mcp_endpoint(
     **Limits and things to know**
 
     - Beta: it may change or go without notice, and is not part of the `v1` promise.
-    - One data source so far, the gateway's own (`gateway`), with two diagnostic tools:
+    - The data sources are the gateway's own (`gateway`), with two diagnostic tools:
       `gateway__whoami` (what the gateway read from the sign-in) and `gateway__exchange_check`
-      (whether Keycloak gives the gateway a token an application accepts for the caller). Neither
-      shows a token. Like every source's tools they are found with `gateway__search_tools` and
-      called through `gateway__call_tool`, not by their own name.
+      (whether Keycloak gives the gateway a token an application accepts for the caller), neither
+      of which shows a token; and the MCP servers of other applications that the site registered
+      behind the gateway. A caller is offered a server only when they hold a role of that
+      application's Keycloak client: one they may not use is answered like one that does not exist.
+      Every source's tools are found with `gateway__search_tools` and called through
+      `gateway__call_tool`, not by their own name.
+    - A registered server is called with a token Keycloak exchanged for that application and that
+      person, never with the caller's own, and with the arguments as they came; its result comes
+      back as it is. A call is never sent twice. When the server, or Keycloak, does not answer, the
+      result is a tool error (`isError`) with a fixed sentence and an `error` code (`source_timeout`,
+      `source_busy`, `source_unavailable`, `source_refused_credential`, `source_refused`,
+      `no_credential`, `credential_unavailable`, `tool_refused`, `result_too_large`).
+    - A search may name sources whose tools could not be read in time (`not_loaded`): search again.
     - The search is by keywords, over the tools of the sources the caller may use and no others; its
       description and the `initialize` instructions name those sources (the count, when they are many).
     - A tool that is not there, or arguments it refuses, come back from `gateway__call_tool` as a

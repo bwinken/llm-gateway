@@ -13,6 +13,11 @@ anywhere, no inference is run, no mail is sent, nobody is signed in):
     langfuse     the project the key pair belongs to (``langfuse_reader.reachable``)
     guardrail    the guard server's model list, as a model's *Test connection* reads it
     azure:<host> each Azure endpoint's model list (not billed)
+    mcp:<id>     each MCP server registered behind the MCP gateway, while
+                 that is on: one request with no token, and only its status
+                 line is read. A server that asks for a token is one that is
+                 there; no tool is listed or called, and no token is
+                 exchanged for it.
 
 AWS Bedrock is not asked: its runtime has no read that is free, so its row
 stays what the requests show. Mail is not asked either: the mail log says
@@ -51,7 +56,7 @@ from app.core import auth, config, keycloak, server_state
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import StatusProbe
-from app.services import langfuse_reader
+from app.services import langfuse_reader, mcp_downstream, mcp_gateway, mcp_servers
 from app.services.scheduler import Job, env_seconds
 
 JOB_NAME = "status_probe"
@@ -69,6 +74,7 @@ KEYCLOAK = "keycloak"
 LANGFUSE = "langfuse"
 GUARDRAIL = "guardrail"
 AZURE_PREFIX = "azure:"
+MCP_PREFIX = "mcp:"
 
 Outcome = tuple[bool, str]
 Check = Callable[[], Outcome]
@@ -164,6 +170,34 @@ def _azure_targets() -> dict[str, Check]:
     return out
 
 
+def _mcp_server(url: str) -> Outcome:
+    """Whether a registered MCP server is there. Nothing is presented to it,
+    so a refusal is the answer of a server that works: only no answer and a
+    5xx say it does not. The body is not read (one that answered a request
+    without a token might answer with a stream that never ends)."""
+    with _http(verify=mcp_downstream._verify()) as client:
+        with client.stream("GET", url, headers={"Accept": "application/json"}) as resp:
+            status = resp.status_code
+    if status >= 500:
+        return False, f"HTTP {status}"
+    if status in (401, 403):
+        return True, f"answered, and asks for a token (HTTP {status})"
+    if 200 <= status < 300:
+        return True, f"answered a request that carried no token (HTTP {status}): see that it asks for one"
+    return True, f"answered (HTTP {status})"
+
+
+def _mcp_targets() -> dict[str, Check]:
+    """One check per registered server that is in use, while the MCP gateway
+    is served: with it off no request would be forwarded either."""
+    if mcp_gateway.unavailable_reason() is not None:
+        return {}
+    return {
+        f"{MCP_PREFIX}{server.id}": lambda url=server.url: _mcp_server(url)
+        for server in mcp_servers.enabled()
+    }
+
+
 def targets() -> dict[str, Check]:
     """What there is to check now, by name: only what the settings switch
     on. Never raises: a setting that cannot be read costs its check."""
@@ -184,6 +218,7 @@ def targets() -> dict[str, Check]:
 
     add(guard)
     add(_azure_targets)
+    add(_mcp_targets)
     return out
 
 

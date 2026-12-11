@@ -60,7 +60,9 @@ from app.services import (
     guardrail,
     langfuse_reader,
     mailer,
+    mcp_downstream,
     mcp_gateway,
+    mcp_servers,
     metrics,
     offboarding,
     on_behalf_lookup,
@@ -808,6 +810,113 @@ def keycloak_card(session: Session | None = None, known: dict | None = None) -> 
 
 
 # ---------------------------------------------------------------------------
+# MCP data sources: the servers registered behind the MCP gateway
+# ---------------------------------------------------------------------------
+
+# The ones that say the server, or how it is registered, is to look at.
+_MCP_FAULTS = mcp_downstream._BREAKING | {mcp_downstream.UNAUTHORIZED}
+
+
+def _mcp_registry_row(served: bool) -> dict[str, Any]:
+    row = _row("mcp-registry", "Registry (mcp_servers.toml)", "docs/mcp-gateway/downstream.md")
+    status = mcp_servers.status()
+    registered = (f"{status['servers']} server{'' if status['servers'] == 1 else 's'} registered, "
+                  f"{status['enabled']} in use.")
+    if status["error"]:
+        _set(row, ATTENTION, "Not readable",
+             f"{status['path']} is not in force: {_short(status['error'])}",
+             f"The last good registry stays in use: {registered}" if status["servers"] else
+             "No server is in use until it is corrected.")
+        row["problems"].append(f"mcp_servers.toml cannot be read: {_short(status['error'])}")
+        return row
+    if not status["exists"]:
+        return _set(row, OFF, "No file",
+                    f"No {status['path']}: no server is registered, and the MCP gateway has its own diagnostic "
+                    "tools only. mcp_servers.toml.example shows an entry.")
+    if not served:
+        return _set(row, OFF, "Not in use", registered,
+                    "The MCP gateway is not served (Keycloak connections says why), so nothing is forwarded.")
+    if not status["enabled"]:
+        return _set(row, OFF, "No server in use", registered, f"Read from {status['path']}.")
+    return _set(row, OK, "OK", registered, f"Read from {status['path']}; a change is taken up without a restart.")
+
+
+def _mcp_server_row(server: Any, seen: dict[str, Any], probe: dict | None) -> dict[str, Any]:
+    # The script that proves it is named by the template, as for Keycloak's rows.
+    row = _row(f"mcp:{server.id}", server.id)
+    who = f"one of the roles {', '.join(server.roles)}" if server.roles else "any role"
+    row["lines"].append(f"{server.url} · for people with {who} of the Keycloak client {server.audience}.")
+    if not server.enabled:
+        return _set(row, OFF, "Switched off", "enabled = false in the registry: nobody is offered its tools.")
+    # What this worker fetched belongs to the server as it is registered now.
+    current = seen if seen.get("key") in (None, (server.url, server.audience)) else {}
+    lines: list[str] = []
+    if current.get("tools") is not None:
+        title = server.title or current.get("title") or ""
+        description = server.description or current.get("description") or ""
+        said = ". ".join(part for part in (title if title != server.id else "", description) if part)
+        lines.append(f"This worker knows {current['tools']} of its tools (read {ago(current['catalog_s_ago'])})"
+                     + (f"; {current['dropped']} it lists were left out (a name or schema the gateway does not take)."
+                        if current.get("dropped") else "."))
+        lines.append(f"What a model is told of it: “{server.id}: {said}”" if said else
+                     "It says nothing of itself and the registry gives no description: a model has only its id "
+                     "to go by. Add title / description to its entry.")
+    call, fetch = current.get("call"), current.get("fetch")
+    last = call if call is not None else fetch
+    what = "call" if call is not None else "read of its tools"
+    if probe and not probe["ok"]:
+        return _not_answering(row, f"The MCP server {server.id}", probe, *lines,
+                              "Calls to its tools are answered with an error meanwhile; the other sources are not affected.")
+    if current.get("paused_s"):
+        return _set(row, ATTENTION, "Paused", *lines,
+                    f"This worker is leaving it alone for another {int(current['paused_s']) + 1} s after "
+                    f"{current.get('failures', 0)} failures in a row"
+                    + (f" (the last: {mcp_downstream.KIND_WORDS.get(last['kind'], last['kind'])})." if last and last["kind"] else "."))
+    if last and last["kind"] in _MCP_FAULTS:
+        return _set(row, ATTENTION, "Failing", *lines,
+                    f"This worker's last {what} failed {ago(last['s_ago'])}: {mcp_downstream.KIND_WORDS.get(last['kind'], last['kind'])}.")
+    if last and not last["kind"]:
+        return _set(row, OK, "Working", *lines,
+                    f"This worker's last {what} went through {ago(last['s_ago'])}.",
+                    _answering(probe) if probe else "")
+    if last:   # an answer that was a refusal of that one request
+        return _set(row, OK, "Answering", *lines,
+                    f"This worker's last {what} was answered {ago(last['s_ago'])}: {mcp_downstream.KIND_WORDS.get(last['kind'], last['kind'])}.",
+                    _answering(probe) if probe else "")
+    if probe:
+        return _set(row, OK, "Answering", *lines, _answering(probe),
+                    "That is the server answering a request without a token. Nobody has searched or called it "
+                    "through this worker yet: the script proves the whole path.")
+    return _set(row, IDLE, "On, not used yet", *lines,
+                "Nobody has searched or called it through this worker yet.")
+
+
+def mcp_card(session: Session | None = None, known: dict | None = None) -> dict[str, Any]:
+    """The servers registered behind the MCP gateway: the registry file,
+    then a row per server. A server's row is the status check's answer (the
+    same on every worker) and what this worker has seen of it."""
+    probes = _probes(known or {})
+    served = mcp_gateway.unavailable_reason() is None
+    builders: list[tuple[str, str, Callable[..., dict[str, Any]]]] = [
+        ("mcp-registry", "Registry (mcp_servers.toml)", lambda: _mcp_registry_row(served)),
+    ]
+    if served:
+        seen = mcp_downstream.status()
+        for server in mcp_servers.load():
+            builders.append((
+                f"mcp:{server.id}", server.id,
+                lambda server=server: _mcp_server_row(
+                    server, seen.get(server.id) or {}, probes.get(f"{status_probe.MCP_PREFIX}{server.id}"),
+                ),
+            ))
+    return {
+        "rows": _rows(tuple(builders)),
+        "note": "A server is asked for its tools with the token of whoever searches, about every ten minutes a "
+                "worker, and what a worker has seen is its own. The status check asks each one without a token.",
+    }
+
+
+# ---------------------------------------------------------------------------
 # The tab
 # ---------------------------------------------------------------------------
 
@@ -820,6 +929,7 @@ CARDS: tuple[tuple[str, str, Callable[[Session, dict], dict[str, Any]]], ...] = 
     ("status-jobs", "Background jobs", jobs_card),
     ("status-services", "Outside services and files", services_card),
     ("keycloak-status", "Keycloak connections", keycloak_card),
+    ("status-mcp", "MCP data sources", mcp_card),
 )
 
 

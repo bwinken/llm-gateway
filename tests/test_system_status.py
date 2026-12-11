@@ -576,6 +576,182 @@ class TestServices:
 
 
 # ---------------------------------------------------------------------------
+# MCP data sources
+# ---------------------------------------------------------------------------
+
+_MCP_SERVERS = '''
+[servers.app-a]
+url = "https://app-a.internal.test/mcp"
+audience = "app-a"
+
+[servers.app-off]
+url = "https://app-off.internal.test/mcp"
+audience = "app-off"
+roles = ["viewer"]
+enabled = false
+'''
+
+
+@pytest.fixture
+def mcp_on(monkeypatch, tmp_path):
+    """The MCP gateway served, with one server in use and one switched off.
+    Yields the registry file's path."""
+    from app.services import mcp_servers
+
+    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
+    monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://sso.example.com/realms/company")
+    monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
+    path = tmp_path / "mcp_servers.toml"
+    path.write_text(_MCP_SERVERS, encoding="utf-8")
+    with patch.object(mcp_servers, "SERVERS_PATH", path):
+        mcp_servers.reset_cache()
+        yield path
+    mcp_servers.reset_cache()
+
+
+def _mcp_known(title: str = "App A 知識庫", description: str = "客戶與訂單。", dropped: int = 0) -> None:
+    """This worker has read app-a's tools."""
+    import time
+
+    from app.services import mcp_downstream
+
+    tool = mcp_downstream.RemoteTool("search_orders", "Search", "Find orders", {"type": "object"}, True)
+    mcp_downstream._catalogs["app-a"] = mcp_downstream.Catalog(
+        key=("https://app-a.internal.test/mcp", "app-a"), tools=(tool, tool), title=title, description=description,
+        fetched_at=time.monotonic() - 120, dropped=dropped,
+    )
+    mcp_downstream._state("app-a").last_fetch = (time.monotonic() - 120, "")
+
+
+def _mcp_called(kind: str) -> None:
+    import time
+
+    from app.services import mcp_downstream
+
+    mcp_downstream._state("app-a").last_call = (time.monotonic() - 30, kind)
+
+
+class TestMcpSources:
+    def _rows(self, probes: dict | None = None) -> dict:
+        return {row["id"]: row for row in system_status.mcp_card(None, {"probes": probes or {}})["rows"]}
+
+    def test_no_file_is_no_server(self):
+        (row,) = self._rows().values()
+        assert row["id"] == "mcp-registry" and row["state"] == "off" and row["label"] == "No file"
+        assert "mcp_servers.toml.example" in row["lines"][0] and row["problems"] == []
+
+    def test_registered_but_the_mcp_gateway_is_not_served(self, mcp_on, monkeypatch):
+        monkeypatch.setenv("MCP_GATEWAY_ENABLED", "")
+        (row,) = self._rows().values()     # no row per server: nothing is forwarded
+        assert row["state"] == "off" and row["label"] == "Not in use" and "2 servers registered, 1 in use" in row["lines"][0]
+
+    def test_a_row_per_server_and_what_is_registered_of_it(self, mcp_on):
+        rows = self._rows()
+        assert list(rows) == ["mcp-registry", "mcp:app-a", "mcp:app-off"]
+        assert rows["mcp-registry"]["state"] == "ok" and "2 servers registered, 1 in use" in rows["mcp-registry"]["lines"][0]
+        used, off = rows["mcp:app-a"], rows["mcp:app-off"]
+        # On, and nothing has used it yet: not "working".
+        assert used["state"] == "idle" and used["label"] == "On, not used yet"
+        assert "any role of the Keycloak client app-a" in used["lines"][0]
+        assert off["state"] == "off" and "one of the roles viewer" in off["lines"][0]
+
+    def test_the_status_check_answered(self, mcp_on):
+        row = self._rows({"mcp:app-a": _probe(True, "answered, and asks for a token (HTTP 401)")})["mcp:app-a"]
+        assert row["state"] == "ok" and row["label"] == "Answering"
+        said = " ".join(row["lines"])
+        assert "asks for a token" in said and "the script proves the whole path" in said
+
+    def test_a_server_that_does_not_answer_is_for_needs_attention(self, mcp_on, db_session):
+        probes = {"mcp:app-a": _probe(False, "not reached (ConnectError)")}
+        with patch.object(system_status.status_probe, "fresh_results", return_value=probes):
+            view = system_status.build(db_session, {})
+        row = _row(_card(view, "status-mcp"), "mcp:app-a")
+        assert row["state"] == "attention" and row["label"] == "Not answering"
+        assert [p for p in view["problems"] if p["card"] == "status-mcp"] == [
+            {"card": "status-mcp", "text": "The MCP server app-a is not answering since 2026-12-11 14:05: not reached (ConnectError)"},
+        ]
+
+    def test_what_this_worker_knows_of_its_tools(self, mcp_on):
+        _mcp_known(dropped=3)
+        _mcp_called("")
+        row = self._rows()["mcp:app-a"]
+        said = " ".join(row["lines"])
+        assert row["state"] == "ok" and row["label"] == "Working"
+        assert "knows 2 of its tools" in said and "3 it lists were left out" in said
+        # The line a model reads, so an admin sees what the server wrote.
+        assert "“app-a: App A 知識庫. 客戶與訂單。”" in said
+        assert "last call went through" in said and row["problems"] == []
+
+    def test_a_server_that_says_nothing_of_itself_is_pointed_out(self, mcp_on):
+        _mcp_known(title="", description="")
+        assert "a model has only its id to go by" in " ".join(self._rows()["mcp:app-a"]["lines"])
+
+    @pytest.mark.parametrize("kind, said", [
+        ("timeout", "did not answer in time"), ("event_stream", "one JSON body"),
+        ("unauthorized", "refused the exchanged token"), ("bad_status", "is the address its MCP endpoint"),
+    ])
+    def test_a_failed_call_is_this_workers_to_look_at(self, mcp_on, kind, said):
+        _mcp_known()
+        _mcp_called(kind)
+        row = self._rows({"mcp:app-a": _probe(True, "answered")})["mcp:app-a"]
+        assert row["state"] == "attention" and row["label"] == "Failing" and said in " ".join(row["lines"])
+        assert row["problems"] == []     # one worker's view is not for Needs attention
+
+    def test_a_refusal_of_one_request_is_a_server_that_answers(self, mcp_on):
+        _mcp_known()
+        _mcp_called("rpc_error")
+        assert self._rows()["mcp:app-a"]["state"] == "ok"
+
+    def test_a_paused_server_says_so(self, mcp_on):
+        import time
+
+        from app.services import mcp_downstream
+
+        _mcp_called("server_error")
+        state = mcp_downstream._state("app-a")
+        state.failures, state.paused_until = 5, time.monotonic() + 20
+        row = self._rows()["mcp:app-a"]
+        assert row["state"] == "attention" and row["label"] == "Paused"
+        assert "5 failures in a row" in " ".join(row["lines"]) and "5xx" in " ".join(row["lines"])
+
+    def test_tools_read_from_another_address_are_not_this_servers(self, mcp_on):
+        _mcp_known()
+        mcp_on.write_text(_MCP_SERVERS.replace("app-a.internal.test", "app-a2.internal.test"), encoding="utf-8")
+        from app.services import mcp_servers
+        mcp_servers.reset_cache()
+        row = self._rows()["mcp:app-a"]
+        assert row["state"] == "idle" and "knows" not in " ".join(row["lines"])
+
+    def test_a_file_with_a_mistake_is_said_and_listed(self, mcp_on, db_session):
+        from app.services import mcp_servers
+
+        mcp_servers.load()
+        mcp_on.write_text(_MCP_SERVERS.replace('audience = "app-a"', 'audience = "app-a"\nrole = ["viewer"]'), encoding="utf-8")
+        mcp_servers.reset_cache()
+        view = system_status.build(db_session, {})
+        row = _row(_card(view, "status-mcp"), "mcp-registry")
+        assert row["state"] == "attention" and "unknown key role" in row["lines"][0]
+        assert any("mcp_servers.toml cannot be read" in p["text"] for p in view["problems"])
+
+    def test_what_a_server_says_of_itself_is_escaped_on_the_page(self, client, mcp_on):
+        _mcp_known(title="<script>alert(1)</script>", description='"><img src=x onerror=alert(2)>')
+        body = client.get("/admin", headers=_admin()).text
+        panel = _panel(body)
+        assert 'id="status-mcp"' in panel and "&lt;script&gt;alert(1)&lt;/script&gt;" in panel
+        assert "<script>alert(1)</script>" not in panel and "<img src=x" not in panel
+        assert "/admin/guide#mcp-data-sources" in panel
+        # Where a server's proof from end to end is: the preflight, for this server.
+        assert "scripts/mcp_preflight.py --token FILE --source app-a" in panel
+
+    def test_drawing_the_card_asks_no_server_and_no_keycloak(self, mcp_on):
+        from app.services import mcp_downstream, mcp_gateway
+
+        with patch.object(mcp_downstream, "_http", side_effect=AssertionError("a server was asked")), \
+                patch.object(mcp_gateway, "_post_token", side_effect=AssertionError("Keycloak was asked")):
+            assert len(self._rows()) == 3
+
+
+# ---------------------------------------------------------------------------
 # The tab as a whole
 # ---------------------------------------------------------------------------
 
@@ -585,7 +761,7 @@ class TestBuild:
 
         view = system_status.build(db_session, {})
         ids = [card["id"] for card in view["cards"]]
-        assert ids == ["status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status"]
+        assert ids == ["status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status", "status-mcp"]
         assert [tile["id"] for tile in view["summary"]] == ids
         sections = [section.id for section in admin_nav.SECTIONS if section.tab == "status"]
         assert sections == ["status-summary"] + ids
@@ -652,7 +828,7 @@ class TestBuild:
     def test_results_that_cannot_be_read_leave_the_tab_standing(self, db_session):
         with patch.object(system_status.status_probe, "fresh_results", side_effect=RuntimeError("no such table")):
             view = system_status.build(db_session, {})
-        assert len(view["cards"]) == 6 and view["check"]["on"] is False
+        assert len(view["cards"]) == len(system_status.CARDS) == 7 and view["check"]["on"] is False
 
     def test_a_card_says_its_state_for_its_group_of_lights(self, db_session):
         view = system_status.build(db_session, {})
@@ -687,7 +863,7 @@ class TestBuild:
                       for card_id, title, build in system_status.CARDS)
         with patch.object(system_status, "CARDS", cards):
             view = system_status.build(db_session, {})
-        assert len(view["cards"]) == 6
+        assert len(view["cards"]) == len(system_status.CARDS) == 7
         assert _card(view, "status-jobs")["error"] == "This card could not be read (RuntimeError). The gateway's log says why."
         assert "db.internal" not in json.dumps(view)
         assert _card(view, "status-database")["rows"] and view["attention"] >= 1
@@ -742,7 +918,7 @@ class TestPage:
         assert 'data-tab="status"' in body
         assert body.index('data-panel="overview"') < body.index('data-panel="status"') < body.index('data-panel="users"')
         panel = _panel(body)
-        for card_id in ("status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status"):
+        for card_id in ("status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status", "status-mcp"):
             assert f'id="{card_id}" data-section' in panel and f'data-status-group="{card_id}"' in panel
         # A light per row, with the row's state, and what it is when pointed at.
         assert panel.count("data-light=") == panel.count("data-status-row=") > 15

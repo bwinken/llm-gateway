@@ -1109,9 +1109,9 @@ gw:McpMethod gw:implementedIn gw:mod.app.routers.mcp_api , gw:mod.app.services.m
 
 gw:McpProtocolVersion gw:implementedIn gw:mod.app.services.mcp_gateway .
 
-gw:McpSource gw:implementedIn gw:mod.app.services.mcp_gateway .
+gw:McpSource gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_servers .
 
-gw:McpSourceTool gw:implementedIn gw:mod.app.services.mcp_gateway .
+gw:McpSourceTool gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway .
 
 gw:McpTool gw:implementedIn gw:mod.app.services.mcp_gateway .
 
@@ -1188,7 +1188,7 @@ gw:Table gw:implementedIn gw:mod.app.models.schema .
 gw:Tier gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/settings> ;
     gw:implementedIn gw:mod.app.services.client_rules , gw:mod.app.services.client_settings , gw:mod.app.services.model_changes .
 
-gw:TokenExchange gw:implementedIn gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_preflight .
+gw:TokenExchange gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_preflight .
 
 gw:UnusedKeyReplacement gw:implementedIn gw:mod.app.services.unused_keys ;
     gw:inTable gw:table.users .
@@ -1733,6 +1733,11 @@ gw:mod.app.services.mailer a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/mailer.py" ;
     rdfs:label "app/services/mailer.py" .
 
+gw:mod.app.services.mcp_downstream a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_downstream.py" ;
+    rdfs:label "app/services/mcp_downstream.py" .
+
 gw:mod.app.services.mcp_gateway a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_gateway.py" ;
@@ -1742,6 +1747,11 @@ gw:mod.app.services.mcp_preflight a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_preflight.py" ;
     rdfs:label "app/services/mcp_preflight.py" .
+
+gw:mod.app.services.mcp_servers a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_servers.py" ;
+    rdfs:label "app/services/mcp_servers.py" .
 
 gw:mod.app.services.metrics a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

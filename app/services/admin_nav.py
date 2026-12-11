@@ -63,6 +63,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("status", "status-jobs", "Background jobs", "scheduled job rollup anomaly scan retention mail weekly reports last run failed 排程 背景工作"),
     NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrail config.toml client_settings prometheus metrics 外部服務"),
     NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup token exchange mcp api tokens 連線 登入"),
+    NavSection("status", "status-mcp", "MCP data sources", "mcp servers downstream registry mcp_servers.toml tools catalogue data source 下游 資料來源 登記"),
     # Users
     NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),
     NavSection("users", "user-management", "Accounts", "users service accounts api key daily limit search bulk 帳號 使用者 額度", fold=False),

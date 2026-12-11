@@ -8,6 +8,7 @@
 !.env.example
 config.toml
 client_settings.json
+mcp_servers.toml
 config/
 keys/
 *.pem

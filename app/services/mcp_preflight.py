@@ -24,11 +24,19 @@ is no:
   ``mcp_gateway.sign_in_refusal``);
 - **exchange**: for each application named, whether Keycloak exchanges that
   token for one the application accepts (``mcp_gateway.exchange``, the call
-  the gateway makes before it forwards a tool call), and what is in it.
+  the gateway makes before it forwards a tool call), and what is in it;
+- **servers**: the registry of the MCP servers behind the gateway
+  (``mcp_servers.toml``): whether the file is in force, and each entry;
+- **source**: for each registered server named, the whole way a tool call
+  goes, short of calling a tool: whether this person is offered it
+  (``mcp_gateway.may_use``), the exchange for its audience, and the server's
+  own answer to ``initialize`` and ``tools/list`` with the exchanged token
+  (``mcp_downstream.fetch_catalog``, the gateway's own two reads).
 
 It reads and never writes: not the database, not Keycloak, not a setting,
 and it never calls the endpoint with a token (a first use would create the
-person's account). Nothing here runs in the gateway; it is a script's
+person's account). A registered server is asked what tools it has, and no
+tool of it is ever called. Nothing here runs in the gateway; it is a script's
 module, kept under ``app/services`` so the tests can reach it.
 
 A check that could not be made is ``skip`` with its reason, never ``ok``,
@@ -39,6 +47,7 @@ sign-in client's own set-up are ``scripts/keycloak_preflight.py``'s.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import ssl
@@ -52,7 +61,7 @@ from sqlmodel import Session, select
 
 from app.core import auth, keycloak
 from app.models.schema import User
-from app.services import mcp_gateway, offboarding
+from app.services import mcp_downstream, mcp_gateway, mcp_servers, offboarding
 from app.services.sso_preflight import (
     FAIL,
     OK,
@@ -631,11 +640,158 @@ def check_exchange(token: str, application: str, s: dict[str, Any], username: st
 
 
 # ---------------------------------------------------------------------------
+# The servers behind the gateway: the registry, and one server end to end
+# ---------------------------------------------------------------------------
+
+def _plain_http(url: str) -> bool:
+    return url.startswith("http://") and not url.startswith(_LOOPBACK)
+
+
+def check_registry() -> list[Check]:
+    """The registry file as the gateway reads it (``mcp_servers.load``): in
+    force or not, and one line per server."""
+    state = mcp_servers.status()
+    if state["error"]:
+        kept = f"; the {state['servers']} server(s) read before it broke stay in force" if state["servers"] else ""
+        return [Check("servers", "the registry file", FAIL, f"{state['path']}: {state['error']}{kept}",
+                      "Correct the entry it names. A file with one bad entry is refused whole, so that a typo "
+                      "never registers half of what was meant")]
+    if not state["exists"]:
+        return [Check("servers", "the registry file", OK,
+                      f"none at {state['path']}: no server is behind the gateway, which serves its own tools only",
+                      "To put one behind it, copy mcp_servers.toml.example there (docs/mcp-gateway/downstream.md)")]
+    servers = mcp_servers.load()
+    out = [Check("servers", "the registry file", OK,
+                 f"{state['path']}: {state['servers']} registered, {state['enabled']} switched on")]
+    audiences: dict[str, list[str]] = {}
+    for server in servers:
+        audiences.setdefault(server.audience, []).append(server.id)
+        who = f"a role of {server.audience}" + (f" among {', '.join(server.roles)}" if server.roles else "")
+        detail = f"{server.url}, token for {server.audience}, offered to people with {who}"
+        if not server.enabled:
+            out.append(Check("servers", server.id, WARN, f"switched off (enabled = false). {detail}",
+                             "Nobody is offered it. --source checks it all the same, which is how to try a "
+                             "server before it is switched on"))
+        elif _plain_http(server.url):
+            out.append(Check("servers", server.id, WARN, detail,
+                             "Plain http://: the exchanged token and what the tools return cross the network "
+                             "unencrypted. Use https:// unless the server is on this host"))
+        else:
+            out.append(Check("servers", server.id, OK, detail))
+    for audience, ids in audiences.items():
+        if len(ids) > 1:
+            out.append(Check("servers", f"audience {audience}", WARN, f"shared by {', '.join(ids)}",
+                             "Each of them is sent a token the others accept too. Fine for two endpoints of one "
+                             "application; two applications should each have a Keycloak client"))
+    return out
+
+
+_SOURCE_FIXES = {
+    mcp_downstream.UNREACHABLE: "Is the address in the registry right, and reachable from this host (DNS, firewall, "
+                                "the certificate: MCP_CA_FILE names the CA of an internal one)?",
+    mcp_downstream.TIMEOUT: f"The gateway gives a server {mcp_downstream.CATALOG_TIMEOUT_S:g} s to say what tools it has",
+    mcp_downstream.BAD_STATUS: "The address must be the server's MCP endpoint itself (often it ends in /mcp), "
+                               "not a page that redirects",
+    mcp_downstream.EVENT_STREAM: "The gateway takes one JSON body per request. Switch the server's SDK to JSON "
+                                 "responses (docs/mcp-gateway/downstream.md)",
+    mcp_downstream.UNAUTHORIZED: "The server must accept a token whose aud is the registry's audience, signed by "
+                                 "this realm, and must not require azp to be itself (the exchange check shows "
+                                 "what is in the token: --exchange <audience>)",
+    mcp_downstream.FORBIDDEN: "The server knew the token and refused the person: what role does it ask for?",
+    mcp_downstream.TOO_LARGE: f"A tool list above {mcp_downstream.MAX_RESPONSE_BYTES // 1000} kB a page: "
+                              "the server must page it (nextCursor)",
+}
+
+
+def _read_catalog(server: mcp_servers.Server, token: str) -> mcp_downstream.Catalog:
+    """The gateway's own two reads of a server, from a script: a loop for
+    the one call, and the client closed with it."""
+    async def read() -> mcp_downstream.Catalog:
+        try:
+            return await mcp_downstream.fetch_catalog(server, token)
+        finally:
+            await mcp_downstream.aclose()
+    return asyncio.run(read())
+
+
+def check_source(token: str, server_id: str, roles: dict[str, list[str]]) -> list[Check]:
+    """One registered server the whole way a tool call goes, short of the
+    call: is this person offered it, does Keycloak exchange their token for
+    its audience, and does the server answer the gateway's two reads with
+    that token. No tool is called, and no token is shown."""
+    name = f"{server_id}"
+    server = mcp_servers.get(server_id)
+    if server is None:
+        known = ", ".join(s.id for s in mcp_servers.load()) or "none"
+        return [Check("source", name, FAIL, f"not in the registry (registered: {known})",
+                      "--source takes the id of a [servers.<id>] entry of mcp_servers.toml")]
+    out = []
+    if not server.enabled:
+        out.append(Check("source", f"{name}: switched on", WARN, "no (enabled = false): checked all the same",
+                         "Set enabled = true once the lines below are ok; the gateway reads the file again by itself"))
+    held = roles.get(server.audience) or []
+    if not mcp_gateway.may_use(server, roles):
+        wanted = f"one of {', '.join(server.roles)}" if server.roles else "any role"
+        return out + [Check(
+            "source", f"{name}: this person", FAIL,
+            f"holds {', '.join(held) if held else 'no role'} of {server.audience}, and the registry asks for {wanted}",
+            "The gateway does not offer them this server, and answers as if it did not exist. Give the person "
+            f"a role of the client {server.audience} in Keycloak; the next token carries it. Nothing was asked of "
+            "Keycloak or of the server")]
+    out.append(Check("source", f"{name}: this person", OK, f"is offered it ({', '.join(held)} of {server.audience})"))
+
+    result = mcp_gateway.exchange(token, server.audience)
+    if not result.get("ok"):
+        error, description = str(result.get("error") or ""), str(result.get("error_description") or "")
+        return out + [Check("source", f"{name}: the exchange", FAIL,
+                            f"not exchanged ({error}: {description})" if description else f"not exchanged ({error})",
+                            _refusal_hint(error, description) or f"--exchange {server.audience} says more of it")]
+    out.append(Check("source", f"{name}: the exchange", OK, f"Keycloak gave a token for {server.audience}"))
+
+    try:
+        catalog = _read_catalog(server, result["access_token"])
+    except mcp_downstream.Failure as failure:
+        words = mcp_downstream.KIND_WORDS.get(failure.kind, failure.kind)
+        return out + [Check("source", f"{name}: the server", FAIL, f"{server.url}: {words}",
+                            _SOURCE_FIXES.get(failure.kind, "See the server's own log for this request"))]
+    except Exception as exc:
+        return out + [Check("source", f"{name}: the server", FAIL, f"{server.url}: {type(exc).__name__}")]
+
+    count = len(catalog.tools)
+    if not count:
+        out.append(Check("source", f"{name}: the server", WARN, "answered, and lists no tool for this person",
+                         "A server may list by role: is that what this person should see?"))
+    else:
+        names = ", ".join(tool.name for tool in catalog.tools[:8]) + (", ..." if count > 8 else "")
+        out.append(Check("source", f"{name}: the server", OK, f"answered with {count} tool(s): {names}"))
+    if catalog.dropped:
+        out.append(Check("source", f"{name}: tools left out", WARN,
+                         f"{catalog.dropped} of what it listed cannot be offered",
+                         "A tool needs a name of letters, digits, _ . - (at most 100 characters) that no other "
+                         "tool of the server has, and an input schema that is not enormous; at most "
+                         f"{mcp_downstream.MAX_TOOLS} tools a server"))
+    bare = [tool.name for tool in catalog.tools if not tool.description]
+    if bare:
+        out.append(Check("source", f"{name}: descriptions", WARN,
+                         f"{len(bare)} tool(s) say nothing of what they do: {', '.join(bare[:8])}",
+                         "A tool is found by its name and description: one without is found by its name alone"))
+    title = server.title or catalog.title or server.id
+    description = server.description or catalog.description
+    out.append(Check(
+        "source", f"{name}: what a model is told", OK if description else WARN,
+        f"{title}: {description}" if description else f"{title}, and nothing of what is in it",
+        "" if description else "Give it a description (and keywords) in the registry, or have the server say it in "
+                                "its instructions: it is what a model picks a data source by"))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # All of it
 # ---------------------------------------------------------------------------
 
 def run(
     session: Session | None = None, *, token_text: str = "", applications: list[str] | None = None, url: str = "",
+    sources: list[str] | None = None,
 ) -> list[Check]:
     """Every check that can be made from here, in the order they depend on
     each other. Reads only."""
@@ -668,12 +824,16 @@ def run(
                             "Pass --url https://<gateway>/mcp (or set MCP_PUBLIC_URL): the check that nginx "
                             "answers a 401 and not the web sign-in"))
 
+    checks += check_registry()
+
     applications = applications or []
+    sources = sources or []
     if not token_text:
         checks.append(Check(
             "token", "a real access token", SKIP, "none given",
             "The one end-to-end test: sign in with the MCP client (docs/mcp-gateway/keycloak.md) and pass "
-            "the access token with --token FILE; add --exchange <application> to see what that application would be sent",
+            "the access token with --token FILE; add --exchange <application> to see what that application would "
+            "be sent, and --source <id> to ask a registered server for its tools with it",
         ))
         return checks
     token_checks, accepted = check_token(token_text, s, session)
@@ -689,4 +849,18 @@ def run(
         username = keycloak._text((claims or {}).get(keycloak.settings()["username_claim"]))
         for application in applications:
             checks += check_exchange(accepted, application, s, username)
+
+    if not sources:
+        if mcp_servers.load():
+            checks.append(Check("source", "a registered server", SKIP, "none named",
+                                "Add --source <id of a [servers.<id>] entry>, once for each: the exchange and the "
+                                "server's own answer, with this person's token"))
+    elif not accepted:
+        checks.append(Check("source", "a registered server", SKIP,
+                            "the token is not one the gateway lets in, so nothing was asked of Keycloak or of a server"))
+    else:
+        claims, _ = _unverified_claims(accepted)
+        roles = keycloak._client_roles(claims or {})
+        for source in sources:
+            checks += check_source(accepted, source, roles)
     return checks

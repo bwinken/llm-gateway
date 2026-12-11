@@ -798,6 +798,48 @@ SECTIONS: tuple[Section, ...] = (
                     "gateway's own client or secret, is a connection that does not work.",
                 ),
             ),
+            Entry(
+                id="mcp-data-sources",
+                name="MCP data sources: adding a server behind the MCP gateway",
+                keys=("mcp_servers.toml (CONFIG_DIR)", "MCP_GATEWAY_ENABLED (.env)", "KEYCLOAK_CLIENT_SECRET (.env)",
+                      "MCP_CA_FILE (.env)"),
+                default="no file: no server",
+                what=(
+                    "The MCP gateway (beta) stands in front of the MCP servers of other applications. Which ones "
+                    "is a file, mcp_servers.toml beside config.toml: one [servers.<id>] entry per server, with "
+                    "its address (url) and the application's Keycloak client id (audience). The id is the prefix "
+                    "of its tools (app-a__search_orders). A person finds and calls a server's tools only while "
+                    "they hold a role of that Keycloak client (any role, or one of the entry's roles list). The "
+                    "file is read again when it changes, without a restart; the card shows what is registered, "
+                    "whether each server answers, and the line a model is told about it."
+                ),
+                why=(
+                    "A server is added one at a time and tried before people rely on it: register it, see its "
+                    "light turn green, then run the MCP preflight script with --token FILE --source <id>, which "
+                    "exchanges a real token and reads the server's tools without calling any."
+                ),
+                tradeoffs=(
+                    "What a server is sent is a token Keycloak exchanged for that application and that person, "
+                    "never the person's own token and never a key: the server decides what the person may see, "
+                    "as it does for its own users. So KEYCLOAK_CLIENT_SECRET must be set, and the application's "
+                    "roles must be in the gateway's token (docs/mcp-gateway/keycloak.md).",
+                    "The gateway connects only to the addresses in this file. A file with a mistake in it is not "
+                    "taken into use: the last good one stays, and the card says what is wrong.",
+                    "The light is the background status check: one request without a token, of which only the "
+                    "status is read. A server that asks for a token is one that is there. It does not prove that "
+                    "the server accepts the exchanged token: the first search does, and the script.",
+                    "A server's tools are read with the token of whoever searches, about every ten minutes a "
+                    "worker, and kept for everyone who may use it: a server must list the same tools to everyone. "
+                    "What a worker has seen of a server (its tools, its last call) is that worker's own.",
+                    "A call is sent once. After a timeout it is not sent again (the tool may have run); a server "
+                    "that fails five times in a row is left alone for 30 seconds, and the other sources go on.",
+                    "A server must answer each request with one JSON body, hold no session, and have a "
+                    "certificate the gateway trusts (MCP_CA_FILE names a company CA; without it the one given "
+                    "for Keycloak is used). docs/mcp-gateway/downstream.md is the contract for its team.",
+                    "Nothing of a call is kept but who called which tool and whether it worked, in the gateway's "
+                    "log: never the arguments or the result.",
+                ),
+            ),
         ),
     ),
     Section(
