@@ -46,7 +46,7 @@ class TestTheCard:
         settings = body[body.index('data-panel="settings"'):]
         card = settings[settings.index('id="mcp-servers"'):]
         assert 'id="mcp-servers-empty"' in card and "No file yet" in card
-        assert 'data-mcp-form="add"' in card and "/admin/guide#mcp-servers" in card
+        assert 'data-mcp-open="add"' in card and "/admin/guide#mcp-servers" in card
         # The MCP gateway is off in the tests: the card says so, and still lets one be registered ahead.
         assert 'id="mcp-servers-off"' in card and "MCP_GATEWAY_ENABLED is not on" in card
         assert 'id="mcp-servers-keycloak"' in card and "Standard Token Exchange" in card
@@ -68,6 +68,48 @@ class TestTheCard:
         body = client.get("/admin/mcp-servers/card", headers=_admin()).text
         assert "<script>alert(1)</script>" not in body and "<img src=x" not in body
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+        # Also where the Edit button carries the entry to the window: an attribute's value, quotes escaped.
+        assert 'data-title="&lt;script&gt;alert(1)&lt;/script&gt;"' in body
+        assert 'data-description="&#34;&gt;&lt;img src=x onerror=alert(1)&gt;"' in body
+
+    def test_the_form_is_a_window_that_opens_on_the_button(self, client, admin_user, registry):
+        # The owner's wish: the card is the list, and the form pops out when
+        # "Add server" (or a row's Edit) is pressed. One form for both, in
+        # the page, hidden until then; the card alone holds no field of it.
+        _add(client, title="Orders", keywords="訂單, shipping", roles="viewer", timeout_s="20")
+        card = client.get("/admin/mcp-servers/card", headers=_admin()).text
+        assert 'id="mcp-server-add"' in card and 'data-mcp-open="add"' in card
+        assert 'name="url"' not in card and 'name="audience"' not in card and "gw-addform" not in card
+        edit = card[card.index('data-mcp-open="edit"'):]
+        edit = edit[:edit.index(">")]
+        for carried in ('data-id="orders"', 'data-url="https://orders.internal.test/mcp"', 'data-audience="orders-app"',
+                        'data-title="Orders"', 'data-keywords="訂單, shipping"', 'data-roles="viewer"', 'data-timeout="20"'):
+            assert carried in edit, carried
+
+        page = client.get("/admin", headers=_admin()).text
+        assert page.count('id="mcpServerModal"') == 1
+        window = page[page.index('id="mcpServerModal"'):]
+        window = window[:window.index("</form>")]
+        assert window.startswith('id="mcpServerModal" class="fixed inset-0 hidden"')      # closed until asked for
+        assert 'action="/admin/mcp-servers"' in window and 'data-mcp-form="add"' in window
+        for field in ("id", "url", "audience", "title", "description", "keywords", "roles", "timeout_s", "enabled", "mode"):
+            assert f'name="{field}"' in window, field
+        # What must be filled comes first; the rest is folded and says it is optional.
+        more = window.index('id="mcpServerMore"')
+        assert window.index('name="audience"') < more < window.index('name="title"')
+        assert "all optional" in window
+        # Added switched off unless the admin says otherwise.
+        assert '<option value="off" selected>' in window
+
+    def test_every_field_says_what_it_is_for(self, client, admin_user, registry):
+        page = client.get("/admin", headers=_admin()).text
+        window = page[page.index('id="mcpServerModal"'):]
+        window = window[:window.index("</form>")]
+        for said in ("A short name you choose for this server", "it cannot be changed later",
+                     "The client the application itself has in Keycloak", "The name a model reads for this source",
+                     "More words the tool search finds this source by",
+                     "Only people who hold one of these roles", "Empty: any role of that client is enough"):
+            assert said in window, said
 
     def test_a_file_that_is_not_in_force_is_said(self, client, admin_user, registry):
         registry.write_text("[servers.orders]\nurl = 1\n", encoding="utf-8")
@@ -397,6 +439,16 @@ class TestWiring:
 
         assert ("settings", "mcp-servers") in {(section.tab, section.id) for section in admin_nav.SECTIONS}
         assert "mcp-servers" in admin_guide.entry_ids()
+
+    def test_the_user_dashboard_says_nothing_of_it(self, client, test_user, registry, mcp_env):  # noqa: F811
+        # The owner's decision, for now: MCP is an admin's to set up, and a
+        # person's dashboard does not mention it, served and registered or not.
+        _add(client, enabled="on")
+        page = client.get("/dashboard", headers=web_auth_header(sub="testuser", scopes=["read"]))
+        assert page.status_code == 200 and "Usage" in page.text
+        assert "mcp" not in page.text.lower()
+        view = (ROOT / "app/services/dashboard_view.py").read_text(encoding="utf-8")
+        assert "mcp" not in view.lower()
 
     def test_the_hint_for_a_refused_exchange_is_one_reading(self):
         # The page's test and the preflight read Keycloak's refusal the same way.

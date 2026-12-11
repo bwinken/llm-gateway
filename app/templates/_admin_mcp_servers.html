@@ -3,62 +3,20 @@
    Rendered into #mcp-servers-body by /admin, and alone by
    GET /admin/mcp-servers/card, which the page's script puts in its place
    after a change. Every value shown is the admin's own text from the
-   registry, escaped here. #}
-{% macro mcp_label(text, tip) %}<span class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide" data-tip="{{ tip }}">{{ text }}</span>{% endmacro %}
-
-{% macro mcp_fields(r, mcp) %}
-<div class="grid gap-3 md:grid-cols-2">
-    <label class="block">
-        {{ mcp_label('Id', "Short name of the server: 1 to 32 lower-case letters, digits or '-'. It is the prefix of its tools as a client sees them (orders__search). It cannot be changed afterwards: remove the entry and add it again.") }}
-        <input type="text" name="id" value="{{ r.id if r else '' }}" {{ 'readonly' if r }} required maxlength="32"
-               pattern="[a-z0-9][a-z0-9\-]{0,31}" placeholder="orders" class="gw-input w-full text-sm font-mono py-1.5 px-2">
-    </label>
-    <label class="block">
-        {{ mcp_label('Audience (Keycloak client id)', "The application's client in Keycloak. The gateway asks Keycloak for a token for this client before it calls the server, and a person is offered the server only while they hold a role of this client.") }}
-        <input type="text" name="audience" value="{{ r.audience if r else '' }}" required maxlength="200"
-               placeholder="orders-app" class="gw-input w-full text-sm font-mono py-1.5 px-2">
-    </label>
-    <label class="block md:col-span-2">
-        {{ mcp_label('Address of its MCP endpoint', 'The full address the gateway posts to, http:// or https://, without a user or a password. The gateway connects to the addresses registered here and to no other, and follows no redirect.') }}
-        <input type="text" name="url" value="{{ r.url if r else '' }}" required maxlength="500"
-               placeholder="https://orders.company.com/mcp" class="gw-input w-full text-sm font-mono py-1.5 px-2">
-    </label>
-    <label class="block">
-        {{ mcp_label('Title (optional)', 'What a model is told this source is called. Empty: what the server says of itself.') }}
-        <input type="text" name="title" value="{{ r.title if r else '' }}" maxlength="80"
-               placeholder="Orders and shipments" class="gw-input w-full text-sm py-1.5 px-2">
-    </label>
-    <label class="block">
-        {{ mcp_label('Roles (optional)', "Role names of the application's client, separated by commas. Empty: any role of that client is enough. With names: only a person holding one of them is offered the server.") }}
-        <input type="text" name="roles" value="{{ r.roles if r else '' }}"
-               placeholder="viewer, editor" class="gw-input w-full text-sm font-mono py-1.5 px-2">
-    </label>
-    <label class="block md:col-span-2">
-        {{ mcp_label('Description (optional)', 'One line a model reads to decide whether this source has what it looks for, at most 300 characters. Empty: what the server says of itself.') }}
-        <input type="text" name="description" value="{{ r.description if r else '' }}" maxlength="300"
-               placeholder="Customers, orders and shipment records" class="gw-input w-full text-sm py-1.5 px-2">
-    </label>
-    <label class="block">
-        {{ mcp_label('Keywords (optional)', 'Words a search should find this source by, separated by commas: other names people use for it, in any language.') }}
-        <input type="text" name="keywords" value="{{ r.keywords if r else '' }}"
-               placeholder="訂單, 出貨, shipping" class="gw-input w-full text-sm py-1.5 px-2">
-    </label>
-    <label class="block">
-        {{ mcp_label('Time allowed for a call (seconds)', 'How long one tool call may take before the gateway gives up on it. A call that timed out is never sent again.') }}
-        <input type="number" name="timeout_s" value="{{ r.timeout_s if r and r.custom_timeout else '' }}" step="any"
-               min="{{ '%g' | format(mcp.min_timeout_s) }}" max="{{ '%g' | format(mcp.max_timeout_s) }}"
-               placeholder="{{ '%g' | format(mcp.default_timeout_s) }}" class="gw-input w-32 text-sm tabular-nums py-1.5 px-2">
-    </label>
-</div>
-{% endmacro %}
-
-<div class="mb-4 max-w-3xl">
+   registry, escaped here. The form to add or edit a server is not here: it
+   is the page's pop-out window (#mcpServerModal in admin.html), opened by
+   the buttons marked data-mcp-open; an entry's values reach it as the Edit
+   button's data-* attributes. #}
+<div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <div class="max-w-3xl">
     <h2 class="gw-card-title mb-1">MCP servers <span class="gw-card-hint">beta</span></h2>
     <p class="text-xs text-t4">
         The MCP servers of other applications that stand behind the MCP gateway (<span class="font-mono">POST /mcp</span>).
         Add one <span class="text-t2">switched off</span>, press <span class="text-t2">Test</span>, then switch it on: while it is off nobody is offered it and nothing is sent to it.
         <a href="/admin/guide#mcp-servers" class="text-ab hover:underline">What each field does &rarr;</a>
     </p>
+    </div>
+    <button type="button" class="gw-btn gw-btn-primary text-sm px-4 py-2" id="mcp-server-add" data-mcp-open="add">+ Add server</button>
 </div>
 
 {% if mcp.gateway_off %}
@@ -72,26 +30,6 @@
 <p class="text-xs text-ar mb-3" id="mcp-servers-error">The file on disk is not in force (the last good servers are): {{ mcp.error }}. Correct it by hand first: this page does not overwrite a file that does not validate.</p>
 {% endif %}
 
-<details id="mcp-server-new" class="gw-addform mb-4">
-    <summary class="gw-btn gw-btn-tonal text-sm px-4 py-2">+ Add a server</summary>
-    <div class="gw-addform-body">
-        <form action="/admin/mcp-servers" method="POST" data-mcp-form="add">
-            <input type="hidden" name="mode" value="add">
-            {{ mcp_fields(none, mcp) }}
-            <div class="mt-4 pt-3 flex flex-wrap items-center gap-3" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
-                <label class="flex items-center gap-2 text-sm text-t2">Add it
-                    <select name="enabled" class="gw-input text-sm py-1.5 px-2">
-                        <option value="off" selected>switched off (test it first)</option>
-                        <option value="on">switched on</option>
-                    </select>
-                </label>
-                <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Add server</button>
-                <span class="text-xs text-t4">Nothing is sent to the server by adding it.</span>
-            </div>
-        </form>
-    </div>
-</details>
-
 {% if mcp.rows %}
 <div class="text-[11px] font-bold text-t3 uppercase tracking-wider mb-2">Registered <span class="text-t4 tabular-nums">{{ mcp.rows | length }}</span></div>
 {% for r in mcp.rows %}
@@ -103,6 +41,10 @@
         <span class="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5 gw-tip gw-tip-wide" data-mcp-test="{{ r.id }}"
                     data-tip="Asks the address without a token. If your own sign-in holds a role of the application's client, also asks Keycloak to exchange your token and the server for its tool list. No tool is called, and a server that is switched off is tested all the same.">Test</button>
+            <button type="button" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5" data-mcp-open="edit"
+                    data-id="{{ r.id }}" data-url="{{ r.url }}" data-audience="{{ r.audience }}" data-title="{{ r.title }}"
+                    data-description="{{ r.description }}" data-keywords="{{ r.keywords }}" data-roles="{{ r.roles }}"
+                    data-timeout="{{ r.timeout_s if r.custom_timeout else '' }}">Edit</button>
             <form action="/admin/mcp-servers/{{ r.id }}/enabled" method="POST" data-mcp-form="switch" data-id="{{ r.id }}">
                 <input type="hidden" name="enabled" value="{{ 'off' if r.enabled else 'on' }}">
                 <button type="submit" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5">{{ 'Switch off' if r.enabled else 'Switch on' }}</button>
@@ -120,17 +62,6 @@
     {% if r.description %}<div class="mt-1 text-xs text-t4">{{ r.description }}</div>{% endif %}
     <div class="hidden mt-2 p-3 rounded text-xs" style="background:rgb(var(--gw-t1) / 0.02);border:1px solid rgb(var(--gw-t1) / 0.06)"
          data-mcp-result="{{ r.id }}" role="status" aria-live="polite"></div>
-    <details class="mt-2">
-        <summary class="cursor-pointer select-none text-xs text-t3">Edit</summary>
-        <form action="/admin/mcp-servers" method="POST" data-mcp-form="edit" data-id="{{ r.id }}" class="mt-3">
-            <input type="hidden" name="mode" value="edit">
-            {{ mcp_fields(r, mcp) }}
-            <div class="mt-3 flex flex-wrap items-center gap-3">
-                <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Save</button>
-                <span class="text-xs text-t4">A changed address or audience is read again by each worker; test it afterwards.</span>
-            </div>
-        </form>
-    </details>
 </div>
 {% endfor %}
 {% else %}
@@ -141,7 +72,7 @@
     <summary class="cursor-pointer select-none text-xs text-t3">What Keycloak needs before a server works</summary>
     <ol class="mt-2 text-xs text-t3 list-decimal pl-5 space-y-1 max-w-3xl">
         <li><span class="text-t2">Once, for the gateway:</span> <span class="font-mono">Standard Token Exchange</span> is on for the gateway's own client, and its secret is in <span class="font-mono">KEYCLOAK_CLIENT_SECRET</span>.</li>
-        <li><span class="text-t2">Per server:</span> the application has a client in the same realm (the <span class="text-t2">Audience</span> above) with at least one client role.</li>
+        <li><span class="text-t2">Per server:</span> the application has a client in the same realm (the entry's <span class="text-t2">Keycloak client ID</span>) with at least one client role.</li>
         <li><span class="text-t2">Per server:</span> that client's roles are in the scope of the tokens people sign in to the gateway with (the <span class="font-mono">llm-gateway-access</span> client scope's Scope tab, or <span class="text-t2">Full scope allowed</span> on the gateway's client). Without it nobody appears to hold a role there, and nobody is offered the server.</li>
         <li><span class="text-t2">Per person:</span> a role of the application's client, given as it is given for the application's own pages.</li>
         <li><span class="text-t2">The application:</span> checks that a token's <span class="font-mono">aud</span> names its own client, not that <span class="font-mono">azp</span> does: the token it is sent was issued to the gateway's client.</li>

@@ -219,7 +219,7 @@ sequenceDiagram
 | 3 | Keycloak 管理者 | `llm-gateway-access` scope 的 Scope 分頁加入這個應用程式的角色（[Keycloak 設定的步驟 2](keycloak.md#步驟)）。應用程式自己的 client 不用改 | 能 |
 | 4 | 應用程式團隊 | 網路層只讓 gateway 的主機連進來 | 能 |
 | 5 | gateway 管理者 | 驗證換得到 token：preflight 的 `--exchange app-a`，或 `gateway__exchange_check` | 能 |
-| 6 | gateway 管理者 | 登記一筆，先關著：Admin → *Settings* → *MCP servers* → *+ Add a server*（預設 switched off），或在 `mcp_servers.toml` 加一筆並寫 `enabled = false`（[下游登記表](#下游登記表)）。這時沒有人看得到它 | 能 |
+| 6 | gateway 管理者 | 登記一筆，先關著：Admin → *Settings* → *MCP servers* → *+ Add server*（彈出的視窗，預設 switched off），或在 `mcp_servers.toml` 加一筆並寫 `enabled = false`（[下游登記表](#下游登記表)）。這時沒有人看得到它 | 能 |
 | 7 | gateway 管理者 | 測試：卡片那一列的 *Test*（用管理者自己的登入，他在這個應用程式沒有角色時只測位址），或 `scripts/mcp_preflight.py --token 檔案 --source app-a`（用任何一個人的 token）。兩者問的一樣：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具 | 能 |
 | 8 | gateway 管理者 | 打開：卡片上按 *Switch on*，或改成 `enabled = true`。Admin → *Status* → *MCP data sources* 多一列，幾分鐘內背景檢查會去敲一下它的位址（不帶 token），燈變綠表示它有回應 | 能 |
 | 9 | gateway 管理者 | 用有角色和沒角色的兩個帳號各試一次：有角色的找得到、叫得動；沒角色的看不到，硬呼叫回 Unknown tool | 能 |

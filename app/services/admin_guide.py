@@ -848,10 +848,17 @@ SECTIONS: tuple[Section, ...] = (
                 keys=("mcp_servers.toml (CONFIG_DIR)",),
                 default="no file: no server",
                 what=(
-                    "The Settings tab's MCP servers card edits the registry file: add a server (its id, the "
-                    "address of its MCP endpoint, the application's Keycloak client id as the audience, and "
-                    "optionally a title, a description, keywords, the roles that are let in and the time a call "
-                    "may take), change an entry, switch it on or off, remove it. Test tries one server now: its "
+                    "The Settings tab's MCP servers card edits the registry file. Add server opens a window "
+                    "with three things to fill: an ID (a short name you choose, such as orders: the server's "
+                    "tools are named orders__<tool>, and the log and the Status tab call it by this), the "
+                    "address of its MCP endpoint, and the application's Keycloak client ID (the client the "
+                    "gateway asks Keycloak for a token for, and whose roles decide who is offered the server). "
+                    "The rest is optional: a title and a description (what a model reads of the source; empty, "
+                    "the server's own words are used), keywords (more words the tool search finds it by, such "
+                    "as what people call it in Chinese when the server describes itself in English), roles "
+                    "(only people holding one of these roles of the application's client; empty, any role of "
+                    "it) and the time a call may take. A row's buttons edit an entry, switch it on or off and "
+                    "remove it. Test tries one server now: its "
                     "address without a token, and, when your own sign-in holds a role of the application's "
                     "client, the token exchange at Keycloak and the server's tool list with the exchanged token."
                 ),

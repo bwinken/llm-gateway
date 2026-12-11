@@ -211,7 +211,7 @@ flowchart LR
 
 1. **登記**。兩種做法，寫的是同一個檔案（`CONFIG_DIR/mcp_servers.toml`，和 `config.toml` 同一個目錄）：
 
-   - **在管理頁上**：Admin → *Settings* → *MCP servers* → *+ Add a server*。填代號、位址、該應用程式的 Keycloak client id（Audience），其餘選填；預設是 *switched off*。存檔之後下面多一列，有 *Test*、*Switch on*、*Edit*、*Remove*。每一次修改都進稽核紀錄。
+   - **在管理頁上**：Admin → *Settings* → *MCP servers* → *+ Add server*，會彈出一個視窗。必填三項：代號（ID）、位址、該應用程式的 Keycloak client ID；其餘收在 *More options* 裡，都是選填（每一欄是做什麼的見[下游登記表](downstream.md#下游登記表)，視窗上每一欄底下也有說明）；預設是 *switched off*。存檔之後卡片上多一列，有 *Test*、*Switch on*、*Edit*、*Remove*。每一次修改都進稽核紀錄。
    - **改檔案**：把 repo 根目錄的 `mcp_servers.toml.example` 複製過去，加一筆，先寫 `enabled = false`。
 
    頁面存檔時會把整個檔案重寫一次，**檔案裡的註解不會保留**。頁面是從磁碟上的檔案出發的：檔案被手改壞了（某一筆不合格）時，頁面不會覆蓋它，卡片上會說哪裡要先改好。

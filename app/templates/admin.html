@@ -2575,6 +2575,76 @@ function submitExportCsv() {
     </div>
 </div>
 
+{# ── MCP servers: the window to add or edit one (opened by [data-mcp-open] on the card) ──
+   One form for both: the script sets mode, fills the fields from the Edit
+   button's data-* attributes (as input values, never as markup) and posts
+   to POST /admin/mcp-servers. Moved under <body> like the other overlays. #}
+{% if mcp_servers is not none %}
+{% macro mcp_field(label, name, hint, placeholder='', mono=false, required=false, maxlength=none) %}
+<label class="block mb-4">
+    <span class="block text-sm font-medium text-t1 mb-1">{{ label }}</span>
+    <input type="text" name="{{ name }}" {{ 'required' if required }} {% if maxlength %}maxlength="{{ maxlength }}"{% endif %}
+           placeholder="{{ placeholder }}" autocomplete="off"
+           class="gw-input w-full text-sm {{ 'font-mono' if mono }} py-2 px-2.5">
+    <span class="block text-xs text-t4 mt-1.5">{{ hint }}</span>
+</label>
+{% endmacro %}
+<div id="mcpServerModal" class="fixed inset-0 hidden" style="z-index:80" role="dialog" aria-modal="true" aria-labelledby="mcpServerModalTitle">
+    <div class="gw-overlay fixed inset-0"></div>
+    <div class="fixed inset-0 flex items-center justify-center p-4">
+        <form action="/admin/mcp-servers" method="POST" data-mcp-form="add" class="gw-modal w-full max-w-2xl relative flex flex-col" style="max-height:calc(100vh - 2rem)">
+            <input type="hidden" name="mode" value="add">
+            <div class="flex items-center justify-between px-6 py-4" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.05)">
+                <h3 id="mcpServerModalTitle" class="text-lg font-bold text-t1">Add an MCP server</h3>
+                <button type="button" data-mcp-close aria-label="Close" class="text-t4 hover:text-t2 transition-colors">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="px-6 py-5 overflow-y-auto">
+                <p class="text-xs text-t4 mb-4">Three things are needed. Nothing is sent to the server by saving this.</p>
+                <label class="block mb-4">
+                    <span class="block text-sm font-medium text-t1 mb-1">ID</span>
+                    <input type="text" name="id" required maxlength="32" pattern="[a-z0-9][a-z0-9\-]{0,31}" placeholder="orders" autocomplete="off"
+                           class="gw-input w-full text-sm font-mono py-2 px-2.5">
+                    <span class="block text-xs text-t4 mt-1.5" data-mcp-id-hint>A short name you choose for this server. Its tools are named after it (<span class="font-mono">orders__search_orders</span>), and the log and the Status tab call it by this name. Lower-case letters, digits and <span class="font-mono">-</span>; it cannot be changed later.</span>
+                </label>
+                {{ mcp_field('Address', 'url', "The server's MCP endpoint, http:// or https://. The gateway connects to the addresses registered here and to no other.", 'https://orders.company.com/mcp', mono=true, required=true, maxlength=500) }}
+                {{ mcp_field("The application's Keycloak client ID", 'audience', "The client the application itself has in Keycloak. Before a call the gateway asks Keycloak for a token for this client, and a person is offered the server only while they hold a role of it.", 'orders-app', mono=true, required=true, maxlength=200) }}
+
+                <details class="mt-2" id="mcpServerMore">
+                    <summary class="cursor-pointer select-none text-sm text-t2">More options <span class="text-t4">(all optional: the server works without them)</span></summary>
+                    <div class="mt-4">
+                        {{ mcp_field('Title', 'title', "The name a model reads for this source. Empty: the name the server gives itself, which is often a technical one.", 'Orders and shipments', maxlength=80) }}
+                        {{ mcp_field('Description', 'description', "One line that tells a model when to look here. Empty: what the server says of itself.", 'Customers, orders and shipment records', maxlength=300) }}
+                        {{ mcp_field('Keywords', 'keywords', "More words the tool search finds this source by, separated by commas: what people call it, in any language. Worth filling when the server describes its tools in English and people ask in Chinese.", '訂單, 出貨, shipping') }}
+                        {{ mcp_field('Roles', 'roles', "Only people who hold one of these roles of the application's client are offered the server (separated by commas). Empty: any role of that client is enough.", 'viewer, editor', mono=true) }}
+                        <label class="block">
+                            <span class="block text-sm font-medium text-t1 mb-1">Time allowed for one call (seconds)</span>
+                            <input type="number" name="timeout_s" step="any" min="{{ '%g' | format(mcp_servers.min_timeout_s) }}" max="{{ '%g' | format(mcp_servers.max_timeout_s) }}"
+                                   placeholder="{{ '%g' | format(mcp_servers.default_timeout_s) }}" class="gw-input w-32 text-sm tabular-nums py-2 px-2.5">
+                            <span class="block text-xs text-t4 mt-1.5">How long one tool call may take before the gateway gives up on it. A call that timed out is never sent again.</span>
+                        </label>
+                    </div>
+                </details>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-n1 rounded-b-2xl" style="border-top:1px solid rgb(var(--gw-t1) / 0.04)">
+                <label class="flex items-center gap-2 text-sm text-t2" data-mcp-add-only>Add it
+                    <select name="enabled" class="gw-input text-sm py-1.5 px-2">
+                        <option value="off" selected>switched off (test it first)</option>
+                        <option value="on">switched on</option>
+                    </select>
+                </label>
+                <span class="text-xs text-t4 hidden" data-mcp-edit-only>The switch stays as it is. Test the server again after a changed address or client.</span>
+                <span class="flex items-center gap-2 ml-auto">
+                    <button type="button" data-mcp-close class="gw-btn gw-btn-ghost text-sm px-4 py-2">Cancel</button>
+                    <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2" data-mcp-submit>Add server</button>
+                </span>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
 <script>
     /* ── API key modal ──
        The listings carry no keys, so the real one is fetched per account
@@ -4232,11 +4302,14 @@ function submitExportCsv() {
     })();
     /* ── MCP servers: the registry behind the MCP gateway ──
        A change posts one form and the card is read again from the server
-       (GET /admin/mcp-servers/card), so nothing of an entry is drawn here.
+       (GET /admin/mcp-servers/card), so no entry is drawn here. Adding and
+       editing happen in one pop-out window (#mcpServerModal): Edit fills
+       its fields from the button's data-* attributes, as input values.
        What a test answers is shown with textContent: it holds an
        application's and Keycloak's own words. */
     (function() {
         var card = document.getElementById('mcp-servers'), body = document.getElementById('mcp-servers-body');
+        var modal = document.getElementById('mcpServerModal');
         if (!card || !body) return;
         function reload() {
             return fetch('/admin/mcp-servers/card', { credentials: 'same-origin' })
@@ -4245,6 +4318,42 @@ function submitExportCsv() {
                     return resp.text();
                 })
                 .then(function(html) { body.innerHTML = html; });
+        }
+        var FIELDS = ['id', 'url', 'audience', 'title', 'description', 'keywords', 'roles'];
+        var opener = null;
+        function closeModal() {
+            if (!modal || modal.classList.contains('hidden')) return;
+            modal.classList.add('hidden');
+            if (opener && document.contains(opener)) opener.focus();
+            opener = null;
+        }
+        function openModal(btn) {
+            if (!modal) return;
+            var form = modal.querySelector('form'), edit = btn.getAttribute('data-mcp-open') === 'edit';
+            form.reset();
+            form.setAttribute('data-mcp-form', edit ? 'edit' : 'add');
+            form.elements.mode.value = edit ? 'edit' : 'add';
+            FIELDS.forEach(function(name) { form.elements[name].value = edit ? (btn.getAttribute('data-' + name) || '') : ''; });
+            form.elements.timeout_s.value = edit ? (btn.getAttribute('data-timeout') || '') : '';
+            form.elements.id.readOnly = edit;
+            // A disabled control is left out of the form: an edit must not say whether the server is on.
+            form.elements.enabled.disabled = edit;
+            modal.querySelector('[data-mcp-add-only]').classList.toggle('hidden', edit);
+            modal.querySelector('[data-mcp-edit-only]').classList.toggle('hidden', !edit);
+            modal.querySelector('#mcpServerModalTitle').textContent = edit ? 'Edit ' + form.elements.id.value : 'Add an MCP server';
+            modal.querySelector('[data-mcp-submit]').textContent = edit ? 'Save' : 'Add server';
+            // The optional fields are folded until one of them holds something.
+            modal.querySelector('#mcpServerMore').open = ['title', 'description', 'keywords', 'roles', 'timeout_s']
+                .some(function(name) { return form.elements[name].value !== ''; });
+            opener = btn;
+            modal.classList.remove('hidden');
+            (edit ? form.elements.url : form.elements.id).focus();
+        }
+        if (modal) {
+            // Under <body>, like the drawer and the key window: inside the page it would sit under the navbar.
+            document.body.appendChild(modal);
+            modal.addEventListener('click', function(e) { if (e.target.closest('[data-mcp-close]')) closeModal(); });
+            document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
         }
         var MARKS = {
             ok: ['\u2713', 'text-ag'], warn: ['!', 'text-aa'], fail: ['\u2715', 'text-ar'], skip: ['\u2013', 'text-t4']
@@ -4278,7 +4387,7 @@ function submitExportCsv() {
                 box.appendChild(line);
             });
         }
-        card.addEventListener('submit', function(e) {
+        function submitted(e) {
             var form = e.target.closest('form[data-mcp-form]');
             if (!form) return;
             e.preventDefault();
@@ -4294,11 +4403,16 @@ function submitExportCsv() {
                         : kind === 'switch' ? r.id + ' switched ' + (r.enabled ? 'on.' : 'off.')
                         : r.id + ' removed.';
                     gwToast(said, 'ok');
+                    if (kind === 'add' || kind === 'edit') closeModal();
                     return reload();
                 }).catch(function(err) { gwToast(err.message, 'error'); });
             });
-        });
+        }
+        card.addEventListener('submit', submitted);
+        if (modal) modal.addEventListener('submit', submitted);
         card.addEventListener('click', function(e) {
+            var open = e.target.closest('[data-mcp-open]');
+            if (open) { openModal(open); return; }
             var btn = e.target.closest('[data-mcp-test]');
             if (!btn) return;
             var id = btn.getAttribute('data-mcp-test');
