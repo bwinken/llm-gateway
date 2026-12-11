@@ -175,17 +175,17 @@ def _log_status() -> None:
             s["client_id"], ",".join(s["allowed_clients"]) or "any",
             "configured" if s["client_secret"] else "no client secret",
         )
-        retired = os.getenv("MCP_KEYCLOAK_CLIENT_ID", "").strip()
-        if retired and retired != s["client_id"]:
+        unread = unread_settings(s)
+        if "MCP_KEYCLOAK_CLIENT_ID" in unread:
             # A site set up for the two-client design: its tokens name the
             # old audience and are a 401 until the realm is changed.
             logger.warning(
                 "MCP gateway (beta): MCP_KEYCLOAK_CLIENT_ID ({}) is no longer read. A caller's token must be "
                 "issued for the gateway's own client ({}), and KEYCLOAK_CLIENT_SECRET must be that "
                 "client's secret (docs/mcp-gateway/keycloak.md).",
-                retired, s["client_id"],
+                os.getenv("MCP_KEYCLOAK_CLIENT_ID", "").strip(), s["client_id"],
             )
-        if os.getenv(RETIRED_SECRET, "").strip():
+        if RETIRED_SECRET in unread:
             # Never its value: only that the name is set.
             logger.warning(
                 "MCP gateway (beta): {} is set but no longer read. The secret of the gateway's client ({}) "
@@ -195,6 +195,20 @@ def _log_status() -> None:
             )
     elif s["enabled"]:
         logger.error("MCP gateway (beta): MCP_GATEWAY_ENABLED is on but it is not served: {}", reason)
+
+
+def unread_settings(s: dict[str, Any] | None = None) -> list[str]:
+    """The settings of the two-client design that are still set and no
+    longer read (see ``_log_status``): names only, never a value. What the
+    admin page says beside the startup log's warnings."""
+    s = s or settings()
+    names: list[str] = []
+    retired = os.getenv("MCP_KEYCLOAK_CLIENT_ID", "").strip()
+    if retired and retired != s["client_id"]:
+        names.append("MCP_KEYCLOAK_CLIENT_ID")
+    if os.getenv(RETIRED_SECRET, "").strip():
+        names.append(RETIRED_SECRET)
+    return names
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +318,16 @@ async def exchange_async(subject_token: str, audience: str) -> dict[str, Any]:
     return await asyncio.get_running_loop().run_in_executor(_exchange_pool, exchange, subject_token, audience)
 
 
+# For the admin page (``exchange_status``): how this worker's last exchange
+# went, as (time.monotonic(), "" when Keycloak gave a token, else the error).
+_last_exchange: tuple[float, str] | None = None
+# Keycloak refusing the gateway itself, whatever was asked for: the client
+# or its secret is wrong. Any other refusal is about that one exchange (the
+# person has no role in the application, the audience is not a client).
+_OWN_REFUSALS = frozenset({"invalid_client", "unauthorized_client"})
+UNREACHABLE = "unreachable"
+
+
 def exchange(subject_token: str, audience: str) -> dict[str, Any]:
     """Ask Keycloak for a token ``audience`` accepts, for the person
     ``subject_token`` names. Blocking (async callers use ``exchange_async``).
@@ -314,6 +338,37 @@ def exchange(subject_token: str, audience: str) -> dict[str, Any]:
     fields when it refused, the kind of failure when it was not reached. The
     client secret and the response body are never part of either.
     """
+    global _last_exchange
+    result = _exchange(subject_token, audience)
+    try:
+        if result.get("error") != "not_configured":  # Keycloak was not asked
+            _last_exchange = (time.monotonic(), "" if result.get("ok") else str(result.get("error") or "")[:80])
+    except Exception:
+        pass
+    return result
+
+
+def exchange_status() -> dict[str, Any]:
+    """How this worker's last token exchange went, for the admin page
+    (*Keycloak connections*). It asks Keycloak nothing and never raises;
+    each worker remembers its own, and none has anything to say until a
+    client has had a token exchanged.
+
+    ``s_ago``: seconds since the last exchange (None: none yet). ``error``:
+    "" when Keycloak gave a token, ``unreachable`` when it was not reached,
+    else Keycloak's own error code. ``own``: the refusal was of the gateway
+    itself (its client or secret), not of what was asked for.
+    """
+    last = _last_exchange
+    if last is None:
+        return {"s_ago": None, "error": "", "own": False}
+    return {"s_ago": max(0.0, time.monotonic() - last[0]), "error": last[1],
+            # ``http_<status>``: an answer with no error of Keycloak's own in
+            # it (a proxy's 502), so not about what was asked for either.
+            "own": last[1] in _OWN_REFUSALS or last[1] == UNREACHABLE or last[1].startswith("http_")}
+
+
+def _exchange(subject_token: str, audience: str) -> dict[str, Any]:
     s = settings()
     if not s["client_secret"]:
         return {"ok": False, "error": "not_configured",
@@ -333,7 +388,7 @@ def exchange(subject_token: str, audience: str) -> dict[str, Any]:
         resp = _post_token(s["token_url"], data, s["ca_file"])
     except Exception as exc:
         logger.error("MCP token exchange failed | audience={} error={}", audience, type(exc).__name__)
-        return {"ok": False, "error": "unreachable",
+        return {"ok": False, "error": UNREACHABLE,
                 "error_description": f"Keycloak could not be reached ({type(exc).__name__})."}
     try:
         body = resp.json()

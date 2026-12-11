@@ -678,6 +678,25 @@ Nothing of it is on the request path. `tests/test_unused_keys.py`.
 
 `tests/test_sso_preflight.py`: the certificate checks run against a TLS server on localhost with a CA made in the test.
 
+## Keycloak connections card (`app/routers/admin/security.py`)
+
+Admin *Security* → *Keycloak Connections*: what the gateway knows of each of its connections to Keycloak, in one table. It shows and changes nothing (every setting behind it is in `.env`), and opening the page asks Keycloak nothing: a page does not read Keycloak's Admin API, and a probe at every page load would be one more thing a slow Keycloak can hold up. So a row is put together from three kinds of knowledge only: what `.env` asks for, what a job recorded in `scheduled_jobs`, and what the worker that renders the page has seen itself.
+
+| Row | On when | What is known of it | Where it comes from |
+|---|---|---|---|
+| **Sign-in (token check)** | `SSO_PROVIDER=keycloak` | the realm and client, the three role lists as read, and the worker's signing keys: how many, read how long ago, or that the newest read failed (with the kind of failure) and the earlier keys are still used | `keycloak.keys_status()` (per worker) |
+| **Directory client** | `OFFBOARDING_MODE` is `monitor` / `enforce`, or the on-behalf lookup is on | missing `OFFBOARDING_KEYCLOAK_*`; the leaver check's last result and time, or why it is not working | `offboarding.status` (the page already reads it; `scheduled_jobs`, the same on every worker) |
+| **On-behalf lookup** | `ON_BEHALF_LOOKUP_ENABLED` | why it cannot work; else when Keycloak last answered a lookup, or the last read that failed and whether lookups are paused (`BREAKER_S`) | `on_behalf_lookup.status()` (per worker) |
+| **API tokens** | `API_KEYCLOAK_TOKEN_ENABLED` | accepted or why not; settings of an earlier name that are set and not read | `api_token.unavailable_reason`, `unread_settings` |
+| **MCP gateway** | `MCP_GATEWAY_ENABLED` | served or why not; which programs may sign a person in; whether the client secret is set; the worker's last token exchange; retired settings still set | `mcp_gateway.unavailable_reason`, `unread_settings`, `exchange_status()` (per worker) |
+
+- **A row's state** is `ok` (working, as far as the gateway has seen), `attention` (something to fix or look at), `idle` (on, and nothing has used it yet: not the same as working) or `off`. Each row names the script that proves it from end to end (`keycloak_preflight.py`, `offboarding_check.py [--lookup]`, `mcp_preflight.py`), because the card cannot: it sees neither oauth2-proxy's own connection to Keycloak nor which roles a person holds, and says so under the table.
+- **What a worker remembers** is three small values, each replaced as a whole and read without a lock: the signing keys' `error` (the status Keycloak answered or the exception's type, never its text), the lookup's last answer and last failure (the failure's text is `LookupFailed`'s own, which never holds a response body or a secret), and the last exchange as a time and Keycloak's error code (never the token, the audience or the description). An exchange Keycloak refused for what was asked (`access_denied`: the person has no role in that application) is an answered connection; only `unreachable`, `invalid_client` / `unauthorized_client` (the gateway's own client or secret) and an answer that is not Keycloak's (`http_<status>`) count as failing. An exchange that never asked Keycloak (`not_configured`) records nothing.
+- **Needs attention** gets only the settings that cannot work as written (`_keycloak_view()["problems"]`): a feature switched on where it cannot work, a role named in two lists, a setting that is set and no longer read. Those are what the startup log says once as an error or a warning, and they are the same on every worker. What one worker has seen stays in its row: the strip would otherwise change with whichever worker answered. The leaver check's own trouble is not repeated there (`leavers.problem` already is).
+- **It never raises and never holds a secret.** A row that cannot be put together says so and spares the others; a card that cannot be read leaves the page standing. What Keycloak or a client sent (an error code) is escaped by the template.
+
+`tests/test_keycloak_status.py`.
+
 ## Cost calculation, budgets, cloud-budget fallback
 
 `_calc_cost(route, model_type, input_tokens, output_tokens, cached_tokens=0)` (`billing.py`) is decoupled from any specific routing map. Each caller looks up its own route map (vLLM uses `MODEL_ROUTING`, Azure uses `AZURE_MODELS`, Bedrock uses `BEDROCK_MODELS`) and passes the resolved route dict in. `_log_usage` accepts an optional `route=` kwarg (defaulting to `MODEL_ROUTING` lookup for backward compatibility).

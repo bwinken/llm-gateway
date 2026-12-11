@@ -135,7 +135,7 @@
 
 {# ── Needs attention: anomalies, servers, budgets — what to act on first ── #}
 {% set n_crit = anomalies|selectattr('severity', 'equalto', 'critical')|list|length + system_status.down|length + budget_pressure|selectattr('percent', 'ge', 100)|list|length %}
-{% set n_attention = anomalies|length + system_status.down|length + system_status.queueing|length + budget_pressure|length + client_rule_attention|length + owner_review|length + leavers.pending|length + (1 if leavers.problem else 0) + leavers.notes|length + (1 if idle_keys.people_count else 0) + (1 if idle_keys.service_count else 0) + (1 if idle_keys.problem else 0) + idle_keys.notes|length %}
+{% set n_attention = anomalies|length + system_status.down|length + system_status.queueing|length + budget_pressure|length + client_rule_attention|length + owner_review|length + leavers.pending|length + (1 if leavers.problem else 0) + leavers.notes|length + keycloak_status.problems|length + (1 if idle_keys.people_count else 0) + (1 if idle_keys.service_count else 0) + (1 if idle_keys.problem else 0) + idle_keys.notes|length %}
 {# A one-line strip on every tab; it opens to the details. Open by default
    on Overview, folded on the other tabs (see the script below), so the tab
    bar and the tab's own content are on screen when the page opens. #}
@@ -163,6 +163,7 @@
             {% if leavers.pending %}<span class="gw-att-chip gw-att-warn">{{ leavers.pending|length }} sign-in{{ '' if leavers.pending|length == 1 else 's' }} disabled, account still active</span>{% endif %}
             {% if leavers.problem %}<span class="gw-att-chip gw-att-warn">leaver check not working</span>{% endif %}
             {% if leavers.notes %}<span class="gw-att-chip gw-att-warn">leaver check: {{ leavers.notes|length }} to read</span>{% endif %}
+            {% if keycloak_status.problems %}<span class="gw-att-chip gw-att-warn">{{ keycloak_status.problems|length }} Keycloak setting{{ '' if keycloak_status.problems|length == 1 else 's' }} to fix</span>{% endif %}
             {% if idle_keys.people_count %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">{{ idle_keys.people_count }} unused API key{{ '' if idle_keys.people_count == 1 else 's' }}</span>{% endif %}
             {% if idle_keys.service_count %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">{{ idle_keys.service_count }} unused service account key{{ '' if idle_keys.service_count == 1 else 's' }}</span>{% endif %}
             {% if idle_keys.problem %}<span class="gw-att-chip gw-att-warn" data-dismiss-chip="idle-keys">unused-key check not working</span>{% endif %}
@@ -293,6 +294,21 @@
                     title="Key last used: {{ a.key_last_used_label or 'never' }}"><span class="font-mono">{{ a.username }}</span>{% if a.display_name and a.display_name != a.username %} {{ a.display_name }}{% endif %}{% if a.org_code %} ({{ a.org_code }}){% endif %} · since {{ a.since_label[:10] }}</button>
             {% endfor %}
         </div>
+    </div>
+    {% endif %}
+    {# Keycloak settings that cannot work as written: what the startup log says once, kept in sight #}
+    {% if keycloak_status.problems %}
+    <div id="keycloakAttention" class="p-4" style="border-top:1px solid rgb(var(--gw-t1) / 0.05)">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-t3 gw-tip gw-tip-wide"
+                  data-tip="Settings in .env that ask for something about Keycloak which cannot work as written, or that are set and not read. The gateway starts all the same and says each once in its startup log; they stay here until .env is corrected and the gateway restarted.">Keycloak settings to fix</span>
+            <span class="ml-auto flex items-center gap-3 text-[11px] whitespace-nowrap">
+                <button type="button" class="text-ab hover:underline" onclick="gwAdminReveal('keycloak-status')">Show every connection</button>
+            </span>
+        </div>
+        {% for problem in keycloak_status.problems %}
+        <div class="text-xs text-aa mb-1" data-keycloak-problem>{{ problem }}</div>
+        {% endfor %}
     </div>
     {% endif %}
     {# API keys nobody has used for UNUSED_KEY_DAYS (the unused-key job): people's are replaced in enforce, service accounts' only listed #}
@@ -1846,6 +1862,51 @@ function submitExportCsv() {
             <span id="guardrail-test-result" class="text-xs font-mono"></span>
         </div>
     </form>
+</div>
+
+{# ── Keycloak connections (admin.security._keycloak_view): what the gateway knows of each, read-only ── #}
+<div id="keycloak-status" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
+        <div class="max-w-2xl">
+            <h2 class="gw-card-title mb-1">Keycloak Connections</h2>
+            <p class="text-xs text-t4 gw-tip gw-tip-wide"
+               data-tip="Opening this page asks Keycloak nothing. A row says what .env asks for, what the hourly leaver check last recorded, and what the worker that drew this page has seen itself: its signing keys, its last lookup, its last token exchange. Another worker may have seen something else, so reload to ask another. The proof from end to end is the script each row names: run it on the gateway host.">
+                What the gateway knows of each of its connections to Keycloak. Read-only: every setting here is in <span class="font-mono">.env</span>.
+            </p>
+        </div>
+        <a href="/admin/guide#keycloak-connections" class="text-xs text-ab hover:underline">What this can and cannot tell &rarr;</a>
+    </div>
+    {# The script that proves each row from end to end, run on the gateway host #}
+    {% set keycloak_proof = {
+        'sign-in': 'uv run python scripts/keycloak_preflight.py --token FILE',
+        'directory': 'uv run python scripts/offboarding_check.py',
+        'lookup': 'uv run python scripts/offboarding_check.py --lookup USERNAME',
+        'api-tokens': 'uv run python scripts/keycloak_preflight.py --token FILE',
+        'mcp': 'uv run python scripts/mcp_preflight.py --token FILE --exchange APPLICATION',
+    } %}
+    {% if keycloak_status.rows %}
+    <div class="overflow-x-auto">
+        <table class="gw-table w-full text-xs">
+            <thead><tr><th>Connection</th><th>State</th><th>What is known</th><th>To prove it</th></tr></thead>
+            <tbody>
+            {% for row in keycloak_status.rows %}
+                <tr data-keycloak-row="{{ row.id }}" data-state="{{ row.state }}">
+                    <td class="align-top text-t1 font-semibold">{{ row.name }}</td>
+                    <td class="align-top whitespace-nowrap font-semibold {{ 'text-ag' if row.state == 'ok' else 'text-aa' if row.state == 'attention' else 'text-t3' if row.state == 'idle' else 'text-t4' }}">{{ row.label }}</td>
+                    <td class="align-top text-t3">{% for line in row.lines %}<div>{{ line }}</div>{% endfor %}</td>
+                    <td class="align-top font-mono text-t4">{{ keycloak_proof.get(row.id, '') }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="text-[11px] text-t4 mt-3">
+        Not seen from here: the browser sign-in is oauth2-proxy's own connection to Keycloak{{ '' if keycloak_status.keycloak_sign_in else ' (once sign-in is switched to it)' }}, and a person's roles are Keycloak's to say.
+        <span class="font-mono">scripts/keycloak_preflight.py</span> checks both.
+    </p>
+    {% else %}
+    <p class="gw-empty">The connections could not be read. The gateway's log says why.</p>
+    {% endif %}
 </div>
 
 {# ── Audit log (app/services/audit.py): newest entries, full trail as CSV ── #}

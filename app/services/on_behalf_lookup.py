@@ -276,16 +276,22 @@ _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
 _negative: dict[str, tuple[float, Verdict]] = {}   # username -> (until, what Keycloak said)
 _recent: list[float] = []                          # when the last reads started (monotonic)
 _down_until = 0.0
+# For the admin page (``status``): when Keycloak last answered a lookup, and
+# the last read that failed with what was wrong (monotonic; None = never).
+_answered_at: float | None = None
+_failed: tuple[float, str] | None = None
 
 
 def reset() -> None:
     """Forget everything remembered (tests)."""
-    global _down_until
+    global _down_until, _answered_at, _failed
     with _lock:
         _negative.clear()
         _recent.clear()
         _client_ids.clear()
         _down_until = 0.0
+        _answered_at = None
+        _failed = None
 
 
 def _unavailable(why: str) -> Verdict:
@@ -296,7 +302,7 @@ def resolve(username: str) -> Verdict:
     """What Keycloak says of ``username``, for the request path: remembered
     when it is a "no", bounded in how often and how many at once it asks,
     and never raising. ``UNAVAILABLE`` is not an answer about the person."""
-    global _down_until
+    global _down_until, _answered_at, _failed
     try:
         s = settings()
         reason = unavailable_reason(s)
@@ -323,10 +329,13 @@ def resolve(username: str) -> Verdict:
         except LookupFailed as exc:
             with _lock:
                 _down_until = time.monotonic() + BREAKER_S
+                _failed = (time.monotonic(), str(exc))
             logger.warning("On-behalf lookup failed: {}", exc)
             return _unavailable(str(exc))
         finally:
             _slots.release()
+        # Any verdict is Keycloak's answer: the connection worked.
+        _answered_at = time.monotonic()
         if not verdict.found:
             with _lock:
                 if len(_negative) >= _CACHE_MAX:
@@ -336,3 +345,35 @@ def resolve(username: str) -> Verdict:
     except Exception as exc:  # never into the request
         logger.warning("On-behalf lookup failed: {}", type(exc).__name__)
         return _unavailable(type(exc).__name__)
+
+
+def status() -> dict[str, Any]:
+    """What the admin page shows (*Keycloak connections*): whether the
+    lookup was asked for, why it cannot work when it cannot, and how this
+    worker's last reads went. It asks Keycloak nothing and never raises;
+    each worker remembers its own.
+
+    ``asked``: the switch is on. ``reason``: why nobody is looked up ("" when
+    it works). ``answered_s_ago``: seconds since Keycloak last answered a
+    lookup, whatever it said. ``failed_s_ago`` / ``failure``: set while the
+    newest read is one that failed. ``paused``: no read is tried right now
+    (``BREAKER_S`` after a failed one).
+    """
+    out: dict[str, Any] = {
+        "asked": False, "reason": "", "answered_s_ago": None, "failed_s_ago": None, "failure": "", "paused": False,
+    }
+    try:
+        s = settings()
+        out["asked"] = bool(s["enabled"])
+        out["reason"] = unavailable_reason(s) or ""
+        now = time.monotonic()
+        answered, failed = _answered_at, _failed
+        if answered is not None:
+            out["answered_s_ago"] = max(0.0, now - answered)
+        if failed is not None and (answered is None or failed[0] > answered):
+            out["failed_s_ago"] = max(0.0, now - failed[0])
+            out["failure"] = failed[1]
+        out["paused"] = now < _down_until
+    except Exception as exc:
+        out["reason"] = f"the settings could not be read ({type(exc).__name__})"
+    return out

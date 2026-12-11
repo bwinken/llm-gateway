@@ -371,6 +371,9 @@ systemctl --user restart llm-gateway
 - [ ] *Logout*, then open the dashboard again: Keycloak asks for the password
 - [ ] an API request works as before
 - [ ] `scripts/keycloak_preflight.py` once more: `SSO_PROVIDER` says `keycloak` and the oauth2-proxy part is all `ok`
+- [ ] Admin → *Security* → *Keycloak Connections*: the *Sign-in* row says `OK` with the signing keys it read, and nothing about Keycloak is under *Needs attention*
+
+That card is where to look afterwards too: it shows every connection the gateway has to Keycloak (sign-in, the checking client, the lookup of step 12, the API tokens of step 11, the MCP gateway), whether each is on, why one cannot work, and what was last seen of it. It asks Keycloak nothing when it opens, so a connection nothing has used yet says so; the scripts stay the proof.
 
 Errors and what they mean are at the end of [deploy/README.md](../deploy/README.md#switching-sso-to-keycloak).
 

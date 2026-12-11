@@ -57,6 +57,7 @@ sequenceDiagram
 - **它不決定誰能用**。誰進得來是 token 和 `read` 角色決定的；哪些 client 可以帶人進來是 `MCP_ALLOWED_CLIENTS`。
 - **要緊急關掉**：把它拿掉或設成 `false`，重啟。已登入的 client 下一個請求就收到 404；模型 API 和 dashboard 完全不受影響。
 - **檢查設定對不對**：`uv run python scripts/mcp_preflight.py`，只讀不寫，會說三個條件哪一個不成立。
+- **在 admin 頁面看狀態**：Admin → *Security* → *Keycloak Connections* 的 *MCP gateway* 那一列，會說它有沒有開、開了但不能用的原因、`KEYCLOAK_CLIENT_SECRET` 有沒有設，以及畫這一頁的那個 worker 上一次換 token 的結果。開頁面時不會去問 Keycloak，所以還沒有人換過 token 時它寫的是「還沒試過」，不是「正常」；要從頭到尾驗證仍然是 preflight 加 `--token`、`--exchange`。
 
 ## 設定一覽
 

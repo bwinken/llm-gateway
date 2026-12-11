@@ -696,6 +696,54 @@ SECTIONS: tuple[Section, ...] = (
         ),
     ),
     Section(
+        id="keycloak",
+        title="Keycloak connections",
+        where="Security → Keycloak Connections",
+        href="/admin#security",
+        intro=(
+            "The gateway talks to Keycloak in several places, each switched on by itself in .env. "
+            "The card shows them together; it changes nothing."
+        ),
+        entries=(
+            Entry(
+                id="keycloak-connections",
+                name="What the card can and cannot tell",
+                keys=(
+                    "SSO_PROVIDER (.env)", "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
+                    "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)", "MCP_GATEWAY_ENABLED (.env)",
+                ),
+                default="read-only",
+                what=(
+                    "One row per connection: the sign-in's token check (the realm's signing keys), the read-only "
+                    "directory client (the leaver check and the on-behalf lookup read Keycloak's users with it), "
+                    "the on-behalf lookup, API tokens on the model API, and the MCP gateway's sign-in and token "
+                    "exchange. A row says whether it is on, why it cannot work when it cannot, what was last seen "
+                    "of it, and the script that proves it from end to end. Every setting behind it is in .env "
+                    "and needs a restart."
+                ),
+                why=(
+                    "A setting that asks for something which cannot work is one error line in the startup log, "
+                    "and the gateway starts all the same; a connection that stops working later shows only as "
+                    "refused requests. The card keeps both in sight, and a setting that cannot work as written "
+                    "is also listed under Needs attention."
+                ),
+                tradeoffs=(
+                    "Opening the page asks Keycloak nothing: a page does not read Keycloak's Admin API, and a "
+                    "probe at every page load would be one more thing a slow Keycloak can hold up. The price is "
+                    "that a connection nothing has used yet says \"not used yet\", not \"working\".",
+                    "What a worker has seen itself (its signing keys, its last lookup, its last token exchange) "
+                    "is that worker's own, and the page is drawn by whichever worker answered: reload to ask "
+                    "another. The leaver check's result is kept in the database and is the same on every worker.",
+                    "It does not see oauth2-proxy's own connection to Keycloak, where the browser sign-in "
+                    "happens, nor which roles a person holds. The preflight scripts check both, with a real token.",
+                    "A token exchange Keycloak refuses for one application (the person has no role in it) is "
+                    "shown as answered, not as failing: only Keycloak not being reached, or refusing the "
+                    "gateway's own client or secret, is a connection that does not work.",
+                ),
+            ),
+        ),
+    ),
+    Section(
         id="clients",
         title="Client rules and announcements",
         where="Clients → Client rules, Model changes",
