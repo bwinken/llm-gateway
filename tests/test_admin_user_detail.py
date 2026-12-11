@@ -211,6 +211,26 @@ class TestControls:
         for action in ("onbehalf", "owner", "description", "department", "disable"):
             assert "disabled" not in re.sub(r'data-action="disable"|toggle-disable|um-disabled-badge', "", form(action)), action
 
+    def test_acting_for_its_users_the_server_still_takes_its_limits_and_access(self, client, db_session, admin_user):
+        """The owner's decision: the greying is the page's. The routes take
+        the values and keep them (a script sets one before the switch is
+        turned off, a bulk change includes such an account), so nothing
+        is refused: they are only not in force meanwhile."""
+        app = User(username="chat-app", is_service_account=True, acts_for_users=True, daily_limit_usd=50.0)
+        db_session.add(app)
+        db_session.commit()
+        db_session.refresh(app)
+        hdr = {**_hdr(admin_user), "Accept": "application/json"}
+        assert client.post(f"/admin/users/{app.id}/limit", headers=hdr, data={"new_limit": "12.5"}).status_code == 200
+        assert client.post(f"/admin/users/{app.id}/cloud-limit", headers=hdr, data={"new_cloud_limit": "3"}).status_code == 200
+        assert client.post(f"/admin/users/{app.id}/toggle-azure", headers=hdr).status_code == 200
+        bulk = client.post("/admin/users/bulk-update", headers=hdr,
+                           data={"ids": str(app.id), "action": "limit", "value": "20"})
+        assert bulk.status_code == 200 and not bulk.json().get("skipped")
+        db_session.refresh(app)
+        assert (app.daily_limit_usd, app.cloud_daily_limit_usd, app.can_use_azure) == (20.0, 3.0, True)
+        assert app.acts_for_users is True       # and the switch is not moved by any of it
+
     def test_a_service_account_that_is_itself_keeps_its_controls(self, client, db_session, admin_user, test_user):
         app = User(username="nightly-etl", is_service_account=True, can_use_azure=True)
         db_session.add(app)
