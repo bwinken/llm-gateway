@@ -100,13 +100,13 @@ flowchart TB
 | `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證：token、gateway 的 `read` 角色、帳號） |
 | `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、三個 meta-tool（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）、關鍵字搜尋、token exchange、兩個診斷工具；誰用得到哪個下游（`may_use`、`servers_for`），以及把下游的失敗轉成給模型看的工具錯誤。不認得 request 也不認得 router |
 | `app/services/mcp_servers.py` | 下游登記表：讀 `CONFIG_DIR` 的 `mcp_servers.toml`、檢查每一筆、檔案變了就重讀、壞掉時沿用上一份；管理頁的寫入也在這裡（`put`、`set_enabled`、`remove`：從磁碟上的檔案出發，不合格的檔案不覆蓋）。只認得設定檔，不認得 Keycloak 也不認得下游 |
-| `app/routers/admin/settings.py`、`app/templates/_admin_mcp_servers.html` | Admin → *Settings* → *MCP servers* 卡片：編輯登記表，以及一個下游的 *Test*（`mcp_gateway.try_source`：位址、按的人的角色、換 token、工具清單；不呼叫工具，位址只來自登記表） |
+| `app/routers/admin/mcp_panel.py`、`app/templates/admin_mcp.html`、`_admin_mcp_servers.html` | Admin 的 *MCP gateway* 面板（`/admin/mcp`，和 LLM gateway 的 `/admin` 分開的一頁）：狀態燈與卡片、*MCP servers* 卡片：編輯登記表，以及一個下游的 *Test*（`mcp_gateway.try_source`：位址、按的人的角色、換 token、工具清單；不呼叫工具，位址只來自登記表） |
 | `app/services/mcp_downstream.py` | 對下游的一切：自己的 httpx client、`initialize` / `tools/list` / `tools/call` 三種請求、工具目錄與 token 2 的快取、每個下游的並行上限與暫停、每種失敗的種類。不認得 gateway 的帳號、request 或登入：換 token 的函式是呼叫的人交給它的 |
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，也是同一條「發給誰」的規則（`_issued_for`）；差別只在回傳的內容較完整（`azp`、所有 audience、每個 client 的角色、到期時間） |
 | `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
 | `tests/test_mcp_gateway.py` | 用真的 RS256 簽章測：誰進得來、誰進不來、協定、交換、不外洩 token |
 | `tests/test_mcp_servers.py`、`tests/test_mcp_downstream.py` | 登記表的每一種寫錯；假的下游（httpx 的 mock transport，所以跑的是 gateway 真的 client 程式）：誰找得到誰的工具、送給下游的是什麼、token 1 絕不出現、每一種失敗回什麼、快取、並行上限與暫停 |
-| `app/services/status_probe.py`、`system_status.py` | 背景的狀態檢查每 5 分鐘對每個登記的位址做一次不帶 token 的讀取；Admin → *Status* → *MCP data sources* 一個下游一列、一顆燈 |
+| `app/services/status_probe.py`、`system_status.py` | 背景的狀態檢查每 5 分鐘對每個登記的位址做一次不帶 token 的讀取；*MCP gateway* 面板的 *MCP data sources* 一個下游一列、一顆燈 |
 | `app/services/mcp_preflight.py`、`scripts/mcp_preflight.py` | 設定檢查（只讀不寫，不在 gateway 裡執行）：設定、realm、密鑰、Keycloak 上的 client、nginx、一張真的 token、換 token、登記表，以及用 `--source` 把一個登記的下游走到「拿到工具清單」為止（不呼叫工具）。判斷 token 放不放行、這個人用不用得到某個下游，用的是 gateway 自己的函式（`mcp_gateway.sign_in_refusal`、`may_use`），兩邊不會說不一樣的話 |
 | `tests/test_mcp_preflight.py` | 每一項檢查的每一種結果；preflight 對一張 token 的判斷和 `POST /mcp` 的一致 |
 
@@ -134,7 +134,7 @@ flowchart TB
 
 **工具呼叫的紀錄**：現在只有 log。要放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。搜尋不逐筆記錄（只有計數）。
 
-**管理頁**：登記表在 Admin → *Settings* → *MCP servers* 編輯（新增、修改、開關、移除，寫的是 `mcp_servers.toml`），每一筆有 *Test*：位址、按的人自己的角色、換 token、工具清單，不呼叫工具。Status 頁只顯示、不能改，也不主動去問任何下游。還沒有的是工具呼叫紀錄的查詢頁。
+**管理頁**：admin 分成兩個面板，LLM gateway 的（`/admin`）和 MCP gateway 的（`/admin/mcp`）；MCP gateway 管理者要看、要設定的都在後者。登記表在它的 *MCP servers* 卡片編輯（新增、修改、開關、移除，寫的是 `mcp_servers.toml`），每一筆有 *Test*：位址、按的人自己的角色、換 token、工具清單，不呼叫工具。Status 頁只顯示、不能改，也不主動去問任何下游。還沒有的是工具呼叫紀錄的查詢頁。
 
 ## 安全考量
 
@@ -243,7 +243,7 @@ flowchart TB
 
 ### 階段 3：管理與稽核
 
-- 管理頁：編輯登記表、開關、測試連線已經有了（*Settings* → *MCP servers*）；狀態、最近的錯誤、工具數在 *Status* → *MCP data sources*，*Guide* 頁有說明。剩下的是下面的呼叫紀錄查詢。
+- 管理頁：編輯登記表、開關、測試連線已經有了（*MCP gateway* 面板的 *MCP servers*）；狀態、最近的錯誤、工具數在同一頁的 *MCP data sources*，*Guide* 頁有說明。剩下的是下面的呼叫紀錄查詢。
 - 工具呼叫紀錄（表、保存期限、管理頁查詢與匯出）。
 - Prometheus 指標：每個下游的呼叫數、錯誤數、耗時（label 是下游代號和結果，**不是**使用者、也不是工具名稱以外 client 送來的字串）。
 - 每人的並行上限。

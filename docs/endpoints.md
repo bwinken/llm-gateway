@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-11，共 **150** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-11，共 **151** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -11,7 +11,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | 類別 | 條數 | 處理 |
 |---|---|---|
 | 已刪除 | 10 | `GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 11 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 *MCP servers* 卡片五條（`/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身） |
+| 新增 | 12 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身） |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -332,11 +332,19 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 | `POST /admin/concurrency-limit` | `admin.settings.update_concurrency_limit` |
 | `POST /admin/concurrency-offpeak` | `admin.settings.update_concurrency_offpeak` |
 | `POST /admin/overflow` | `admin.settings.update_overflow` |
-| `GET /admin/mcp-servers/card` | `admin.settings.mcp_servers_card` |
-| `POST /admin/mcp-servers` | `admin.settings.save_mcp_server` |
-| `POST /admin/mcp-servers/{server_id}/enabled` | `admin.settings.switch_mcp_server` |
-| `POST /admin/mcp-servers/{server_id}/delete` | `admin.settings.delete_mcp_server` |
-| `POST /admin/mcp-servers/{server_id}/test` | `admin.settings.test_mcp_server` |
+
+### MCP gateway 的管理面板
+
+管理介面分成兩個面板：LLM gateway 的（`/admin` 與 Models）和 MCP gateway 的（`/admin/mcp`）。這一頁是 MCP gateway 管理者要設定的全部：它的狀態燈、它跟 Keycloak 的連線、登記在後面的 MCP server，以及新增、編輯、開關、移除、測試連線。都要 admin scope；帳號、登入與稽核紀錄是兩個 gateway 共用的，留在 `/admin`。
+
+| 端點 | Handler |
+|---|---|
+| `GET /admin/mcp` | `admin.mcp_panel.mcp_panel` |
+| `GET /admin/mcp-servers/card` | `admin.mcp_panel.mcp_servers_card` |
+| `POST /admin/mcp-servers` | `admin.mcp_panel.save_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/enabled` | `admin.mcp_panel.switch_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/delete` | `admin.mcp_panel.delete_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/test` | `admin.mcp_panel.test_mcp_server` |
 
 ### Models 與 Guide
 

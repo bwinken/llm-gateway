@@ -1,0 +1,119 @@
+{# What the gateway depends on and whether each looks right, drawn from
+   app/services/system_status.build: a row of lights, then a card per group.
+   Rendered twice, by two pages, each with its own cards:
+   - the Status tab of /admin (health: system_status.CARDS), and
+   - the admin's MCP gateway panel, /admin/mcp (health: system_status.MCP_CARDS,
+     with status_scope = 'mcp').
+   Opening either asks no downstream anything: a row is the settings, the
+   database's records, or what the worker that drew the page has seen itself.
+   The lights' look (.gw-light) is base.html's. #}
+{% set of_mcp = status_scope is defined and status_scope == 'mcp' %}
+{# The script that proves a Keycloak row from end to end, run on the gateway host #}
+{% set status_proof = {
+    'sign-in': 'uv run python scripts/keycloak_preflight.py --token FILE',
+    'directory': 'uv run python scripts/offboarding_check.py',
+    'lookup': 'uv run python scripts/offboarding_check.py --lookup USERNAME',
+    'api-tokens': 'uv run python scripts/keycloak_preflight.py --token FILE',
+    'mcp': 'uv run python scripts/mcp_preflight.py --token FILE --exchange APPLICATION',
+} %}
+{% set status_hints = {
+    'status-servers': 'The vLLM servers behind the on-prem models, as this worker\'s health check sees them.',
+    'status-cloud': 'Azure OpenAI and AWS Bedrock: the requests served today and how this worker\'s last one went.',
+    'status-database': 'PostgreSQL: this worker\'s connections, and whether the schema is the one this code expects.',
+    'status-jobs': 'The periodic work the gateway does itself: when each last ran and how it ended.',
+    'status-services': 'What the gateway sends to or reads besides the models: traces, mail, the guard model, its own files.',
+    'keycloak-status': 'Each connection the gateway has to Keycloak. Every setting behind it is in .env.',
+    'status-mcp': 'The MCP servers registered behind the MCP gateway, from mcp_servers.toml: whether each answers, and what this worker knows of its tools.',
+    'mcp-sign-in': 'Whether the MCP gateway is served here, and its own connection to Keycloak: the sign-in of the people who connect, and the token exchange for the applications behind it.',
+} %}
+{% macro state_class(state) %}{{ 'text-ag' if state == 'ok' else 'text-ar' if state == 'attention' else 'text-t3' if state == 'idle' else 'text-t4' }}{% endmacro %}
+<div id="{{ 'mcp-status' if of_mcp else 'status-summary' }}" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 class="gw-card-title">Status</h2>
+            {% if of_mcp %}
+            <span class="gw-card-hint gw-tip gw-tip-wide"
+                  data-tip="One light per thing the MCP gateway depends on. Opening this page asks nothing: whether a registered server answers is asked by a background check every few minutes (one request without a token), and the rest is the settings and what this worker has seen itself.">A light for the MCP gateway itself and one per server behind it. Point at one to see what it is; click it for the details.</span>
+            {% else %}
+            <span class="gw-card-hint gw-tip gw-tip-wide"
+                  data-tip="One light per thing the gateway depends on. Opening this page asks nothing: the outside services (Keycloak, Langfuse, the guard model, Azure) are asked by a background check every few minutes, the on-prem servers by the health check every 30 seconds, and the rest is the database's records and what this worker has seen itself.">A light per thing the gateway depends on. Point at one to see what it is; click it for the details.</span>
+            {% endif %}
+        </div>
+        <a href="/admin/guide#{{ 'mcp-data-sources' if of_mcp else 'status-tab' }}" class="text-xs text-ab hover:underline">What a light can and cannot tell &rarr;</a>
+    </div>
+    {% if health.cards %}
+    <div class="flex flex-wrap gap-x-8 gap-y-4">
+        {% for card in health.cards %}
+        <div data-status-group="{{ card.id }}" data-state="{{ card.state }}">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-t4 mb-2">{{ card.title }}</div>
+            <div class="flex flex-wrap items-center gap-2">
+                {% for row in card.rows %}
+                <button type="button" class="gw-light gw-tip gw-tip-lines" data-light="{{ row.id }}" data-state="{{ row.state }}"
+                        data-tip="{{ row.tip }}" aria-label="{{ row.name }}: {{ row.label }}"
+                        onclick="gwAdminReveal('{{ card.id }}')"></button>
+                {% else %}
+                <span class="text-[11px] text-t4">{{ 'not read' if card.error else 'none' }}</span>
+                {% endfor %}
+            </div>
+            <div class="mt-2 text-[11px] font-semibold {{ state_class(card.state) }}">{{ card.label }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-4 text-[11px] text-t4">
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="ok"></span>working</span>
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="attention"></span>to look at</span>
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="idle"></span>on, not seen working yet</span>
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="off"></span>off</span>
+        <span class="ml-auto" data-status-check>
+            {% if health.check.on %}Outside services are checked every {{ health.check.every }}{% if health.check.last %}; last at {{ health.check.last }}{% else %}; not yet since the start{% endif %}.
+            {% else %}The background check of outside services is off (STATUS_PROBE_INTERVAL_S).{% endif %}
+        </span>
+    </div>
+    {% else %}
+    <p class="gw-empty">The status could not be read. The gateway's log says why.</p>
+    {% endif %}
+</div>
+{% for card in health.cards %}
+<div id="{{ card.id }}" data-section {{ 'data-fold-default' if card.state != 'attention' }} class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
+        <div class="max-w-2xl">
+            <h2 class="gw-card-title mb-1">{{ card.title }}</h2>
+            <p class="text-xs text-t4">{{ status_hints.get(card.id, '') }}</p>
+        </div>
+        {% if card.id == 'keycloak-status' %}<a href="/admin/guide#keycloak-connections" class="text-xs text-ab hover:underline">What this can and cannot tell &rarr;</a>{% endif %}
+        {% if card.id == 'status-mcp' %}<a href="#mcp-servers" class="text-xs text-ab hover:underline mr-3" onclick="gwAdminReveal('mcp-servers'); return false;">Add, edit or test a server &rarr;</a><a href="/admin/guide#mcp-data-sources" class="text-xs text-ab hover:underline">How a server is added &rarr;</a>{% endif %}
+    </div>
+    {% if card.error %}
+    <p class="gw-empty">{{ card.error }}</p>
+    {% elif card.rows %}
+    <div class="overflow-x-auto">
+        <table class="gw-table w-full text-xs">
+            {# The same columns on every card of the tab #}
+            <colgroup><col style="width:22%"><col style="width:13%"><col style="width:40%"><col style="width:25%"></colgroup>
+            <thead><tr><th>What</th><th>State</th><th>What is known</th><th>To prove it</th></tr></thead>
+            <tbody>
+            {% for row in card.rows %}
+                <tr data-status-row="{{ row.id }}" data-state="{{ row.state }}">
+                    <td class="align-top text-t1 font-semibold {{ 'font-mono' if card.id == 'status-servers' }}">{{ row.name }}</td>
+                    <td class="align-top font-semibold {{ state_class(row.state) }}">{{ row.label }}</td>
+                    <td class="align-top text-t3">{% for line in row.lines %}<div>{{ line }}</div>{% endfor %}</td>
+                    {# A registered MCP server (row id mcp:<id>) is proven by the MCP preflight, with a real token #}
+                    {% set proof = ('MCP servers below: Test, or uv run python scripts/mcp_preflight.py --token FILE --source ' ~ row.id[4:]) if row.id.startswith('mcp:') else status_proof.get(row.id, row.check) %}
+                    <td class="align-top text-t4 {{ 'font-mono' if proof.startswith('uv run') or proof.startswith('GET ') }}">{{ proof }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="gw-empty">{{ card.empty or 'Nothing to show.' }}</p>
+    {% endif %}
+    {% if card.note %}<p class="text-[11px] text-t4 mt-3">{{ card.note }}</p>{% endif %}
+    {% if card.id == 'keycloak-status' %}
+    <p class="text-[11px] text-t4 mt-3">
+        Not seen from here: the browser sign-in is oauth2-proxy's own connection to Keycloak{{ '' if card.keycloak_sign_in else ' (once sign-in is switched to it)' }}, and a person's roles are Keycloak's to say.
+        <span class="font-mono">scripts/keycloak_preflight.py</span> checks both.
+    </p>
+    {% endif %}
+</div>
+{% endfor %}

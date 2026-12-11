@@ -104,7 +104,8 @@ class TestWhichPagesOfferBothThemes:
         the change that turns its last colour into a variable."""
         both = sorted(p.name for p in TEMPLATES.glob("*.html")
                       if p.name != "base.html" and '{% set page_themes = "light dark" %}' in p.read_text())
-        assert both == ["admin.html", "admin_guide.html", "admin_models.html", "dashboard.html", "disabled.html", "setup.html"]
+        assert both == ["admin.html", "admin_guide.html", "admin_mcp.html", "admin_models.html", "dashboard.html", "disabled.html",
+                        "setup.html"]
 
 
 class TestTheThemeIsSetBeforeAnythingIsDrawn:

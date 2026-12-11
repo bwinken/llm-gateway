@@ -3,7 +3,9 @@ and whether each looks right, in one place.
 
 One card per kind of dependency (the on-prem servers, the cloud backends,
 the database, the background jobs, the outside services, Keycloak), one row
-per thing, and each row a state:
+per thing, and each row a state. The MCP gateway's cards (its sign-in and
+token exchange, the servers registered behind it) are ``MCP_CARDS``, drawn the
+same way on the admin's MCP gateway panel (``/admin/mcp``), not on the tab:
 
     ok          working, as far as the gateway has seen
     attention   something to fix or to look at
@@ -803,10 +805,17 @@ def keycloak_card(session: Session | None = None, known: dict | None = None) -> 
             ("directory", "Directory client (leaver check, on-behalf lookup)", lambda: _kc_directory(leavers)),
             ("lookup", "On-behalf lookup", lambda: _kc_lookup(leavers)),
             ("api-tokens", "API tokens (model API)", lambda: _kc_api_tokens(leavers)),
-            ("mcp", "MCP gateway (beta): sign-in and token exchange", lambda: _kc_mcp(leavers)),
         )),
         "keycloak_sign_in": auth.sso_provider() == "keycloak",
     }
+
+
+def mcp_sign_in_card(session: Session | None = None, known: dict | None = None) -> dict[str, Any]:
+    """The MCP gateway's own connection to Keycloak, for the admin's MCP
+    gateway panel: whether it is served, its sign-in and the token exchange
+    as this worker has seen them."""
+    leavers = (known or {}).get("leavers") or {}
+    return {"rows": _rows((("mcp", "Sign-in and token exchange", lambda: _kc_mcp(leavers)),))}
 
 
 # ---------------------------------------------------------------------------
@@ -929,6 +938,12 @@ CARDS: tuple[tuple[str, str, Callable[[Session, dict], dict[str, Any]]], ...] = 
     ("status-jobs", "Background jobs", jobs_card),
     ("status-services", "Outside services and files", services_card),
     ("keycloak-status", "Keycloak connections", keycloak_card),
+)
+
+# The admin's MCP gateway panel (/admin/mcp) has its own: what the MCP
+# gateway depends on is looked at there, not on the Status tab.
+MCP_CARDS: tuple[tuple[str, str, Callable[[Session, dict], dict[str, Any]]], ...] = (
+    ("mcp-sign-in", "MCP gateway", mcp_sign_in_card),
     ("status-mcp", "MCP data sources", mcp_card),
 )
 
@@ -967,8 +982,9 @@ def _check_line(session: Session) -> dict[str, Any]:
             "last": _local(record.last_finished_at or record.last_started_at) if record else ""}
 
 
-def build(session: Session, leavers: dict | None = None) -> dict[str, Any]:
-    """Everything the *Status* tab shows.
+def build(session: Session, leavers: dict | None = None, cards_of: tuple = ()) -> dict[str, Any]:
+    """Everything the *Status* tab shows, or, with ``cards_of=MCP_CARDS``,
+    the status of the admin's MCP gateway panel.
 
     ``cards``: each ``{id, title, rows, note, empty, error, state, label}``,
     a row also carrying ``tip`` (its light's tooltip). ``summary``: a line
@@ -989,7 +1005,7 @@ def build(session: Session, leavers: dict | None = None) -> dict[str, Any]:
             pass
         check = {"on": False, "every": "", "last": ""}
     cards: list[dict[str, Any]] = []
-    for card_id, title, build_card in CARDS:
+    for card_id, title, build_card in cards_of or CARDS:
         try:
             card = build_card(session, known)
         except Exception as exc:

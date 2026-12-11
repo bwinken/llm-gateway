@@ -6,9 +6,14 @@ built from, so they cannot disagree:
 
 - the **side navigation** of ``/admin`` (the sections of the tab that is
   open, listed under it, each a jump, each card foldable), and
-- the **quick search** (Ctrl+K on ``/admin``, ``/admin/models`` and
-  ``/admin/guide``): every section, every entry of the Guide, every model,
-  and the accounts (``GET /admin/api/account-search``).
+- the **quick search** (Ctrl+K on ``/admin``, ``/admin/models``,
+  ``/admin/guide`` and ``/admin/mcp``): every section, every entry of the
+  Guide, every model, and the accounts (``GET /admin/api/account-search``).
+
+The admin has two panels: the LLM gateway's (``/admin``, its tabs) and the
+MCP gateway's (``/admin/mcp``, a page of its own). ``MCP_SECTIONS`` are the
+parts of the second, under the tab name ``mcp``, which no tab of ``/admin``
+has: what is listed there is on that page, never on ``/admin``.
 
 Pure data and look-ups: no database, no request. A card added to
 ``admin.html`` gets an entry here with the ``id`` its element carries, in the
@@ -37,6 +42,9 @@ TABS: tuple[tuple[str, str], ...] = (
     ("settings", "Settings"),
 )
 
+# The MCP gateway's panel: one page, /admin/mcp, not a tab of /admin.
+MCP_TAB = ("mcp", "MCP gateway")
+
 
 @dataclass(frozen=True)
 class NavSection:
@@ -62,8 +70,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("status", "status-database", "Database", "postgresql pool connections migration alembic schema 資料庫"),
     NavSection("status", "status-jobs", "Background jobs", "scheduled job rollup anomaly scan retention mail weekly reports last run failed 排程 背景工作"),
     NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrail config.toml client_settings prometheus metrics 外部服務"),
-    NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup token exchange mcp api tokens 連線 登入"),
-    NavSection("status", "status-mcp", "MCP data sources", "mcp servers downstream registry mcp_servers.toml tools catalogue data source 下游 資料來源 登記"),
+    NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup api tokens 連線 登入"),
     # Users
     NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),
     NavSection("users", "user-management", "Accounts", "users service accounts api key daily limit search bulk 帳號 使用者 額度", fold=False),
@@ -87,7 +94,14 @@ SECTIONS: tuple[NavSection, ...] = (
     # Settings
     NavSection("settings", "weekly-reports", "Weekly reports", "mail usage guardrail schedule recipients langfuse 週報"),
     NavSection("settings", "site-links", "Site links", "support bot install guide url 連結"),
-    NavSection("settings", "mcp-servers", "MCP servers", "mcp gateway data source registry downstream test connection keycloak audience 資料來源 下游 測試連線"),
+)
+
+# The parts of the MCP gateway panel (/admin/mcp), in the order of the page.
+MCP_SECTIONS: tuple[NavSection, ...] = (
+    NavSection("mcp", "mcp-status", "Status at a glance", "mcp gateway health lights working 狀態", fold=False),
+    NavSection("mcp", "mcp-sign-in", "MCP gateway", "served sign-in keycloak token exchange llm_gateway_tools 登入 換 token"),
+    NavSection("mcp", "status-mcp", "MCP data sources", "mcp servers downstream registry mcp_servers.toml tools catalogue answers 下游 資料來源 登記"),
+    NavSection("mcp", "mcp-servers", "MCP servers", "add edit register switch remove test connection audience roles keywords 新增 編輯 測試連線 下游"),
 )
 
 
@@ -113,18 +127,20 @@ def index() -> dict[str, Any]:
     """What the quick search looks through, as data for the page: the
     sections (also the side navigation's), the pages, the Guide's entries and
     the models. Accounts are not in it: they are searched on the server."""
-    tab_label = dict(TABS)
+    tab_label = dict((*TABS, MCP_TAB))
     return {
         "sections": [
             {
                 "tab": s.tab, "tabLabel": tab_label[s.tab], "id": s.id, "title": s.title,
                 "keywords": s.keywords, "fold": s.fold,
             }
-            for s in SECTIONS
+            for s in (*SECTIONS, *MCP_SECTIONS)
         ],
         "pages": [
             {"title": "Models", "hint": "routing, pricing, fallbacks, display order", "href": "/admin/models",
              "keywords": "model config toml alias price base url 模型 設定 價格"},
+            {"title": "MCP gateway", "hint": "its status and the MCP servers behind it", "href": "/admin/mcp",
+             "keywords": "mcp servers data sources downstream 資料來源 下游"},
             {"title": "Guide", "hint": "what every setting does and why", "href": "/admin/guide",
              "keywords": "why help documentation trade-offs 說明"},
             {"title": "Dashboard", "hint": "your own account page", "href": "/dashboard", "keywords": "home 首頁"},

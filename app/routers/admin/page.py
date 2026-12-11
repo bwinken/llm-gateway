@@ -34,7 +34,8 @@ from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
 from app.routers.admin.security import _audit_rows, _guardrail_view, _ip_allowlist_view
-from app.routers.admin.settings import _mcp_servers_view, _weekly_reports_view
+from app.routers.admin.mcp_panel import mcp_attention
+from app.routers.admin.settings import _weekly_reports_view
 from app.routers.admin.users import (
     DESCRIPTION_MAX,
     known_departments,
@@ -185,11 +186,9 @@ def admin_page(
         logger.warning("Weekly reports view failed | error={}: {}", type(exc).__name__, exc)
         weekly_reports_view = None
 
-    try:
-        mcp_servers_view = _mcp_servers_view()
-    except Exception as exc:  # a file's status: never the page
-        logger.warning("MCP servers view failed | error={}", type(exc).__name__)
-        mcp_servers_view = None
+    # The MCP gateway has a panel of its own (/admin/mcp); this page only
+    # says, beside its name in the menu, how many of its rows are to look at.
+    mcp_rows_to_look_at = mcp_attention(session)
 
     try:
         overflow_view = overflow.status(session)
@@ -303,7 +302,7 @@ def admin_page(
             "health": health,
             "ip_allowlist": ip_allowlist_view,
             "weekly_reports": weekly_reports_view,
-            "mcp_servers": mcp_servers_view,
+            "mcp_attention": mcp_rows_to_look_at,
             "overflow": overflow_view,
             "overflow_local": _local_label,
             "special_access": _special_access_summary(session),

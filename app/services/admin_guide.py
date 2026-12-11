@@ -703,7 +703,8 @@ SECTIONS: tuple[Section, ...] = (
         href="/admin#status",
         intro=(
             "Everything the gateway depends on, and whether each looks right: the on-prem servers, the cloud "
-            "backends, the database, the background jobs, the outside services and Keycloak. It changes nothing."
+            "backends, the database, the background jobs, the outside services and Keycloak. It changes nothing. "
+            "The MCP gateway's own lights are on its panel (/admin/mcp)."
         ),
         entries=(
             Entry(
@@ -765,14 +766,14 @@ SECTIONS: tuple[Section, ...] = (
                 name="What the Keycloak connections card can and cannot tell",
                 keys=(
                     "SSO_PROVIDER (.env)", "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
-                    "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)", "MCP_GATEWAY_ENABLED (.env)",
+                    "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)",
                 ),
                 default="read-only",
                 what=(
                     "One row per connection: the sign-in's token check (the realm's signing keys), the read-only "
                     "directory client (the leaver check and the on-behalf lookup read Keycloak's users with it), "
-                    "the on-behalf lookup, API tokens on the model API, and the MCP gateway's sign-in and token "
-                    "exchange. A row says whether it is on, why it cannot work when it cannot, what was last seen "
+                    "the on-behalf lookup and API tokens on the model API. The MCP gateway's own sign-in and "
+                    "token exchange are on its panel (/admin/mcp), as a card of their own. A row says whether it is on, why it cannot work when it cannot, what was last seen "
                     "of it, and the script that proves it from end to end. Every setting behind it is in .env "
                     "and needs a restart."
                 ),
@@ -786,18 +787,28 @@ SECTIONS: tuple[Section, ...] = (
                     "Whether Keycloak answers is the background status check's one read of the realm's public "
                     "signing keys, every 5 minutes, with no credential. Everything else on the card is settings "
                     "and what the gateway has seen in use: the page reads no Admin API and signs in nowhere, so "
-                    "the directory client, the lookup and the token exchange say \"not used yet\" until "
+                    "the directory client and the lookup say \"not used yet\" until "
                     "something used them, not \"working\".",
                     "What a worker has seen itself (its signing keys, its last lookup, its last token exchange) "
                     "is that worker's own, and the page is drawn by whichever worker answered: reload to ask "
                     "another. The leaver check's result is kept in the database and is the same on every worker.",
                     "It does not see oauth2-proxy's own connection to Keycloak, where the browser sign-in "
                     "happens, nor which roles a person holds. The preflight scripts check both, with a real token.",
-                    "A token exchange Keycloak refuses for one application (the person has no role in it) is "
-                    "shown as answered, not as failing: only Keycloak not being reached, or refusing the "
-                    "gateway's own client or secret, is a connection that does not work.",
                 ),
             ),
+        ),
+    ),
+    Section(
+        id="mcp-gateway",
+        title="MCP gateway panel",
+        where="MCP gateway",
+        href="/admin/mcp",
+        intro=(
+            "The MCP gateway (beta) has a panel of its own, /admin/mcp, beside the LLM gateway's /admin: its "
+            "lights and cards, and the MCP servers registered behind it. Accounts, sign-in and the audit log "
+            "are shared by the two gateways and stay on /admin."
+        ),
+        entries=(
             Entry(
                 id="mcp-data-sources",
                 name="MCP data sources: adding a server behind the MCP gateway",
@@ -811,8 +822,9 @@ SECTIONS: tuple[Section, ...] = (
                     "of its tools (app-a__search_orders). A person finds and calls a server's tools only while "
                     "they hold a role of that Keycloak client (any role, or one of the entry's roles list). The "
                     "file is read again when it changes, without a restart; it is edited by hand or on the "
-                    "Settings tab's MCP servers card, and this card shows what is registered, whether each "
-                    "server answers, and the line a model is told about it."
+                    "MCP servers card. Both cards are on the admin's MCP gateway panel (/admin/mcp), a page of "
+                    "its own beside the LLM gateway's /admin: MCP data sources shows what is registered, whether "
+                    "each server answers, and the line a model is told about it."
                 ),
                 why=(
                     "A server is added one at a time and tried before people rely on it: register it switched "
@@ -848,7 +860,8 @@ SECTIONS: tuple[Section, ...] = (
                 keys=("mcp_servers.toml (CONFIG_DIR)",),
                 default="no file: no server",
                 what=(
-                    "The Settings tab's MCP servers card edits the registry file. Add server opens a window "
+                    "The MCP servers card, on the admin's MCP gateway panel (/admin/mcp), edits the registry "
+                    "file. Add server opens a window "
                     "with three things to fill: an ID (a short name you choose, such as orders: the server's "
                     "tools are named orders__<tool>, and the log and the Status tab call it by this), the "
                     "address of its MCP endpoint, and the application's Keycloak client ID (the client the "
@@ -884,6 +897,9 @@ SECTIONS: tuple[Section, ...] = (
                     "in the scope of the gateway's tokens, the role given to each person, and an application "
                     "that checks a token's aud rather than its azp (docs/mcp-gateway/keycloak.md).",
                     "Every change and every test is in the audit log.",
+                    "On the panel's MCP gateway card, a token exchange Keycloak refuses for one application (the "
+                    "person has no role in it) is shown as answered, not as failing: only Keycloak not being "
+                    "reached, or refusing the gateway's own client or secret, is a connection that does not work.",
                 ),
             ),
         ),

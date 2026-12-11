@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。下游在管理頁上登記、測試、開關（Admin → *Settings* → *MCP servers*）。還沒有對真的 Keycloak 與真的下游驗證過；工具呼叫的稽核與指標是階段 3 |
+| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。下游在管理頁上登記、測試、開關：admin 分成 LLM gateway（`/admin`）和 MCP gateway（`/admin/mcp`）兩個面板，MCP 的狀態燈和下游清單都在後者。還沒有對真的 Keycloak 與真的下游驗證過；工具呼叫的稽核與指標是階段 3 |
 | **今天程式實際做的事** | [architecture.md 的 MCP gateway 章節](../architecture.md#mcp-gateway-appservicesmcp_gatewaypy)（英文，跟著程式改） |
 | **Roadmap** | [MCP-1](../roadmap.md#主題mcp-gateway) |
 

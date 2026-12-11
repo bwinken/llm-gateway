@@ -1,10 +1,11 @@
 {# The content of the admin's *MCP servers* card (Settings tab): the registry
    of the MCP servers behind the MCP gateway (app/services/mcp_servers.py).
-   Rendered into #mcp-servers-body by /admin, and alone by
+   Rendered into #mcp-servers-body by the MCP gateway panel (/admin/mcp,
+   admin_mcp.html), and alone by
    GET /admin/mcp-servers/card, which the page's script puts in its place
    after a change. Every value shown is the admin's own text from the
    registry, escaped here. The form to add or edit a server is not here: it
-   is the page's pop-out window (#mcpServerModal in admin.html), opened by
+   is the page's pop-out window (#mcpServerModal in admin_mcp.html), opened by
    the buttons marked data-mcp-open; an entry's values reach it as the Edit
    button's data-* attributes. #}
 <div class="mb-4 flex flex-wrap items-start justify-between gap-3">

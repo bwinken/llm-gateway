@@ -83,6 +83,15 @@ def _row(view: dict, row_id: str) -> dict:
     return next(row for row in view["rows"] if row["id"] == row_id)
 
 
+def _mcp_row(leavers: dict | None = None) -> dict:
+    """The MCP gateway's own connection to Keycloak: a row of the admin's MCP
+    gateway panel (/admin/mcp), no longer of this card."""
+    from app.services import system_status
+
+    (row,) = system_status.mcp_sign_in_card(None, {"leavers": leavers or {}})["rows"]
+    return row
+
+
 def _admin() -> dict:
     return web_auth_header(sub="admin", scopes=["admin"])
 
@@ -220,8 +229,8 @@ class TestExchange:
 class TestView:
     def test_with_authcenter_and_nothing_switched_on_every_row_is_off(self):
         view = _view()
-        assert [row["id"] for row in view["rows"]] == ["sign-in", "directory", "lookup", "api-tokens", "mcp"]
-        assert {row["state"] for row in view["rows"]} == {"off"}
+        assert [row["id"] for row in view["rows"]] == ["sign-in", "directory", "lookup", "api-tokens"]
+        assert {row["state"] for row in view["rows"]} == {"off"} and _mcp_row()["state"] == "off"
         assert view["problems"] == [] and view["keycloak_sign_in"] is False
         assert _row(view, "sign-in")["label"] == "AuthCenter"
 
@@ -305,23 +314,24 @@ class TestView:
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         env.setenv("API_KEYCLOAK_TOKEN_ENABLED", "true")
         env.setenv("MCP_GATEWAY_ENABLED", "true")
-        view = _view()
-        for row_id in ("lookup", "api-tokens", "mcp"):
-            assert _row(view, row_id)["state"] == "attention" and _row(view, row_id)["label"] == "Cannot work"
-        assert len(view["problems"]) == 3
-        assert all("sign-in is not Keycloak (SSO_PROVIDER)" in problem for problem in view["problems"])
+        view, mcp = _view(), _mcp_row()
+        for row in (_row(view, "lookup"), _row(view, "api-tokens"), mcp):
+            assert row["state"] == "attention" and row["label"] == "Cannot work"
+        problems = view["problems"] + mcp["problems"]
+        assert len(problems) == 3
+        assert all("sign-in is not Keycloak (SSO_PROVIDER)" in problem for problem in problems)
 
     def test_settings_that_are_set_and_not_read(self, env):
         _keycloak_sign_in(env)
         env.setenv("API_TOKEN_ENABLED", "true")
         env.setenv("MCP_KEYCLOAK_CLIENT_ID", "gateway-mcp")
         env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "the-retired-clients-secret")
-        view = _view()
-        assert _row(view, "api-tokens")["label"] == "Unread settings" and _row(view, "mcp")["label"] == "Unread settings"
-        text = " ".join(view["problems"])
+        view, mcp = _view(), _mcp_row()
+        assert _row(view, "api-tokens")["label"] == "Unread settings" and mcp["label"] == "Unread settings"
+        text = " ".join(view["problems"] + mcp["problems"])
         assert "API_TOKEN_ENABLED" in text and "MCP_KEYCLOAK_CLIENT_ID" in text and "MCP_KEYCLOAK_CLIENT_SECRET" in text
         # Names only.
-        assert "the-retired-clients-secret" not in json.dumps(view)
+        assert "the-retired-clients-secret" not in json.dumps([view, mcp])
 
     def test_api_tokens_accepted(self, env):
         _keycloak_sign_in(env)
@@ -333,29 +343,29 @@ class TestView:
         _keycloak_sign_in(env)
         env.setenv("MCP_GATEWAY_ENABLED", "true")
         env.setenv("MCP_ALLOWED_CLIENTS", "llm_gateway_tools")
-        row = _row(_view(), "mcp")
+        row = _mcp_row()
         assert row["state"] == "attention" and row["label"] == "No client secret" and "llm_gateway_tools" in row["lines"][0]
         # Not a setting that cannot work (sign-in does): the startup log says it as information too.
-        assert _view()["problems"] == []
+        assert row["problems"] == []
         env.setenv("KEYCLOAK_CLIENT_SECRET", GATEWAY_SECRET)
-        assert _row(_view(), "mcp")["state"] == "idle"
+        assert _mcp_row()["state"] == "idle"
         with patch.object(mcp_gateway, "_post_token", return_value=httpx.Response(200, json={"access_token": "t", "expires_in": 60})):
             mcp_gateway.exchange("subject-token", "app-a")
-        assert _row(_view(), "mcp")["state"] == "ok"
+        assert _mcp_row()["state"] == "ok"
         with patch.object(mcp_gateway, "_post_token", return_value=httpx.Response(401, json={"error": "invalid_client"})):
             mcp_gateway.exchange("subject-token", "app-a")
-        row = _row(_view(), "mcp")
+        row = _mcp_row()
         assert row["state"] == "attention" and "invalid_client" in row["lines"][-1] and "KEYCLOAK_CLIENT_SECRET" in row["lines"][-1]
         with patch.object(mcp_gateway, "_post_token", return_value=httpx.Response(403, json={"error": "access_denied"})):
             mcp_gateway.exchange("subject-token", "app-a")
-        row = _row(_view(), "mcp")
+        row = _mcp_row()
         assert row["state"] == "ok" and "not the connection" in row["lines"][-1]
 
     def test_a_row_that_cannot_be_put_together_spares_the_others(self, env):
         _keycloak_sign_in(env)
         with patch.object(lookup, "status", side_effect=RuntimeError("boom")):
             view = _view()
-        assert len(view["rows"]) == 5
+        assert len(view["rows"]) == 4
         assert _row(view, "lookup")["state"] == "attention" and "RuntimeError" in _row(view, "lookup")["lines"][0]
         assert _row(view, "sign-in")["state"] == "idle"
 
@@ -384,13 +394,17 @@ class TestPage:
         body = client.get("/admin", headers=_admin()).text
         assert body.index('data-panel="status"') < body.index('id="keycloak-status"') < body.index('data-panel="users"')
         card = _card(body)
-        for row_id in ("sign-in", "directory", "lookup", "api-tokens", "mcp"):
+        for row_id in ("sign-in", "directory", "lookup", "api-tokens"):
             assert f'data-status-row="{row_id}" data-state="off"' in card
         assert "/admin/guide#keycloak-connections" in card
         # Every row names the script that proves it from end to end.
-        assert card.count("uv run python scripts/") == 5
-        for script in ("keycloak_preflight.py --token FILE", "offboarding_check.py --lookup USERNAME", "mcp_preflight.py --token FILE"):
+        assert card.count("uv run python scripts/") == 4
+        for script in ("keycloak_preflight.py --token FILE", "offboarding_check.py --lookup USERNAME"):
             assert script in card
+        # The MCP gateway's own connection is on its panel, with its script.
+        assert 'data-status-row="mcp"' not in body
+        mcp = client.get("/admin/mcp", headers=_admin()).text
+        assert 'data-status-row="mcp" data-state="off"' in mcp and "mcp_preflight.py --token FILE" in mcp
         # It shows and changes nothing.
         assert "<form" not in card and "<input" not in card and "<button" not in card
 
@@ -424,12 +438,14 @@ class TestPage:
             patch.object(httpx, "post", side_effect=_no_call),
         ):
             resp = client.get("/admin", headers=_admin())
-        assert resp.status_code == 200
+            mcp = client.get("/admin/mcp", headers=_admin())
+        assert resp.status_code == 200 and mcp.status_code == 200
         card = _card(resp.text)
         assert 'data-status-row="sign-in" data-state="idle"' in card
         assert 'data-status-row="api-tokens" data-state="ok"' in card
-        assert 'data-status-row="mcp" data-state="idle"' in card
-        assert DIRECTORY_SECRET not in resp.text and GATEWAY_SECRET not in resp.text
+        assert 'data-status-row="mcp" data-state="idle"' in mcp.text
+        for text in (resp.text, mcp.text):
+            assert DIRECTORY_SECRET not in text and GATEWAY_SECRET not in text
 
     def test_a_card_that_cannot_be_read_does_not_take_the_page_down(self, client, admin_user):
         from app.services import system_status
@@ -452,5 +468,7 @@ class TestPage:
         env.setenv("KEYCLOAK_CLIENT_SECRET", GATEWAY_SECRET)
         with patch.object(mcp_gateway, "_post_token", return_value=httpx.Response(400, json={"error": "<script>alert(1)</script>"})):
             mcp_gateway.exchange("subject-token", "app-a")
-        body = client.get("/admin", headers=_admin()).text
-        assert "<script>alert(1)</script>" not in body and "&lt;script&gt;alert(1)&lt;/script&gt;" in _card(body)
+        # Keycloak's words about the exchange are on the MCP gateway's panel.
+        body = client.get("/admin/mcp", headers=_admin()).text
+        card = body[body.index('id="mcp-sign-in"'):body.index('id="status-mcp"')]
+        assert "<script>alert(1)</script>" not in body and "&lt;script&gt;alert(1)&lt;/script&gt;" in card

@@ -220,9 +220,12 @@ class TestTabs:
         assert panel_of("User Management") == "users" and panel_of('id="create-app"') == "users"
         for card in (
             'id="status-summary"', 'id="status-servers"', 'id="status-cloud"', 'id="status-database"', 'id="status-jobs"',
-            'id="status-services"', 'id="keycloak-status"', 'id="status-mcp"',
+            'id="status-services"', 'id="keycloak-status"',
         ):
             assert panel_of(card) == "status", card
+        # The MCP gateway has a panel of its own (/admin/mcp): none of its cards is on /admin.
+        for card in ('id="status-mcp"', 'id="mcp-sign-in"', 'id="mcp-servers"'):
+            assert card not in body, card
         for card in ('id="client-rules"', 'id="model-changes"', 'id="client-setup"', 'id="client-installs"'):
             assert panel_of(card) == "clients", card
         for card in ('id="ip-allowlist"', ">Guardrail</h2>", ">Audit Log</h2>"):

@@ -664,7 +664,7 @@ class TestMcpSources:
     def test_a_server_that_does_not_answer_is_for_needs_attention(self, mcp_on, db_session):
         probes = {"mcp:app-a": _probe(False, "not reached (ConnectError)")}
         with patch.object(system_status.status_probe, "fresh_results", return_value=probes):
-            view = system_status.build(db_session, {})
+            view = system_status.build(db_session, {}, cards_of=system_status.MCP_CARDS)
         row = _row(_card(view, "status-mcp"), "mcp:app-a")
         assert row["state"] == "attention" and row["label"] == "Not answering"
         assert [p for p in view["problems"] if p["card"] == "status-mcp"] == [
@@ -728,15 +728,16 @@ class TestMcpSources:
         mcp_servers.load()
         mcp_on.write_text(_MCP_SERVERS.replace('audience = "app-a"', 'audience = "app-a"\nrole = ["viewer"]'), encoding="utf-8")
         mcp_servers.reset_cache()
-        view = system_status.build(db_session, {})
+        view = system_status.build(db_session, {}, cards_of=system_status.MCP_CARDS)
         row = _row(_card(view, "status-mcp"), "mcp-registry")
         assert row["state"] == "attention" and "unknown key role" in row["lines"][0]
         assert any("mcp_servers.toml cannot be read" in p["text"] for p in view["problems"])
 
     def test_what_a_server_says_of_itself_is_escaped_on_the_page(self, client, mcp_on):
         _mcp_known(title="<script>alert(1)</script>", description='"><img src=x onerror=alert(2)>')
-        body = client.get("/admin", headers=_admin()).text
-        panel = _panel(body)
+        # The MCP gateway's own panel, not the Status tab of /admin.
+        assert 'id="status-mcp"' not in client.get("/admin", headers=_admin()).text
+        panel = client.get("/admin/mcp", headers=_admin()).text
         assert 'id="status-mcp"' in panel and "&lt;script&gt;alert(1)&lt;/script&gt;" in panel
         assert "<script>alert(1)</script>" not in panel and "<img src=x" not in panel
         assert "/admin/guide#mcp-data-sources" in panel
@@ -761,10 +762,15 @@ class TestBuild:
 
         view = system_status.build(db_session, {})
         ids = [card["id"] for card in view["cards"]]
-        assert ids == ["status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status", "status-mcp"]
+        assert ids == ["status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status"]
         assert [tile["id"] for tile in view["summary"]] == ids
         sections = [section.id for section in admin_nav.SECTIONS if section.tab == "status"]
         assert sections == ["status-summary"] + ids
+        # The MCP gateway's panel (/admin/mcp) has its own, in the order of its page.
+        mcp = system_status.build(db_session, {}, cards_of=system_status.MCP_CARDS)
+        mcp_ids = [card["id"] for card in mcp["cards"]]
+        assert mcp_ids == ["mcp-sign-in", "status-mcp"]
+        assert [section.id for section in admin_nav.MCP_SECTIONS] == ["mcp-status", *mcp_ids, "mcp-servers"]
 
     def test_every_row_has_its_shape_and_a_known_state(self, db_session):
         view = system_status.build(db_session, {})
@@ -828,7 +834,7 @@ class TestBuild:
     def test_results_that_cannot_be_read_leave_the_tab_standing(self, db_session):
         with patch.object(system_status.status_probe, "fresh_results", side_effect=RuntimeError("no such table")):
             view = system_status.build(db_session, {})
-        assert len(view["cards"]) == len(system_status.CARDS) == 7 and view["check"]["on"] is False
+        assert len(view["cards"]) == len(system_status.CARDS) == 6 and view["check"]["on"] is False
 
     def test_a_card_says_its_state_for_its_group_of_lights(self, db_session):
         view = system_status.build(db_session, {})
@@ -863,7 +869,7 @@ class TestBuild:
                       for card_id, title, build in system_status.CARDS)
         with patch.object(system_status, "CARDS", cards):
             view = system_status.build(db_session, {})
-        assert len(view["cards"]) == len(system_status.CARDS) == 7
+        assert len(view["cards"]) == len(system_status.CARDS) == 6
         assert _card(view, "status-jobs")["error"] == "This card could not be read (RuntimeError). The gateway's log says why."
         assert "db.internal" not in json.dumps(view)
         assert _card(view, "status-database")["rows"] and view["attention"] >= 1
@@ -918,7 +924,7 @@ class TestPage:
         assert 'data-tab="status"' in body
         assert body.index('data-panel="overview"') < body.index('data-panel="status"') < body.index('data-panel="users"')
         panel = _panel(body)
-        for card_id in ("status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status", "status-mcp"):
+        for card_id in ("status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status"):
             assert f'id="{card_id}" data-section' in panel and f'data-status-group="{card_id}"' in panel
         # A light per row, with the row's state, and what it is when pointed at.
         assert panel.count("data-light=") == panel.count("data-status-row=") > 15

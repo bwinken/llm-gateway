@@ -63,7 +63,7 @@ gw:McpSource a owl:Class ;
                  "gateway 後面的一個 MCP server：某個應用程式自己的獨立 process，或 gateway 自己。一個人能用他在 Keycloak 有 client role 的資料來源。有 gateway 自己這一個（代號 gateway），以及管理者在 mcp_servers.toml 登記的每一個（CONFIG_DIR 裡的檔案，手動編輯或在管理頁的 MCP servers 卡片編輯：代號、下游的位址、應用程式的 Keycloak client id）。登記的資料來源可以個別關掉，一個一個接上來，開放給使用者之前可以在卡片上測試（位址、管理者自己的 role、換 token、工具清單；不呼叫任何工具）。"@zh-TW ;
     gw:area "mcp" ;
     gw:setting "MCP_CA_FILE" ;
-    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_servers.py" , "app/services/mcp_downstream.py" , "app/routers/admin/settings.py" ;
+    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_servers.py" , "app/services/mcp_downstream.py" , "app/routers/admin/mcp_panel.py" ;
     gw:doc "docs/mcp-gateway/downstream.md#下游登記表" ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_servers.py" , "tests/test_mcp_downstream.py" , "tests/test_mcp_admin.py" ;
     gw:notToConfuseWith gw:Application ;

@@ -5,9 +5,11 @@ servers behind the MCP gateway edited from the page, and one server's
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import httpx
+from unittest.mock import patch
 import pytest
 from sqlmodel import select
 
@@ -41,10 +43,13 @@ def _add(client, **over):
 
 
 class TestTheCard:
-    def test_it_is_on_the_settings_tab_and_empty_without_a_file(self, client, admin_user, registry):
-        body = client.get("/admin", headers=_admin()).text
-        settings = body[body.index('data-panel="settings"'):]
-        card = settings[settings.index('id="mcp-servers"'):]
+    def test_it_is_on_the_mcp_gateways_panel_and_empty_without_a_file(self, client, admin_user, registry):
+        # The admin has two panels, the LLM gateway's and the MCP gateway's (the
+        # owner's decision): the card is on the second, and nothing of it on /admin.
+        admin = client.get("/admin", headers=_admin()).text
+        assert 'id="mcp-servers"' not in admin and "mcpServerModal" not in admin and "/admin/mcp-servers" not in admin
+        body = client.get("/admin/mcp", headers=_admin()).text
+        card = body[body.index('id="mcp-servers"'):]
         assert 'id="mcp-servers-empty"' in card and "No file yet" in card
         assert 'data-mcp-open="add"' in card and "/admin/guide#mcp-servers" in card
         # The MCP gateway is off in the tests: the card says so, and still lets one be registered ahead.
@@ -55,7 +60,7 @@ class TestTheCard:
         _add(client, title="Orders", roles="viewer, editor", timeout_s="20")
         alone = client.get("/admin/mcp-servers/card", headers=_admin())
         assert alone.status_code == 200 and "<html" not in alone.text
-        page = client.get("/admin", headers=_admin()).text
+        page = client.get("/admin/mcp", headers=_admin()).text
         assert alone.text.strip() in page
         for shown in ('data-mcp-server="orders"', "https://orders.internal.test/mcp", "orders-app",
                       "roles viewer, editor", "20 s a call", 'data-mcp-test="orders"', ">Off</span>",
@@ -86,7 +91,7 @@ class TestTheCard:
                         'data-title="Orders"', 'data-keywords="訂單, shipping"', 'data-roles="viewer"', 'data-timeout="20"'):
             assert carried in edit, carried
 
-        page = client.get("/admin", headers=_admin()).text
+        page = client.get("/admin/mcp", headers=_admin()).text
         assert page.count('id="mcpServerModal"') == 1
         window = page[page.index('id="mcpServerModal"'):]
         window = window[:window.index("</form>")]
@@ -102,7 +107,7 @@ class TestTheCard:
         assert '<option value="off" selected>' in window
 
     def test_every_field_says_what_it_is_for(self, client, admin_user, registry):
-        page = client.get("/admin", headers=_admin()).text
+        page = client.get("/admin/mcp", headers=_admin()).text
         window = page[page.index('id="mcpServerModal"'):]
         window = window[:window.index("</form>")]
         for said in ("A short name you choose for this server", "it cannot be changed later",
@@ -137,6 +142,47 @@ class TestTheCard:
         ):
             assert client.post(path, headers=mine, data=data).status_code == 403, path
         assert not registry.exists()
+
+
+class TestThePanel:
+    """GET /admin/mcp: the MCP gateway's panel, a page of its own."""
+
+    def test_admins_only(self, client, test_user):
+        assert client.get("/admin/mcp", headers=web_auth_header(sub="testuser", scopes=["read"])).status_code == 403
+
+    def test_its_lights_cards_and_servers(self, client, admin_user, behind, monkeypatch):  # noqa: F811
+        body = client.get("/admin/mcp", headers=_signed_in(monkeypatch)).text
+        main = body[body.index('class="gw-shell-main"'):]
+        order = [main.index(marker) for marker in ('id="mcp-status"', 'id="mcp-sign-in"', 'id="status-mcp"', 'id="mcp-servers"')]
+        assert order == sorted(order)
+        # A light per row, the gateway's own connection first, then the registry and each server.
+        lights = re.findall(r'data-light="([^"]+)"', main)
+        assert lights[:2] == ["mcp", "mcp-registry"] and "mcp:app-a" in lights
+        assert "/admin/guide#mcp-data-sources" in main
+
+    def test_opening_it_asks_no_server_and_no_keycloak(self, client, admin_user, behind, monkeypatch):  # noqa: F811
+        headers = _signed_in(monkeypatch)
+        assert client.get("/admin/mcp", headers=headers).status_code == 200     # the realm's keys are known now
+        with patch.object(keycloak, "_fetch_jwks", side_effect=AssertionError("Keycloak was asked")):
+            assert client.get("/admin/mcp", headers=headers).status_code == 200
+            assert client.get("/admin", headers=headers).status_code == 200
+        assert behind.a.requests == [] and behind.a.gets == [] and behind.exchanges == []
+
+    def test_a_status_that_cannot_be_read_leaves_the_editor(self, client, admin_user, registry):
+        _add(client)
+        with patch("app.services.system_status.build", side_effect=RuntimeError("boom")):
+            body = client.get("/admin/mcp", headers=_admin()).text
+        assert 'data-mcp-server="orders"' in body and 'id="mcpServerModal"' in body
+
+    def test_what_is_to_look_at_is_counted_beside_its_name_on_admin(self, client, admin_user, registry, monkeypatch):
+        # Switched on where sign-in is not Keycloak: the MCP gateway cannot work.
+        monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
+        admin = client.get("/admin", headers=_admin()).text
+        link = admin[admin.index('data-admin-panel="mcp"'):]
+        link = link[:link.index("</a>")]
+        assert "to look at" in link
+        mcp = client.get("/admin/mcp", headers=_admin()).text
+        assert 'id="mcp-attention"' in mcp and "The MCP gateway is on but not served" in mcp
 
 
 class TestChanges:
@@ -409,7 +455,7 @@ class TestConnection:
         assert behind.exchanges[0]["audience"] == "app-a"
         assert client.post("/admin/mcp-servers/nope/test", headers=headers).status_code == 404
         # ... and the handler takes nothing but the id.
-        tree = ast.parse((ROOT / "app/routers/admin/settings.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "app/routers/admin/mcp_panel.py").read_text(encoding="utf-8"))
         (handler,) = [node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef) and node.name == "test_mcp_server"]
         assert [arg.arg for arg in handler.args.args] == ["server_id", "request", "admin_user"]
 
@@ -430,14 +476,15 @@ class TestConnection:
 
 class TestWiring:
     def test_the_service_names_no_preflight_and_the_router_tests_through_the_service(self):
-        router = (ROOT / "app/routers/admin/settings.py").read_text(encoding="utf-8")
+        router = (ROOT / "app/routers/admin/mcp_panel.py").read_text(encoding="utf-8")
         assert "mcp_gateway.try_source(" in router and "mcp_downstream" not in router and "mcp_preflight" not in router
         assert "keycloak.decode_for(" in router      # the admin's token by the endpoint's own check
 
     def test_the_card_is_a_section_with_a_guide_entry(self):
         from app.services import admin_guide, admin_nav
 
-        assert ("settings", "mcp-servers") in {(section.tab, section.id) for section in admin_nav.SECTIONS}
+        assert ("mcp", "mcp-servers") in {(section.tab, section.id) for section in admin_nav.MCP_SECTIONS}
+        assert "mcp-servers" not in {section.id for section in admin_nav.SECTIONS}
         assert "mcp-servers" in admin_guide.entry_ids()
 
     def test_the_user_dashboard_says_nothing_of_it(self, client, test_user, registry, mcp_env):  # noqa: F811

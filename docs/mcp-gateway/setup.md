@@ -57,7 +57,7 @@ sequenceDiagram
 - **它不決定誰能用**。誰進得來是 token 和 `read` 角色決定的；哪些 client 可以帶人進來是 `MCP_ALLOWED_CLIENTS`。
 - **要緊急關掉**：把它拿掉或設成 `false`，重啟。已登入的 client 下一個請求就收到 404；模型 API 和 dashboard 完全不受影響。
 - **檢查設定對不對**：`uv run python scripts/mcp_preflight.py`，只讀不寫，會說三個條件哪一個不成立。
-- **在 admin 頁面看狀態**：Admin → *Status* → *Keycloak connections* 的 *MCP gateway* 那一列，會說它有沒有開、開了但不能用的原因、`KEYCLOAK_CLIENT_SECRET` 有沒有設，以及畫這一頁的那個 worker 上一次換 token 的結果。開頁面時不會去問 Keycloak，所以還沒有人換過 token 時它寫的是「還沒試過」，不是「正常」；要從頭到尾驗證仍然是 preflight 加 `--token`、`--exchange`。
+- **在 admin 頁面看狀態**：Admin → *MCP gateway* 面板（`/admin/mcp`）的 *MCP gateway* 卡片，會說它有沒有開、開了但不能用的原因、`KEYCLOAK_CLIENT_SECRET` 有沒有設，以及畫這一頁的那個 worker 上一次換 token 的結果。開頁面時不會去問 Keycloak，所以還沒有人換過 token 時它寫的是「還沒試過」，不是「正常」；要從頭到尾驗證仍然是 preflight 加 `--token`、`--exchange`。
 
 ## 設定一覽
 
@@ -211,7 +211,7 @@ flowchart LR
 
 1. **登記**。兩種做法，寫的是同一個檔案（`CONFIG_DIR/mcp_servers.toml`，和 `config.toml` 同一個目錄）：
 
-   - **在管理頁上**：Admin → *Settings* → *MCP servers* → *+ Add server*，會彈出一個視窗。必填三項：代號（ID）、位址、該應用程式的 Keycloak client ID；其餘收在 *More options* 裡，都是選填（每一欄是做什麼的見[下游登記表](downstream.md#下游登記表)，視窗上每一欄底下也有說明）；預設是 *switched off*。存檔之後卡片上多一列，有 *Test*、*Switch on*、*Edit*、*Remove*。每一次修改都進稽核紀錄。
+   - **在管理頁上**：Admin → *MCP gateway* 面板（`/admin/mcp`）→ *MCP servers* → *+ Add server*，會彈出一個視窗。必填三項：代號（ID）、位址、該應用程式的 Keycloak client ID；其餘收在 *More options* 裡，都是選填（每一欄是做什麼的見[下游登記表](downstream.md#下游登記表)，視窗上每一欄底下也有說明）；預設是 *switched off*。存檔之後卡片上多一列，有 *Test*、*Switch on*、*Edit*、*Remove*。每一次修改都進稽核紀錄。
    - **改檔案**：把 repo 根目錄的 `mcp_servers.toml.example` 複製過去，加一筆，先寫 `enabled = false`。
 
    頁面存檔時會把整個檔案重寫一次，**檔案裡的註解不會保留**。頁面是從磁碟上的檔案出發的：檔案被手改壞了（某一筆不合格）時，頁面不會覆蓋它，卡片上會說哪裡要先改好。
@@ -259,7 +259,7 @@ flowchart LR
 
 3. **打開**：卡片上按 *Switch on*，或把檔案裡改成 `enabled = true`。
 
-4. **看燈**。Admin → *Status* → *MCP data sources*：第一列是登記表本身（檔案有沒有讀到、哪一筆寫錯），之後每個下游一列，最上面那排燈也各有一顆。
+4. **看燈**。Admin → *MCP gateway* 面板 → *MCP data sources*：第一列是登記表本身（檔案有沒有讀到、哪一筆寫錯），之後每個下游一列，最上面那排燈也各有一顆。
 
    | 燈 | 意思 |
    |---|---|

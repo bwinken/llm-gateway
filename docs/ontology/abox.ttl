@@ -161,10 +161,16 @@
     rdfs:label "GET /admin/guide" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/mcp-servers/card> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.settings ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/mcp-servers/card" ;
     rdfs:label "GET /admin/mcp-servers/card" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/mcp> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp" ;
+    rdfs:label "GET /admin/mcp" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/model-changes/%7Bchange_id%7D/mail-preview> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.clients ;
@@ -545,25 +551,25 @@
     rdfs:label "POST /admin/ip-allowlist" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/delete> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.settings ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/mcp-servers/{server_id}/delete" ;
     rdfs:label "POST /admin/mcp-servers/{server_id}/delete" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/enabled> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.settings ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/mcp-servers/{server_id}/enabled" ;
     rdfs:label "POST /admin/mcp-servers/{server_id}/enabled" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/test> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.settings ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/mcp-servers/{server_id}/test" ;
     rdfs:label "POST /admin/mcp-servers/{server_id}/test" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.settings ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/mcp-servers" ;
     rdfs:label "POST /admin/mcp-servers" .
@@ -1139,7 +1145,7 @@ gw:McpMethod gw:implementedIn gw:mod.app.routers.mcp_api , gw:mod.app.services.m
 
 gw:McpProtocolVersion gw:implementedIn gw:mod.app.services.mcp_gateway .
 
-gw:McpSource gw:implementedIn gw:mod.app.routers.admin.settings , gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_servers .
+gw:McpSource gw:implementedIn gw:mod.app.routers.admin.mcp_panel , gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_servers .
 
 gw:McpSourceTool gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway .
 
@@ -1532,6 +1538,11 @@ gw:mod.app.routers.admin.guide a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers.admin ;
     gw:path "app/routers/admin/guide.py" ;
     rdfs:label "app/routers/admin/guide.py" .
+
+gw:mod.app.routers.admin.mcp_panel a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers.admin ;
+    gw:path "app/routers/admin/mcp_panel.py" ;
+    rdfs:label "app/routers/admin/mcp_panel.py" .
 
 gw:mod.app.routers.admin.model_config a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers.admin ;

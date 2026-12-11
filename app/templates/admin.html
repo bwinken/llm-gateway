@@ -23,15 +23,6 @@
     [data-ud-idle] input:disabled { color: rgb(var(--gw-t4)); text-decoration: line-through; cursor: not-allowed; opacity: .75; }
     .ud-idle-note { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; font-size: .75rem; line-height: 1.45; color: rgb(var(--gw-t2)); background: rgb(var(--gw-aa) / 0.1); border: 1px solid rgb(var(--gw-aa) / 0.35); }
     .ud-idle-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; font-weight: 600; letter-spacing: 0; text-transform: none; color: rgb(var(--gw-aa)); background: rgb(var(--gw-aa) / 0.12); }
-    /* Status tab: a light per thing the gateway depends on. The state is also its shape
-       (a ring for "on, not seen working yet") and its label, never the colour alone. */
-    .gw-light { display: inline-block; width: 14px; height: 14px; padding: 0; border-radius: 9999px; flex: none;
-        border: 2px solid transparent; background: rgb(var(--gw-t4) / 0.35); }
-    button.gw-light { cursor: pointer; }
-    .gw-light[data-state="ok"] { background: rgb(var(--gw-ag)); }
-    .gw-light[data-state="attention"] { background: rgb(var(--gw-ar)); box-shadow: 0 0 0 3px rgb(var(--gw-ar) / 0.22); }
-    .gw-light[data-state="idle"] { background: transparent; border-color: rgb(var(--gw-t4)); }
-    button.gw-light:hover, button.gw-light:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 2px; }
     .sa-chip { display: inline-flex; align-items: baseline; gap: .375rem; padding: .3rem .65rem; border-radius: .5rem;
                border: 1px solid rgb(var(--gw-t1) / 0.06); background: rgb(var(--gw-t1) / 0.02); font-size: .75rem; color: rgb(var(--gw-t2)); }
     .sa-chip:hover { border-color: rgb(var(--gw-ab) / 0.35); }
@@ -852,112 +843,8 @@ function submitExportCsv() {
 </div>
 
 <div data-panel="status">
-{# ── Status (app/services/system_status.py): everything the gateway depends on, read-only.
-     Opening the page asks no downstream anything: a row is the settings, the database's
-     records, or what the worker that drew this page has seen itself. ── #}
-{# The script that proves a Keycloak row from end to end, run on the gateway host #}
-{% set status_proof = {
-    'sign-in': 'uv run python scripts/keycloak_preflight.py --token FILE',
-    'directory': 'uv run python scripts/offboarding_check.py',
-    'lookup': 'uv run python scripts/offboarding_check.py --lookup USERNAME',
-    'api-tokens': 'uv run python scripts/keycloak_preflight.py --token FILE',
-    'mcp': 'uv run python scripts/mcp_preflight.py --token FILE --exchange APPLICATION',
-} %}
-{% set status_hints = {
-    'status-servers': 'The vLLM servers behind the on-prem models, as this worker\'s health check sees them.',
-    'status-cloud': 'Azure OpenAI and AWS Bedrock: the requests served today and how this worker\'s last one went.',
-    'status-database': 'PostgreSQL: this worker\'s connections, and whether the schema is the one this code expects.',
-    'status-jobs': 'The periodic work the gateway does itself: when each last ran and how it ended.',
-    'status-services': 'What the gateway sends to or reads besides the models: traces, mail, the guard model, its own files.',
-    'keycloak-status': 'Each connection the gateway has to Keycloak. Every setting behind it is in .env.',
-    'status-mcp': 'The MCP servers registered behind the MCP gateway (beta), from mcp_servers.toml: whether each answers, and what this worker knows of its tools.',
-} %}
-{% macro state_class(state) %}{{ 'text-ag' if state == 'ok' else 'text-ar' if state == 'attention' else 'text-t3' if state == 'idle' else 'text-t4' }}{% endmacro %}
-<div id="status-summary" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
-    <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
-        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 class="gw-card-title">Status</h2>
-            <span class="gw-card-hint gw-tip gw-tip-wide"
-                  data-tip="One light per thing the gateway depends on. Opening this page asks nothing: the outside services (Keycloak, Langfuse, the guard model, Azure) are asked by a background check every few minutes, the on-prem servers by the health check every 30 seconds, and the rest is the database's records and what this worker has seen itself.">A light per thing the gateway depends on. Point at one to see what it is; click it for the details.</span>
-        </div>
-        <a href="/admin/guide#status-tab" class="text-xs text-ab hover:underline">What a light can and cannot tell &rarr;</a>
-    </div>
-    {% if health.cards %}
-    <div class="flex flex-wrap gap-x-8 gap-y-4">
-        {% for card in health.cards %}
-        <div data-status-group="{{ card.id }}" data-state="{{ card.state }}">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-t4 mb-2">{{ card.title }}</div>
-            <div class="flex flex-wrap items-center gap-2">
-                {% for row in card.rows %}
-                <button type="button" class="gw-light gw-tip gw-tip-lines" data-light="{{ row.id }}" data-state="{{ row.state }}"
-                        data-tip="{{ row.tip }}" aria-label="{{ row.name }}: {{ row.label }}"
-                        onclick="gwAdminReveal('{{ card.id }}')"></button>
-                {% else %}
-                <span class="text-[11px] text-t4">{{ 'not read' if card.error else 'none' }}</span>
-                {% endfor %}
-            </div>
-            <div class="mt-2 text-[11px] font-semibold {{ state_class(card.state) }}">{{ card.label }}</div>
-        </div>
-        {% endfor %}
-    </div>
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-4 text-[11px] text-t4">
-        <span class="flex items-center gap-2"><span class="gw-light" data-state="ok"></span>working</span>
-        <span class="flex items-center gap-2"><span class="gw-light" data-state="attention"></span>to look at</span>
-        <span class="flex items-center gap-2"><span class="gw-light" data-state="idle"></span>on, not seen working yet</span>
-        <span class="flex items-center gap-2"><span class="gw-light" data-state="off"></span>off</span>
-        <span class="ml-auto" data-status-check>
-            {% if health.check.on %}Outside services are checked every {{ health.check.every }}{% if health.check.last %}; last at {{ health.check.last }}{% else %}; not yet since the start{% endif %}.
-            {% else %}The background check of outside services is off (STATUS_PROBE_INTERVAL_S).{% endif %}
-        </span>
-    </div>
-    {% else %}
-    <p class="gw-empty">The status could not be read. The gateway's log says why.</p>
-    {% endif %}
-</div>
-{% for card in health.cards %}
-<div id="{{ card.id }}" data-section {{ 'data-fold-default' if card.state != 'attention' }} class="gw-card p-5 mb-6 gw-anim gw-d5">
-    <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
-        <div class="max-w-2xl">
-            <h2 class="gw-card-title mb-1">{{ card.title }}</h2>
-            <p class="text-xs text-t4">{{ status_hints.get(card.id, '') }}</p>
-        </div>
-        {% if card.id == 'keycloak-status' %}<a href="/admin/guide#keycloak-connections" class="text-xs text-ab hover:underline">What this can and cannot tell &rarr;</a>{% endif %}
-        {% if card.id == 'status-mcp' %}<a href="#settings" class="text-xs text-ab hover:underline mr-3" onclick="gwAdminReveal('mcp-servers'); return false;">Add, edit or test a server &rarr;</a><a href="/admin/guide#mcp-data-sources" class="text-xs text-ab hover:underline">How a server is added &rarr;</a>{% endif %}
-    </div>
-    {% if card.error %}
-    <p class="gw-empty">{{ card.error }}</p>
-    {% elif card.rows %}
-    <div class="overflow-x-auto">
-        <table class="gw-table w-full text-xs">
-            {# The same columns on every card of the tab #}
-            <colgroup><col style="width:22%"><col style="width:13%"><col style="width:40%"><col style="width:25%"></colgroup>
-            <thead><tr><th>What</th><th>State</th><th>What is known</th><th>To prove it</th></tr></thead>
-            <tbody>
-            {% for row in card.rows %}
-                <tr data-status-row="{{ row.id }}" data-state="{{ row.state }}">
-                    <td class="align-top text-t1 font-semibold {{ 'font-mono' if card.id == 'status-servers' }}">{{ row.name }}</td>
-                    <td class="align-top font-semibold {{ state_class(row.state) }}">{{ row.label }}</td>
-                    <td class="align-top text-t3">{% for line in row.lines %}<div>{{ line }}</div>{% endfor %}</td>
-                    {# A registered MCP server (row id mcp:<id>) is proven by the MCP preflight, with a real token #}
-                    {% set proof = ('Settings: MCP servers: Test, or uv run python scripts/mcp_preflight.py --token FILE --source ' ~ row.id[4:]) if row.id.startswith('mcp:') else status_proof.get(row.id, row.check) %}
-                    <td class="align-top text-t4 {{ 'font-mono' if proof.startswith('uv run') or proof.startswith('GET ') }}">{{ proof }}</td>
-                </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% else %}
-    <p class="gw-empty">{{ card.empty or 'Nothing to show.' }}</p>
-    {% endif %}
-    {% if card.note %}<p class="text-[11px] text-t4 mt-3">{{ card.note }}</p>{% endif %}
-    {% if card.id == 'keycloak-status' %}
-    <p class="text-[11px] text-t4 mt-3">
-        Not seen from here: the browser sign-in is oauth2-proxy's own connection to Keycloak{{ '' if card.keycloak_sign_in else ' (once sign-in is switched to it)' }}, and a person's roles are Keycloak's to say.
-        <span class="font-mono">scripts/keycloak_preflight.py</span> checks both.
-    </p>
-    {% endif %}
-</div>
-{% endfor %}
+{# ── Status: everything the gateway depends on, read-only (app/services/system_status.py) ── #}
+{% include "_admin_status.html" %}
 </div>
 
 <div data-panel="users">
@@ -2518,18 +2405,6 @@ function submitExportCsv() {
     </form>
 </div>
 
-{# ── MCP servers: the registry behind the MCP gateway (app/services/mcp_servers.py) ── #}
-<div id="mcp-servers" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
-    <div id="mcp-servers-body">
-    {% if mcp_servers is none %}
-    <p class="text-xs text-ar">The MCP servers could not be read.</p>
-    {% else %}
-    {% set mcp = mcp_servers %}
-    {% include "_admin_mcp_servers.html" %}
-    {% endif %}
-    </div>
-</div>
-
 </div>
 </div>{# gw-shell-main #}
 </div>{# gw-shell #}
@@ -2574,76 +2449,6 @@ function submitExportCsv() {
         </div>
     </div>
 </div>
-
-{# ── MCP servers: the window to add or edit one (opened by [data-mcp-open] on the card) ──
-   One form for both: the script sets mode, fills the fields from the Edit
-   button's data-* attributes (as input values, never as markup) and posts
-   to POST /admin/mcp-servers. Moved under <body> like the other overlays. #}
-{% if mcp_servers is not none %}
-{% macro mcp_field(label, name, hint, placeholder='', mono=false, required=false, maxlength=none) %}
-<label class="block mb-4">
-    <span class="block text-sm font-medium text-t1 mb-1">{{ label }}</span>
-    <input type="text" name="{{ name }}" {{ 'required' if required }} {% if maxlength %}maxlength="{{ maxlength }}"{% endif %}
-           placeholder="{{ placeholder }}" autocomplete="off"
-           class="gw-input w-full text-sm {{ 'font-mono' if mono }} py-2 px-2.5">
-    <span class="block text-xs text-t4 mt-1.5">{{ hint }}</span>
-</label>
-{% endmacro %}
-<div id="mcpServerModal" class="fixed inset-0 hidden" style="z-index:80" role="dialog" aria-modal="true" aria-labelledby="mcpServerModalTitle">
-    <div class="gw-overlay fixed inset-0"></div>
-    <div class="fixed inset-0 flex items-center justify-center p-4">
-        <form action="/admin/mcp-servers" method="POST" data-mcp-form="add" class="gw-modal w-full max-w-2xl relative flex flex-col" style="max-height:calc(100vh - 2rem)">
-            <input type="hidden" name="mode" value="add">
-            <div class="flex items-center justify-between px-6 py-4" style="border-bottom:1px solid rgb(var(--gw-t1) / 0.05)">
-                <h3 id="mcpServerModalTitle" class="text-lg font-bold text-t1">Add an MCP server</h3>
-                <button type="button" data-mcp-close aria-label="Close" class="text-t4 hover:text-t2 transition-colors">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
-            <div class="px-6 py-5 overflow-y-auto">
-                <p class="text-xs text-t4 mb-4">Three things are needed. Nothing is sent to the server by saving this.</p>
-                <label class="block mb-4">
-                    <span class="block text-sm font-medium text-t1 mb-1">ID</span>
-                    <input type="text" name="id" required maxlength="32" pattern="[a-z0-9][a-z0-9\-]{0,31}" placeholder="orders" autocomplete="off"
-                           class="gw-input w-full text-sm font-mono py-2 px-2.5">
-                    <span class="block text-xs text-t4 mt-1.5" data-mcp-id-hint>A short name you choose for this server. Its tools are named after it (<span class="font-mono">orders__search_orders</span>), and the log and the Status tab call it by this name. Lower-case letters, digits and <span class="font-mono">-</span>; it cannot be changed later.</span>
-                </label>
-                {{ mcp_field('Address', 'url', "The server's MCP endpoint, http:// or https://. The gateway connects to the addresses registered here and to no other.", 'https://orders.company.com/mcp', mono=true, required=true, maxlength=500) }}
-                {{ mcp_field("The application's Keycloak client ID", 'audience', "The client the application itself has in Keycloak. Before a call the gateway asks Keycloak for a token for this client, and a person is offered the server only while they hold a role of it.", 'orders-app', mono=true, required=true, maxlength=200) }}
-
-                <details class="mt-2" id="mcpServerMore">
-                    <summary class="cursor-pointer select-none text-sm text-t2">More options <span class="text-t4">(all optional: the server works without them)</span></summary>
-                    <div class="mt-4">
-                        {{ mcp_field('Title', 'title', "The name a model reads for this source. Empty: the name the server gives itself, which is often a technical one.", 'Orders and shipments', maxlength=80) }}
-                        {{ mcp_field('Description', 'description', "One line that tells a model when to look here. Empty: what the server says of itself.", 'Customers, orders and shipment records', maxlength=300) }}
-                        {{ mcp_field('Keywords', 'keywords', "More words the tool search finds this source by, separated by commas: what people call it, in any language. Worth filling when the server describes its tools in English and people ask in Chinese.", '訂單, 出貨, shipping') }}
-                        {{ mcp_field('Roles', 'roles', "Only people who hold one of these roles of the application's client are offered the server (separated by commas). Empty: any role of that client is enough.", 'viewer, editor', mono=true) }}
-                        <label class="block">
-                            <span class="block text-sm font-medium text-t1 mb-1">Time allowed for one call (seconds)</span>
-                            <input type="number" name="timeout_s" step="any" min="{{ '%g' | format(mcp_servers.min_timeout_s) }}" max="{{ '%g' | format(mcp_servers.max_timeout_s) }}"
-                                   placeholder="{{ '%g' | format(mcp_servers.default_timeout_s) }}" class="gw-input w-32 text-sm tabular-nums py-2 px-2.5">
-                            <span class="block text-xs text-t4 mt-1.5">How long one tool call may take before the gateway gives up on it. A call that timed out is never sent again.</span>
-                        </label>
-                    </div>
-                </details>
-            </div>
-            <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-n1 rounded-b-2xl" style="border-top:1px solid rgb(var(--gw-t1) / 0.04)">
-                <label class="flex items-center gap-2 text-sm text-t2" data-mcp-add-only>Add it
-                    <select name="enabled" class="gw-input text-sm py-1.5 px-2">
-                        <option value="off" selected>switched off (test it first)</option>
-                        <option value="on">switched on</option>
-                    </select>
-                </label>
-                <span class="text-xs text-t4 hidden" data-mcp-edit-only>The switch stays as it is. Test the server again after a changed address or client.</span>
-                <span class="flex items-center gap-2 ml-auto">
-                    <button type="button" data-mcp-close class="gw-btn gw-btn-ghost text-sm px-4 py-2">Cancel</button>
-                    <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2" data-mcp-submit>Add server</button>
-                </span>
-            </div>
-        </form>
-    </div>
-</div>
-{% endif %}
 
 <script>
     /* ── API key modal ──
@@ -2704,27 +2509,6 @@ function submitExportCsv() {
     document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape' && !document.getElementById('keyModal').classList.contains('hidden')) closeKeyModal();
     });
-
-    /* ── POST helper: Accept: application/json, error detail as the message ── */
-    function gwPost(url, body) {
-        return fetch(url, {
-            method: 'POST',
-            headers: { 'Accept': 'application/json' },
-            body: body,
-            credentials: 'same-origin'
-        }).then(function(resp) {
-            return resp.text().then(function(text) {
-                var data = null;
-                try { data = text ? JSON.parse(text) : {}; } catch (e) {}
-                if (!resp.ok) {
-                    var detail = data && data.detail;
-                    if (detail && typeof detail !== 'string') detail = JSON.stringify(detail);
-                    throw new Error(detail || ('HTTP ' + resp.status));
-                }
-                return data || {};
-            });
-        });
-    }
 
     /* ── Users tab: Users / Apps panels ──
        The panels come from _admin_user_table.html. Search, sort, filter and
@@ -4298,133 +4082,6 @@ function submitExportCsv() {
                 }).catch(function(err) { gwToast(err.message, 'error'); })
                   .then(function() { btn.disabled = false; });
             });
-        });
-    })();
-    /* ── MCP servers: the registry behind the MCP gateway ──
-       A change posts one form and the card is read again from the server
-       (GET /admin/mcp-servers/card), so no entry is drawn here. Adding and
-       editing happen in one pop-out window (#mcpServerModal): Edit fills
-       its fields from the button's data-* attributes, as input values.
-       What a test answers is shown with textContent: it holds an
-       application's and Keycloak's own words. */
-    (function() {
-        var card = document.getElementById('mcp-servers'), body = document.getElementById('mcp-servers-body');
-        var modal = document.getElementById('mcpServerModal');
-        if (!card || !body) return;
-        function reload() {
-            return fetch('/admin/mcp-servers/card', { credentials: 'same-origin' })
-                .then(function(resp) {
-                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                    return resp.text();
-                })
-                .then(function(html) { body.innerHTML = html; });
-        }
-        var FIELDS = ['id', 'url', 'audience', 'title', 'description', 'keywords', 'roles'];
-        var opener = null;
-        function closeModal() {
-            if (!modal || modal.classList.contains('hidden')) return;
-            modal.classList.add('hidden');
-            if (opener && document.contains(opener)) opener.focus();
-            opener = null;
-        }
-        function openModal(btn) {
-            if (!modal) return;
-            var form = modal.querySelector('form'), edit = btn.getAttribute('data-mcp-open') === 'edit';
-            form.reset();
-            form.setAttribute('data-mcp-form', edit ? 'edit' : 'add');
-            form.elements.mode.value = edit ? 'edit' : 'add';
-            FIELDS.forEach(function(name) { form.elements[name].value = edit ? (btn.getAttribute('data-' + name) || '') : ''; });
-            form.elements.timeout_s.value = edit ? (btn.getAttribute('data-timeout') || '') : '';
-            form.elements.id.readOnly = edit;
-            // A disabled control is left out of the form: an edit must not say whether the server is on.
-            form.elements.enabled.disabled = edit;
-            modal.querySelector('[data-mcp-add-only]').classList.toggle('hidden', edit);
-            modal.querySelector('[data-mcp-edit-only]').classList.toggle('hidden', !edit);
-            modal.querySelector('#mcpServerModalTitle').textContent = edit ? 'Edit ' + form.elements.id.value : 'Add an MCP server';
-            modal.querySelector('[data-mcp-submit]').textContent = edit ? 'Save' : 'Add server';
-            // The optional fields are folded until one of them holds something.
-            modal.querySelector('#mcpServerMore').open = ['title', 'description', 'keywords', 'roles', 'timeout_s']
-                .some(function(name) { return form.elements[name].value !== ''; });
-            opener = btn;
-            modal.classList.remove('hidden');
-            (edit ? form.elements.url : form.elements.id).focus();
-        }
-        if (modal) {
-            // Under <body>, like the drawer and the key window: inside the page it would sit under the navbar.
-            document.body.appendChild(modal);
-            modal.addEventListener('click', function(e) { if (e.target.closest('[data-mcp-close]')) closeModal(); });
-            document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
-        }
-        var MARKS = {
-            ok: ['\u2713', 'text-ag'], warn: ['!', 'text-aa'], fail: ['\u2715', 'text-ar'], skip: ['\u2013', 'text-t4']
-        };
-        function show(box, r) {
-            box.textContent = '';
-            var head = document.createElement('p');
-            head.className = 'font-semibold mb-2 ' + (!r.ok ? 'text-ar' : r.proved === 'tools' ? 'text-ag' : 'text-aa');
-            head.textContent = !r.ok ? 'Not working yet.'
-                : r.proved === 'tools' ? 'Works from end to end for your own sign-in: the exchange and the tool list. No tool was called.'
-                : 'Only the address was checked: see the last line.';
-            box.appendChild(head);
-            (r.steps || []).forEach(function(step) {
-                var mark = MARKS[step.state] || MARKS.skip;
-                var line = document.createElement('div');
-                line.className = 'flex gap-2 mb-1';
-                var sign = document.createElement('span');
-                sign.className = 'font-semibold w-3 flex-none ' + mark[1];
-                sign.textContent = mark[0];
-                var text = document.createElement('div');
-                text.className = 'text-t2';
-                text.textContent = step.text;
-                if (step.fix) {
-                    var fix = document.createElement('div');
-                    fix.className = 'text-t4 mt-0.5';
-                    fix.textContent = step.fix;
-                    text.appendChild(fix);
-                }
-                line.appendChild(sign);
-                line.appendChild(text);
-                box.appendChild(line);
-            });
-        }
-        function submitted(e) {
-            var form = e.target.closest('form[data-mcp-form]');
-            if (!form) return;
-            e.preventDefault();
-            var kind = form.getAttribute('data-mcp-form'), id = form.getAttribute('data-id') || '';
-            var ask = kind === 'delete'
-                ? gwConfirm('Remove ' + id + ' from the registry? Its tools can no longer be found or called. The application itself is not touched.', { okLabel: 'Remove', danger: true })
-                : Promise.resolve(true);
-            ask.then(function(yes) {
-                if (!yes) return;
-                gwPost(form.action, new FormData(form)).then(function(r) {
-                    var said = kind === 'add' ? r.id + ' registered, switched ' + (r.enabled ? 'on.' : 'off. Press Test, then switch it on.')
-                        : kind === 'edit' ? r.id + ' saved.'
-                        : kind === 'switch' ? r.id + ' switched ' + (r.enabled ? 'on.' : 'off.')
-                        : r.id + ' removed.';
-                    gwToast(said, 'ok');
-                    if (kind === 'add' || kind === 'edit') closeModal();
-                    return reload();
-                }).catch(function(err) { gwToast(err.message, 'error'); });
-            });
-        }
-        card.addEventListener('submit', submitted);
-        if (modal) modal.addEventListener('submit', submitted);
-        card.addEventListener('click', function(e) {
-            var open = e.target.closest('[data-mcp-open]');
-            if (open) { openModal(open); return; }
-            var btn = e.target.closest('[data-mcp-test]');
-            if (!btn) return;
-            var id = btn.getAttribute('data-mcp-test');
-            var box = card.querySelector('[data-mcp-result="' + id + '"]');
-            if (!box) return;
-            btn.disabled = true;
-            box.classList.remove('hidden');
-            box.textContent = 'Testing\u2026';
-            gwPost('/admin/mcp-servers/' + encodeURIComponent(id) + '/test', new FormData())
-                .then(function(r) { show(box, r); })
-                .catch(function(err) { box.textContent = 'The test could not be run: ' + err.message; })
-                .then(function() { btn.disabled = false; });
         });
     })();
 </script>
