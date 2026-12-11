@@ -514,6 +514,27 @@ class OverflowStay(SQLModel, table=True):
     reason_out: str = Field(default="")
 
 
+class StatusProbe(SQLModel, table=True):
+    """The background status check's latest look at one outside service
+    (app/services/status_probe.py): Keycloak's signing keys, Langfuse, the
+    guard model, an Azure endpoint. One row per thing checked, updated in
+    place each round by whichever worker ran it, so the admin's *Status* tab
+    shows the same on every worker. Never grows: a row whose service is no
+    longer configured is deleted by the next round.
+
+    ``ok`` is whether it answered as a working service does; ``detail`` a
+    short line for the admin (a status, an exception's type: never a body, a
+    key or a URL); ``since`` when it entered this state (``ok`` or not).
+    Timestamps are naive UTC."""
+    __tablename__ = "status_probes"
+
+    name: str = Field(primary_key=True)
+    ok: bool = Field(default=True, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.true()))
+    detail: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+    checked_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+    since: NaiveDatetime = Field(default_factory=_naive_utcnow)
+
+
 class OverflowBudget(SQLModel, table=True):
     """What peak overflow has spent per local (Asia/Taipei) day: the sum of
     that day's ``usage_logs`` rows marked ``overflow``, written by the

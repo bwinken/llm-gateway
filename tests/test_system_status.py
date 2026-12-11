@@ -20,7 +20,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
+from app.models.schema import ClientMailLog, ScheduledJob, StatusProbe, UsageLog
 from app.services import billing, guardrail, system_status
 from app.services.scheduler import Job
 from tests.conftest import auth_header, earlier_today, make_httpx_response, web_auth_header
@@ -37,6 +37,12 @@ def _nothing_seen_yet(monkeypatch):
     monkeypatch.setattr(guardrail, "_last_call", None)
     yield
     billing.reset_outcomes()
+
+
+def _probe(ok: bool, detail: str, s_ago: float = 120.0) -> dict:
+    """A result of the background status check, as ``status_probe.fresh_results`` gives it."""
+    return {"ok": ok, "detail": detail, "checked": "2026-12-11 14:30",
+            "since": "2026-12-11 09:00" if ok else "2026-12-11 14:05", "s_ago": s_ago}
 
 
 def _row(card: dict, row_id: str) -> dict:
@@ -237,6 +243,40 @@ class TestCloud:
         billing._note_failed("azure", 429, "rate limited")
         row = _row(self._card(db_session, azure={"gpt": {}}), "azure")
         assert row["state"] == "ok" and "HTTP 429" in row["lines"][-1] and "not the connection" in row["lines"][-1]
+
+    def _checked(self, db_session, **probes):
+        with (
+            patch.object(system_status.config, "get_azure_models_snapshot", return_value={"gpt": {}}),
+            patch.object(system_status.config, "get_bedrock_models_snapshot", return_value={"claude": {}}),
+        ):
+            return system_status.cloud_card(db_session, {"probes": probes})
+
+    def test_an_azure_endpoint_the_status_check_reached_is_working(self, db_session):
+        card = self._checked(db_session, **{"azure:a.openai.azure.com": _probe(True, "answered, key accepted")})
+        row = _row(card, "azure")
+        # No request today, and green all the same.
+        assert row["state"] == "ok" and "a.openai.azure.com: answered, key accepted" in row["lines"][-1]
+        # Bedrock is not asked: it stays what the requests show.
+        assert _row(card, "bedrock")["state"] == "idle"
+
+    def test_an_azure_endpoint_that_does_not_answer_is_for_needs_attention(self, db_session, test_user):
+        db_session.add(UsageLog(user_id=test_user.id, model="gpt", backend="azure", created_at=earlier_today()))
+        db_session.commit()
+        card = self._checked(db_session, **{
+            "azure:a.openai.azure.com": _probe(True, "answered, key accepted"),
+            "azure:b.openai.azure.com": _probe(False, "the key was refused (HTTP 401)"),
+        })
+        row = _row(card, "azure")
+        assert row["state"] == "attention" and row["label"] == "Not answering"
+        assert row["problems"] == [
+            "Azure OpenAI (b.openai.azure.com) is not answering since 2026-12-11 14:05: the key was refused (HTTP 401)"
+        ]
+
+    def test_a_failed_request_is_still_shown_beside_a_check_that_worked(self, db_session):
+        # The model list answering does not prove inference does.
+        billing._note_failed("azure", 502, httpx.ReadTimeout(""))
+        row = _row(self._checked(db_session, **{"azure:a.openai.azure.com": _probe(True, "answered, key accepted")}), "azure")
+        assert row["state"] == "attention" and row["label"] == "Last request failed" and row["problems"] == []
 
     def test_served_again_after_a_failure(self, db_session):
         billing._note_failed("azure", 502, httpx.ConnectTimeout(""))
@@ -439,6 +479,19 @@ class TestServices:
         assert row["state"] == "idle" and "https://langfuse.example.com" in row["lines"][0]
         assert "sk-lf-very-secret" not in json.dumps(row) and "pk-lf-1" not in json.dumps(row)
 
+    def test_langfuse_by_the_status_check(self, monkeypatch):
+        monkeypatch.setenv("LANGFUSE_HOST", "https://langfuse.example.com")
+        monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-1")
+        monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-very-secret")
+        monkeypatch.setenv("LANGFUSE_SAMPLE_RATE", "1")
+        row = system_status._langfuse_row(_probe(True, "answered, key pair accepted"))
+        assert row["state"] == "ok" and row["label"] == "Answering" and row["problems"] == []
+        # Still not a promise that every record arrives.
+        assert "not seen from here" in row["lines"][-1]
+        row = system_status._langfuse_row(_probe(False, "not reached (ConnectTimeout)"))
+        assert row["state"] == "attention" and row["label"] == "Not answering"
+        assert row["problems"] == ["Langfuse is not answering since 2026-12-11 14:05: not reached (ConnectTimeout)"]
+
     def _mail(self, db_session, status=None, *sent: tuple[bool, str]) -> dict:
         for minutes, (ok, error) in enumerate(reversed(sent)):
             db_session.add(ClientMailLog(
@@ -486,6 +539,19 @@ class TestServices:
             # An unsafe verdict is the guard working.
             assert system_status._guardrail_row()["state"] == "ok"
 
+    def test_the_guard_model_by_the_status_check(self):
+        on = {"enabled": True, "active": True, "action": "monitor", "model": "guard-4b"}
+        with patch.object(system_status.config, "get_guardrail_settings", return_value=on):
+            # This worker has screened nothing yet, and the guard is known to be there.
+            row = system_status._guardrail_row(_probe(True, "answered, and serves the guard model"))
+            assert row["state"] == "ok" and row["label"] == "Answering"
+            row = system_status._guardrail_row(_probe(False, "not reached (ConnectError)"))
+            assert row["state"] == "attention" and len(row["problems"]) == 1 and "fails open" in " ".join(row["lines"])
+            # This worker's own call that got no verdict stays its own news.
+            _guard_call(_guard(side_effect=httpx.ReadTimeout("")))
+            row = system_status._guardrail_row(_probe(True, "answered, and serves the guard model"))
+            assert row["state"] == "attention" and row["label"] == "Guard not judging" and row["problems"] == []
+
     def test_the_config_file(self, tmp_path):
         real = tmp_path / "config.toml"
         with patch.object(system_status.config, "_active_config_path", return_value=real):
@@ -529,7 +595,9 @@ class TestBuild:
         rows = [row for card in view["cards"] for row in card["rows"]]
         assert len(rows) > 15
         for row in rows:
-            assert set(row) == {"id", "name", "state", "label", "lines", "check", "problems"}
+            assert set(row) == {"id", "name", "state", "label", "lines", "check", "problems", "tip"}
+            # The light's tooltip: what it is, its state, then what is known.
+            assert row["tip"].split("\n") == [f"{row['name']}: {row['label']}", *row["lines"]]
             assert row["state"] in {"ok", "attention", "idle", "off"} and row["label"] and row["name"]
         assert len({row["id"] for row in rows}) == len(rows)
 
@@ -549,6 +617,47 @@ class TestBuild:
         tiles = {tile["id"]: tile for tile in view["summary"]}
         assert tiles["status-jobs"]["state"] == "attention" and tiles["status-jobs"]["label"] == "1 to look at"
         assert tiles["status-cloud"]["state"] == "attention"
+
+    def test_the_status_checks_results_are_read_from_its_table(self, db_session, monkeypatch):
+        for name, value in {"LANGFUSE_HOST": "https://langfuse.example.com", "LANGFUSE_PUBLIC_KEY": "pk",
+                            "LANGFUSE_SECRET_KEY": "sk", "LANGFUSE_SAMPLE_RATE": "1"}.items():
+            monkeypatch.setenv(name, value)
+        now = _utcnow()
+        db_session.add(StatusProbe(name="langfuse", ok=False, detail="HTTP 503", checked_at=now - timedelta(minutes=2),
+                                   since=now - timedelta(minutes=40)))
+        db_session.add(ScheduledJob(name="status_probe", last_started_at=now - timedelta(minutes=2),
+                                    last_finished_at=now - timedelta(minutes=2), last_status="ok",
+                                    last_detail="1 checked, 1 not answering: langfuse"))
+        db_session.commit()
+        view = system_status.build(db_session, {})
+        assert _row(_card(view, "status-services"), "langfuse")["state"] == "attention"
+        assert [problem["card"] for problem in view["problems"]] == ["status-services"]
+        assert view["check"]["on"] is True and view["check"]["every"] == "5 min" and view["check"]["last"]
+        assert _row(_card(view, "status-jobs"), "job-status_probe")["state"] == "ok"
+        # A result too old to say anything about now is not shown: the row is what it was without the check.
+        row = db_session.get(StatusProbe, "langfuse")
+        row.checked_at = now - timedelta(hours=3)
+        db_session.add(row)
+        db_session.commit()
+        assert _row(_card(system_status.build(db_session, {}), "status-services"), "langfuse")["state"] == "idle"
+
+    def test_the_check_switched_off(self, db_session, monkeypatch):
+        monkeypatch.setenv("STATUS_PROBE_INTERVAL_S", "0")
+        db_session.add(StatusProbe(name="langfuse", ok=False, detail="HTTP 503"))
+        db_session.commit()
+        view = system_status.build(db_session, {})
+        assert view["check"] == {"on": False, "every": "", "last": ""} and view["problems"] == []
+        assert _row(_card(view, "status-jobs"), "job-status_probe")["state"] == "off"
+
+    def test_results_that_cannot_be_read_leave_the_tab_standing(self, db_session):
+        with patch.object(system_status.status_probe, "fresh_results", side_effect=RuntimeError("no such table")):
+            view = system_status.build(db_session, {})
+        assert len(view["cards"]) == 6 and view["check"]["on"] is False
+
+    def test_a_card_says_its_state_for_its_group_of_lights(self, db_session):
+        view = system_status.build(db_session, {})
+        for card, tile in zip(view["cards"], view["summary"]):
+            assert (card["state"], card["label"]) == (tile["state"], tile["label"])
 
     def test_a_tile_never_says_ok_of_what_nothing_has_used(self):
         def card(*states):
@@ -628,13 +737,20 @@ class TestBuild:
 # ---------------------------------------------------------------------------
 
 class TestPage:
-    def test_the_tab_its_tiles_and_a_card_each(self, client, admin_user):
+    def test_the_tab_a_light_per_row_and_a_card_each(self, client, admin_user):
         body = client.get("/admin", headers=_admin()).text
         assert 'data-tab="status"' in body
         assert body.index('data-panel="overview"') < body.index('data-panel="status"') < body.index('data-panel="users"')
         panel = _panel(body)
         for card_id in ("status-servers", "status-cloud", "status-database", "status-jobs", "status-services", "keycloak-status"):
-            assert f'id="{card_id}" data-section' in panel and f'data-status-tile="{card_id}"' in panel
+            assert f'id="{card_id}" data-section' in panel and f'data-status-group="{card_id}"' in panel
+        # A light per row, with the row's state, and what it is when pointed at.
+        assert panel.count("data-light=") == panel.count("data-status-row=") > 15
+        assert 'data-light="db-connection" data-state="ok"' in panel and 'data-light="mail" data-state="off"' in panel
+        light = panel[panel.index('data-light="db-connection"'):]
+        light = light[:light.index("</button>")]
+        assert 'data-tip="Connection: Reachable' in light and 'aria-label="Connection: Reachable"' in light
+        assert "gwAdminReveal(&#39;status-database&#39;)" in light or "gwAdminReveal('status-database')" in light
         assert 'data-status-row="db-connection" data-state="ok"' in panel
         assert 'data-status-row="job-anomaly_scan"' in panel and 'data-status-row="mail" data-state="off"' in panel
         assert "/admin/guide#status-tab" in panel
@@ -642,8 +758,9 @@ class TestPage:
     def test_it_shows_and_changes_nothing(self, client, admin_user):
         panel = _panel(client.get("/admin", headers=_admin()).text)
         assert "<form" not in panel and "<input" not in panel and "<select" not in panel
-        # Its only buttons are the tiles, which jump to a card of this tab.
-        assert panel.count("<button") == panel.count("data-status-tile=") == 6
+        # Its only buttons are the lights, which jump to a card of this tab.
+        assert panel.count("<button") == panel.count("data-light=")
+        assert panel.count("onclick=") == panel.count("onclick=\"gwAdminReveal(")
 
     def test_opening_the_page_asks_no_downstream_anything(self, client, admin_user):
         from app.core import server_state
@@ -680,6 +797,33 @@ class TestPage:
         assert 'data-status-row="job-weekly_reports" data-state="attention"' in panel
         # What a job wrote is shown escaped.
         assert "<b>boom</b>" not in body and "&lt;b&gt;boom&lt;/b&gt;" in panel
+
+    def test_a_card_with_nothing_to_look_at_starts_folded(self, client, admin_user, db_session):
+        now = _utcnow()
+        db_session.add(ScheduledJob(name="anomaly_scan", last_started_at=now, last_finished_at=now, last_status="error"))
+        db_session.commit()
+        panel = _panel(client.get("/admin", headers=_admin()).text)
+        # The lights are the first look; the details of what is fine are one line each.
+        assert 'id="status-database" data-section data-fold-default' in panel
+        assert 'id="status-jobs" data-section  class=' in panel and 'id="status-summary" data-section class=' in panel
+
+    def test_what_a_light_says_is_escaped(self, client, admin_user, db_session):
+        now = _utcnow()
+        db_session.add(ScheduledJob(name="anomaly_scan", last_started_at=now, last_finished_at=now, last_status="error",
+                                    last_detail='"><script>alert(1)</script>'))
+        db_session.commit()
+        body = client.get("/admin", headers=_admin()).text
+        assert "<script>alert(1)</script>" not in body and "&lt;script&gt;alert(1)&lt;/script&gt;" in _panel(body)
+
+    def test_the_page_says_how_fresh_the_lights_are(self, client, admin_user, db_session, monkeypatch):
+        panel = _panel(client.get("/admin", headers=_admin()).text)
+        assert "Outside services are checked every 5 min; not yet since the start." in panel
+        now = _utcnow()
+        db_session.add(ScheduledJob(name="status_probe", last_started_at=now, last_finished_at=now, last_status="ok"))
+        db_session.commit()
+        assert "checked every 5 min; last at 20" in _panel(client.get("/admin", headers=_admin()).text)
+        monkeypatch.setenv("STATUS_PROBE_INTERVAL_S", "0")
+        assert "The background check of outside services is off" in _panel(client.get("/admin", headers=_admin()).text)
 
     def test_the_tab_counts_what_is_to_look_at(self, client, admin_user, db_session):
         with patch("app.routers.admin.page.status_view.build", return_value={**system_status.empty(), "attention": 0}):

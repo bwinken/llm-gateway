@@ -1178,6 +1178,9 @@ gw:SsoSignIn gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.keycloak .
 gw:StandIn gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
     gw:implementedIn gw:mod.app.services.model_fallback , gw:mod.app.services.vllm_proxy .
 
+gw:StatusCheck gw:implementedIn gw:mod.app.services.status_probe , gw:mod.app.services.system_status ;
+    gw:inTable gw:table.status_probes .
+
 gw:Surface gw:implementedIn gw:pkg.app.routers .
 
 gw:Table gw:implementedIn gw:mod.app.models.schema .
@@ -1329,6 +1332,10 @@ gw:job.cloud_overflow a gw:ScheduledJob , owl:NamedIndividual ;
 gw:job.offboarding a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/offboarding.py" ;
     rdfs:label "offboarding" .
+
+gw:job.status_probe a gw:ScheduledJob , owl:NamedIndividual ;
+    gw:code "app/services/status_probe.py" ;
+    rdfs:label "status_probe" .
 
 gw:job.unused_keys a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/unused_keys.py" ;
@@ -1826,6 +1833,11 @@ gw:mod.app.services.stats a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/stats.py" ;
     rdfs:label "app/services/stats.py" .
 
+gw:mod.app.services.status_probe a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/status_probe.py" ;
+    rdfs:label "app/services/status_probe.py" .
+
 gw:mod.app.services.system_status a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/system_status.py" ;
@@ -2025,6 +2037,10 @@ gw:table.report_schedules a gw:Table , owl:NamedIndividual ;
 gw:table.scheduled_jobs a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;
     rdfs:label "scheduled_jobs" .
+
+gw:table.status_probes a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "status_probes" .
 
 gw:table.usage_daily a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;

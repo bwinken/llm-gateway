@@ -119,8 +119,8 @@ gw:UnusedKeyReplacement a owl:Class ;
 
 gw:ScheduledJob a owl:Class ;
     rdfs:label "Scheduled job"@en , "背景工作"@zh-TW ;
-    rdfs:comment "Periodic work inside the gateway (anomaly scan, retention, client mail, weekly reports, offboarding, unused keys, overflow), claimed per interval so one worker runs it."@en ,
-                 "在 gateway 裡定期執行的工作（異常掃描、保留期限、通知信、週報、離職檢查、閒置 key、尖峰溢出），每個週期只由一個 worker 搶到並執行。"@zh-TW ;
+    rdfs:comment "Periodic work inside the gateway (anomaly scan, retention, client mail, weekly reports, offboarding, unused keys, overflow, the status check), claimed per interval so one worker runs it."@en ,
+                 "在 gateway 裡定期執行的工作（異常掃描、保留期限、通知信、週報、離職檢查、閒置 key、尖峰溢出、狀態檢查），每個週期只由一個 worker 搶到並執行。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "scheduled_jobs" ;
     gw:code "app/services/scheduler.py" ;
@@ -128,6 +128,21 @@ gw:ScheduledJob a owl:Class ;
     gw:test "tests/test_scheduled_jobs.py" ;
     gw:caution "Never a systemd timer or cron entry. The usage rollup is the one loop of its own."@en ,
                "不用 systemd timer 或 cron。用量彙總是唯一自己跑迴圈的例外。"@zh-TW .
+
+gw:StatusCheck a owl:Class ;
+    rdfs:label "Status check"@en , "狀態檢查"@zh-TW ;
+    skos:altLabel "status_probe"@en ;
+    rdfs:comment "What the gateway last heard from an outside service it is set up to use (Keycloak, Langfuse, the guard server, an Azure endpoint): asked every few minutes by one worker with a single read, and shown as that service's light on the admin's Status tab."@en ,
+                 "gateway 最近一次向某個外部服務（Keycloak、Langfuse、guard 伺服器、某個 Azure endpoint）確認的結果：每隔幾分鐘由一個 worker 各做一次讀取，顯示成後台 Status 分頁上那個服務的燈號。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "status_probes" ;
+    gw:setting "STATUS_PROBE_INTERVAL_S" ;
+    gw:code "app/services/status_probe.py" , "app/services/system_status.py" ;
+    gw:doc "docs/architecture.md#the-background-status-check-appservicesstatus_probepy" ;
+    gw:test "tests/test_status_probe.py" , "tests/test_system_status.py" ;
+    gw:caution "Reads only: no model is called, nothing is written, nobody is signed in. Keycloak is asked for its public signing keys with no credential. Green means the service answered a read, not that everything behind it works; Bedrock and mail are not asked."@en ,
+               "只讀不寫：不呼叫模型、不寫入任何東西、不登入。對 Keycloak 只讀公開的簽章金鑰，不帶任何憑證。綠燈代表服務回應了一次讀取，不代表它背後的一切都正常；Bedrock 和郵件不在檢查範圍內。"@zh-TW ;
+    gw:notToConfuseWith gw:ScheduledJob .
 
 gw:WeeklyReport a owl:Class ;
     rdfs:label "Weekly report"@en , "週報"@zh-TW ;

@@ -364,6 +364,7 @@ All have a working default; set one only to change the behaviour.
 | `GUARDRAIL_MAX_CONNECTIONS` | `200` | Connection pool to the guard model server |
 | `USAGE_ROLLUP_INTERVAL_S` | `600` | Seconds between runs of the daily usage rollup (`0` = off; reports stay correct, slower) |
 | `ANOMALY_SCAN_INTERVAL_S` | `3600` | Seconds between usage-anomaly scans (`0` = off) |
+| `STATUS_PROBE_INTERVAL_S` | `300` | Seconds between status checks of the outside services (Keycloak's public keys, Langfuse, the guard server, each Azure endpoint; reads only) for the lights on **Admin → Status** (`0` = off) |
 | `LOG_DIR`, `LOG_LEVEL`, `LOG_ROTATION`, `LOG_RETENTION` | `./logs`, `WARNING`, `100 MB`, `14 days` | Log files (one per worker) |
 | `LOG_REQUEST_BODIES` | `false` | Log raw request bodies on a downstream error. Debugging only: it writes prompts to disk |
 | `SLOW_REQUEST_WARN_S` | `120` | Warn in the log about requests slower than this (`0` = off) |

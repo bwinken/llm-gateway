@@ -526,6 +526,7 @@
 
         /* ── Tooltip: dark on the light theme, light on the dark one ── */
         .gw-tip { cursor: help; }
+        .gw-tip-lines { cursor: pointer; }   /* a status light: its tooltip keeps its lines (.gw-tipbox.lines) */
         .gw-tipbox {
             position: fixed; z-index: 9999; pointer-events: none;
             padding: 6px 10px; border-radius: 6px; font-size: 12px; font-weight: 400; line-height: 1.45;
@@ -535,6 +536,8 @@
         }
         .gw-tipbox.show { opacity: 1; }
         .gw-tipbox.wide { white-space: normal; width: 240px; text-align: center; }
+        /* Several lines, as written in data-tip (a status light's: what it is, its state, what is known) */
+        .gw-tipbox.lines { white-space: pre-line; width: 340px; max-width: 90vw; text-align: left; }
 
         /* ── Page tabs (dashboard / admin) — sticky under the fixed navbar ── */
         .gw-tabs {
@@ -824,7 +827,7 @@
         var el = e.target && e.target.closest ? e.target.closest('.gw-tip') : null;
         if (!el || !el.dataset.tip) return;
         box.textContent = el.dataset.tip;
-        box.className = 'gw-tipbox' + (el.classList.contains('gw-tip-wide') ? ' wide' : '');
+        box.className = 'gw-tipbox' + (el.classList.contains('gw-tip-wide') ? ' wide' : '') + (el.classList.contains('gw-tip-lines') ? ' lines' : '');
         var r = el.getBoundingClientRect();
         box.style.left = '0'; box.style.top = '0'; box.classList.add('show');
         var bw = box.offsetWidth, bh = box.offsetHeight;

@@ -121,6 +121,7 @@ docker compose -f ~/opt/llm-gateway/deploy/docker-compose.yml down
 | 用量彙總 | 每 10 分鐘 | 把已結束的台北日 `usage_logs` 彙總進 `usage_daily`，管理頁面、dashboard 與匯出都讀它。遷移後第一次啟動會自動回填。 | 開 | `USAGE_ROLLUP_INTERVAL_S`（`0` = 關） |
 | 異常掃描 | 每小時 | 把異常使用記到 `anomaly_events`，供管理頁面檢視。只偵測，絕不封鎖任何人。 | 開 | `ANOMALY_SCAN_INTERVAL_S`（`0` = 關） |
 | 離職與調職檢查 | 每小時 | 向 Keycloak 查詢哪些使用者被停用，列給 admin（`monitor`）或直接停用帳號（`enforce`）；設了 `OFFBOARDING_KEYCLOAK_ORG_ATTR` 還會更新換部門的人。見[離職者的帳號](#離職者的帳號) | **關** | `OFFBOARDING_MODE`、`OFFBOARDING_KEYCLOAK_*`、`OFFBOARDING_INTERVAL_S` |
+| 狀態檢查 | 每 5 分鐘 | 對每個有設定的外部服務各做一次讀取，看它在不在：Keycloak 的公開簽章金鑰（不帶任何憑證、不登入）、Langfuse、guard 伺服器、每個 Azure endpoint 的模型清單。不寫入任何東西、不呼叫模型；結果就是 **Admin → Status** 上的燈號。 | 開 | `STATUS_PROBE_INTERVAL_S`（`0` = 關） |
 | usage log 保留期 | 每天 | **刪除** N 天前的 `usage_logs`，只刪整天，且絕不刪還沒彙總進 `usage_daily` 的日子（報表仍保有） | **關** | `USAGE_LOG_RETENTION_DAYS`（不設 = 永久保留） |
 
 `usage_logs` 是計費與稽核的底帳，PostgreSQL 存放多年資料也毫無壓力，所以保留期清理刻意預設關閉：要不要刪除是治理決定。刪除使用者時也會保留其用量紀錄。`scheduled_jobs` 資料表記錄每個工作最近一次的開始、結束時間與結果。下列腳本執行相同的程式，不加 `--execute` 都只是 dry run：

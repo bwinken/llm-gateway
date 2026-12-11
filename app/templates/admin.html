@@ -18,6 +18,15 @@
     .gw-grant-waive.is-on   { background: rgb(var(--gw-ag) / 0.15);  border-color: rgb(var(--gw-ag) / 0.4);  color: rgb(var(--gw-ag)); }
     .gw-grant-overflow.is-on { background: rgb(var(--gw-ab) / 0.14); border-color: rgb(var(--gw-ab) / 0.4);  color: rgb(var(--gw-ab)); }
     .gw-grant-onbehalf.is-on { background: rgb(var(--gw-aa) / 0.14); border-color: rgb(var(--gw-aa) / 0.4);  color: rgb(var(--gw-aa)); }
+    /* Status tab: a light per thing the gateway depends on. The state is also its shape
+       (a ring for "on, not seen working yet") and its label, never the colour alone. */
+    .gw-light { display: inline-block; width: 14px; height: 14px; padding: 0; border-radius: 9999px; flex: none;
+        border: 2px solid transparent; background: rgb(var(--gw-t4) / 0.35); }
+    button.gw-light { cursor: pointer; }
+    .gw-light[data-state="ok"] { background: rgb(var(--gw-ag)); }
+    .gw-light[data-state="attention"] { background: rgb(var(--gw-ar)); box-shadow: 0 0 0 3px rgb(var(--gw-ar) / 0.22); }
+    .gw-light[data-state="idle"] { background: transparent; border-color: rgb(var(--gw-t4)); }
+    button.gw-light:hover, button.gw-light:focus-visible { outline: 2px solid rgb(var(--gw-ab)); outline-offset: 2px; }
     .sa-chip { display: inline-flex; align-items: baseline; gap: .375rem; padding: .3rem .65rem; border-radius: .5rem;
                border: 1px solid rgb(var(--gw-t1) / 0.06); background: rgb(var(--gw-t1) / 0.02); font-size: .75rem; color: rgb(var(--gw-t2)); }
     .sa-chip:hover { border-color: rgb(var(--gw-ab) / 0.35); }
@@ -856,33 +865,50 @@ function submitExportCsv() {
     'status-services': 'What the gateway sends to or reads besides the models: traces, mail, the guard model, its own files.',
     'keycloak-status': 'Each connection the gateway has to Keycloak. Every setting behind it is in .env.',
 } %}
-{% macro state_class(state) %}{{ 'text-ag' if state == 'ok' else 'text-aa' if state == 'attention' else 'text-t3' if state == 'idle' else 'text-t4' }}{% endmacro %}
-<div id="status-summary" data-section class="gw-card p-4 mb-6 gw-anim gw-d5">
-    <div class="flex flex-wrap items-baseline justify-between gap-3 mb-3">
+{% macro state_class(state) %}{{ 'text-ag' if state == 'ok' else 'text-ar' if state == 'attention' else 'text-t3' if state == 'idle' else 'text-t4' }}{% endmacro %}
+<div id="status-summary" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
         <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 class="gw-card-title">Status</h2>
             <span class="gw-card-hint gw-tip gw-tip-wide"
-                  data-tip="Opening this page probes nothing: no server is called, no sign-in tried, no mail sent. A row says what the settings ask for, what is recorded in the database (the same on every worker) and what the worker that drew this page has seen itself (another may have seen something else: reload to ask another). So a row may say that nothing has used a connection yet, and it names where the proof from end to end is.">What the gateway knows of everything it depends on. It reads; it probes nothing.</span>
+                  data-tip="One light per thing the gateway depends on. Opening this page asks nothing: the outside services (Keycloak, Langfuse, the guard model, Azure) are asked by a background check every few minutes, the on-prem servers by the health check every 30 seconds, and the rest is the database's records and what this worker has seen itself.">A light per thing the gateway depends on. Point at one to see what it is; click it for the details.</span>
         </div>
-        <a href="/admin/guide#status-tab" class="text-xs text-ab hover:underline">What this can and cannot tell &rarr;</a>
+        <a href="/admin/guide#status-tab" class="text-xs text-ab hover:underline">What a light can and cannot tell &rarr;</a>
     </div>
-    {% if health.summary %}
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        {% for tile in health.summary %}
-        <button type="button" class="text-left rounded-lg p-3 bg-n1 hover:bg-n3" title="Jump to {{ tile.title }}"
-                data-status-tile="{{ tile.id }}" data-state="{{ tile.state }}" onclick="gwAdminReveal('{{ tile.id }}')">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-t4">{{ tile.title }}</div>
-            <div class="mt-1 text-sm font-semibold {{ state_class(tile.state) }}">{{ tile.label }}</div>
-            <div class="mt-0.5 text-[11px] text-t4">{{ tile.note }}</div>
-        </button>
+    {% if health.cards %}
+    <div class="flex flex-wrap gap-x-8 gap-y-4">
+        {% for card in health.cards %}
+        <div data-status-group="{{ card.id }}" data-state="{{ card.state }}">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-t4 mb-2">{{ card.title }}</div>
+            <div class="flex flex-wrap items-center gap-2">
+                {% for row in card.rows %}
+                <button type="button" class="gw-light gw-tip gw-tip-lines" data-light="{{ row.id }}" data-state="{{ row.state }}"
+                        data-tip="{{ row.tip }}" aria-label="{{ row.name }}: {{ row.label }}"
+                        onclick="gwAdminReveal('{{ card.id }}')"></button>
+                {% else %}
+                <span class="text-[11px] text-t4">{{ 'not read' if card.error else 'none' }}</span>
+                {% endfor %}
+            </div>
+            <div class="mt-2 text-[11px] font-semibold {{ state_class(card.state) }}">{{ card.label }}</div>
+        </div>
         {% endfor %}
+    </div>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-4 text-[11px] text-t4">
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="ok"></span>working</span>
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="attention"></span>to look at</span>
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="idle"></span>on, not seen working yet</span>
+        <span class="flex items-center gap-2"><span class="gw-light" data-state="off"></span>off</span>
+        <span class="ml-auto" data-status-check>
+            {% if health.check.on %}Outside services are checked every {{ health.check.every }}{% if health.check.last %}; last at {{ health.check.last }}{% else %}; not yet since the start{% endif %}.
+            {% else %}The background check of outside services is off (STATUS_PROBE_INTERVAL_S).{% endif %}
+        </span>
     </div>
     {% else %}
     <p class="gw-empty">The status could not be read. The gateway's log says why.</p>
     {% endif %}
 </div>
 {% for card in health.cards %}
-<div id="{{ card.id }}" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+<div id="{{ card.id }}" data-section {{ 'data-fold-default' if card.state != 'attention' }} class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
         <div class="max-w-2xl">
             <h2 class="gw-card-title mb-1">{{ card.title }}</h2>

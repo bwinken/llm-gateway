@@ -10,18 +10,25 @@ per thing, and each row a state:
     idle        on, and nothing has used it yet: not the same as working
     off         not switched on
 
-**Nothing here asks anything.** Opening the page probes no server, signs in
-nowhere and sends no mail: a probe at every page load would be one more
-thing a slow downstream can hold up, and a page does not read Keycloak's
-Admin API. A row is put together from what is already known:
+**The page asks nothing.** Opening it probes no server, signs in nowhere and
+sends no mail: a probe at every page load would be one more thing a slow
+downstream can hold up, and a page does not read Keycloak's Admin API. A row
+is put together from what is already known:
 
 - what the settings ask for (``.env``, ``config.toml``),
 - what is recorded in the database (``scheduled_jobs``, the rollup's
-  watermark, today's ``usage_logs``, the mail log), which is the same on
-  every worker, and
+  watermark, today's ``usage_logs``, the mail log, and ``status_probes``:
+  what the background status check last heard from Keycloak, Langfuse, the
+  guard model and each Azure endpoint), which is the same on every worker,
+  and
 - what the worker that renders the page has seen itself (its health check,
   its last request to each backend, its last guard call, its signing keys):
   another worker may have seen something else.
+
+The asking is ``status_probe``'s, a job one worker runs every few minutes:
+one read per service, nothing written to any. Where it has an answer, a row
+is green or red by that answer; where it has none (the check is off, or the
+service is one it does not ask: Bedrock, mail), the row is as before.
 
 So a row can say "nothing has used this yet", and it names where the proof
 from end to end is (a *Test connection* button, a script). ``problems`` are
@@ -57,6 +64,7 @@ from app.services import (
     metrics,
     offboarding,
     on_behalf_lookup,
+    status_probe,
     usage_rollup,
 )
 from app.services.scheduler import Job
@@ -155,11 +163,30 @@ def _rows(builders: tuple[tuple[str, str, Callable[..., dict[str, Any]]], ...], 
     return rows
 
 
+def _probes(known: dict) -> dict[str, dict[str, Any]]:
+    """What the background status check last found (``status_probe``), by
+    name: the same on every worker. Empty while it is off or not run yet."""
+    return known.get("probes") or {}
+
+
+def _not_answering(row: dict[str, Any], what: str, probe: dict[str, Any], *lines: str) -> dict[str, Any]:
+    """A row whose service the status check could not reach: to look at, and
+    for *Needs attention* (the check's record is every worker's)."""
+    _set(row, ATTENTION, "Not answering", *lines,
+         f"The status check, last at {probe['checked']}: {probe['detail']}. Not answering since {probe['since']}.")
+    row["problems"].append(f"{what} is not answering since {probe['since']}: {probe['detail']}")
+    return row
+
+
+def _answering(probe: dict[str, Any]) -> str:
+    return f"The status check, last at {probe['checked']}: {probe['detail']}."
+
+
 # ---------------------------------------------------------------------------
 # On-prem servers
 # ---------------------------------------------------------------------------
 
-def servers_card(session: Session, leavers: dict) -> dict[str, Any]:
+def servers_card(session: Session, known: dict) -> dict[str, Any]:
     """One row per on-prem server (a base URL), from this worker's health
     check. A server that is down is already under *Needs attention* by its
     models, so nothing is added there."""
@@ -212,10 +239,16 @@ def _failure_text(seen: dict[str, Any]) -> str:
     return f"{seen['status']}: {seen['kind']}" if seen["kind"] else f"HTTP {seen['status']}"
 
 
-def _cloud_row(row_id: str, name: str, backend: str, models: dict, today: dict, seen: dict, check: str) -> dict[str, Any]:
+def _cloud_row(
+    row_id: str, name: str, backend: str, models: dict, today: dict, seen: dict, check: str,
+    probes: dict | None = None,
+) -> dict[str, Any]:
+    """``probes``: the status check's results for this backend's endpoints
+    (Azure's; Bedrock has no read that is free, so it has none)."""
     row = _row(row_id, name, check)
     if not models:
         return _set(row, OFF, "Not configured", "No model of this backend is in config.toml.")
+    probes = probes or {}
     count, last = today.get(backend, (0, ""))
     mine = seen.get(backend) or {}
     configured = f"{len(models)} model{'' if len(models) == 1 else 's'} configured."
@@ -227,36 +260,51 @@ def _cloud_row(row_id: str, name: str, backend: str, models: dict, today: dict, 
     # The downstream not answering as a service does (a connection that
     # failed, a 5xx), as opposed to it refusing one request (a 4xx).
     broken = failed is not None and (bool(mine.get("kind")) or int(mine.get("status") or 0) >= 500)
+    down = {target: probe for target, probe in sorted(probes.items()) if not probe["ok"]}
+    if down:
+        _set(row, ATTENTION, "Not answering", configured, served)
+        for target, probe in down.items():
+            host = target.split(":", 1)[-1]
+            row["lines"].append(f"The status check, last at {probe['checked']}: {host}: {probe['detail']}. "
+                                f"Not answering since {probe['since']}.")
+            row["problems"].append(f"{name} ({host}) is not answering since {probe['since']}: {probe['detail']}")
+        return row
+    checked = "; ".join(
+        f"{target.split(':', 1)[-1]}: {probe['detail']}" for target, probe in sorted(probes.items())
+    )
+    checked = f"The status check, last at {next(iter(probes.values()))['checked']}: {checked}." if probes else ""
     if broken:
         return _set(
             row, ATTENTION, "Last request failed", configured, served,
-            f"This worker's last request to it failed {ago(failed)} ({_failure_text(mine)}).",
+            f"This worker's last request to it failed {ago(failed)} ({_failure_text(mine)}).", checked,
         )
     refused = (
         f"This worker's last request to it was refused {ago(failed)} ({_failure_text(mine)}): "
         "the service answered, so that is a limit or the request itself, not the connection."
         if failed is not None else ""
     )
-    if count or mine.get("served_s_ago") is not None:
-        return _set(row, OK, "OK", configured, served, refused)
+    if count or mine.get("served_s_ago") is not None or probes:
+        return _set(row, OK, "OK", configured, served, refused, checked)
     return _set(row, IDLE, "Not used today", configured, served, refused,
-                "Nothing has been seen working today: a managed service is not health-checked.")
+                "Nothing has been seen working today, and the status check does not ask this backend.")
 
 
-def cloud_card(session: Session, leavers: dict) -> dict[str, Any]:
+def cloud_card(session: Session, known: dict) -> dict[str, Any]:
     today = _served_today(session)
     seen = billing.outcomes()
+    azure = {name: probe for name, probe in _probes(known).items() if name.startswith(status_probe.AZURE_PREFIX)}
     return {
         "rows": _rows((
             ("azure", "Azure OpenAI", lambda: _cloud_row(
                 "azure", "Azure OpenAI", "azure", config.get_azure_models_snapshot(), today, seen,
-                "uv run python scripts/azure_latency_probe.py")),
+                "uv run python scripts/azure_latency_probe.py", azure)),
             ("bedrock", "AWS Bedrock", lambda: _cloud_row(
                 "bedrock", "AWS Bedrock", "bedrock", config.get_bedrock_models_snapshot(), today, seen,
                 "One request to an AWS model, from an account with AWS access")),
         )),
-        "note": "A cloud backend is not health-checked: what is known of it is the requests it served today "
-                "(every worker's) and how this worker's last one went.",
+        "note": "What is known of a cloud backend is the requests it served today (every worker's), how this "
+                "worker's last one went and, for Azure, the status check's read of each endpoint's model list. "
+                "AWS Bedrock has no read that is free, so it is not asked.",
     }
 
 
@@ -342,7 +390,7 @@ def _schema_row(session: Session) -> dict[str, Any]:
     return row
 
 
-def database_card(session: Session, leavers: dict) -> dict[str, Any]:
+def database_card(session: Session, known: dict) -> dict[str, Any]:
     return {
         "rows": _rows((
             ("db-connection", "Connection", lambda: _connection_row(session)),
@@ -363,6 +411,7 @@ _JOB_LABELS = {
     "offboarding": "Leaver and department check",
     "unused_keys": "Unused API keys",
     "cloud_overflow": "Peak overflow",
+    "status_probe": "Status check (outside services)",
 }
 # Jobs whose failed run the page's *Needs attention* already says, from the
 # same row of ``scheduled_jobs`` (``offboarding.status``, ``unused_keys.status``).
@@ -379,7 +428,7 @@ def jobs() -> tuple[Job, ...]:
 
     return (
         SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
-        overflow.JOB,
+        overflow.JOB, status_probe.JOB,
     )
 
 
@@ -435,7 +484,7 @@ def _rollup_row(session: Session) -> dict[str, Any]:
     return _set(row, OK, "OK", through_text, waiting if pending else "No closed day is waiting.")
 
 
-def jobs_card(session: Session, leavers: dict) -> dict[str, Any]:
+def jobs_card(session: Session, known: dict) -> dict[str, Any]:
     now = _utcnow()
     builders: list[tuple[str, str, Callable[[], dict[str, Any]]]] = [
         ("job-usage-rollup", "Daily usage rollup (usage_daily)", lambda: _rollup_row(session)),
@@ -454,7 +503,7 @@ def jobs_card(session: Session, leavers: dict) -> dict[str, Any]:
 # Outside services and files
 # ---------------------------------------------------------------------------
 
-def _langfuse_row() -> dict[str, Any]:
+def _langfuse_row(probe: dict | None = None) -> dict[str, Any]:
     row = _row("langfuse", "Langfuse (traces)", "Langfuse → Tracing: a request of the last minutes")
     names = ("LANGFUSE_HOST", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
     present = [name for name in names if os.getenv(name)]
@@ -466,12 +515,15 @@ def _langfuse_row() -> dict[str, Any]:
         if missing:
             return _set(row, ATTENTION, "Not set", f"Set in part only: {', '.join(missing)} is missing, so nothing is recorded.")
         return _set(row, OFF, "Off", monitoring["reason"])
-    return _set(
-        row, IDLE, "On, not verified",
-        f"Recording to {langfuse_reader.host()}, sample rate {langfuse_reader.sample_rate():g}.",
-        "A record is sent in the background and a failed one is in the gateway's log only, "
-        "so the gateway cannot say from here whether they arrive.",
-    )
+    recording = f"Recording to {langfuse_reader.host()}, sample rate {langfuse_reader.sample_rate():g}."
+    if probe and not probe["ok"]:
+        return _not_answering(row, "Langfuse", probe, recording,
+                              "Requests are served all the same; their records are lost meanwhile.")
+    background = ("A record is sent in the background and a failed one is in the gateway's log only: "
+                  "that each one arrives is not seen from here.")
+    if probe:
+        return _set(row, OK, "Answering", recording, _answering(probe), background)
+    return _set(row, IDLE, "On, not verified", recording, background)
 
 
 def _mail_row(session: Session) -> dict[str, Any]:
@@ -496,7 +548,7 @@ def _mail_row(session: Session) -> dict[str, Any]:
     return row
 
 
-def _guardrail_row() -> dict[str, Any]:
+def _guardrail_row(probe: dict | None = None) -> dict[str, Any]:
     row = _row("guardrail", "Guardrail (guard model)", "Security → Guardrail → Test connection")
     settings = config.get_guardrail_settings()
     if not settings.get("active"):
@@ -505,15 +557,21 @@ def _guardrail_row() -> dict[str, Any]:
                     else "Not enabled: nothing is screened.")
     last = guardrail.last_call()
     mode = f"Screening local requests ({settings.get('action')}) with {settings.get('model') or 'the guard model'}."
+    if probe and not probe["ok"]:
+        return _not_answering(row, "The guard model", probe, mode,
+                              "Requests are served all the same, unscreened: the guardrail fails open.")
+    checked = _answering(probe) if probe else ""
     if last["s_ago"] is None:
+        if probe:
+            return _set(row, OK, "Answering", mode, checked, "This worker has screened no request yet.")
         return _set(row, IDLE, "On, not used yet", mode, "This worker has screened no request yet.")
     if last["judged"]:
-        return _set(row, OK, "OK", mode, f"The guard judged this worker's last request {ago(last['s_ago'])}.")
+        return _set(row, OK, "OK", mode, f"The guard judged this worker's last request {ago(last['s_ago'])}.", checked)
     return _set(
         row, ATTENTION, "Guard not judging", mode,
         f"This worker's last call to the guard gave no verdict {ago(last['s_ago'])} "
         f"({last['status']}{': ' + last['detail'] if last['detail'] else ''}). "
-        "Requests are served all the same, unscreened: the guardrail fails open.",
+        "Requests are served all the same, unscreened: the guardrail fails open.", checked,
     )
 
 
@@ -549,12 +607,13 @@ def _metrics_row() -> dict[str, Any]:
     return _set(row, OK, "On", "Served at GET /metrics, summed over the workers.")
 
 
-def services_card(session: Session, leavers: dict) -> dict[str, Any]:
+def services_card(session: Session, known: dict) -> dict[str, Any]:
+    probes = _probes(known)
     return {
         "rows": _rows((
-            ("langfuse", "Langfuse (traces)", _langfuse_row),
+            ("langfuse", "Langfuse (traces)", lambda: _langfuse_row(probes.get(status_probe.LANGFUSE))),
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
-            ("guardrail", "Guardrail (guard model)", _guardrail_row),
+            ("guardrail", "Guardrail (guard model)", lambda: _guardrail_row(probes.get(status_probe.GUARDRAIL))),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),
@@ -568,7 +627,7 @@ def services_card(session: Session, leavers: dict) -> dict[str, Any]:
 # The script that proves each of these rows is named by the template, by the
 # row's id: the preflights are scripts, and nothing of one runs in the gateway.
 
-def _kc_sign_in(leavers: dict) -> dict[str, Any]:
+def _kc_sign_in(leavers: dict, probe: dict | None = None) -> dict[str, Any]:
     row = _row("sign-in", "Sign-in (token check)")
     provider = auth.sso_provider()
     if provider != "keycloak":
@@ -583,17 +642,30 @@ def _kc_sign_in(leavers: dict) -> dict[str, Any]:
         + " · users (subsidiary) = " + (", ".join(roles["subsidiary"]) or "none")
     )
     keys = keycloak.keys_status()
-    if keys["failed_s_ago"] is not None:
-        _set(row, ATTENTION, "Keys not read",
-             f"This worker's last read of the realm's signing keys failed {ago(keys['failed_s_ago'])} ({keys['error'] or 'error'}). "
-             + (f"The {keys['known']} read {ago(keys['read_s_ago'])} are still used."
-                if keys["known"] else "It knows no key: it can verify no token until a read works."))
+    mine_failed = (
+        f"This worker's last read of the realm's signing keys failed {ago(keys['failed_s_ago'])} ({keys['error'] or 'error'}). "
+        + (f"The {keys['known']} read {ago(keys['read_s_ago'])} are still used."
+           if keys["known"] else "It knows no key: it can verify no token until a read works.")
+    ) if keys["failed_s_ago"] is not None else ""
+    mine_read = (
+        f"This worker read {keys['known']} signing key{'' if keys['known'] == 1 else 's'} from the realm {ago(keys['read_s_ago'])}."
+        if keys["known"] else "This worker has not read the realm's signing keys yet: it does at the first token it checks."
+    )
+    if probe and not probe["ok"]:
+        _not_answering(
+            row, "Keycloak", probe,
+            mine_failed or (mine_read + (" A token signed with one of them is still accepted." if keys["known"] else "")),
+        )
+    elif probe and (keys["failed_s_ago"] is None or probe["s_ago"] < keys["failed_s_ago"]):
+        # The check's read is every worker's news, and newer than this worker's own failed one.
+        _set(row, OK, "Answering", _answering(probe), mine_read if not mine_failed else
+             "This worker's own last read failed before that; it reads again at the next key it does not know.")
+    elif mine_failed:
+        _set(row, ATTENTION, "Keys not read", mine_failed)
     elif keys["known"]:
-        _set(row, OK, "OK",
-             f"This worker read {keys['known']} signing key{'' if keys['known'] == 1 else 's'} from the realm {ago(keys['read_s_ago'])}.")
+        _set(row, OK, "OK", mine_read)
     else:
-        _set(row, IDLE, "Not read yet",
-             "This worker has not read the realm's signing keys yet: it does at the first token it checks.")
+        _set(row, IDLE, "Not read yet", mine_read)
     for problem in roles["problems"]:
         row["state"], row["label"] = ATTENTION, "Role lists"
         row["problems"].append(f"Keycloak role lists: {problem}")
@@ -716,14 +788,16 @@ def _kc_mcp(leavers: dict) -> dict[str, Any]:
     return row
 
 
-def keycloak_card(session: Session | None = None, leavers: dict | None = None) -> dict[str, Any]:
-    """One row per connection the gateway has to Keycloak. ``leavers`` is
-    ``offboarding.status`` as the page already read it (the leaver check's
-    last result)."""
-    leavers = leavers or {}
+def keycloak_card(session: Session | None = None, known: dict | None = None) -> dict[str, Any]:
+    """One row per connection the gateway has to Keycloak. ``known`` holds
+    ``leavers`` (``offboarding.status`` as the page already read it: the
+    leaver check's last result) and ``probes`` (the status check's)."""
+    known = known or {}
+    leavers = known.get("leavers") or {}
+    probe = _probes(known).get(status_probe.KEYCLOAK)
     return {
         "rows": _rows((
-            ("sign-in", "Sign-in (token check)", lambda: _kc_sign_in(leavers)),
+            ("sign-in", "Sign-in (token check)", lambda: _kc_sign_in(leavers, probe)),
             ("directory", "Directory client (leaver check, on-behalf lookup)", lambda: _kc_directory(leavers)),
             ("lookup", "On-behalf lookup", lambda: _kc_lookup(leavers)),
             ("api-tokens", "API tokens (model API)", lambda: _kc_api_tokens(leavers)),
@@ -739,7 +813,7 @@ def keycloak_card(session: Session | None = None, leavers: dict | None = None) -
 
 # (element id on the page, title, builder). The ids are the page's sections
 # (``admin_nav.SECTIONS``).
-CARDS: tuple[tuple[str, str, Callable[[Session, dict], dict[str, Any]]], ...] = (
+CARDS: tuple[tuple[str, str, Callable[[Session, dict], dict[str, Any]]], ...] = (  # (session, known)
     ("status-servers", "On-prem servers", servers_card),
     ("status-cloud", "Cloud backends", cloud_card),
     ("status-database", "Database", database_card),
@@ -768,18 +842,46 @@ def _summary(card: dict[str, Any]) -> dict[str, Any]:
     return {"id": card["id"], "title": card["title"], "state": state, "label": label, "note": " · ".join(parts)}
 
 
+def _tip(row: dict[str, Any]) -> str:
+    """A row as its light's tooltip: what it is, its state, what is known."""
+    return "\n".join([f"{row['name']}: {row['label']}", *row["lines"]])
+
+
+def _check_line(session: Session) -> dict[str, Any]:
+    """The background status check in a line, for the tab's head."""
+    interval = status_probe.interval_seconds()
+    if interval <= 0:
+        return {"on": False, "every": "", "last": ""}
+    record = session.get(ScheduledJob, status_probe.JOB_NAME)
+    return {"on": True, "every": _every(interval),
+            "last": _local(record.last_finished_at or record.last_started_at) if record else ""}
+
+
 def build(session: Session, leavers: dict | None = None) -> dict[str, Any]:
     """Everything the *Status* tab shows.
 
-    ``cards``: each ``{id, title, rows, note, empty, error}``. ``summary``:
-    a line per card. ``problems``: ``{card, text}`` for what is the same on
-    every worker, for *Needs attention*. ``attention``: how many rows on the
-    tab are to look at, this worker's own included. Never raises.
+    ``cards``: each ``{id, title, rows, note, empty, error, state, label}``,
+    a row also carrying ``tip`` (its light's tooltip). ``summary``: a line
+    per card. ``problems``: ``{card, text}`` for what is the same on every
+    worker, for *Needs attention*. ``attention``: how many rows on the tab
+    are to look at, this worker's own included. ``check``: the background
+    status check in a line. Never raises.
     """
+    known: dict[str, Any] = {"leavers": leavers or {}, "probes": {}}
+    try:
+        known["probes"] = status_probe.fresh_results(session)
+        check = _check_line(session)
+    except Exception as exc:   # e.g. before `alembic upgrade`
+        logger.warning("Status check results not read | error={}", type(exc).__name__)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        check = {"on": False, "every": "", "last": ""}
     cards: list[dict[str, Any]] = []
     for card_id, title, build_card in CARDS:
         try:
-            card = build_card(session, leavers or {})
+            card = build_card(session, known)
         except Exception as exc:
             logger.warning("Status card failed | card={} error={}", card_id, type(exc).__name__)
             try:
@@ -787,7 +889,12 @@ def build(session: Session, leavers: dict | None = None) -> dict[str, Any]:
             except Exception:
                 pass
             card = {"rows": [], "error": f"This card could not be read ({type(exc).__name__}). The gateway's log says why."}
-        cards.append({"note": "", "empty": "", "error": "", **card, "id": card_id, "title": title})
+        card = {"note": "", "empty": "", "error": "", **card, "id": card_id, "title": title}
+        for row in card["rows"]:
+            row["tip"] = _tip(row)
+        summary = _summary(card)
+        card["state"], card["label"] = summary["state"], summary["label"]
+        cards.append(card)
     return {
         "cards": cards,
         "summary": [_summary(card) for card in cards],
@@ -797,9 +904,10 @@ def build(session: Session, leavers: dict | None = None) -> dict[str, Any]:
         ],
         "attention": sum(1 for card in cards for row in card["rows"] if row["state"] == ATTENTION)
         + sum(1 for card in cards if card["error"]),
+        "check": check,
     }
 
 
 def empty() -> dict[str, Any]:
     """What the page gets when ``build`` itself could not run."""
-    return {"cards": [], "summary": [], "problems": [], "attention": 0}
+    return {"cards": [], "summary": [], "problems": [], "attention": 0, "check": {"on": False, "every": "", "last": ""}}

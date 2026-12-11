@@ -198,6 +198,11 @@
     var CHEVRON = function (d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>'; };
     var CHEVRON_UP = CHEVRON('M6 15l6-6 6 6'), CHEVRON_DOWN = CHEVRON('M6 9l6 6 6-6');
     function foldedIds() { try { return JSON.parse(store('local', FOLD_KEY) || '[]'); } catch (e) { return []; } }
+    // A card that starts folded (data-fold-default: the Status tab's details) is remembered the
+    // other way round, by the ones opened.
+    var OPEN_KEY = 'adminOpened';
+    function openedIds() { try { return JSON.parse(store('local', OPEN_KEY) || '[]'); } catch (e) { return []; } }
+    function foldsByDefault(card) { return !!card && card.hasAttribute('data-fold-default'); }
     function setFolded(card, on, keep) {
         if (!card || !card.querySelector(':scope > .gw-fold-bar')) return;
         if (card.classList.contains('gw-folded') === on) return;
@@ -205,9 +210,10 @@
         var btn = card.querySelector('.gw-fold-btn');
         if (btn) btn.setAttribute('aria-expanded', on ? 'false' : 'true');
         if (keep !== false) {
-            var ids = foldedIds().filter(function (id) { return id !== card.id; });
-            if (on) ids.push(card.id);
-            store('local', FOLD_KEY, JSON.stringify(ids));
+            var byDefault = foldsByDefault(card);
+            var ids = (byDefault ? openedIds() : foldedIds()).filter(function (id) { return id !== card.id; });
+            if (on !== byDefault) ids.push(card.id);
+            store('local', byDefault ? OPEN_KEY : FOLD_KEY, JSON.stringify(ids));
         }
         if (!on) window.dispatchEvent(new Event('resize'));  // charts drawn while hidden have no size
         paintChips();
@@ -223,7 +229,9 @@
             var tab = bar.querySelector('[data-tab="' + panel.dataset.panel + '"]');
             if (tab) tab.click();
         }
-        setFolded(el.closest('[data-section]'), false);
+        // A jump shows the card; one that starts folded is folded again at the next visit.
+        var section = el.closest('[data-section]');
+        setFolded(section, false, foldsByDefault(section) ? false : undefined);
         for (var d = el; d; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
         el.style.scrollMarginTop = '80px';
         requestAnimationFrame(function () {
@@ -259,7 +267,7 @@
             tabSections(all.dataset.foldAll).forEach(function (s) { if (s.fold) setFolded(document.getElementById(s.id), fold); });
         });
         document.addEventListener('DOMContentLoaded', function () {
-            var stored = foldedIds();
+            var stored = foldedIds(), opened = openedIds();
             INDEX.sections.forEach(function (s) {
                 var card = document.getElementById(s.id), h = card && card.querySelector('h2');
                 if (!s.fold || !h) return;
@@ -279,7 +287,7 @@
                 line.appendChild(name); line.appendChild(more);
                 line.addEventListener('click', function () { setFolded(card, false); });
                 card.insertBefore(line, card.firstChild);
-                if (stored.indexOf(s.id) !== -1) setFolded(card, true, false);
+                if (foldsByDefault(card) ? opened.indexOf(s.id) === -1 : stored.indexOf(s.id) !== -1) setFolded(card, true, false);
             });
             // A jump asked for on another page (the quick search on Models or Guide).
             var goto = store('session', 'adminGoto'), account = store('session', 'adminOpenAccount');

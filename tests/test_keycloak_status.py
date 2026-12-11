@@ -69,11 +69,12 @@ def _directory(env) -> None:
     env.setenv("OFFBOARDING_KEYCLOAK_CLIENT_SECRET", DIRECTORY_SECRET)
 
 
-def _view(leavers: dict | None = None) -> dict:
-    """The card, with ``problems``: what its rows send to *Needs attention*."""
+def _view(leavers: dict | None = None, probe: dict | None = None) -> dict:
+    """The card, with ``problems``: what its rows send to *Needs attention*.
+    ``probe``: what the background status check last found of Keycloak."""
     from app.services import system_status
 
-    view = system_status.keycloak_card(None, leavers)
+    view = system_status.keycloak_card(None, {"leavers": leavers or {}, "probes": {"keycloak": probe} if probe else {}})
     view["problems"] = [problem for row in view["rows"] for problem in row["problems"]]
     return view
 
@@ -238,6 +239,30 @@ class TestView:
             keycloak._signing_key("rotated", keycloak.settings())
         row = _row(_view(), "sign-in")
         assert row["state"] == "attention" and "ConnectError" in row["lines"][-1] and "still used" in row["lines"][-1]
+
+    def test_the_status_check_says_whether_keycloak_answers(self, env):
+        _keycloak_sign_in(env)
+        answered = {"ok": True, "detail": "2 signing keys read from the realm", "checked": "2026-12-11 14:30",
+                    "since": "2026-12-11 09:00", "s_ago": 120.0}
+        # This worker has checked no token yet, and the row is green all the same: the check read the keys.
+        row = _row(_view(probe=answered), "sign-in")
+        assert row["state"] == "ok" and row["label"] == "Answering" and "2 signing keys read" in " ".join(row["lines"])
+        silent = {"ok": False, "detail": "the realm's signing keys were not read (ConnectTimeout)",
+                  "checked": "2026-12-11 14:30", "since": "2026-12-11 14:05", "s_ago": 120.0}
+        view = _view(probe=silent)
+        row = _row(view, "sign-in")
+        assert row["state"] == "attention" and row["label"] == "Not answering" and "ConnectTimeout" in row["lines"][-1]
+        # The check's record is the same on every worker: for Needs attention.
+        assert view["problems"] == [
+            "Keycloak is not answering since 2026-12-11 14:05: the realm's signing keys were not read (ConnectTimeout)"
+        ]
+        # This worker's own failed read, older than a check that worked, is no longer the news.
+        env.setattr(keycloak, "_REFETCH_MIN_S", 0.0)
+        with patch.object(keycloak, "_fetch_jwks", side_effect=httpx.ConnectError("refused")):
+            keycloak._signing_key("some-key", keycloak.settings())
+        assert _row(_view(), "sign-in")["state"] == "attention"
+        assert _row(_view(probe={**answered, "s_ago": 3600.0}), "sign-in")["state"] == "attention"   # the failure is the newer
+        assert _row(_view(probe={**answered, "s_ago": 0.0}), "sign-in")["state"] == "ok"
 
     def test_a_role_in_two_lists_is_a_setting_to_fix(self, env):
         _keycloak_sign_in(env)

@@ -707,14 +707,18 @@ SECTIONS: tuple[Section, ...] = (
         entries=(
             Entry(
                 id="status-tab",
-                name="What the Status tab can and cannot tell",
-                keys=("scheduled_jobs", "usage_rollup_state", "usage_logs (today)", "client_mail_log", ".env", "config.toml"),
-                default="read-only",
+                name="What a light on the Status tab can and cannot tell",
+                keys=(
+                    "STATUS_PROBE_INTERVAL_S (.env)", "status_probes", "scheduled_jobs", "usage_rollup_state",
+                    "usage_logs (today)", "client_mail_log", ".env", "config.toml",
+                ),
+                default="checked every 5 minutes",
                 what=(
-                    "One card per kind of dependency and one row per thing, each with a state: OK (working, as "
-                    "far as the gateway has seen), to look at, on but not seen working yet, or off. The row says "
-                    "what is known and where the proof from end to end is: a Test connection button, a test "
-                    "mail, a script. The first card sums the others up, and the tab's badge counts the rows to look at."
+                    "A row of lights, one per thing the gateway depends on: green is working, red is something "
+                    "to look at, a ring is on but not seen working yet, grey is off. Hold the pointer over a light "
+                    "for what it is and what is known of it; click it for its card underneath, which has the "
+                    "details and where the proof from end to end is (a Test connection button, a test mail, a "
+                    "script). A card with nothing to look at starts folded. The tab's badge counts the red lights."
                 ),
                 why=(
                     "What can break was spread over the startup log, the job records and each feature's own "
@@ -722,25 +726,37 @@ SECTIONS: tuple[Section, ...] = (
                     "one place, and what does not depend on the worker is also listed under Needs attention."
                 ),
                 tradeoffs=(
-                    "Opening the page probes nothing: no server is called, no sign-in tried, no mail sent. A "
-                    "probe at every page load would be one more thing a slow downstream can hold up, and would "
-                    "spend money on the cloud backends. The price is that something nothing has used yet says "
-                    "so instead of \"working\".",
-                    "Three kinds of knowledge are behind a row. The settings; the database's records (the jobs' "
-                    "last runs, the rollup's progress, today's served requests, the mail log), which are the same "
-                    "on every worker; and what the worker that drew the page has seen itself (its health check, "
-                    "its last request to a backend, its last guard call, its Keycloak reads). For the last kind, "
-                    "reload to ask another worker.",
-                    "Needs attention gets only what is the same on every worker: a job that failed or stopped "
-                    "running, a rollup days behind, a schema that does not match the code, mail failing several "
-                    "times in a row, a setting that cannot work. What one worker saw stays on this tab, or the "
-                    "strip would change with whichever worker answered.",
-                    "A cloud backend is not health-checked. A request it refused (a 4xx: a limit, the request "
-                    "itself) is shown as answered; only a connection that failed or a 5xx is a backend to look at.",
-                    "Langfuse is shown as on but not verified: records are sent in the background and a failed "
-                    "one is in the gateway's log only.",
+                    "Opening the page asks no service anything. The asking is a background job: every 5 minutes "
+                    "(STATUS_PROBE_INTERVAL_S in .env, in seconds; 0 turns it off) one worker makes one read per "
+                    "outside service and keeps the answer, which every worker then shows. So a light can be up to "
+                    "5 minutes behind, and the tab says when the last check was.",
+                    "What is asked is a read, nothing more. Keycloak: the realm's public signing keys, the same "
+                    "read the token check makes, with no client, no secret, no sign-in and nothing about a user. "
+                    "Langfuse: the project its key pair belongs to. The guard model: the list of models its "
+                    "server serves. Azure: each endpoint's list of models, with its key. No model is called, so "
+                    "nothing is billed, and nothing is written anywhere.",
+                    "Not asked: AWS Bedrock (it has no read that costs nothing and needs no further permission) "
+                    "and the mail server (the mail log is its evidence). Their lights go by what was really "
+                    "served or sent, so one nothing has used yet is a ring, not green.",
+                    "A light turns red only on a proven fault: the service was not reached, answered with a "
+                    "server error, or refused the key. One failed read is tried again a second later before it "
+                    "is believed. Any other answer counts as the service being there.",
+                    "Green means the service answers a read, not that everything behind it works: Keycloak's "
+                    "light does not see oauth2-proxy's own connection (where the browser sign-in happens) or "
+                    "anyone's roles; Langfuse's does not prove that every record sent arrives; Azure's does not "
+                    "prove a deployment or its quota. The scripts and buttons each row names prove those.",
+                    "The on-prem servers' lights are this worker's own health check (every 30 seconds), and a "
+                    "few rows still show what the worker that drew the page saw itself (its last request to a "
+                    "backend, its last guard call): reload to ask another worker.",
+                    "Needs attention gets only what is the same on every worker: a service the status check "
+                    "found not answering, a job that failed or stopped running, a rollup days behind, a schema "
+                    "that does not match the code, mail failing several times in a row, a setting that cannot work.",
                     "A background job is called not running when it has not started for three times its "
                     "interval (and at least 15 minutes more than it): the job loops look for work about once a minute.",
+                ),
+                decided=(
+                    "The owner asked for a row of lights with the explanation on hover, and that the check of "
+                    "Keycloak be a health check only: it reads the public keys and never signs in."
                 ),
             ),
             Entry(
@@ -766,9 +782,11 @@ SECTIONS: tuple[Section, ...] = (
                     "is also listed under Needs attention."
                 ),
                 tradeoffs=(
-                    "Opening the page asks Keycloak nothing: a page does not read Keycloak's Admin API, and a "
-                    "probe at every page load would be one more thing a slow Keycloak can hold up. The price is "
-                    "that a connection nothing has used yet says \"not used yet\", not \"working\".",
+                    "Whether Keycloak answers is the background status check's one read of the realm's public "
+                    "signing keys, every 5 minutes, with no credential. Everything else on the card is settings "
+                    "and what the gateway has seen in use: the page reads no Admin API and signs in nowhere, so "
+                    "the directory client, the lookup and the token exchange say \"not used yet\" until "
+                    "something used them, not \"working\".",
                     "What a worker has seen itself (its signing keys, its last lookup, its last token exchange) "
                     "is that worker's own, and the page is drawn by whichever worker answered: reload to ask "
                     "another. The leaver check's result is kept in the database and is the same on every worker.",

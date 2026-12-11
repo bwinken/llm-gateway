@@ -78,11 +78,12 @@ async def lifespan(app: FastAPI):
     from app.services.anomaly_scan import SCAN_JOB
     from app.services.scheduler import job_loop
     from app.services.usage_retention import RETENTION_JOB
-    from app.services import client_mail, client_rules, offboarding, unused_keys, weekly_reports
+    from app.services import client_mail, client_rules, offboarding, status_probe, unused_keys, weekly_reports
     job_tasks = [
         asyncio.create_task(job_loop(job))
         for job in (
             SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
+            status_probe.JOB,
         )
     ]
 
