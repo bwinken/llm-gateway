@@ -208,6 +208,22 @@ rm /tmp/t1.txt
 
 第 5 點沒過最常見的原因是應用程式檢查 `azp` 等於自己。那是[Q1](design.md#未決問題)，要和應用程式團隊談（改成檢查 `aud`），不是改 gateway。
 
+## 每接一個下游，Keycloak 要有的東西
+
+gateway 這邊登記一個下游只要位址和 audience；它能不能用，取決於 Keycloak 裡這五件事。前一件是整個 gateway 做一次，後四件每個下游各一次。少了哪一件，管理頁的 *Test*（Admin → *Settings* → *MCP servers*）和 preflight 的 `--source` 會停在對應的那一步。
+
+| # | 要有的東西 | 在哪裡設 | 少了它，測試會說 |
+|---|---|---|---|
+| 1 | `llm_gateway` 開了 **Standard Token Exchange**，而且 gateway 的 `.env` 有它的密鑰（`KEYCLOAK_CLIENT_SECRET`）。整個 gateway 做一次 | [步驟 1](#步驟)；[setup.md](setup.md#設定一覽) | 換 token 那一步失敗，Keycloak 的錯誤代碼原樣顯示：例如 `invalid_client`（密鑰或 client 不對），或說明裡有 not enabled / not allowed（沒開） |
+| 2 | 應用程式在**同一個 realm** 有自己的 client（登記表的 `audience` 就是它的 client id），上面至少有一個 client role | 通常已經有：就是它的網頁在用的那個 client | 換 token 那一步失敗（Keycloak 的原因原樣顯示，通常是說這個 audience 找不到或不可用） |
+| 3 | 這個 client 的角色在 gateway 的 token 的範圍裡：`llm-gateway-access` scope 的 **Scope 分頁**加入這個應用程式的角色（`llm_gateway` 的 Full scope allowed 是 On 時，網頁登入的 token 本來就帶；`llm_gateway_tools` 的 Full scope allowed 是 Off，所以 MCP client 的 token 一定要靠這個 scope） | [步驟 2](#步驟) 的 Scope 分頁 | 「你的角色」那一步說你沒有角色，但你在 Keycloak 上明明有：token 沒帶出來 |
+| 4 | **人**有這個應用程式的 client role | 該應用程式的 client → Roles，或經由群組。和給網頁權限是同一個動作 | 「你的角色」那一步說沒有角色（真的沒有）；從 client 看不到這個來源 |
+| 5 | 應用程式驗證 token 時看 **`aud` 包含自己**，不是 `azp` 等於自己（token 2 的 `azp` 是 `llm_gateway`） | 應用程式自己的程式（[Q1](design.md#未決問題)） | 工具清單那一步失敗：下游回 401 |
+
+登記表的 `roles` 留空時，應用程式的任何一個角色都算；填了就只認那幾個。這是 gateway 這邊的收斂，Keycloak 不用跟著改。
+
+管理頁的 *Test* 用的是**管理者自己網頁登入的那張 token**（`azp` 是 `llm_gateway`：請求者就是這張 token 發給的那個 client。照 Keycloak 的規則這樣可以換，但**還沒有對真的 Keycloak 驗證過**；不行的話那一步會把 Keycloak 的拒絕原因顯示出來，改用下面 `--source` 的做法）；它帶不帶應用程式的角色，看的是 `llm_gateway` 這個 client 的 scope（第 3 點括號裡的前半）。MCP client 用的 token 走的是 `llm_gateway_tools` 加 `llm-gateway-access` scope（後半）。兩條路都要對，所以第一個下游建議兩種都測：頁面上按 *Test*，再用 `llm_gateway_tools` 拿一張 token 跑 `--source`。
+
 ## 之後要加東西時
 
 | 要做的事 | 在 Keycloak 做什麼 | 在 gateway 做什麼 |
@@ -216,7 +232,7 @@ rm /tmp/t1.txt
 | 讓某個人用得到某個應用程式的工具 | 在該應用程式的 client 上給他角色，和給網頁權限的動作一樣 | 無 |
 | 多一種裝在使用者電腦上的工具 | 通常不用：共用 `llm_gateway_tools` | 無 |
 | 多一個網頁型的 client（例如公司自己的聊天網頁） | 把 `llm-gateway-access` scope 指給它的 client（Default），拿掉它的 `roles` scope，Full scope allowed Off | 把它的 client id 加進 `MCP_ALLOWED_CLIENTS`（[setup.md](setup.md#設定一覽)） |
-| 多一個下游 | 把它的角色加進 `llm-gateway-access` scope 的 Scope 分頁 | 在登記表加一筆，並用 preflight 的 `--source` 檢查（[downstream.md](downstream.md#接一個下游的步驟)） |
+| 多一個下游 | 把它的角色加進 `llm-gateway-access` scope 的 Scope 分頁，並確認[上面那張表](#每接一個下游keycloak-要有的東西)的其餘幾點 | 在登記表加一筆（管理頁的 *MCP servers* 卡片，或改檔案），按 *Test* 或用 preflight 的 `--source` 檢查（[downstream.md](downstream.md#接一個下游的步驟)） |
 
 ## Keycloak 方面要注意的設定
 

@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-06，共 **145** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-11，共 **150** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -11,7 +11,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | 類別 | 條數 | 處理 |
 |---|---|---|
 | 已刪除 | 10 | `GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 6 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），以及 MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`） |
+| 新增 | 11 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 *MCP servers* 卡片五條（`/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身） |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -124,7 +124,7 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 
 ### MCP gateway（beta；Keycloak token）
 
-給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 gateway 自己那個 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的 access token，也就是網頁登入用的同一種 token；MCP 沒有自己的 client。API key 是 401，別的 client 的 token 也是，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。這個人還要有 gateway 的 `read` 角色（和 dashboard 同一個條件），沒有就是 403，也不會替他建帳號。client 看到的工具固定是三個（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）：資料來源的工具不直接列出，要先找、再經它呼叫。目前唯一的資料來源是 gateway 自己，裡面是兩個診斷用的工具（`gateway__whoami`、`gateway__exchange_check`），用來驗證 Keycloak 的設定；下游 MCP 還沒接。beta，不在 `v1` 的「只增不改」承諾內。設定步驟、連線方式、設計與分階段計畫見 [mcp-gateway/](mcp-gateway/README.md)。
+給 MCP client（Claude Code、Claude Desktop、自己寫的 agent）的單一入口。**預設關閉**（`MCP_GATEWAY_ENABLED`，而且登入要已經切到 Keycloak），關閉時是 404。只收 Keycloak 發給 gateway 自己那個 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的 access token，也就是網頁登入用的同一種 token；MCP 沒有自己的 client。API key 是 401，別的 client 的 token 也是，401 會帶 `WWW-Authenticate` 指向上面的登入資訊。這個人還要有 gateway 的 `read` 角色（和 dashboard 同一個條件），沒有就是 403，也不會替他建帳號。client 看到的工具固定是三個（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）：資料來源的工具不直接列出，要先找、再經它呼叫。資料來源有兩種：gateway 自己（兩個診斷用的工具 `gateway__whoami`、`gateway__exchange_check`，用來驗證 Keycloak 的設定），以及 admin 在登記表（`mcp_servers.toml`，或 admin → Settings 的 *MCP servers* 卡片）登記的下游 MCP server：這個人在該應用程式的 Keycloak client 有角色才找得到、叫得動。beta，不在 `v1` 的「只增不改」承諾內。設定步驟、連線方式、設計與分階段計畫見 [mcp-gateway/](mcp-gateway/README.md)。
 
 | 端點 | Handler |
 |---|---|
@@ -332,6 +332,11 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 | `POST /admin/concurrency-limit` | `admin.settings.update_concurrency_limit` |
 | `POST /admin/concurrency-offpeak` | `admin.settings.update_concurrency_offpeak` |
 | `POST /admin/overflow` | `admin.settings.update_overflow` |
+| `GET /admin/mcp-servers/card` | `admin.settings.mcp_servers_card` |
+| `POST /admin/mcp-servers` | `admin.settings.save_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/enabled` | `admin.settings.switch_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/delete` | `admin.settings.delete_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/test` | `admin.settings.test_mcp_server` |
 
 ### Models 與 Guide
 

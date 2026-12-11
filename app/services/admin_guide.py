@@ -810,13 +810,15 @@ SECTIONS: tuple[Section, ...] = (
                     "its address (url) and the application's Keycloak client id (audience). The id is the prefix "
                     "of its tools (app-a__search_orders). A person finds and calls a server's tools only while "
                     "they hold a role of that Keycloak client (any role, or one of the entry's roles list). The "
-                    "file is read again when it changes, without a restart; the card shows what is registered, "
-                    "whether each server answers, and the line a model is told about it."
+                    "file is read again when it changes, without a restart; it is edited by hand or on the "
+                    "Settings tab's MCP servers card, and this card shows what is registered, whether each "
+                    "server answers, and the line a model is told about it."
                 ),
                 why=(
-                    "A server is added one at a time and tried before people rely on it: register it, see its "
-                    "light turn green, then run the MCP preflight script with --token FILE --source <id>, which "
-                    "exchanges a real token and reads the server's tools without calling any."
+                    "A server is added one at a time and tried before people rely on it: register it switched "
+                    "off, press Test on the MCP servers card (or run the MCP preflight script with --token FILE "
+                    "--source <id>), which exchanges a real token and reads the server's tools without calling "
+                    "any, then switch it on and see its light turn green."
                 ),
                 tradeoffs=(
                     "What a server is sent is a token Keycloak exchanged for that application and that person, "
@@ -838,6 +840,43 @@ SECTIONS: tuple[Section, ...] = (
                     "for Keycloak is used). docs/mcp-gateway/downstream.md is the contract for its team.",
                     "Nothing of a call is kept but who called which tool and whether it worked, in the gateway's "
                     "log: never the arguments or the result.",
+                ),
+            ),
+            Entry(
+                id="mcp-servers",
+                name="MCP servers: registering, testing and switching one on",
+                keys=("mcp_servers.toml (CONFIG_DIR)",),
+                default="no file: no server",
+                what=(
+                    "The Settings tab's MCP servers card edits the registry file: add a server (its id, the "
+                    "address of its MCP endpoint, the application's Keycloak client id as the audience, and "
+                    "optionally a title, a description, keywords, the roles that are let in and the time a call "
+                    "may take), change an entry, switch it on or off, remove it. Test tries one server now: its "
+                    "address without a token, and, when your own sign-in holds a role of the application's "
+                    "client, the token exchange at Keycloak and the server's tool list with the exchanged token."
+                ),
+                why=(
+                    "So that a server is added without a shell on the gateway's host, one at a time: registered "
+                    "switched off, tested, and only then offered to people. While an entry is off nobody is "
+                    "offered it and nothing is sent to it, but Test still tries it."
+                ),
+                tradeoffs=(
+                    "Test never calls a tool: a tool may write. It proves the address, Keycloak's exchange and "
+                    "the tool list for you, not that every person's role is set up, nor that a tool works.",
+                    "Test runs with your own sign-in. Without a role of the application's client the gateway "
+                    "would not offer you the server, so nothing is asked in your name and only the address is "
+                    "checked; the preflight script with the token of someone who holds a role proves the rest.",
+                    "A test by exchange leaves a token exchange in your name in Keycloak's events, as a call "
+                    "from an MCP client would.",
+                    "A server is tested by its id, with the address the registry holds: the page never "
+                    "connects to an address typed into a request. Save first, then test.",
+                    "The page writes the whole file again, so comments in it are not kept. It starts from the "
+                    "file on disk: one that does not validate (a hand edit gone wrong) is not overwritten, and "
+                    "the card says what to correct.",
+                    "What Keycloak needs per server: the application's client with a role, that client's roles "
+                    "in the scope of the gateway's tokens, the role given to each person, and an application "
+                    "that checks a token's aud rather than its azp (docs/mcp-gateway/keycloak.md).",
+                    "Every change and every test is in the audit log.",
                 ),
             ),
         ),

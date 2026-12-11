@@ -69,7 +69,7 @@ flowchart TB
         reg["mcp_servers<br/>下游登記：mcp_servers.toml [servers.*]"]
         cache["mcp_downstream 的記憶（每個 worker）<br/>工具目錄：每個下游<br/>token 2：每人 × 每個下游<br/>每個下游的並行數與暫停"]
         fwd["mcp_downstream<br/>自己的 httpx client → 下游"]
-        aud["稽核 / 指標 / 管理頁"]
+        aud["稽核 / 指標"]
     end
 
     kc[("Keycloak")]
@@ -99,7 +99,8 @@ flowchart TB
 |---|---|
 | `app/routers/mcp_api.py` | `POST /mcp`、`get_mcp_caller`（驗證：token、gateway 的 `read` 角色、帳號） |
 | `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、三個 meta-tool（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）、關鍵字搜尋、token exchange、兩個診斷工具；誰用得到哪個下游（`may_use`、`servers_for`），以及把下游的失敗轉成給模型看的工具錯誤。不認得 request 也不認得 router |
-| `app/services/mcp_servers.py` | 下游登記表：讀 `CONFIG_DIR` 的 `mcp_servers.toml`、檢查每一筆、檔案變了就重讀、壞掉時沿用上一份。只認得設定檔，不認得 Keycloak 也不認得下游 |
+| `app/services/mcp_servers.py` | 下游登記表：讀 `CONFIG_DIR` 的 `mcp_servers.toml`、檢查每一筆、檔案變了就重讀、壞掉時沿用上一份；管理頁的寫入也在這裡（`put`、`set_enabled`、`remove`：從磁碟上的檔案出發，不合格的檔案不覆蓋）。只認得設定檔，不認得 Keycloak 也不認得下游 |
+| `app/routers/admin/settings.py`、`app/templates/_admin_mcp_servers.html` | Admin → *Settings* → *MCP servers* 卡片：編輯登記表，以及一個下游的 *Test*（`mcp_gateway.try_source`：位址、按的人的角色、換 token、工具清單；不呼叫工具，位址只來自登記表） |
 | `app/services/mcp_downstream.py` | 對下游的一切：自己的 httpx client、`initialize` / `tools/list` / `tools/call` 三種請求、工具目錄與 token 2 的快取、每個下游的並行上限與暫停、每種失敗的種類。不認得 gateway 的帳號、request 或登入：換 token 的函式是呼叫的人交給它的 |
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，也是同一條「發給誰」的規則（`_issued_for`）；差別只在回傳的內容較完整（`azp`、所有 audience、每個 client 的角色、到期時間） |
 | `app/routers/health_api.py` | 兩條登入資訊路由（和其他不需憑證的路由放一起） |
@@ -133,7 +134,7 @@ flowchart TB
 
 **工具呼叫的紀錄**：現在只有 log。要放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。搜尋不逐筆記錄（只有計數）。
 
-**管理頁**：現在登記表只能手動編輯檔案；Status 頁只顯示、不能改。
+**管理頁**：登記表在 Admin → *Settings* → *MCP servers* 編輯（新增、修改、開關、移除，寫的是 `mcp_servers.toml`），每一筆有 *Test*：位址、按的人自己的角色、換 token、工具清單，不呼叫工具。Status 頁只顯示、不能改，也不主動去問任何下游。還沒有的是工具呼叫紀錄的查詢頁。
 
 ## 安全考量
 
@@ -188,7 +189,7 @@ flowchart TB
         c1 --> c2 --> c3
     end
     subgraph s3["階段 3：管理與稽核"]
-        d1["管理頁、呼叫紀錄、指標、限流"]
+        d1["呼叫紀錄、指標、限流"]
         d2["幾位同仁試用"]
         d1 --> d2
     end
@@ -242,7 +243,7 @@ flowchart TB
 
 ### 階段 3：管理與稽核
 
-- 管理頁：在頁面上編輯登記表與開關（現在只能改檔案；狀態、最近的錯誤、工具數已經在 *Status* → *MCP data sources*，*Guide* 頁也有說明）。
+- 管理頁：編輯登記表、開關、測試連線已經有了（*Settings* → *MCP servers*）；狀態、最近的錯誤、工具數在 *Status* → *MCP data sources*，*Guide* 頁有說明。剩下的是下面的呼叫紀錄查詢。
 - 工具呼叫紀錄（表、保存期限、管理頁查詢與匯出）。
 - Prometheus 指標：每個下游的呼叫數、錯誤數、耗時（label 是下游代號和結果，**不是**使用者、也不是工具名稱以外 client 送來的字串）。
 - 每人的並行上限。

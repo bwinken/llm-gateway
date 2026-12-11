@@ -196,13 +196,13 @@ sequenceDiagram
     G-->>GA: 換得到：aud=app-a、帶著這個人在 app-a 的角色
 
     Note over GA,A: 登記：先關著試，通了再開
-    GA->>G: 在 mcp_servers.toml 加 [servers.app-a]（url、audience、enabled = false）
+    GA->>G: 管理頁的 MCP servers 卡片（或 mcp_servers.toml）加 app-a：<br/>url、audience，先關著
     G->>G: 各 worker 發現檔案變了，自己重讀（不用重啟）
-    GA->>G: scripts/mcp_preflight.py --token 檔案 --source app-a
+    GA->>G: 卡片上按 Test，或 scripts/mcp_preflight.py --token 檔案 --source app-a
     G->>A: initialize、tools/list（token 2）：只讀，不呼叫任何工具
     A-->>G: 工具清單
     G-->>GA: 幾個工具、哪些被略過、模型會看到的那一行說明
-    GA->>G: enabled = true；Status 頁那一顆燈變綠
+    GA->>G: Switch on；Status 頁那一顆燈變綠
     GA->>G: 用自己的帳號：gateway__list_sources、搜尋、呼叫一個工具
     G->>A: initialize、tools/list、tools/call（token 2）
     A-->>G: 結果
@@ -219,9 +219,9 @@ sequenceDiagram
 | 3 | Keycloak 管理者 | `llm-gateway-access` scope 的 Scope 分頁加入這個應用程式的角色（[Keycloak 設定的步驟 2](keycloak.md#步驟)）。應用程式自己的 client 不用改 | 能 |
 | 4 | 應用程式團隊 | 網路層只讓 gateway 的主機連進來 | 能 |
 | 5 | gateway 管理者 | 驗證換得到 token：preflight 的 `--exchange app-a`，或 `gateway__exchange_check` | 能 |
-| 6 | gateway 管理者 | 在 `mcp_servers.toml` 加一筆，先寫 `enabled = false`（[下游登記表](#下游登記表)）：這時沒有人看得到它 | 能 |
-| 7 | gateway 管理者 | `scripts/mcp_preflight.py --token 檔案 --source app-a`：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具 | 能 |
-| 8 | gateway 管理者 | 改成 `enabled = true`。Admin → *Status* → *MCP data sources* 多一列，幾分鐘內背景檢查會去敲一下它的位址（不帶 token），燈變綠表示它有回應 | 能 |
+| 6 | gateway 管理者 | 登記一筆，先關著：Admin → *Settings* → *MCP servers* → *+ Add a server*（預設 switched off），或在 `mcp_servers.toml` 加一筆並寫 `enabled = false`（[下游登記表](#下游登記表)）。這時沒有人看得到它 | 能 |
+| 7 | gateway 管理者 | 測試：卡片那一列的 *Test*（用管理者自己的登入，他在這個應用程式沒有角色時只測位址），或 `scripts/mcp_preflight.py --token 檔案 --source app-a`（用任何一個人的 token）。兩者問的一樣：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具 | 能 |
+| 8 | gateway 管理者 | 打開：卡片上按 *Switch on*，或改成 `enabled = true`。Admin → *Status* → *MCP data sources* 多一列，幾分鐘內背景檢查會去敲一下它的位址（不帶 token），燈變綠表示它有回應 | 能 |
 | 9 | gateway 管理者 | 用有角色和沒角色的兩個帳號各試一次：有角色的找得到、叫得動；沒角色的看不到，硬呼叫回 Unknown tool | 能 |
 | 10 | 應用程式團隊 | 確認自己的 log 記到的是使用者本人 | 能 |
 
@@ -274,5 +274,5 @@ repo 根目錄的 `mcp_servers.toml.example` 是範本（每一筆都註解掉�
   - 下游沒回 `instructions`、管理者也沒填：只有名稱。preflight（`--source`）會指出來；它和 Status 頁的 *MCP data sources* 都顯示每個來源實際送給模型的那一行，讓管理者看得到下游寫了什麼。
 - URL 只能由管理者設定，gateway 不會連使用者給的位址。
 - 密鑰不在這裡：gateway 對下游的憑證就是 token 2。
-- 讀取照 `client_settings.json` 的做法，不經過 `config.toml` 的 `save_config`：每個讀取的地方都走同一個 `mcp_servers.load`，檔案的修改時間變了就重讀（各 worker 自己跟上，不必互相通知）；檔案壞掉或某一筆不合格時沿用上一份正確的內容並寫 log，不會讓 `/mcp` 掛掉或清空。現在只能手動編輯這個檔案（還沒有管理頁可以改，那是階段 3）；容器掛的是整個 `CONFIG_DIR` 目錄，所以檔案放在那裡就讀得到。檔案不存在 = 沒有下游，只有 gateway 自己的診斷工具。
+- 讀取照 `client_settings.json` 的做法，不經過 `config.toml` 的 `save_config`：每個讀取的地方都走同一個 `mcp_servers.load`，檔案的修改時間變了就重讀（各 worker 自己跟上，不必互相通知）；檔案壞掉或某一筆不合格時沿用上一份正確的內容並寫 log，不會讓 `/mcp` 掛掉或清空。這個檔案可以手動編輯，也可以在 Admin → *Settings* 的 *MCP servers* 卡片上改（新增、修改、開關、移除；寫的是同一個檔案，通過同一套檢查，每次修改進稽核紀錄）。頁面存檔會重寫整個檔案，註解不保留；檔案在磁碟上不合格時頁面不覆蓋它，要先手動改好。卡片上的 *Test* 只測已存檔的那一筆，位址永遠來自登記表；容器掛的是整個 `CONFIG_DIR` 目錄，所以檔案放在那裡就讀得到。檔案不存在 = 沒有下游，只有 gateway 自己的診斷工具。
 - 每一筆都在 `[servers.<代號>]` 底下，最上層留給之後可能有的整體設定。

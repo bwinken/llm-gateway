@@ -34,7 +34,7 @@ from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
 from app.routers.admin.security import _audit_rows, _guardrail_view, _ip_allowlist_view
-from app.routers.admin.settings import _weekly_reports_view
+from app.routers.admin.settings import _mcp_servers_view, _weekly_reports_view
 from app.routers.admin.users import (
     DESCRIPTION_MAX,
     known_departments,
@@ -186,6 +186,12 @@ def admin_page(
         weekly_reports_view = None
 
     try:
+        mcp_servers_view = _mcp_servers_view()
+    except Exception as exc:  # a file's status: never the page
+        logger.warning("MCP servers view failed | error={}", type(exc).__name__)
+        mcp_servers_view = None
+
+    try:
         overflow_view = overflow.status(session)
     except Exception as exc:  # before `alembic upgrade`: the card says so
         session.rollback()
@@ -297,6 +303,7 @@ def admin_page(
             "health": health,
             "ip_allowlist": ip_allowlist_view,
             "weekly_reports": weekly_reports_view,
+            "mcp_servers": mcp_servers_view,
             "overflow": overflow_view,
             "overflow_local": _local_label,
             "special_access": _special_access_summary(session),

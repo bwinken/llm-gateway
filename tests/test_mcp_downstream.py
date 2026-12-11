@@ -66,11 +66,20 @@ class FakeServer:
         self.result = dict(FOUND)
         self.requests: list[dict] = []
         self.script = None
+        # Requests that are no MCP message (a GET of the address), and what
+        # they are answered: a response, or an exception to raise.
+        self.gets: list[dict] = []
+        self.get_answer: httpx.Response | Exception = httpx.Response(405)
 
     def sent(self, method: str) -> list[dict]:
         return [request for request in self.requests if request["method"] == method]
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            self.gets.append({"headers": dict(request.headers), "url": str(request.url)})
+            if isinstance(self.get_answer, Exception):
+                raise self.get_answer
+            return self.get_answer
         message = json.loads(request.content)
         self.requests.append({
             "method": message.get("method"), "params": message.get("params"),
@@ -678,4 +687,8 @@ class TestWiring:
         # No tool takes an address, and nothing a client sent is a URL to call.
         source = (self.ROOT / "app/services/mcp_downstream.py").read_text(encoding="utf-8")
         assert source.count("server.url") >= 1 and source.count('.stream("POST", server.url') == 1
+        # The one other request: an admin's test of the address, which carries no token.
+        assert source.count(".stream(") == 2 and source.count('.stream("GET", server.url') == 1
+        reach = source.split("async def reach")[1].split("\n\n\n")[0]
+        assert "Authorization" not in reach and "token" not in reach.split('"""')[2]
         assert ".get(" not in source.split("async def _exchange_bytes")[1].split("async def _post")[0].replace("headers.get(", "")

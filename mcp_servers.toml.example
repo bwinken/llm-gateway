@@ -3,6 +3,10 @@
 # the entries you need. No file, or no entry: the gateway has its own
 # diagnostic tools only. docs/mcp-gateway/downstream.md explains every field.
 #
+# The admin's MCP servers card (Settings tab) edits the same file. A change
+# made there writes the whole file again, so comments written here by hand
+# are not kept: use the page or the file, whichever suits the site.
+#
 # The gateway reads the file again when it changes: no restart. A file with
 # a mistake in it is not taken into use (the last good one stays), and the
 # admin's Status tab says what is wrong.

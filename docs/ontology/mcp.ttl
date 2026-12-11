@@ -59,13 +59,13 @@ gw:McpSourceTool a owl:Class ;
 gw:McpSource a owl:Class ;
     rdfs:label "MCP data source"@en , "MCP 資料來源"@zh-TW ;
     skos:altLabel "downstream MCP"@en , "下游 MCP"@zh-TW ;
-    rdfs:comment "One MCP server behind the gateway: an application's, its own process, or the gateway itself. A person may use a source they hold a Keycloak client role in. There is the gateway's own (id gateway) and each server an admin registered in mcp_servers.toml (a file in CONFIG_DIR, edited by hand: an id, the server's address and the application's Keycloak client id). A registered source can be switched off, and is added one at a time."@en ,
-                 "gateway 後面的一個 MCP server：某個應用程式自己的獨立 process，或 gateway 自己。一個人能用他在 Keycloak 有 client role 的資料來源。有 gateway 自己這一個（代號 gateway），以及管理者在 mcp_servers.toml 登記的每一個（CONFIG_DIR 裡的檔案，手動編輯：代號、下游的位址、應用程式的 Keycloak client id）。登記的資料來源可以個別關掉，一個一個接上來。"@zh-TW ;
+    rdfs:comment "One MCP server behind the gateway: an application's, its own process, or the gateway itself. A person may use a source they hold a Keycloak client role in. There is the gateway's own (id gateway) and each server an admin registered in mcp_servers.toml (a file in CONFIG_DIR, edited by hand or on the admin's MCP servers card: an id, the server's address and the application's Keycloak client id). A registered source can be switched off, is added one at a time, and can be tried from the card before people are offered it (the address, the admin's own role, the exchange and the tool list; no tool is called)."@en ,
+                 "gateway 後面的一個 MCP server：某個應用程式自己的獨立 process，或 gateway 自己。一個人能用他在 Keycloak 有 client role 的資料來源。有 gateway 自己這一個（代號 gateway），以及管理者在 mcp_servers.toml 登記的每一個（CONFIG_DIR 裡的檔案，手動編輯或在管理頁的 MCP servers 卡片編輯：代號、下游的位址、應用程式的 Keycloak client id）。登記的資料來源可以個別關掉，一個一個接上來，開放給使用者之前可以在卡片上測試（位址、管理者自己的 role、換 token、工具清單；不呼叫任何工具）。"@zh-TW ;
     gw:area "mcp" ;
     gw:setting "MCP_CA_FILE" ;
-    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_servers.py" , "app/services/mcp_downstream.py" ;
+    gw:code "app/services/mcp_gateway.py" , "app/services/mcp_servers.py" , "app/services/mcp_downstream.py" , "app/routers/admin/settings.py" ;
     gw:doc "docs/mcp-gateway/downstream.md#下游登記表" ;
-    gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_servers.py" , "tests/test_mcp_downstream.py" ;
+    gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_servers.py" , "tests/test_mcp_downstream.py" , "tests/test_mcp_admin.py" ;
     gw:notToConfuseWith gw:Application ;
     gw:caution "Whatever finds, names or calls a tool reads mcp_gateway.sources_for / catalog_for, the one place that says what a caller may use; a source the caller holds no role in appears nowhere, not even in a description. A server's address comes from the registry only, never from a request, and one server that fails is left alone for a while without touching the others."@en ,
                "找工具、列來源、呼叫工具都讀 mcp_gateway.sources_for / catalog_for，那是唯一決定呼叫者能用什麼的地方；沒有角色的資料來源不會以任何形式出現，連說明文字裡也沒有。下游的位址只來自登記表，不來自請求；一個下游壞了會被暫停一小段時間，不影響其他下游。"@zh-TW .

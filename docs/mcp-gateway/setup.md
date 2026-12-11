@@ -202,14 +202,19 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    a["1 登記，先關著<br/>enabled = false"] --> b["2 preflight --source<br/>換 token 2、讀工具清單<br/>（不呼叫工具）"]
-    b -->|"都 ok"| c["3 enabled = true"]
-    b -->|"有 FAIL"| fix["照那一行的 → 修"] --> b
+    a["1 登記，先關著<br/>管理頁的卡片，或改檔案"] --> b["2 測試<br/>卡片的 Test，或 preflight --source<br/>換 token 2、讀工具清單<br/>（不呼叫工具）"]
+    b -->|"都 ok"| c["3 打開<br/>Switch on / enabled = true"]
+    b -->|"有 ✕ 或 FAIL"| fix["照那一行的說明修"] --> b
     c --> d["4 Status 頁那顆燈<br/>背景檢查，5 分鐘內"]
     d --> e["5 從真的 client<br/>搜尋、呼叫一個工具"]
 ```
 
-1. **登記**。把 repo 根目錄的 `mcp_servers.toml.example` 複製到 `CONFIG_DIR/mcp_servers.toml`（和 `config.toml` 同一個目錄），加一筆，先寫 `enabled = false`：
+1. **登記**。兩種做法，寫的是同一個檔案（`CONFIG_DIR/mcp_servers.toml`，和 `config.toml` 同一個目錄）：
+
+   - **在管理頁上**：Admin → *Settings* → *MCP servers* → *+ Add a server*。填代號、位址、該應用程式的 Keycloak client id（Audience），其餘選填；預設是 *switched off*。存檔之後下面多一列，有 *Test*、*Switch on*、*Edit*、*Remove*。每一次修改都進稽核紀錄。
+   - **改檔案**：把 repo 根目錄的 `mcp_servers.toml.example` 複製過去，加一筆，先寫 `enabled = false`。
+
+   頁面存檔時會把整個檔案重寫一次，**檔案裡的註解不會保留**。頁面是從磁碟上的檔案出發的：檔案被手改壞了（某一筆不合格）時，頁面不會覆蓋它，卡片上會說哪裡要先改好。
 
    ```toml
    [servers.orders]
@@ -220,7 +225,20 @@ flowchart LR
 
    每個欄位的意思與限制在[下游登記表](downstream.md#下游登記表)。存檔之後各 worker 自己重讀，不用重啟。關著的下游沒有人看得到、也叫不動。
 
-2. **檢查**。用一張真的 token 1（存成檔案，不要貼在命令列上），而且那個人要在該應用程式有角色：
+2. **測試**。兩種做法，問的是同一件事，都不呼叫任何工具，關著的下游也照樣測：
+
+   **在管理頁上**：按那一列的 *Test*。它用**按的人自己的登入**（管理頁收到的那張 token），依序做四件事，每一步一行：
+
+   | 步驟 | 做什麼 | ✕ 或沒做時通常是 |
+   |---|---|---|
+   | 位址 | 對登記的位址送一個**不帶 token** 的請求，只看狀態碼 | 連不上（位址、防火牆、憑證：`MCP_CA_FILE`）、5xx。這一步沒過就不往下做 |
+   | 你的角色 | 你在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一），gateway 自己的規則 | 你沒有角色：這時 gateway 本來就不會把這個下游給你，所以**不會用你的名義再問任何東西**，只測到位址。要測完整條路，用有角色的人的 token 跑下面的 script。你明明有角色卻說沒有：gateway 的 token 沒帶應用程式的角色（[keycloak.md](keycloak.md#每接一個下游keycloak-要有的東西)） |
+   | 換 token | 以 gateway 的身分向 Keycloak 換一張 `aud` 是它的 token 2 | Keycloak 的錯誤代碼原樣顯示：`llm_gateway` 沒開 Standard Token Exchange、密鑰不對、`audience` 不是 realm 裡的 client |
+   | 工具清單 | 帶著 token 2 對下游送 `initialize` 和 `tools/list`，列出工具名稱 | 401（下游沒認 `aud`，或要求 `azp` 是自己）、回的是 event stream 或登入頁、不是 MCP 的回應 |
+
+   測試不改變 worker 記得的任何東西（不留工具目錄、不留 token，失敗也不會讓這個下游被暫停）。用換 token 的測試會在 Keycloak 的事件裡留下一筆以你為名的 token exchange，和從 MCP client 呼叫一次一樣。MCP gateway 沒開（或登入不是 Keycloak）的環境只會測位址。測的是**已存檔**的那一筆：頁面不會連到請求裡寫的位址，改了位址要先存再測。
+
+   **用 script**：用一張真的 token 1（存成檔案，不要貼在命令列上），而且那個人要在該應用程式有角色。適合用別人的 token 測、或管理者自己沒有那個應用程式的角色時：
 
    ```bash
    uv run python scripts/mcp_preflight.py --token token.txt --source orders
@@ -239,7 +257,7 @@ flowchart LR
 
    輸出裡不會有任何 token、密鑰或下游回應的內容。它不寫任何東西，也不會留下快取。
 
-3. **打開**：改成 `enabled = true`，存檔。
+3. **打開**：卡片上按 *Switch on*，或把檔案裡改成 `enabled = true`。
 
 4. **看燈**。Admin → *Status* → *MCP data sources*：第一列是登記表本身（檔案有沒有讀到、哪一筆寫錯），之後每個下游一列，最上面那排燈也各有一顆。
 
@@ -252,11 +270,11 @@ flowchart LR
    | 紅 *Failing* / *Paused* | 這個 worker 上一次抓目錄或呼叫失敗（原因寫在那一列），或連續失敗後暫停中 |
    | 灰 *Switched off* | `enabled = false` |
 
-   背景檢查（`status_probe`，每 5 分鐘、只有一個 worker 跑）對每個開著的下游位址做一次**不帶 token** 的 `GET`，只看狀態碼：有回應（包含 401、405）就是活著，連不上或 5xx 才是紅燈。它不換 token、不呼叫工具，所以綠燈只代表「位址有東西在回應」；整條路通不通仍然是第 2 步的 preflight。開 Status 頁本身不會去問任何下游。
+   背景檢查（`status_probe`，每 5 分鐘、只有一個 worker 跑）對每個開著的下游位址做一次**不帶 token** 的 `GET`，只看狀態碼：有回應（包含 401、405）就是活著，連不上或 5xx 才是紅燈。它不換 token、不呼叫工具，所以綠燈只代表「位址有東西在回應」；整條路通不通仍然是第 2 步的測試。開 Status 頁本身不會去問任何下游。
 
 5. **從真的 client 試**：用有角色的帳號 `gateway__list_sources` 看得到它、搜尋得到工具、呼叫成功；換一個沒有角色的帳號，看不到，硬呼叫回 Unknown tool。
 
-**要讓一個下游先停下來**：把它的 `enabled` 改成 `false`（或整筆拿掉），存檔即可，不用重啟，其他下游不受影響。
+**要讓一個下游先停下來**：卡片上按 *Switch off*（或把檔案裡的 `enabled` 改成 `false`、整筆拿掉），不用重啟，其他下游不受影響。
 
 ## 啟動 log 與排除問題
 

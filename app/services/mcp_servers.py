@@ -1,7 +1,8 @@
 """The MCP servers behind the MCP gateway (beta): the admin's registry.
 
 One file, ``mcp_servers.toml`` in ``CONFIG_DIR`` (beside ``config.toml``),
-edited by hand:
+edited by hand or on the admin page's *MCP servers* card (``put``,
+``set_enabled``, ``remove``, which write the same file):
 
     [servers.app-a]
     url      = "https://app-a.company.com/mcp"
@@ -24,16 +25,26 @@ a bad edit never empties the registry. No file: no server, and the gateway
 has its own diagnostic tools only. There is no example fallback: an example
 server must never be connected to.
 
+A write from the page starts from the file as it is on disk, never from the
+last good servers a worker kept: a file that does not validate is not
+overwritten (the admin corrects it by hand first), so a page can never
+replace a half-edited file with an older state. It is written as
+``config.toml`` is: a temp file in the same directory, then ``os.replace``.
+Comments in the file are not kept by a write from the page.
+
 Knows no request, no router and no token. What it says of a broken file is
 the fault and the entry's id, never a value.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import tempfile
 import threading
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -112,7 +123,10 @@ def _url(value: Any, what: str) -> str:
     return text
 
 
-def _server(server_id: Any, raw: Any) -> Server:
+def entry(server_id: Any, raw: Any) -> Server:
+    """One server from its id and its keys as the file would hold them.
+    Raises ``ValueError`` saying what is wrong: the file's own validation,
+    which the admin page's form goes through too."""
     if not isinstance(server_id, str) or not _ID.fullmatch(server_id):
         raise ValueError(
             "a server's id must be 1 to 32 lower-case letters, digits or '-', starting with a letter or a digit"
@@ -167,7 +181,7 @@ def parse(text: str) -> tuple[Server, ...]:
         raise ValueError("'servers' must be a table: [servers.<id>]")
     if len(servers) > MAX_SERVERS:
         raise ValueError(f"more than {MAX_SERVERS} servers")
-    return tuple(_server(server_id, raw) for server_id, raw in servers.items())
+    return tuple(entry(server_id, raw) for server_id, raw in servers.items())
 
 
 # ── The file in force, per worker ──
@@ -238,3 +252,139 @@ def status() -> dict[str, Any]:
         "servers": len(servers),
         "enabled": sum(1 for server in servers if server.enabled),
     }
+
+
+# ── Writing the file (the admin page's card) ──
+
+_HEADER = (
+    "# The MCP servers behind the MCP gateway (docs/mcp-gateway/downstream.md).\n"
+    "# Written by the admin page (Settings -> MCP servers). Editing it by hand\n"
+    "# works too and applies without a restart; comments are not kept when the\n"
+    "# page saves.\n"
+)
+_write_lock = threading.Lock()
+
+
+def _text(value: str) -> str:
+    # A JSON string is a TOML basic string, but for DEL, which TOML wants escaped.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _list(values: tuple[str, ...]) -> str:
+    return "[" + ", ".join(_text(value) for value in values) + "]"
+
+
+def dump(servers: tuple[Server, ...] | list[Server]) -> str:
+    """The file's text for these servers, in their order. A key is written
+    only where it says something (``enabled`` always: it is the switch)."""
+    parts = [_HEADER]
+    for server in servers:
+        lines = [
+            f"[servers.{server.id}]",
+            f"url = {_text(server.url)}",
+            f"audience = {_text(server.audience)}",
+            f"enabled = {'true' if server.enabled else 'false'}",
+        ]
+        if server.title:
+            lines.append(f"title = {_text(server.title)}")
+        if server.description:
+            lines.append(f"description = {_text(server.description)}")
+        if server.keywords:
+            lines.append(f"keywords = {_list(server.keywords)}")
+        if server.roles:
+            lines.append(f"roles = {_list(server.roles)}")
+        if server.timeout_s != DEFAULT_TIMEOUT_S:
+            lines.append(f"timeout_s = {server.timeout_s:g}")
+        parts.append("\n".join(lines) + "\n")
+    return "\n".join(parts)
+
+
+def read_file() -> tuple[Server, ...]:
+    """The servers the file on disk registers now: not the last good ones a
+    worker keeps. No file: none. Raises ``ValueError`` when the file cannot
+    be read or does not validate."""
+    _key, text = _read()
+    if text is None:
+        raise ValueError("the file cannot be read")
+    return parse(text)
+
+
+def save(servers: tuple[Server, ...] | list[Server]) -> tuple[Server, ...]:
+    """Make these servers the file. Raises ``ValueError`` (nothing is
+    written) unless the text written reads back as exactly these servers.
+    Replaces the file atomically; every worker reads it at its next look."""
+    servers = tuple(servers)
+    text = dump(servers)
+    if parse(text) != servers:
+        raise ValueError("these servers cannot be written as they are")
+    directory = SERVERS_PATH.parent
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        handle, temp = tempfile.mkstemp(dir=directory, prefix=".mcp_servers.", suffix=".tmp")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(text)
+            os.replace(temp, SERVERS_PATH)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"the file could not be written ({type(exc).__name__})") from None
+    return servers
+
+
+def _on_disk() -> tuple[Server, ...]:
+    try:
+        return read_file()
+    except ValueError as exc:
+        raise ValueError(
+            f"{SERVERS_PATH.name} as it is on disk does not validate, so the page does not overwrite it "
+            f"({exc}). Correct the file by hand first."
+        ) from None
+
+
+def put(server_id: Any, raw: dict[str, Any], *, new: bool) -> Server:
+    """Register a server (``new``) or replace the entry of ``server_id``,
+    from its keys as the file would hold them; the entry as written. An
+    edit that names no ``enabled`` keeps the entry's switch. Raises
+    ``ValueError`` and writes nothing: a key the file would refuse, an id
+    already taken, an id that is not registered, a file on disk that does
+    not validate."""
+    with _write_lock:
+        current = _on_disk()
+        found = next((one for one in current if one.id == server_id), None)
+        if new and found is not None:
+            raise ValueError(f"a server with the id '{server_id}' is already registered")
+        if not new:
+            if found is None:
+                raise ValueError(f"no server '{str(server_id)[:40]}' is registered")
+            raw = {"enabled": found.enabled, **raw}
+        server = entry(server_id, raw)
+        if new:
+            if len(current) >= MAX_SERVERS:
+                raise ValueError(f"more than {MAX_SERVERS} servers")
+            save((*current, server))
+        else:
+            save(tuple(server if one.id == server_id else one for one in current))
+        return server
+
+
+def set_enabled(server_id: str, enabled: bool) -> Server:
+    """Switch a registered server on or off; the entry as it is now."""
+    with _write_lock:
+        current = _on_disk()
+        found = next((one for one in current if one.id == server_id), None)
+        if found is None:
+            raise ValueError(f"no server '{str(server_id)[:40]}' is registered")
+        changed = replace(found, enabled=bool(enabled))
+        save(tuple(changed if one.id == server_id else one for one in current))
+        return changed
+
+
+def remove(server_id: str) -> tuple[Server, ...]:
+    """Take a server out of the registry; what is left."""
+    with _write_lock:
+        current = _on_disk()
+        if not any(one.id == server_id for one in current):
+            raise ValueError(f"no server '{str(server_id)[:40]}' is registered")
+        return save(tuple(one for one in current if one.id != server_id))

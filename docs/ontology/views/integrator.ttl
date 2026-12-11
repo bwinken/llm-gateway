@@ -185,8 +185,8 @@ gw:q.integrator.mcp-downstream a owl:NamedIndividual , gw:Concern ;
         "我的應用程式的 MCP server 要接到 gateway 後面，必須遵守什麼？"@zh-TW ;
     gw:involves gw:McpSource , gw:McpSourceTool , gw:TokenExchange ;
     gw:answeredBy "docs/mcp-gateway/downstream.md" ;
-    gw:caution "Built, and not yet run against a real application: a server is registered by the gateway's admin (mcp_servers.toml) and can be tried with the preflight before people are offered it. The contract: a remote MCP server of its own process, stateless, tools only, the same tool list for everyone; it verifies a Keycloak token whose audience is itself (never the caller's own token, which it is never sent) and accepts connections from the gateway only."@en ,
-        "程式已完成，但還沒有對真的應用程式驗證過：下游由 gateway 的管理者登記（mcp_servers.toml），開放給使用者之前可以先用 preflight 試。契約：獨立 process 的 remote MCP server，無狀態、只有 tools、對所有人同一份工具清單；它驗證 audience 是自己的 Keycloak token（不會收到呼叫者自己的那張），而且只接受 gateway 的連線。"@zh-TW .
+    gw:caution "Built, and not yet run against a real application: a server is registered by the gateway's admin (mcp_servers.toml, by hand or on the admin page) and can be tried there or with the preflight before people are offered it. The contract: a remote MCP server of its own process, stateless, tools only, the same tool list for everyone; it verifies a Keycloak token whose audience is itself (never the caller's own token, which it is never sent) and accepts connections from the gateway only."@en ,
+        "程式已完成，但還沒有對真的應用程式驗證過：下游由 gateway 的管理者登記（mcp_servers.toml，手動或在管理頁），開放給使用者之前可以先在管理頁或用 preflight 試。契約：獨立 process 的 remote MCP server，無狀態、只有 tools、對所有人同一份工具清單；它驗證 audience 是自己的 Keycloak token（不會收到呼叫者自己的那張），而且只接受 gateway 的連線。"@zh-TW .
 
 gw:cq.integrator.mcp-tools-listed a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:askedBy gw:role.integrator ;

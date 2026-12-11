@@ -220,18 +220,6 @@ def check_realm(s: dict[str, Any]) -> list[Check]:
 # The gateway's client and its secret
 # ---------------------------------------------------------------------------
 
-def _refusal_hint(error: str, description: str) -> str:
-    text = f"{error} {description}".lower()
-    if "audience" in text:
-        return ("The person holds no role in that application, or the gateway's client cannot see its roles: "
-                "give the client scope with the applications' roles to the gateway's client too")
-    if "not enabled" in text or "not allowed" in text or "not supported" in text or "unsupported" in text:
-        return "Clients → the gateway's client → Capability config → Standard Token Exchange: On (Keycloak 26.2+)"
-    if "session" in text or "not active" in text or "expired" in text:
-        return "The token is expired or its session ended: take a fresh one (they live minutes)"
-    return ""
-
-
 def check_secret(s: dict[str, Any]) -> list[Check]:
     """Does Keycloak accept the gateway's client and secret. Asked with a
     made-up subject token, so nothing can be issued: a refusal of the
@@ -252,7 +240,7 @@ def check_secret(s: dict[str, Any]) -> list[Check]:
         return [Check("secret", "the gateway's client", FAIL, f"Keycloak refused the client ({said})",
                       f"KEYCLOAK_CLIENT_SECRET must be the current secret of {s['client_id']} "
                       "(KEYCLOAK_CLIENT_ID), which must be a confidential client")]
-    hint = _refusal_hint(error, description)
+    hint = mcp_gateway.exchange_hint(error, description)
     if hint and "token exchange" in hint.lower():
         return [Check("secret", "the gateway's client", WARN,
                       f"the client and its secret were accepted, but: {said}", hint)]
@@ -599,7 +587,7 @@ def check_exchange(token: str, application: str, s: dict[str, Any], username: st
     if not result.get("ok"):
         error, description = str(result.get("error") or ""), str(result.get("error_description") or "")
         return [Check("exchange", name, FAIL, f"not exchanged ({error}: {description})" if description else f"not exchanged ({error})",
-                      _refusal_hint(error, description) or "See Keycloak's words above; the secret check says whether the client itself is accepted")]
+                      mcp_gateway.exchange_hint(error, description) or "See Keycloak's words above; the secret check says whether the client itself is accepted")]
     try:
         claims = jwt.decode(result["access_token"], options={"verify_signature": False})
     except jwt.PyJWTError:
@@ -745,7 +733,7 @@ def check_source(token: str, server_id: str, roles: dict[str, list[str]]) -> lis
         error, description = str(result.get("error") or ""), str(result.get("error_description") or "")
         return out + [Check("source", f"{name}: the exchange", FAIL,
                             f"not exchanged ({error}: {description})" if description else f"not exchanged ({error})",
-                            _refusal_hint(error, description) or f"--exchange {server.audience} says more of it")]
+                            mcp_gateway.exchange_hint(error, description) or f"--exchange {server.audience} says more of it")]
     out.append(Check("source", f"{name}: the exchange", OK, f"Keycloak gave a token for {server.audience}"))
 
     try:

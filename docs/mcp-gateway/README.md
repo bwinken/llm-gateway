@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。還沒有對真的 Keycloak 與真的下游驗證過；管理頁與稽核是階段 3 |
+| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。下游在管理頁上登記、測試、開關（Admin → *Settings* → *MCP servers*）。還沒有對真的 Keycloak 與真的下游驗證過；工具呼叫的稽核與指標是階段 3 |
 | **今天程式實際做的事** | [architecture.md 的 MCP gateway 章節](../architecture.md#mcp-gateway-appservicesmcp_gatewaypy)（英文，跟著程式改） |
 | **Roadmap** | [MCP-1](../roadmap.md#主題mcp-gateway) |
 
@@ -105,7 +105,7 @@ flowchart LR
     p0["階段 0<br/>Keycloak 設定與驗證<br/>（不寫程式）"]
     p1["階段 1<br/>gateway 最小端點<br/>登入 + 找工具 / 呼叫工具的外殼"]
     p2["階段 2<br/>第一個下游<br/>找工具、轉發"]
-    p3["階段 3<br/>管理、稽核、指標"]
+    p3["階段 3<br/>稽核、指標、限流"]
     p4["階段 4<br/>擴大：更多 client 與下游"]
 
     p0 --> p1 --> p2 --> p3 --> p4

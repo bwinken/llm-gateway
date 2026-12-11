@@ -922,7 +922,7 @@ function submitExportCsv() {
             <p class="text-xs text-t4">{{ status_hints.get(card.id, '') }}</p>
         </div>
         {% if card.id == 'keycloak-status' %}<a href="/admin/guide#keycloak-connections" class="text-xs text-ab hover:underline">What this can and cannot tell &rarr;</a>{% endif %}
-        {% if card.id == 'status-mcp' %}<a href="/admin/guide#mcp-data-sources" class="text-xs text-ab hover:underline">How a server is added &rarr;</a>{% endif %}
+        {% if card.id == 'status-mcp' %}<a href="#settings" class="text-xs text-ab hover:underline mr-3" onclick="gwAdminReveal('mcp-servers'); return false;">Add, edit or test a server &rarr;</a><a href="/admin/guide#mcp-data-sources" class="text-xs text-ab hover:underline">How a server is added &rarr;</a>{% endif %}
     </div>
     {% if card.error %}
     <p class="gw-empty">{{ card.error }}</p>
@@ -939,7 +939,7 @@ function submitExportCsv() {
                     <td class="align-top font-semibold {{ state_class(row.state) }}">{{ row.label }}</td>
                     <td class="align-top text-t3">{% for line in row.lines %}<div>{{ line }}</div>{% endfor %}</td>
                     {# A registered MCP server (row id mcp:<id>) is proven by the MCP preflight, with a real token #}
-                    {% set proof = ('uv run python scripts/mcp_preflight.py --token FILE --source ' ~ row.id[4:]) if row.id.startswith('mcp:') else status_proof.get(row.id, row.check) %}
+                    {% set proof = ('Settings: MCP servers: Test, or uv run python scripts/mcp_preflight.py --token FILE --source ' ~ row.id[4:]) if row.id.startswith('mcp:') else status_proof.get(row.id, row.check) %}
                     <td class="align-top text-t4 {{ 'font-mono' if proof.startswith('uv run') or proof.startswith('GET ') }}">{{ proof }}</td>
                 </tr>
             {% endfor %}
@@ -2516,6 +2516,18 @@ function submitExportCsv() {
         </div>
         <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Save</button>
     </form>
+</div>
+
+{# ── MCP servers: the registry behind the MCP gateway (app/services/mcp_servers.py) ── #}
+<div id="mcp-servers" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div id="mcp-servers-body">
+    {% if mcp_servers is none %}
+    <p class="text-xs text-ar">The MCP servers could not be read.</p>
+    {% else %}
+    {% set mcp = mcp_servers %}
+    {% include "_admin_mcp_servers.html" %}
+    {% endif %}
+    </div>
 </div>
 
 </div>
@@ -4216,6 +4228,89 @@ function submitExportCsv() {
                 }).catch(function(err) { gwToast(err.message, 'error'); })
                   .then(function() { btn.disabled = false; });
             });
+        });
+    })();
+    /* ── MCP servers: the registry behind the MCP gateway ──
+       A change posts one form and the card is read again from the server
+       (GET /admin/mcp-servers/card), so nothing of an entry is drawn here.
+       What a test answers is shown with textContent: it holds an
+       application's and Keycloak's own words. */
+    (function() {
+        var card = document.getElementById('mcp-servers'), body = document.getElementById('mcp-servers-body');
+        if (!card || !body) return;
+        function reload() {
+            return fetch('/admin/mcp-servers/card', { credentials: 'same-origin' })
+                .then(function(resp) {
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    return resp.text();
+                })
+                .then(function(html) { body.innerHTML = html; });
+        }
+        var MARKS = {
+            ok: ['\u2713', 'text-ag'], warn: ['!', 'text-aa'], fail: ['\u2715', 'text-ar'], skip: ['\u2013', 'text-t4']
+        };
+        function show(box, r) {
+            box.textContent = '';
+            var head = document.createElement('p');
+            head.className = 'font-semibold mb-2 ' + (!r.ok ? 'text-ar' : r.proved === 'tools' ? 'text-ag' : 'text-aa');
+            head.textContent = !r.ok ? 'Not working yet.'
+                : r.proved === 'tools' ? 'Works from end to end for your own sign-in: the exchange and the tool list. No tool was called.'
+                : 'Only the address was checked: see the last line.';
+            box.appendChild(head);
+            (r.steps || []).forEach(function(step) {
+                var mark = MARKS[step.state] || MARKS.skip;
+                var line = document.createElement('div');
+                line.className = 'flex gap-2 mb-1';
+                var sign = document.createElement('span');
+                sign.className = 'font-semibold w-3 flex-none ' + mark[1];
+                sign.textContent = mark[0];
+                var text = document.createElement('div');
+                text.className = 'text-t2';
+                text.textContent = step.text;
+                if (step.fix) {
+                    var fix = document.createElement('div');
+                    fix.className = 'text-t4 mt-0.5';
+                    fix.textContent = step.fix;
+                    text.appendChild(fix);
+                }
+                line.appendChild(sign);
+                line.appendChild(text);
+                box.appendChild(line);
+            });
+        }
+        card.addEventListener('submit', function(e) {
+            var form = e.target.closest('form[data-mcp-form]');
+            if (!form) return;
+            e.preventDefault();
+            var kind = form.getAttribute('data-mcp-form'), id = form.getAttribute('data-id') || '';
+            var ask = kind === 'delete'
+                ? gwConfirm('Remove ' + id + ' from the registry? Its tools can no longer be found or called. The application itself is not touched.', { okLabel: 'Remove', danger: true })
+                : Promise.resolve(true);
+            ask.then(function(yes) {
+                if (!yes) return;
+                gwPost(form.action, new FormData(form)).then(function(r) {
+                    var said = kind === 'add' ? r.id + ' registered, switched ' + (r.enabled ? 'on.' : 'off. Press Test, then switch it on.')
+                        : kind === 'edit' ? r.id + ' saved.'
+                        : kind === 'switch' ? r.id + ' switched ' + (r.enabled ? 'on.' : 'off.')
+                        : r.id + ' removed.';
+                    gwToast(said, 'ok');
+                    return reload();
+                }).catch(function(err) { gwToast(err.message, 'error'); });
+            });
+        });
+        card.addEventListener('click', function(e) {
+            var btn = e.target.closest('[data-mcp-test]');
+            if (!btn) return;
+            var id = btn.getAttribute('data-mcp-test');
+            var box = card.querySelector('[data-mcp-result="' + id + '"]');
+            if (!box) return;
+            btn.disabled = true;
+            box.classList.remove('hidden');
+            box.textContent = 'Testing\u2026';
+            gwPost('/admin/mcp-servers/' + encodeURIComponent(id) + '/test', new FormData())
+                .then(function(r) { show(box, r); })
+                .catch(function(err) { box.textContent = 'The test could not be run: ' + err.message; })
+                .then(function() { btn.disabled = false; });
         });
     })();
 </script>

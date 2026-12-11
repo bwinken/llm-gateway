@@ -442,6 +442,23 @@ def _exchange(subject_token: str, audience: str) -> dict[str, Any]:
             "error_description": _short(body.get("error_description"))}
 
 
+def exchange_hint(error: str, description: str) -> str:
+    """What to look at in Keycloak for an exchange it refused, from its own
+    two fields ("" when they point at nothing in particular). One reading
+    for the admin page's test and for the preflight."""
+    text = f"{error} {description}".lower()
+    if "audience" in text:
+        return ("The person holds no role in that application, or the gateway's client cannot see its roles: "
+                "give the client scope with the applications' roles to the gateway's client too")
+    if "not enabled" in text or "not allowed" in text or "not supported" in text or "unsupported" in text:
+        return "Clients → the gateway's client → Capability config → Standard Token Exchange: On (Keycloak 26.2+)"
+    if "session" in text or "not active" in text or "expired" in text:
+        return "The token is expired or its session ended: take a fresh one (they live minutes)"
+    if error in _OWN_REFUSALS:
+        return "Keycloak refused the gateway's own client: KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET"
+    return ""
+
+
 # ---------------------------------------------------------------------------
 # The gateway's own (diagnostic) tools
 # ---------------------------------------------------------------------------
@@ -714,6 +731,144 @@ async def load_catalogs(caller: Caller, only: str = "") -> list[str]:
     ``tools/list``, which must answer without any server."""
     servers = [server for server in servers_for(caller) if not only or server.id == only]
     return await mcp_downstream.load(servers, _person(caller)) if servers else []
+
+
+# ---------------------------------------------------------------------------
+# An admin's *Test connection* of one registered server
+# ---------------------------------------------------------------------------
+
+_TEST_TOOLS_NAMED = 12
+
+
+def _step(step: str, state: str, text: str, fix: str = "") -> dict[str, str]:
+    return {"step": step, "state": state, "text": text, **({"fix": fix} if fix else {})}
+
+
+async def try_source(server: mcp_servers.Server, caller: Caller | None, why_not: str = "") -> dict[str, Any]:
+    """What an admin's *Test connection* finds of one registered server,
+    switched on or not, as steps of ``{step, state, text[, fix]}`` (state
+    ``ok`` / ``warn`` / ``fail`` / ``skip``):
+
+    - ``address``: one request without a token, of which only the status is
+      read (``mcp_downstream.reach``);
+    - ``role``: whether ``caller``, the admin who pressed the button, would
+      be offered the server (``may_use``, their own sign-in's token);
+    - ``exchange``: Keycloak exchanges that token for the application's;
+    - ``tools``: the server answers ``initialize`` and ``tools/list`` with
+      the exchanged token (``mcp_downstream.fetch_catalog``).
+
+    The last two are asked only for a caller who may use the server: nobody
+    is asked about in a name that would not be offered it (``why_not`` says
+    why there is no caller at all). **No tool is called**, and nothing the
+    worker remembers of the server changes. Never raises; no token, address
+    or exception text is in what it returns."""
+    steps: list[dict[str, str]] = []
+    out: dict[str, Any] = {"id": server.id, "steps": steps, "tools": [], "proved": "nothing"}
+
+    def done() -> dict[str, Any]:
+        out["ok"] = not any(step["state"] == "fail" for step in steps)
+        return out
+
+    try:
+        status = await mcp_downstream.reach(server)
+    except mcp_downstream.Failure as exc:
+        steps.append(_step(
+            "address", "fail",
+            f"The address did not answer: {mcp_downstream.KIND_WORDS.get(exc.kind, exc.kind)}"
+            + (f" ({exc.error})" if exc.error else "") + ".",
+            "The url of the entry, the network path from this host, and the server's certificate "
+            "(MCP_CA_FILE names a company CA).",
+        ))
+        return done()
+    except Exception as exc:
+        steps.append(_step("address", "fail", f"The address could not be asked ({type(exc).__name__})."))
+        return done()
+    if status >= 500:
+        steps.append(_step("address", "fail", f"The address answered HTTP {status}.", "The server itself: its log says why."))
+        return done()
+    if status in (401, 403):
+        steps.append(_step("address", "ok", f"The address answers, and asks for a token (HTTP {status})."))
+    elif 200 <= status < 300:
+        steps.append(_step(
+            "address", "warn", f"The address answered a request that carried no token (HTTP {status}).",
+            "See that the server asks for a token on every request: the gateway is not its only caller.",
+        ))
+    else:
+        steps.append(_step("address", "ok", f"The address answers (HTTP {status} to a request without a token)."))
+    out["proved"] = "address"
+
+    if caller is None:
+        steps.append(_step("role", "skip", why_not or "Your sign-in carries no token to test with."))
+        return done()
+    held = caller.roles.get(server.audience) or []
+    if not may_use(server, caller.roles):
+        wanted = f"one of {', '.join(server.roles)}" if server.roles else "a role"
+        steps.append(_step(
+            "role", "skip",
+            f"Your own sign-in holds {('only ' + ', '.join(held)) if held else 'no role'} in the Keycloak client "
+            f"'{server.audience}' (the entry asks for {wanted}), so the gateway would not offer you this server "
+            "and nothing more was asked in your name.",
+            "Test it as someone who holds a role there: the MCP preflight script with --token FILE "
+            f"--source {server.id}. If you do hold one, the application's roles are not in the gateway's token "
+            "(docs/mcp-gateway/keycloak.md).",
+        ))
+        return done()
+    steps.append(_step("role", "ok", f"You hold {', '.join(held)} in the Keycloak client '{server.audience}'."))
+
+    result = await exchange_async(caller.token, server.audience)
+    if not result.get("ok"):
+        error = str(result.get("error") or "")[:80]
+        description = _short(result.get("error_description"))
+        steps.append(_step(
+            "exchange", "fail",
+            f"Keycloak gave no token for '{server.audience}': {error or 'no reason given'}"
+            + (f" ({description})" if description else "") + ".",
+            exchange_hint(error, description),
+        ))
+        return done()
+    steps.append(_step("exchange", "ok", f"Keycloak exchanged your token for one '{server.audience}' accepts."))
+    out["proved"] = "exchange"
+
+    try:
+        kept = await asyncio.wait_for(
+            mcp_downstream.fetch_catalog(server, result["access_token"]), mcp_downstream.CATALOG_TOTAL_S,
+        )
+    except asyncio.TimeoutError:
+        steps.append(_step("tools", "fail", "The server did not list its tools in time."))
+        return done()
+    except mcp_downstream.Failure as exc:
+        said = f": {exc.message}" if exc.message else ""
+        steps.append(_step(
+            "tools", "fail",
+            f"The server did not list its tools: {mcp_downstream.KIND_WORDS.get(exc.kind, exc.kind)}"
+            + (f" ({exc.error})" if exc.error else "") + said + ".",
+            "docs/mcp-gateway/downstream.md is what a server must keep to.",
+        ))
+        return done()
+    except Exception as exc:
+        steps.append(_step("tools", "fail", f"The server's tools could not be read ({type(exc).__name__})."))
+        return done()
+    names = [tool.name for tool in kept.tools]
+    out["tools"] = names
+    out["proved"] = "tools"
+    if not names:
+        steps.append(_step("tools", "warn", "The server answered and lists no tool."))
+    else:
+        shown = ", ".join(names[:_TEST_TOOLS_NAMED]) + (f" and {len(names) - _TEST_TOOLS_NAMED} more" if len(names) > _TEST_TOOLS_NAMED else "")
+        steps.append(_step("tools", "ok", f"The server lists {len(names)} tool{'' if len(names) == 1 else 's'}: {shown}. None was called."))
+    if kept.dropped:
+        steps.append(_step(
+            "tools", "warn",
+            f"{kept.dropped} tool{'' if kept.dropped == 1 else 's'} left out: a name or an input schema the gateway does not take, or a name listed twice.",
+        ))
+    bare = [tool.name for tool in kept.tools if not tool.description]
+    if bare:
+        steps.append(_step(
+            "tools", "warn",
+            f"{len(bare)} tool{'' if len(bare) == 1 else 's'} without a description (a search finds a tool by it): "
+            + ", ".join(bare[:_TEST_TOOLS_NAMED]) + ".",
+        ))
+    return done()
 
 
 _ASCII_WORD = re.compile(r"[a-z0-9]+")

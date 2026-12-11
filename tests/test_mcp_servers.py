@@ -159,6 +159,118 @@ class TestTheFileInForce:
         assert not mcp_servers.SERVERS_PATH.exists() and mcp_servers.load() == ()
 
 
+class TestWrittenByThePage:
+    """The admin page's card writes the same file a hand edit does."""
+
+    ENTRY = {"url": "https://app-a.internal.test/mcp", "audience": "app-a"}
+
+    def test_what_is_written_reads_back_as_it_was(self, registry):
+        servers = mcp_servers.parse(FULL) + (
+            mcp_servers.entry("b-2", {
+                "url": "http://127.0.0.1:9000/mcp?x=1", "audience": "app b",
+                "title": 'He said "hi" \\ back', "description": "tab\there \x7f del 訂單",
+                "keywords": ["a,b", "é"], "timeout_s": 2.5,
+            }),
+        )
+        text = mcp_servers.dump(servers)
+        assert mcp_servers.parse(text) == servers
+        assert "\x7f" not in text                      # TOML refuses a raw DEL
+        assert text.startswith("#") and "comments are not kept" in text
+        # A key is written only where it says something.
+        assert "timeout_s = 20" in text and "timeout_s = 2.5" in text
+        assert mcp_servers.dump(mcp_servers.parse(MINIMAL)).count("=") == 3
+
+    def test_adding_creates_the_file_and_every_worker_reads_it(self, registry):
+        assert mcp_servers.load() == ()
+        added = mcp_servers.put("app-a", {**self.ENTRY, "enabled": False}, new=True)
+        assert added.enabled is False and registry.exists()
+        assert mcp_servers.load() == (added,) and mcp_servers.enabled() == ()
+        mcp_servers.put("app-b", {"url": "https://app-b.internal.test/mcp", "audience": "app-b"}, new=True)
+        assert [server.id for server in mcp_servers.load()] == ["app-a", "app-b"]   # the file's order
+        assert [path.name for path in registry.parent.iterdir()] == ["mcp_servers.toml"]   # no temp file left
+
+    def test_an_id_is_added_once(self, registry):
+        mcp_servers.put("app-a", dict(self.ENTRY), new=True)
+        before = registry.read_text(encoding="utf-8")
+        with pytest.raises(ValueError, match="already registered"):
+            mcp_servers.put("app-a", {"url": "https://other.internal.test/mcp", "audience": "other"}, new=True)
+        assert registry.read_text(encoding="utf-8") == before
+
+    def test_an_edit_keeps_the_switch_and_replaces_the_rest(self, registry):
+        mcp_servers.put("app-a", {**self.ENTRY, "enabled": False, "title": "Old", "roles": ["viewer"]}, new=True)
+        edited = mcp_servers.put("app-a", {"url": "https://new.internal.test/mcp", "audience": "app-a"}, new=False)
+        assert edited.enabled is False and edited.url == "https://new.internal.test/mcp"
+        assert edited.title == "" and edited.roles == ()     # what the form left empty is gone
+        assert mcp_servers.load() == (edited,)
+        with pytest.raises(ValueError, match="no server 'nope'"):
+            mcp_servers.put("nope", dict(self.ENTRY), new=False)
+
+    @pytest.mark.parametrize("server_id, raw, said", [
+        ("App_A", ENTRY, "id must be"),
+        ("gateway", ENTRY, "the gateway's own"),
+        ("app-a", {"url": "ftp://x/mcp", "audience": "app-a"}, "http:// or https://"),
+        ("app-a", {"url": "https://u:p@x.test/mcp", "audience": "app-a"}, "user or a password"),
+        ("app-a", {"url": "https://x.test/mcp", "audience": ""}, "'audience' is empty"),
+        ("app-a", {**ENTRY, "timeout_s": 0}, "timeout_s"),
+        ("app-a", {**ENTRY, "roels": ["viewer"]}, "unknown key"),
+    ])
+    def test_what_the_file_would_refuse_is_not_written(self, registry, server_id, raw, said):
+        with pytest.raises(ValueError, match=said):
+            mcp_servers.put(server_id, dict(raw), new=True)
+        assert not registry.exists()
+
+    def test_the_switch_and_removing(self, registry):
+        mcp_servers.put("app-a", {**self.ENTRY, "enabled": False, "title": "A"}, new=True)
+        mcp_servers.put("app-b", {"url": "https://app-b.internal.test/mcp", "audience": "app-b"}, new=True)
+        on = mcp_servers.set_enabled("app-a", True)
+        assert on.enabled is True and on.title == "A"
+        assert [server.id for server in mcp_servers.enabled()] == ["app-a", "app-b"]
+        assert mcp_servers.set_enabled("app-b", False).enabled is False
+        assert [server.id for server in mcp_servers.enabled()] == ["app-a"]
+        assert [server.id for server in mcp_servers.remove("app-a")] == ["app-b"]
+        assert mcp_servers.remove("app-b") == ()
+        # The last one removed leaves a file with no server, not a missing file.
+        assert registry.exists() and mcp_servers.load() == ()
+        for change in (lambda: mcp_servers.set_enabled("app-a", True), lambda: mcp_servers.remove("app-a")):
+            with pytest.raises(ValueError, match="no server 'app-a'"):
+                change()
+
+    def test_a_file_that_does_not_validate_is_never_overwritten(self, registry):
+        # A hand edit gone wrong: a worker may hold older servers, or none.
+        # Writing from those would replace the admin's half-done edit.
+        mcp_servers.put("app-a", dict(self.ENTRY), new=True)
+        assert len(mcp_servers.load()) == 1
+        broken = registry.read_text(encoding="utf-8") + "\n[servers.app-b]\nurl = \"https://app-b.internal.test/mcp\"\n"
+        _write(registry, broken, 5)
+        assert len(mcp_servers.load()) == 1 and mcp_servers.status()["error"]     # the last good stays in force
+        for change in (
+            lambda: mcp_servers.put("app-c", {"url": "https://c.internal.test/mcp", "audience": "c"}, new=True),
+            lambda: mcp_servers.put("app-a", dict(self.ENTRY), new=False),
+            lambda: mcp_servers.set_enabled("app-a", False),
+            lambda: mcp_servers.remove("app-a"),
+        ):
+            with pytest.raises(ValueError, match="does not validate.*Correct the file by hand"):
+                change()
+        assert registry.read_text(encoding="utf-8") == broken
+
+    def test_no_more_than_the_file_takes(self, registry):
+        many = tuple(
+            mcp_servers.entry(f"s{n}", {"url": f"https://s{n}.internal.test/mcp", "audience": f"s{n}"})
+            for n in range(mcp_servers.MAX_SERVERS)
+        )
+        mcp_servers.save(many)
+        with pytest.raises(ValueError, match="more than"):
+            mcp_servers.put("one-more", dict(self.ENTRY), new=True)
+        assert len(mcp_servers.read_file()) == mcp_servers.MAX_SERVERS
+
+    def test_a_directory_that_cannot_be_written_is_said_without_its_path(self, registry):
+        with patch.object(mcp_servers.tempfile, "mkstemp", side_effect=PermissionError(13, "denied", "/srv/secret/dir")):
+            with pytest.raises(ValueError) as refused:
+                mcp_servers.put("app-a", dict(self.ENTRY), new=True)
+        assert "PermissionError" in str(refused.value) and "/srv" not in str(refused.value)
+        assert not registry.exists()
+
+
 class TestWiring:
     ROOT = Path(__file__).resolve().parents[1]
 

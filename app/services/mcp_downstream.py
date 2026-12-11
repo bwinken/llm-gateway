@@ -307,6 +307,25 @@ async def _post(server: Server, token: str, payload: dict, timeout_s: float) -> 
     return result
 
 
+async def reach(server: Server) -> int:
+    """Whether the server's address answers: one ``GET`` that carries no
+    token and names nobody, of which only the status is read (a body might
+    be a stream that never ends). The status; raises ``Failure`` when there
+    was none. For an admin's *Test connection*; nothing is remembered."""
+    timeout = httpx.Timeout(CATALOG_TIMEOUT_S, connect=_CONNECT_TIMEOUT_S)
+
+    async def ask() -> int:
+        async with _http().stream("GET", server.url, headers={"Accept": "application/json"}, timeout=timeout) as resp:
+            return resp.status_code
+
+    try:
+        return await asyncio.wait_for(ask(), CATALOG_TIMEOUT_S)
+    except (asyncio.TimeoutError, httpx.TimeoutException) as exc:
+        raise Failure(TIMEOUT, type(exc).__name__) from None
+    except Exception as exc:
+        raise Failure(UNREACHABLE, type(exc).__name__) from None
+
+
 # ---------------------------------------------------------------------------
 # The exchanged tokens
 # ---------------------------------------------------------------------------

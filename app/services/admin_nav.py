@@ -87,6 +87,7 @@ SECTIONS: tuple[NavSection, ...] = (
     # Settings
     NavSection("settings", "weekly-reports", "Weekly reports", "mail usage guardrail schedule recipients langfuse 週報"),
     NavSection("settings", "site-links", "Site links", "support bot install guide url 連結"),
+    NavSection("settings", "mcp-servers", "MCP servers", "mcp gateway data source registry downstream test connection keycloak audience 資料來源 下游 測試連線"),
 )
 
 
