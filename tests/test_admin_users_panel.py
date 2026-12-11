@@ -238,6 +238,21 @@ class TestRows:
         assert "um-chip" not in _row(apps, "bot")
         assert "um-chip-waive" in _row(apps, "slowbot") and "um-chip-onbehalf" in _row(apps, "slowbot")
 
+    def test_acting_for_its_users_the_row_says_its_own_limit_and_access_are_not_in_force(self, client, db_session, admin_user):
+        """Its requests are the named users': the row must not read as if the
+        account's own $ limit and its Azure / AWS access decided anything."""
+        _user(db_session, "chat-app", is_service_account=True, acts_for_users=True, can_use_azure=True,
+              can_use_bedrock=True, concurrency_waived=False, daily_limit_usd=25, cloud_daily_limit_usd=7.5)
+        _user(db_session, "etl", is_service_account=True, can_use_azure=True, daily_limit_usd=25, cloud_daily_limit_usd=7.5)
+        apps = _panel(client, admin_user, kind="apps")
+        acting, own = _row(apps, "chat-app"), _row(apps, "etl")
+        assert "data-limit-idle" in acting and "each user's own" in acting.replace("&#39;", "'")
+        assert ">$25<" not in acting and "$7.5" not in acting
+        assert acting.count("um-chip-idle") == 3                     # Azure, AWS, Limited
+        assert "um-chip-onbehalf" in acting and "um-chip-onbehalf um-chip-idle" not in acting
+        assert "data-limit-idle" not in own and "um-chip-idle" not in own
+        assert "$25" in own and "$7.5" in own
+
     def test_apps_list_only_their_own_owners(self, client, db_session, admin_user, test_user):
         bot = _user(db_session, "app_bot", is_service_account=True)
         other_owner = _user(db_session, "carol")

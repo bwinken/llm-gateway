@@ -11,13 +11,18 @@
 {% from "_admin_macros.html" import format_token, money %}
 {% set u = d.user %}
 {% set is_apps = u.is_service_account %}
+{# A service account that acts for its users: every model request it sends is
+   the named user's, so its own limit, cloud cap, cloud access and concurrency
+   waiver are never read. Shown, kept, and not editable while that is so. #}
+{% set idle = is_apps and u.acts_for_users %}
+{% set IDLE_TIP = "Not in force while On behalf of users is on: every request is the named user's, so that user's own applies. Kept as it is, and in force again once the switch is turned off." %}
 
-{% macro toggle_form(action, path, granted, label, title_on, title_off) %}
+{% macro toggle_form(action, path, granted, label, title_on, title_off, idle=false) %}
 <form action="/admin/users/{{ u.id }}/{{ path }}" method="POST" data-action="{{ action }}"
-      data-granted="{{ 'true' if granted else 'false' }}">
-    <button type="submit" class="gw-btn gw-btn-ghost gw-grant gw-grant-{{ action }} text-xs px-2.5 py-1 {{ 'is-on' if granted }}"
-            aria-pressed="{{ 'true' if granted else 'false' }}"
-            title="{{ title_on if granted else title_off }}">{{ label }}</button>
+      data-granted="{{ 'true' if granted else 'false' }}"{{ ' data-ud-idle' if idle }}>
+    <button type="submit" class="gw-btn gw-btn-ghost gw-grant gw-grant-{{ action }} text-xs px-2.5 py-1 {{ 'is-on' if granted }} {{ 'is-idle' if idle }}"
+            aria-pressed="{{ 'true' if granted else 'false' }}"{{ ' disabled' if idle }}
+            title="{{ IDLE_TIP if idle else (title_on if granted else title_off) }}">{{ label }}</button>
 </form>
 {% endmacro %}
 {% set BACKEND = {'vllm': ('On-prem', 'rgb(var(--gw-ag))'), 'azure': ('Azure', 'rgb(var(--gw-av))'), 'bedrock': ('AWS', 'rgb(var(--gw-ao))')} %}
@@ -51,42 +56,50 @@
     {# ── Limits and access: what a table row used to carry ── #}
     <section class="ud-sec" data-ud-controls>
         <h3 class="ud-h">Limits and access</h3>
+        {% if idle %}
+        <div class="ud-idle-note" data-ud-not-in-force>
+            <strong>On behalf of users is on.</strong> Every request this account sends is the named user's: that user's
+            daily limit, cloud cap, Azure / AWS access and concurrency limit apply, and the user is billed. The greyed
+            fields below are this account's own and are <strong>not in force</strong>; they are kept and apply again
+            once the switch is turned off.
+        </div>
+        {% endif %}
         <div class="flex flex-wrap items-start gap-x-6 gap-y-2">
-            <form action="/admin/users/{{ u.id }}/limit" method="POST" data-action="limit">
-                <label class="ud-label" for="udLimit">Daily limit</label>
+            <form action="/admin/users/{{ u.id }}/limit" method="POST" data-action="limit"{{ ' data-ud-idle' if idle }}>
+                <label class="ud-label" for="udLimit">Daily limit{% if idle %} <span class="ud-idle-tag">not in force</span>{% endif %}</label>
                 <div class="flex items-center gap-1.5">
                     <span class="text-t4 text-sm">$</span>
                     <input id="udLimit" type="number" step="0.1" min="0" name="new_limit" value="{{ u.daily_limit_usd }}"
-                           data-autosave data-saved="{{ u.daily_limit_usd }}"
-                           title="Enter or leave the field to save; Esc to undo"
+                           data-autosave data-saved="{{ u.daily_limit_usd }}"{{ ' disabled' if idle }}
+                           title="{{ IDLE_TIP if idle else 'Enter or leave the field to save; Esc to undo' }}"
                            class="gw-input w-28 text-sm tabular-nums py-1 px-2">
                 </div>
             </form>
             {# Always rendered, hidden without cloud access: granting Azure / AWS
                in place has to be able to reveal it without a reload. #}
             <form action="/admin/users/{{ u.id }}/cloud-limit" method="POST" data-action="cloud-limit" data-cloud-form
-                  class="{{ '' if d.cloud else 'hidden' }}">
+                  class="{{ '' if d.cloud else 'hidden' }}"{{ ' data-ud-idle' if idle }}>
                 <label class="ud-label gw-tip gw-tip-wide" for="udCloudLimit"
-                       data-tip="This account's Azure + AWS daily cap. Empty = the default from Limits → Cloud Daily Limit; 0 = no cloud spend.">Cloud cap</label>
+                       data-tip="This account's Azure + AWS daily cap. Empty = the default from Limits → Cloud Daily Limit; 0 = no cloud spend.">Cloud cap{% if idle %} <span class="ud-idle-tag">not in force</span>{% endif %}</label>
                 <div class="flex items-center gap-1.5">
                     <span class="text-t4 text-sm">$</span>
                     <input id="udCloudLimit" type="number" step="0.1" min="0" name="new_cloud_limit"
                            value="{{ u.cloud_daily_limit_usd if u.cloud_daily_limit_usd is not none else '' }}"
                            data-autosave data-saved="{{ u.cloud_daily_limit_usd if u.cloud_daily_limit_usd is not none else '' }}"
-                           placeholder="{{ ('%g'|format(cloud_daily_limit)) ~ ' (default)' if cloud_daily_limit is not none else 'no cap' }}"
-                           title="Enter or leave the field to save; Esc to undo"
+                           placeholder="{{ ('%g'|format(cloud_daily_limit)) ~ ' (default)' if cloud_daily_limit is not none else 'no cap' }}"{{ ' disabled' if idle }}
+                           title="{{ IDLE_TIP if idle else 'Enter or leave the field to save; Esc to undo' }}"
                            class="gw-input w-36 text-sm tabular-nums py-1 px-2">
                 </div>
             </form>
         </div>
-        <div class="text-[11px] text-t4 mt-1">An amount saves when you press Enter or leave the field.</div>
+        {% if not idle %}<div class="text-[11px] text-t4 mt-1">An amount saves when you press Enter or leave the field.</div>{% endif %}
 
         <div class="ud-label mt-3">Switches <span class="normal-case font-normal tracking-normal">· lit when on, each asks before it changes</span></div>
         <div class="flex flex-wrap items-center gap-1.5">
-            {{ toggle_form('azure', 'toggle-azure', u.can_use_azure, 'Azure', 'Azure granted', 'No Azure access') }}
-            {{ toggle_form('bedrock', 'toggle-bedrock', u.can_use_bedrock, 'AWS', 'AWS Bedrock granted', 'No AWS Bedrock access') }}
+            {{ toggle_form('azure', 'toggle-azure', u.can_use_azure, 'Azure', 'Azure granted', 'No Azure access', idle) }}
+            {{ toggle_form('bedrock', 'toggle-bedrock', u.can_use_bedrock, 'AWS', 'AWS Bedrock granted', 'No AWS Bedrock access', idle) }}
             {{ toggle_form('waive', 'toggle-concurrency-waive', u.concurrency_waived, 'Waive',
-                           'Concurrency limit waived — click to apply it', 'Concurrency limit applies — click to waive') }}
+                           'Concurrency limit waived — click to apply it', 'Concurrency limit applies — click to waive', idle) }}
             {% if is_apps %}
             {# Acting for its users (X-On-Behalf-Of). The value is sent, not flipped: it decides whose budget is spent. #}
             <form action="/admin/users/{{ u.id }}/acts-for-users" method="POST" data-action="onbehalf"
@@ -156,8 +169,19 @@
         <h3 class="ud-h">Today</h3>
         <div class="flex items-baseline justify-between">
             <span class="text-2xl tabular-nums font-bold text-t1">{{ money(d.today.total_cost_usd) }}</span>
+            {% if idle %}
+            <span class="text-xs text-t4">its own requests · {{ d.today.total_requests }} requests</span>
+            {% else %}
             <span class="text-xs text-t4">of ${{ '%g'|format(u.daily_limit_usd) }} daily limit · {{ d.today.total_requests }} requests</span>
+            {% endif %}
         </div>
+        {% if idle %}
+        {# No bar against a limit that is not in force. #}
+        <div class="text-[11px] text-t4 mt-1" data-ud-today-idle>
+            What it sends for its users is on their accounts and counts against their limits, so nothing here is
+            measured against this account's own limit. The month's total sent for users is in the Service accounts table.
+        </div>
+        {% else %}
         {% set pct = d.limit_share if d.limit_share is not none else 100 %}
         <div class="ud-bar mt-2"><div style="width:{{ [pct, 100]|min }}%;background:{{ 'rgb(var(--gw-ar))' if pct >= 100 else 'rgb(var(--gw-aa))' if pct >= 80 else 'rgb(var(--gw-ag))' }}"></div></div>
         <div class="text-[11px] text-t4 mt-1">
@@ -171,6 +195,7 @@
             {% if d.cloud_limit is none %}· no cloud cap
             {% else %}of <span class="tabular-nums">${{ '%g'|format(d.cloud_limit) }}</span>{% if u.cloud_daily_limit_usd is none %} <span class="text-t4">(default)</span>{% endif %}{% endif %}
         </div>
+        {% endif %}
         {% endif %}
     </section>
 
