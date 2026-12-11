@@ -24,6 +24,7 @@
 <script>try { if (localStorage.getItem('gw-side') === 'rail') document.currentScript.parentNode.classList.add('gw-shell-rail'); } catch (e) {}</script>
 {% set tab_icons = {
     'overview': '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+    'status': '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
     'users': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
     'clients': '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9l2.5 2L7 13M12 13h4"/>',
     'security': '<path d="M12 3l8 3v5.5c0 4.7-3.4 8.4-8 9.5-4.6-1.1-8-4.8-8-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
@@ -45,7 +46,7 @@
         <kbd class="gw-pal-kbd">Ctrl K</kbd>
     </button>
     <nav id="adminTabs" class="gw-side-nav mt-2" role="tablist" aria-orientation="vertical">
-        {% for name, label in [('overview', 'Overview'), ('users', 'Users'), ('clients', 'Clients'), ('security', 'Security'), ('limits', 'Limits'), ('settings', 'Settings')] %}
+        {% for name, label in [('overview', 'Overview'), ('status', 'Status'), ('users', 'Users'), ('clients', 'Clients'), ('security', 'Security'), ('limits', 'Limits'), ('settings', 'Settings')] %}
         <div class="gw-side-group" data-side-group="{{ name }}">
             {% if on_admin_page %}
             <button type="button" class="gw-side-tab" data-tab="{{ name }}" role="tab">
@@ -59,6 +60,8 @@
                     {% if n_blocked %}<span class="gw-tab-count gw-tab-count-crit gw-tip" data-tip="Accounts that hit their daily limit today">{{ n_blocked }} blocked</span>
                     {% elif budget_pressure %}<span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Accounts above 90% of their daily limit">{{ budget_pressure|length }} near limit</span>
                     {% else %}<span class="gw-tab-count">{{ user_total + app_total }}</span>{% endif %}
+                {% elif name == 'status' and health is defined and health.attention %}
+                    <span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Rows on the Status tab that need a look, as the worker that drew this page sees them">{{ health.attention }} to look at</span>
                 {% elif name == 'clients' and client_rule_attention is defined and client_rule_attention %}
                     <span class="gw-tab-count gw-tab-count-warn gw-tip" data-tip="Client rules with accounts violating them in the last {{ client_rule_days }} days">{{ client_rule_attention|length }} violated</span>
                 {% elif name == 'security' and ip_allowlist is defined and ip_allowlist and ip_allowlist.mode != 'off' %}

@@ -33,7 +33,7 @@ from app.core.timeutil import local_month_start
 from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
-from app.routers.admin.security import _audit_rows, _guardrail_view, _ip_allowlist_view, _keycloak_view
+from app.routers.admin.security import _audit_rows, _guardrail_view, _ip_allowlist_view
 from app.routers.admin.settings import _weekly_reports_view
 from app.routers.admin.users import (
     DESCRIPTION_MAX,
@@ -49,6 +49,7 @@ from app.routers.admin.users import (
     _user_table,
 )
 from app.services import client_rules, client_settings, concurrency, guardrail, offboarding, overflow, unused_keys
+from app.services import system_status as status_view
 from app.services.stats import (
     get_budget_pressure,
     owners_to_review,
@@ -205,13 +206,15 @@ def admin_page(
         entry["since_label"] = _local_label(entry["since"])
         entry["key_last_used_label"] = _local_label(entry["key_last_used_at"])
 
-    # The gateway's connections to Keycloak, from what is already known here
-    # (settings, the leaver check's last result, this worker's own reads).
+    # The Status tab: everything the gateway depends on, from what is already
+    # known here (settings, the database's records, this worker's own view).
+    # It asks no downstream anything.
     try:
-        keycloak_status = _keycloak_view(leavers)
-    except Exception as exc:  # the card must not take the admin page down
-        logger.warning("Keycloak status view failed | error={}", type(exc).__name__)
-        keycloak_status = {"rows": [], "problems": [], "keycloak_sign_in": False}
+        health = status_view.build(session, leavers)
+    except Exception as exc:  # the tab must not take the admin page down
+        session.rollback()
+        logger.warning("Status view failed | error={}", type(exc).__name__)
+        health = status_view.empty()
 
     # API keys nobody has used for UNUSED_KEY_DAYS (the unused-key job).
     try:
@@ -291,7 +294,7 @@ def admin_page(
             "site_links": get_site_links(),
             "audit_recent": _audit_rows(session, limit=20),
             "guardrail": _guardrail_view(),
-            "keycloak_status": keycloak_status,
+            "health": health,
             "ip_allowlist": ip_allowlist_view,
             "weekly_reports": weekly_reports_view,
             "overflow": overflow_view,

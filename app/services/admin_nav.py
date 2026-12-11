@@ -29,6 +29,7 @@ from app.services import admin_guide
 
 TABS: tuple[tuple[str, str], ...] = (
     ("overview", "Overview"),
+    ("status", "Status"),
     ("users", "Users"),
     ("clients", "Clients"),
     ("security", "Security"),
@@ -54,6 +55,14 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("overview", "ov-departments", "Department usage", "org code department bu 部門", fold=False),
     NavSection("overview", "ov-cache", "Prompt cache by model", "cache hit rate read write prefix cache kv 快取 命中率", fold=False),
     NavSection("overview", "ov-export", "Export usage report", "xlsx csv download backend costs billing 匯出 報表", fold=False),
+    # Status: what the gateway depends on, read-only (app/services/system_status.py)
+    NavSection("status", "status-summary", "Status at a glance", "health what is wrong broken down disconnected 狀態 健康 斷線 異常", fold=False),
+    NavSection("status", "status-servers", "On-prem servers", "vllm gpu server up down health check queue waiting 地端 伺服器"),
+    NavSection("status", "status-cloud", "Cloud backends", "azure openai aws bedrock last request failed 雲端 後端"),
+    NavSection("status", "status-database", "Database", "postgresql pool connections migration alembic schema 資料庫"),
+    NavSection("status", "status-jobs", "Background jobs", "scheduled job rollup anomaly scan retention mail weekly reports last run failed 排程 背景工作"),
+    NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrail config.toml client_settings prometheus metrics 外部服務"),
+    NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup token exchange mcp api tokens 連線 登入"),
     # Users
     NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),
     NavSection("users", "user-management", "Accounts", "users service accounts api key daily limit search bulk 帳號 使用者 額度", fold=False),
@@ -66,7 +75,6 @@ SECTIONS: tuple[NavSection, ...] = (
     # Security
     NavSection("security", "ip-allowlist", "IP allowlist", "address cidr rule monitor enforce 白名單"),
     NavSection("security", "guardrail", "Guardrail", "qwen3guard screening unsafe block monitor categories 防護"),
-    NavSection("security", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup token exchange mcp api tokens status 連線 狀態 登入"),
     NavSection("security", "auditLogCard", "Audit log", "trail changes who csv 稽核"),
     # Limits
     NavSection("limits", "limits-summary", "In force now", "current limits summary 目前生效", fold=False),

@@ -19,6 +19,7 @@ import asyncio
 import contextvars
 import dataclasses
 import os
+import time
 from decimal import Decimal
 from typing import Any
 
@@ -275,6 +276,64 @@ def _error_text(error: Any) -> str:
     return text[:500]
 
 
+# ---------------------------------------------------------------------------
+# How each backend's last requests went, as this worker saw them
+# ---------------------------------------------------------------------------
+# For the admin's Status tab (``outcomes``): per backend, when the last
+# request was served and the last one that failed, with what kind of failure.
+# In memory and per worker: a failed request is not in ``usage_logs``, and
+# nothing is written for this. Each value is replaced as a whole.
+
+BACKENDS: tuple[str, ...] = ("vllm", "azure", "bedrock")
+_served_at: dict[str, float] = {}                    # backend -> time.monotonic()
+_failed: dict[str, tuple[float, int, str]] = {}      # backend -> (monotonic, status, kind)
+
+
+def _note_served(backend: str) -> None:
+    try:
+        if backend in BACKENDS:
+            _served_at[backend] = time.monotonic()
+    except Exception:
+        pass
+
+
+def _note_failed(backend: str, status_code: int, error: Any) -> None:
+    """``error`` is the exception or the downstream's error text: only an
+    exception's type is kept, never a text (it may quote a host or a body)."""
+    try:
+        if backend in BACKENDS:
+            kind = type(error).__name__ if isinstance(error, BaseException) else ""
+            _failed[backend] = (time.monotonic(), int(status_code or 0), kind)
+    except Exception:
+        pass
+
+
+def outcomes() -> dict[str, dict[str, Any]]:
+    """Per backend, for the admin page: ``served_s_ago`` (None: none served
+    by this worker yet), and while the newest request is one that failed,
+    ``failed_s_ago``, ``status`` (what the client was answered) and ``kind``
+    (the exception's type; "" when the downstream answered with an error).
+    Reads what is here; never raises."""
+    out: dict[str, dict[str, Any]] = {}
+    now = time.monotonic()
+    for backend in BACKENDS:
+        served, failed = _served_at.get(backend), _failed.get(backend)
+        row: dict[str, Any] = {
+            "served_s_ago": None if served is None else max(0.0, now - served),
+            "failed_s_ago": None, "status": 0, "kind": "",
+        }
+        if failed is not None and (served is None or failed[0] > served):
+            row.update(failed_s_ago=max(0.0, now - failed[0]), status=failed[1], kind=failed[2])
+        out[backend] = row
+    return out
+
+
+def reset_outcomes() -> None:
+    """Forget them (tests)."""
+    _served_at.clear()
+    _failed.clear()
+
+
 def _log_error(
     user: User,
     body: Any,
@@ -307,6 +366,7 @@ def _log_error(
     )
     # Prometheus (no-op unless METRICS_ENABLED; never raises).
     metrics.observe_error(endpoint, backend, model, status_code)
+    _note_failed(backend, status_code, error)
     try:
         if get_langfuse() is None:
             return
@@ -504,6 +564,7 @@ def _log_usage(
     generation only when LANGFUSE_CAPTURE_IO is on (Phase 2); input is read
     from the request-meta contextvar set by the forward_* function.
     """
+    _note_served(backend)
     if route is None:
         route = MODEL_ROUTING.get(model, {})
     breakdown = _calc_cost_breakdown(

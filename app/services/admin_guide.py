@@ -696,18 +696,56 @@ SECTIONS: tuple[Section, ...] = (
         ),
     ),
     Section(
-        id="keycloak",
-        title="Keycloak connections",
-        where="Security → Keycloak Connections",
-        href="/admin#security",
+        id="status",
+        title="Status tab",
+        where="Status",
+        href="/admin#status",
         intro=(
-            "The gateway talks to Keycloak in several places, each switched on by itself in .env. "
-            "The card shows them together; it changes nothing."
+            "Everything the gateway depends on, and whether each looks right: the on-prem servers, the cloud "
+            "backends, the database, the background jobs, the outside services and Keycloak. It changes nothing."
         ),
         entries=(
             Entry(
+                id="status-tab",
+                name="What the Status tab can and cannot tell",
+                keys=("scheduled_jobs", "usage_rollup_state", "usage_logs (today)", "client_mail_log", ".env", "config.toml"),
+                default="read-only",
+                what=(
+                    "One card per kind of dependency and one row per thing, each with a state: OK (working, as "
+                    "far as the gateway has seen), to look at, on but not seen working yet, or off. The row says "
+                    "what is known and where the proof from end to end is: a Test connection button, a test "
+                    "mail, a script. The first card sums the others up, and the tab's badge counts the rows to look at."
+                ),
+                why=(
+                    "What can break was spread over the startup log, the job records and each feature's own "
+                    "card, and a downstream that stopped answering showed only as failed requests. Here it is in "
+                    "one place, and what does not depend on the worker is also listed under Needs attention."
+                ),
+                tradeoffs=(
+                    "Opening the page probes nothing: no server is called, no sign-in tried, no mail sent. A "
+                    "probe at every page load would be one more thing a slow downstream can hold up, and would "
+                    "spend money on the cloud backends. The price is that something nothing has used yet says "
+                    "so instead of \"working\".",
+                    "Three kinds of knowledge are behind a row. The settings; the database's records (the jobs' "
+                    "last runs, the rollup's progress, today's served requests, the mail log), which are the same "
+                    "on every worker; and what the worker that drew the page has seen itself (its health check, "
+                    "its last request to a backend, its last guard call, its Keycloak reads). For the last kind, "
+                    "reload to ask another worker.",
+                    "Needs attention gets only what is the same on every worker: a job that failed or stopped "
+                    "running, a rollup days behind, a schema that does not match the code, mail failing several "
+                    "times in a row, a setting that cannot work. What one worker saw stays on this tab, or the "
+                    "strip would change with whichever worker answered.",
+                    "A cloud backend is not health-checked. A request it refused (a 4xx: a limit, the request "
+                    "itself) is shown as answered; only a connection that failed or a 5xx is a backend to look at.",
+                    "Langfuse is shown as on but not verified: records are sent in the background and a failed "
+                    "one is in the gateway's log only.",
+                    "A background job is called not running when it has not started for three times its "
+                    "interval (and at least 15 minutes more than it): the job loops look for work about once a minute.",
+                ),
+            ),
+            Entry(
                 id="keycloak-connections",
-                name="What the card can and cannot tell",
+                name="What the Keycloak connections card can and cannot tell",
                 keys=(
                     "SSO_PROVIDER (.env)", "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
                     "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)", "MCP_GATEWAY_ENABLED (.env)",

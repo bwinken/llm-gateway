@@ -208,7 +208,7 @@ class TestTabs:
 
     def test_each_admin_card_is_on_the_tab_it_belongs_to(self, client, admin_user):
         body = client.get("/admin", headers=web_auth_header(sub=admin_user.username, scopes=["admin"])).text
-        starts = {name: body.index(f'data-panel="{name}"') for name in ("overview", "users", "clients", "security", "limits", "settings")}
+        starts = {name: body.index(f'data-panel="{name}"') for name in ("overview", "status", "users", "clients", "security", "limits", "settings")}
         order = sorted(starts, key=starts.get)
         end = body.index("gwSideNav('adminTabs', 'adminTab'")
 
@@ -218,6 +218,11 @@ class TestTabs:
             return [name for name in order if starts[name] < at][-1]
 
         assert panel_of("User Management") == "users" and panel_of('id="create-app"') == "users"
+        for card in (
+            'id="status-summary"', 'id="status-servers"', 'id="status-cloud"', 'id="status-database"', 'id="status-jobs"',
+            'id="status-services"', 'id="keycloak-status"',
+        ):
+            assert panel_of(card) == "status", card
         for card in ('id="client-rules"', 'id="model-changes"', 'id="client-setup"', 'id="client-installs"'):
             assert panel_of(card) == "clients", card
         for card in ('id="ip-allowlist"', ">Guardrail</h2>", ">Audit Log</h2>"):

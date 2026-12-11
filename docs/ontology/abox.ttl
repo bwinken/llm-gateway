@@ -1826,6 +1826,11 @@ gw:mod.app.services.stats a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/stats.py" ;
     rdfs:label "app/services/stats.py" .
 
+gw:mod.app.services.system_status a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/system_status.py" ;
+    rdfs:label "app/services/system_status.py" .
+
 gw:mod.app.services.unused_keys a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/unused_keys.py" ;

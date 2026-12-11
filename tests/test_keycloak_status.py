@@ -1,4 +1,4 @@
-"""The admin's *Keycloak connections* card (``admin.security._keycloak_view``)
+"""The admin's *Keycloak connections* card (``system_status.keycloak_card``, on the *Status* tab)
 and the three things a worker remembers for it: its signing keys
 (``keycloak.keys_status``), its last on-behalf lookup
 (``on_behalf_lookup.status``) and its last token exchange
@@ -70,9 +70,12 @@ def _directory(env) -> None:
 
 
 def _view(leavers: dict | None = None) -> dict:
-    from app.routers.admin.security import _keycloak_view
+    """The card, with ``problems``: what its rows send to *Needs attention*."""
+    from app.services import system_status
 
-    return _keycloak_view(leavers)
+    view = system_status.keycloak_card(None, leavers)
+    view["problems"] = [problem for row in view["rows"] for problem in row["problems"]]
+    return view
 
 
 def _row(view: dict, row_id: str) -> dict:
@@ -348,16 +351,16 @@ class TestView:
 
 def _card(body: str) -> str:
     start = body.index('id="keycloak-status"')
-    return body[start:body.index('id="auditLogCard"')]
+    return body[start:body.index('data-panel="users"')]
 
 
 class TestPage:
-    def test_the_card_is_on_the_security_tab_with_a_row_per_connection(self, client, admin_user):
+    def test_the_card_is_on_the_status_tab_with_a_row_per_connection(self, client, admin_user):
         body = client.get("/admin", headers=_admin()).text
-        assert body.index('data-panel="security"') < body.index('id="keycloak-status"') < body.index('data-panel="limits"')
+        assert body.index('data-panel="status"') < body.index('id="keycloak-status"') < body.index('data-panel="users"')
         card = _card(body)
         for row_id in ("sign-in", "directory", "lookup", "api-tokens", "mcp"):
-            assert f'data-keycloak-row="{row_id}" data-state="off"' in card
+            assert f'data-status-row="{row_id}" data-state="off"' in card
         assert "/admin/guide#keycloak-connections" in card
         # Every row names the script that proves it from end to end.
         assert card.count("uv run python scripts/") == 5
@@ -368,16 +371,16 @@ class TestPage:
 
     def test_nothing_wrong_adds_nothing_to_needs_attention(self, client, admin_user):
         body = client.get("/admin", headers=_admin()).text
-        assert 'id="keycloakAttention"' not in body and "Keycloak setting" not in body
+        assert 'id="statusAttention"' not in body and "system status item" not in body
 
     def test_a_setting_that_cannot_work_is_under_needs_attention(self, client, admin_user, env):
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")   # sign-in is AuthCenter
         body = client.get("/admin", headers=_admin()).text
         strip = body[body.index('id="adminAttention"'):body.index('data-panel="overview"')]
-        assert "1 Keycloak setting to fix" in strip and 'id="keycloakAttention"' in strip
+        assert "1 system status item" in strip and 'id="statusAttention"' in strip
         assert "On-behalf lookup is on but cannot work: sign-in is not Keycloak (SSO_PROVIDER)" in strip
         assert "gwAdminReveal(&#39;keycloak-status&#39;)" in strip or "gwAdminReveal('keycloak-status')" in strip
-        assert 'data-keycloak-row="lookup" data-state="attention"' in _card(body)
+        assert 'data-status-row="lookup" data-state="attention"' in _card(body)
 
     def test_opening_the_page_asks_keycloak_nothing(self, client, admin_user, env):
         _keycloak_sign_in(env)
@@ -398,15 +401,25 @@ class TestPage:
             resp = client.get("/admin", headers=_admin())
         assert resp.status_code == 200
         card = _card(resp.text)
-        assert 'data-keycloak-row="sign-in" data-state="idle"' in card
-        assert 'data-keycloak-row="api-tokens" data-state="ok"' in card
-        assert 'data-keycloak-row="mcp" data-state="idle"' in card
+        assert 'data-status-row="sign-in" data-state="idle"' in card
+        assert 'data-status-row="api-tokens" data-state="ok"' in card
+        assert 'data-status-row="mcp" data-state="idle"' in card
         assert DIRECTORY_SECRET not in resp.text and GATEWAY_SECRET not in resp.text
 
     def test_a_card_that_cannot_be_read_does_not_take_the_page_down(self, client, admin_user):
-        with patch("app.routers.admin.page._keycloak_view", side_effect=RuntimeError("boom")):
+        from app.services import system_status
+
+        def boom(session, leavers):
+            raise RuntimeError("boom")
+
+        cards = tuple((card_id, title, boom if card_id == "keycloak-status" else build)
+                      for card_id, title, build in system_status.CARDS)
+        with patch.object(system_status, "CARDS", cards):
             resp = client.get("/admin", headers=_admin())
-        assert resp.status_code == 200 and "The connections could not be read" in _card(resp.text)
+        assert resp.status_code == 200
+        assert "This card could not be read (RuntimeError)" in _card(resp.text) and "boom" not in _card(resp.text)
+        # The other cards are still there.
+        assert 'data-status-row="db-connection"' in resp.text
 
     def test_what_a_client_or_keycloak_sent_is_escaped(self, client, admin_user, env):
         _keycloak_sign_in(env)
