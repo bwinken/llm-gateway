@@ -29,6 +29,12 @@ rest 1. A page others cite (a module, function, test or doc section named in bac
 from another file) is raised a little, as links raise a page on the web: by 10 % of the logarithm
 of the pages that cite it.
 
+The rules, the code and the tests are in English. A query in Chinese (or any query that finds
+a concept and nothing else) is also searched by the English names of the concepts it finds best,
+and the names the code gives them (a table or column, a setting, a route): 雲端預算 reaches the
+cloud cap's rules, code and tests in one call, each marked "(via Cloud cap)". Those names are the
+ontology's own words, not a list of synonyms.
+
 What makes this work is the text, as with a web page's title and description: a module's
 docstring, a section's heading, a test's name, a concept's labels. A search that does not find
 what it should is fixed there (a better first line, a heading that says it, a skos:altLabel),
@@ -58,6 +64,10 @@ FIELDS = {"title": 4.0, "where": 2.0, "summary": 1.5, "body": 1.0}
 KINDS = ("concept", "doc", "rule", "code", "test")
 OVERVIEW = {"concept": 2, "doc": 3, "rule": 3, "code": 4, "test": 3}
 CITED_BOOST = 0.10
+# A query in Chinese (or one that finds only concepts) is also searched by the English names of
+# the concepts it finds best: up to BRIDGE_CONCEPTS of them, each within BRIDGE_FLOOR of the best,
+# their results weighed by BRIDGE times the concept's share of the best concept's score.
+BRIDGE, BRIDGE_CONCEPTS, BRIDGE_FLOOR = 0.8, 2, 0.5
 # The overview leaves out a result under KIND_FLOOR of the best of its kind, and a kind whose best
 # is under GLOBAL_FLOOR of the best of all: scores of different kinds are not on one scale (a rule's
 # title is a sentence that says it), so one share of the overall best would empty whole kinds.
@@ -91,6 +101,7 @@ class Page:
     cites: set = field(default_factory=set)  # what it refers to, as written
     section: str = ""
     group: str = ""  # passages of one section share it: a result list shows the best of them
+    bridge: str = ""  # a concept's English name and the names the code gives it (table, setting, route)
 
     @property
     def key(self) -> str:
@@ -414,6 +425,7 @@ def concept_pages(lang: str = "en") -> list[Page]:
                     where, line = _rel(p), hit
                     break
             en, zh = ontology._label(graph, s, "en"), ontology._label(graph, s, "zh-TW")
+            bridge = " ".join([en, *(str(o) for p in (gw.storedIn, gw.setting, gw.route) for o in graph.objects(s, p))])
             said = [(line, t) for prop in (RDFS.comment, gw.caution, gw.rationale)
                     for t in ontology._said(graph, s, prop, lang) + ontology._said(graph, s, prop, "en")]
             pages.append(Page(
@@ -424,7 +436,7 @@ def concept_pages(lang: str = "en") -> list[Page]:
                     "summary": " ".join(map(str, graph.objects(s, RDFS.comment))),
                     "body": " ".join(str(o) for p in (gw.caution, gw.rationale) for o in graph.objects(s, p)),
                 },
-                lines=list(dict.fromkeys(said)), names={f"gw:{local}"}, section=kind))
+                lines=list(dict.fromkeys(said)), names={f"gw:{local}"}, section=kind, bridge=bridge))
     return pages
 
 
@@ -436,6 +448,8 @@ class Found:
     page: Page
     fields: list
     cited_by: int
+    via: str = ""     # the concept it was found through, when it was (see Search.bridges)
+    query: str = ""   # the words it was found by: the query, or the concept's English names
 
 
 class Search:
@@ -475,16 +489,41 @@ class Search:
                             counts[module].add(page.path)
         return {k: len(v) for k, v in counts.items()}
 
-    def search(self, query: str, kinds=KINDS) -> list[Found]:
+    def _ranked(self, query: str, kinds) -> list[Found]:
         import math
 
         out = []
         for score, key, fields in self.index.search(query, keep=lambda k: self.pages[k].kind in kinds
                                                     or (self.pages[k].kind == "relation" and "concept" in kinds)):
             cited = self.cited_by.get(key, 0)
-            out.append(Found(score * (1 + CITED_BOOST * math.log1p(cited)), self.pages[key], fields, cited))
-        out.sort(key=lambda f: (-f.score, f.page.path, f.page.line))
+            out.append(Found(score * (1 + CITED_BOOST * math.log1p(cited)), self.pages[key], fields, cited, query=query))
         return out
+
+    def bridges(self, query: str) -> list[tuple[Page, float]]:
+        """The concepts a query reaches the rest through, each with the weight its results get.
+
+        The rules, the code and the tests are written in English, so Chinese words find a
+        concept (its Chinese labels and text) and little else. The concept's English name and
+        the names the code gives it (its table or column, setting, route) are then searched
+        too: words the ontology already holds, not a list of synonyms. The same happens to any
+        query that finds a concept and nothing else."""
+        concepts = [f for f in self._ranked(query, ("concept",)) if f.page.kind == "concept" and f.page.bridge]
+        if not concepts:
+            return []
+        if not bm25f.CJK.search(query) and self._ranked(query, tuple(k for k in KINDS if k != "concept")):
+            return []
+        best = concepts[0].score
+        return [(f.page, BRIDGE * f.score / best) for f in concepts[:BRIDGE_CONCEPTS] if f.score >= best * BRIDGE_FLOOR]
+
+    def search(self, query: str, kinds=KINDS) -> list[Found]:
+        found = {f.page.key: f for f in self._ranked(query, kinds)}
+        others = tuple(k for k in kinds if k != "concept")
+        for concept, weight in self.bridges(query) if others else ():
+            for f in self._ranked(concept.bridge, others):
+                f.score, f.via = f.score * weight, concept.title
+                if f.page.key not in found or found[f.page.key].score < f.score:
+                    found[f.page.key] = f
+        return sorted(found.values(), key=lambda f: (-f.score, f.page.path, f.page.line))
 
     def snippet(self, query: str, page: Page, width: int = 200) -> tuple[int, str]:
         """The line of the page that holds most of the words, cut around the first of them."""
@@ -528,6 +567,9 @@ def render(search: Search, query: str, groups) -> str:
     import textwrap
 
     lines = [f"== search: {query} =="]
+    via = list(dict.fromkeys(f.via for _, found in groups for f in found if f.via))
+    if via:
+        lines.append(f"  also searched in English through the concept{'s' if len(via) > 1 else ''}: " + "; ".join(via))
     if not groups:
         lines.append("  nothing in the repository says that: try other words, or English and Chinese both")
         return "\n".join(lines) + "\n"
@@ -535,8 +577,9 @@ def render(search: Search, query: str, groups) -> str:
         lines.append(kind)
         for rank, f in enumerate(found, 1):
             title = f.page.title if len(f.page.title) <= 100 else f.page.title[:99].rstrip() + "…"
-            lines.append(f"  {rank}. {_location(f.page)}  {title}")
-            at, text = search.snippet(query, f.page)
+            through = f"  (via {f.via.split(' · ')[0]})" if f.via else ""
+            lines.append(f"  {rank}. {_location(f.page)}  {title}{through}")
+            at, text = search.snippet(f.query or query, f.page)
             if text.startswith(f.page.title.rstrip("…")):
                 text = text[len(f.page.title.rstrip("…")):].strip()
             mark = f"L{at}: " if f.page.end > f.page.line and text else ""
@@ -553,10 +596,11 @@ def as_json(search: Search, query: str, groups) -> str:
     out = []
     for kind, found in groups:
         for f in found:
-            at, text = search.snippet(query, f.page)
+            at, text = search.snippet(f.query or query, f.page)
             out.append({"kind": kind, "title": f.page.title, "path": f.page.path, "line": f.page.line,
                         "end_line": f.page.end, "section": f.page.section, "score": round(f.score, 4),
-                        "found_in": f.fields, "cited_by": f.cited_by, "snippet": text, "snippet_line": at})
+                        "found_in": f.fields, "cited_by": f.cited_by, "snippet": text, "snippet_line": at,
+                        **({"via": f.via} if f.via else {})})
     return json.dumps({"query": query, "results": out}, ensure_ascii=False, indent=1) + "\n"
 
 
