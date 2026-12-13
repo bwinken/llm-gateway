@@ -25,7 +25,10 @@ gw:ModelAlias a owl:Class ;
     gw:doc "docs/architecture.md#unified-v1-dispatch" ;
     gw:test "tests/test_models_endpoint.py" , "tests/test_model_order.py" ;
     gw:caution "Two lists, two switches: list_in_api decides GET /v1/models, hidden decides the pages. Neither refuses a request; an unknown alias falls back instead of a 404."@en ,
-               "兩份清單各有開關：list_in_api 管 GET /v1/models，hidden 管網頁。兩者都不會拒絕請求；不認得的名稱會改用替代模型，不回 404。"@zh-TW .
+               "兩份清單各有開關：list_in_api 管 GET /v1/models，hidden 管網頁。兩者都不會拒絕請求；不認得的名稱會改用替代模型，不回 404。"@zh-TW ;
+    gw:rationale "One base URL dispatches to a backend by the alias a request names, so an alias in two sections would make that dispatch ambiguous; startup refuses it. An unknown alias falls back instead of a 404 by the gateway's standing leniency toward unknown aliases. Hiding a model was meant for the pages, not for programmatic access, and since what a client's model picker is offered and what the pages show are two lists that had one switch, each got its own."@en ,
+                 "同一個 base URL 依請求指定的 alias 決定送往哪個 backend，alias 若同時出現在兩個區段，分派就不確定，所以啟動時直接拒絕。未知的 alias 會 fallback 而不是回 404，這是 gateway 對未知 alias 一向寬鬆的作法。隱藏模型的本意是不在頁面上顯示，不是擋掉程式存取；而 client 的模型選單拿到的清單和頁面顯示的清單是兩份，原本共用一個開關，後來各有各的開關。"@zh-TW ;
+    gw:history "#36" , "#170" , "3381d22" .
 
 gw:Backend a owl:Class ;
     rdfs:label "Backend"@en , "後端"@zh-TW ;
@@ -40,7 +43,10 @@ gw:Backend a owl:Class ;
     gw:test "tests/test_unified_dispatch.py" , "tests/test_service_layering.py" ;
     gw:caution "The URL prefix is /aws, everything else (config, flags, the backend tag) says bedrock; the stored value for on-prem is vllm, not local."@en ,
                "網址前綴是 /aws，其他地方（設定、欄位、backend 值）都叫 bedrock；地端存的值是 vllm，不是 local。"@zh-TW ;
-    gw:notToConfuseWith gw:CloudAccess , gw:ConcurrencyPool .
+    gw:notToConfuseWith gw:CloudAccess , gw:ConcurrencyPool ;
+    gw:rationale "Usage rows were tagged with the backend that served them so that cloud spend could be told apart from on-prem spend and each account's cost attributed and charged back per downstream. When Bedrock was added as the third backend, the naming was split on purpose: the URL prefix users see is /aws, and everything internal says bedrock."@en ,
+                 "usage row 標上實際服務的 backend，是為了把雲端花費和地端花費分開，並能依下游把每個帳號的費用歸屬、分攤回去。加入 Bedrock 作為第三個 backend 時，命名刻意分成兩套：使用者看到的 URL prefix 是 /aws，內部一律叫 bedrock。"@zh-TW ;
+    gw:history "#79" , "12fbd8b" , "ce4a8c9" .
 
 gw:FormatAdapter a owl:Class ;
     rdfs:label "Format adapter"@en , "格式轉換"@zh-TW ;
@@ -53,7 +59,10 @@ gw:FormatAdapter a owl:Class ;
     gw:test "tests/test_messages.py" , "tests/test_responses_adapter.py" ;
     gw:caution "System messages appear only at index 0: a system or developer entry in the middle of a conversation is merged into the adjacent user turn as <system-reminder> text, never hoisted (that would break prefix caching). Thinking history replayed downstream carries both reasoning and reasoning_content."@en ,
                "system 訊息只會出現在第 0 則：對話中間的 system / developer 訊息會以 <system-reminder> 文字併入相鄰的 user 回合，不會往前提（那會破壞 prefix cache）。往下游重播的 thinking 歷史同時帶 reasoning 和 reasoning_content。"@zh-TW ;
-    gw:notToConfuseWith gw:Backend .
+    gw:notToConfuseWith gw:Backend ;
+    gw:rationale "The first adapter let clients that speak Anthropic Messages be served by vLLM servers that take OpenAI chat. Each cloud backend was then put on a single API so one code path serves every model: Azure on Responses because newer deployments accept nothing else, Bedrock on Converse so every model family shares one path. The translation is internal so the public surface did not change, and the Messages path chains through OpenAI chat so the existing Anthropic translator stays untouched."@en ,
+                 "第一個 adapter 是為了讓講 Anthropic Messages 的 client 可以由只吃 OpenAI chat 的 vLLM server 服務。之後每個雲端 backend 都收斂到單一 API，讓一條程式路徑服務所有模型：Azure 走 Responses，因為較新的 deployment 只接受它；Bedrock 走 Converse，讓各家模型共用一條路徑。轉換只在內部做，對外的介面不變；Messages 路徑經由 OpenAI chat 串接，原有的 Anthropic translator 不必改。"@zh-TW ;
+    gw:history "#26" , "#62" , "ce4a8c9" .
 
 gw:CloudAccess a owl:Class ;
     rdfs:label "Cloud access"@en , "雲端權限"@zh-TW ;
@@ -68,7 +77,10 @@ gw:CloudAccess a owl:Class ;
     gw:test "tests/test_status_usage.py" ;
     gw:caution "Who may pick a cloud model, not who serves a request. A cloud alias asked for without access is served on-prem, silently."@en ,
                "代表「能不能選雲端模型」，不是「誰服務這個請求」。沒有權限卻指定雲端模型，會默默改由地端服務。"@zh-TW ;
-    gw:notToConfuseWith gw:Tier , gw:ConcurrencyPool .
+    gw:notToConfuseWith gw:Tier , gw:ConcurrencyPool ;
+    gw:rationale "An account without access that asks for a cloud alias is served on-prem silently, in line with the gateway's leniency toward unknown aliases and so that a 404 does not reveal that the cloud backend exists. The stored admin flag used to bypass the access flags; that ended when AuthCenter's admin scope became the only admin right. The ontology names cloud access apart from tier because the word tier had meant both."@en ,
+                 "沒有權限的帳號指定雲端 alias 時，會被默默改由地端服務，這和 gateway 對未知 alias 一向寬鬆的做法一致，也避免 404 透露出雲端後端的存在。資料庫裡的 admin 欄位原本可以略過這些權限旗標，在 AuthCenter 的 admin scope 成為唯一的管理員權限後就不再如此。ontology 把雲端權限和 tier 分開命名，是因為 tier 這個詞曾經同時指這兩件事。"@zh-TW ;
+    gw:history "#150" , "#186" , "3381d22" .
 
 gw:Tier a owl:Class ;
     rdfs:label "Tier"@en , "層級"@zh-TW ;
@@ -82,7 +94,10 @@ gw:Tier a owl:Class ;
     gw:test "tests/test_status_usage.py" ;
     gw:caution "A layer, not an account's access: every account reads everyone, and an account with both reads all four. Model changes use three layers (everyone, azure, aws)."@en ,
                "是一層設定值，不是帳號的權限：每個帳號都會讀 everyone，兩者都有的帳號四層都讀。模型汰換只用三層（everyone、azure、aws）。"@zh-TW ;
-    gw:notToConfuseWith gw:ConcurrencyPool .
+    gw:notToConfuseWith gw:ConcurrencyPool ;
+    gw:rationale "The right client settings differ by what an account may use, so a value an admin writes has a base for everyone and what Azure and AWS accounts get on top. Client setup took the same layers for its defaults and options, adding one for accounts with both. The ontology keeps the word tier for the layer only, because it had also been used for the account's cloud access."@en ,
+                 "正確的 client 設定值會隨帳號能用什麼而不同，所以 admin 寫的值分成給所有人的基本值，以及 Azure、AWS 帳號另外疊上去的部分。Client setup 的 default 和 options 沿用同樣的分層，並多一層給兩者都有的帳號。ontology 把 tier 這個詞只留給「層」，因為它原本也被拿來指帳號的雲端權限。"@zh-TW ;
+    gw:history "#152" , "#186" , "308b63f" .
 
 gw:ModelSubstitution a owl:Class ;
     rdfs:label "Model substitution"@en , "換一個模型"@zh-TW ;
@@ -105,7 +120,10 @@ gw:StandIn a owl:Class ;
     gw:test "tests/test_model_fallback.py" , "tests/test_failover.py" ;
     gw:caution "The pages name the same stand-in through model_catalog.fallback_target: never a guess of their own."@en ,
                "網頁顯示的替代模型也經過 model_catalog.fallback_target，不能自己猜。"@zh-TW ;
-    gw:notToConfuseWith gw:PeakOverflow , gw:RateLimitFallback , gw:CloudBudgetFallback .
+    gw:notToConfuseWith gw:PeakOverflow , gw:RateLimitFallback , gw:CloudBudgetFallback ;
+    gw:rationale "Health-aware fallback was part of the first commit, and the gateway's stance has been to be liberal with model names: a name it does not have is served by another model, not answered with an error. The choice was later moved into one function shared by the router and the pages, so a page that names where a down model's requests go cannot disagree with the router."@en ,
+                 "依健康狀態 fallback 從第一個 commit 就有，gateway 對模型名稱一向寬鬆：沒有的名稱會由另一個模型服務，而不是回錯誤。後來把這個選擇收進 router 和頁面共用的同一個函式，頁面說某個掛掉的模型的請求會去哪裡時，就不會和 router 實際做的不一致。"@zh-TW ;
+    gw:history "#157" , "3381d22" , "cd81f97" .
 
 gw:PeakOverflow a owl:Class ;
     rdfs:subClassOf gw:ModelSubstitution ,
@@ -122,7 +140,10 @@ gw:PeakOverflow a owl:Class ;
     gw:test "tests/test_overflow.py" ;
     gw:caution "A stay is a lease the job renews: a stopped job returns everyone on-prem. If the cloud refuses, the request is served on-prem."@en ,
                "stay 是背景工作續約的租約：工作停了，所有人會回到地端。雲端拒絕時改由地端服務。"@zh-TW ;
-    gw:notToConfuseWith gw:RateLimitFallback , gw:CloudBudgetFallback .
+    gw:notToConfuseWith gw:RateLimitFallback , gw:CloudBudgetFallback ;
+    gw:rationale "The on-prem queue is full at peak hours while most people may, by policy, use the cloud, so some of that traffic is sent to Azure or AWS for as long as a server is congested, within a daily budget. Whole accounts are moved, never single requests, because a conversation that changed sides turn by turn would pay the uncached price on the cloud every turn and a full prefill on-prem each time it came back."@en ,
+                 "尖峰時段地端佇列是滿的，而依政策多數人可以使用雲端，所以在 server 壅塞期間，把一部分流量送到 Azure 或 AWS，並受每日預算限制。搬的是整個帳號，不是單一請求：對話若每一輪換邊，在雲端每一輪都付未命中 cache 的價格，回到地端又要整段重新 prefill。"@zh-TW ;
+    gw:history "#169" .
 
 gw:RateLimitFallback a owl:Class ;
     rdfs:subClassOf gw:ModelSubstitution ;
@@ -134,7 +155,10 @@ gw:RateLimitFallback a owl:Class ;
     gw:code "app/services/rate_limit_fallback.py" ;
     gw:doc "docs/architecture.md#rate-limit-fallback-appservicesrate_limit_fallbackpy" ;
     gw:test "tests/test_rate_limit_fallback.py" ;
-    gw:notToConfuseWith gw:CloudBudgetFallback .
+    gw:notToConfuseWith gw:CloudBudgetFallback ;
+    gw:rationale "A cloud deployment that hits its quota answers 429, and the request failed although a sibling model on the same backend could have served it; an entry can now name that sibling. Azure can also accept a stream and report the quota as its first event, which a check of the HTTP status alone missed, so a stream that can still fall back is read ahead briefly."@en ,
+                 "雲端 deployment 配額用完會回 429，請求就失敗了，即使同一個 backend 上有別的模型可以接；現在每個 entry 可以指定這個替代模型。Azure 也可能先接受串流，再用第一個 event 回報配額用完，只看 HTTP status 會漏掉，所以還來得及改用的串流會先預讀一小段。"@zh-TW ;
+    gw:history "#116" , "#119" .
 
 gw:CloudBudgetFallback a owl:Class ;
     rdfs:subClassOf gw:ModelSubstitution ;
@@ -145,7 +169,10 @@ gw:CloudBudgetFallback a owl:Class ;
     gw:setting "[app].cloud_budget_fallback" ;
     gw:code "app/routers/v1_api.py" , "app/core/deps.py" ;
     gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
-    gw:test "tests/test_cloud_budget_fallback.py" .
+    gw:test "tests/test_cloud_budget_fallback.py" ;
+    gw:rationale "When the cloud sub-limit was introduced, a spent limit was made a 429 on purpose, not a silent fallback to vLLM. That meant a request for a cloud alias on /v1/* was always refused once the cloud budget was gone, so operators were given a switch to have it served on-prem instead. It is off by default, and the dedicated /azure and /aws surfaces keep refusing."@en ,
+                 "當初加入雲端子額度時，刻意讓額度用完回 429，而不是悄悄改走 vLLM。結果是雲端額度一用完，/v1/* 上要求雲端 alias 的請求一律被拒絕，所以給維運人員一個開關，可以改由地端服務。預設關閉；專用的 /azure 和 /aws 路徑仍然照樣拒絕。"@zh-TW ;
+    gw:history "#110" , "51fdbe6" .
 
 gw:ModelPrice a owl:Class ;
     rdfs:label "Model price"@en , "模型價格"@zh-TW ;
@@ -159,7 +186,10 @@ gw:ModelPrice a owl:Class ;
     gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
     gw:test "tests/test_pricing.py" , "tests/test_status_usage.py" , "tests/test_dashboard_models.py" ;
     gw:caution "What an account is shown is read by billing's own rule (model_catalog.resolve_prices / resolve_cache_prices): a cache price on an entry without its own input + output pair is not billed, so it is not shown. A cache price not set is left out; those tokens bill at the input price."@en ,
-               "帳號看到的價格依計費本身的規則讀取（model_catalog.resolve_prices / resolve_cache_prices）：模型沒有自己的 input + output 價時，設在它上面的 cache 價不會被計費，所以也不顯示。沒設 cache 價就不給；那些 token 照 input 價計費。"@zh-TW .
+               "帳號看到的價格依計費本身的規則讀取（model_catalog.resolve_prices / resolve_cache_prices）：模型沒有自己的 input + output 價時，設在它上面的 cache 價不會被計費，所以也不顯示。沒設 cache 價就不給；那些 token 照 input 價計費。"@zh-TW ;
+    gw:rationale "Prices were per model type; a per-model input and output price was added as an override with the type price as the fallback, so existing configs kept billing as before. The cache prices are optional in the same way: without one, those tokens bill at the input price. When prices were shown to accounts, the display was made to read the same price source billing uses, so that what is shown is what is billed."@en ,
+                 "價格原本按模型類型訂；後來加上每個模型自己的 input / output 價格作為覆寫，沒設就退回類型價格，既有的設定計費不變。cache 價格也是同樣的選填方式：沒設的話，那些 token 照 input 價格計。開始把價格顯示給帳號看時，顯示改成讀計費用的同一個價格來源，讓看到的就是實際計費的。"@zh-TW ;
+    gw:history "#159" , "#192" , "40edada" .
 
 gw:EffortPolicy a owl:Class ;
     rdfs:label "Reasoning-effort policy"@en , "推理強度設定"@zh-TW ;
@@ -173,7 +203,10 @@ gw:EffortPolicy a owl:Class ;
     gw:doc "docs/architecture.md#reasoning-effort-compatibility-appservicesreasoning_effortpy" ;
     gw:test "tests/test_reasoning_effort.py" , "tests/test_status_usage.py" ;
     gw:caution "No nearest-level guess: what was asked, what the map says, or nothing. What an account is shown (reasoning_efforts, reasoning_effort_rewrites) is read by the parsers the request path uses (reasoning_effort.effort_summary); absent when nothing is declared, [] when the model takes none."@en ,
-               "不猜最接近的等級：送請求指定的、map 寫的，或什麼都不送。帳號看到的（reasoning_efforts、reasoning_effort_rewrites）由請求路徑本身的解析函式讀取（reasoning_effort.effort_summary）；沒宣告就不給，模型不吃 effort 時是 []。"@zh-TW .
+               "不猜最接近的等級：送請求指定的、map 寫的，或什麼都不送。帳號看到的（reasoning_efforts、reasoning_effort_rewrites）由請求路徑本身的解析函式讀取（reasoning_effort.effort_summary）；沒宣告就不給，模型不吃 effort 時是 []。"@zh-TW ;
+    gw:rationale "A model upgrade can drop an effort level its predecessor served while clients keep sending it, so the downstream 400s a request that used to work. A model entry can therefore declare the levels its downstream takes. The first version sent an undeclared level as the nearest one; that was removed the same day because it was the gateway inventing an answer that config.toml did not show, leaving three outcomes an operator can read: forward, map, or strip. max was later made a level of its own so that the strongest setting is not silently sent as the second strongest."@en ,
+                 "模型升級後可能不再接受前一版支援的 effort level，而 client 還是照舊送，下游就會對原本可以成功的請求回 400。所以模型設定可以宣告下游實際接受哪些 level。第一版會把沒宣告的 level 改送最接近的一級，當天就拿掉了：那等於 gateway 自己編答案，而且從 config.toml 看不出來。現在只剩維運人員讀得到的三種結果：原樣轉送、依 map 改送、或拿掉。之後 max 也改成獨立的一級，避免最強的設定被悄悄當成第二強送出。"@zh-TW ;
+    gw:history "#103" , "#104" , "47c13ac" .
 
 gw:ConcurrencyPool a owl:Class ;
     rdfs:label "Concurrency pool"@en , "併發池"@zh-TW ;
@@ -186,7 +219,10 @@ gw:ConcurrencyPool a owl:Class ;
     gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
     gw:test "tests/test_concurrency_limit.py" ;
     gw:caution "A cloud alias served on-prem (no access, cloud budget fallback) counts as local; an overflowed request counts as cloud."@en ,
-               "雲端模型名稱但由地端服務的請求（沒權限、雲端額度改走地端）算 local；尖峰溢出的請求算 cloud。"@zh-TW .
+               "雲端模型名稱但由地端服務的請求（沒權限、雲端額度改走地端）算 local；尖峰溢出的請求算 cloud。"@zh-TW ;
+    gw:rationale "The per-account concurrency limit exists because concurrent requests to a local model compete for the same GPUs. Azure and Bedrock have no such contention, yet every request counted against the one limit, so cloud requests got a count and a wider limit of their own. The pool is the backend that really serves the request, because a cloud alias that ends up on-prem would otherwise get the wide limit on the shared GPUs."@en ,
+                 "每個帳號的併發上限之所以存在，是因為同時送到地端模型的請求會搶同一批 GPU。Azure 和 Bedrock 沒有這種競爭，但原本所有請求都算在同一個上限裡，所以雲端請求改成另外計數、有自己較寬的上限。請求屬於哪個 pool 看實際服務它的 backend，否則最後落到地端的雲端 alias 會在共用的 GPU 上拿到較寬的上限。"@zh-TW ;
+    gw:history "#151" .
 
 gw:ModelType a owl:Class ;
     rdfs:label "Model type"@en , "模型類型"@zh-TW ;
@@ -196,4 +232,7 @@ gw:ModelType a owl:Class ;
     gw:storedIn "usage_logs.model_type" ;
     gw:code "app/services/model_order.py" , "app/services/model_fallback.py" ;
     gw:doc "docs/architecture.md#unified-v1-dispatch" ;
-    gw:test "tests/test_model_order.py" .
+    gw:test "tests/test_model_order.py" ;
+    gw:rationale "The type is what keeps a request on a model that can take its endpoint. The model list was cut to llm and vlm to match the types chat completions and responses allow, and a mistyped or unknown name is resolved by type so that it lands on a compatible model."@en ,
+                 "類型的作用是讓請求只落在能接該 endpoint 的模型上。模型清單縮到只剩 llm 和 vlm，是為了和 chat completions、responses 允許的類型一致；打錯或未知的名稱依類型解析，才會落到相容的模型。"@zh-TW ;
+    gw:history "#22" , "#72" .

@@ -32,7 +32,10 @@ gw:DailyLimit a owl:Class ;
     gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
     gw:test "tests/test_daily_limit.py" ;
     gw:caution "0 is a $0 budget, never unlimited."@en , "0 代表額度 $0，不是無上限。"@zh-TW ;
-    gw:notToConfuseWith gw:CloudCap .
+    gw:notToConfuseWith gw:CloudCap ;
+    gw:rationale "The day the limit counts by was moved from UTC to Asia/Taipei because the quota rolled over at 08:00 local time, which confused users. A per-account \"unlimited\" (a limit of 0), added in #31 as an escape hatch for internal service accounts and load tests, was removed in #122: 0 became a $0 budget, limit writes are validated so that negative, inf or nan values cannot bring \"unlimited\" back, and the gateway-wide soft mode is the only escape hatch left."@en ,
+                 "額度計算的「一天」從 UTC 改為 Asia/Taipei，因為原本額度在當地時間 08:00 才重置，讓使用者困惑。#31 曾為內部服務帳號與壓力測試加入單一帳號的「無上限」（額度設為 0）作為例外，#122 將它移除：0 變成 $0 的預算，額度寫入會驗證，負數、inf、nan 都無法讓「無上限」回來，全站的 soft mode 是唯一剩下的例外。"@zh-TW ;
+    gw:history "#31" , "#122" , "119c9d5" .
 
 gw:CloudCap a owl:Class ;
     rdfs:subClassOf gw:AccountLimit ;
@@ -47,7 +50,10 @@ gw:CloudCap a owl:Class ;
     gw:doc "docs/architecture.md#cost-calculation-budgets-cloud-budget-fallback" ;
     gw:test "tests/test_cloud_limit.py" ;
     gw:caution "NULL means follow the [app] default, not no cap. Read it only through deps.effective_cloud_limit."@en ,
-               "NULL 代表沿用 [app] 預設值，不是沒有上限。只能透過 deps.effective_cloud_limit 讀。"@zh-TW .
+               "NULL 代表沿用 [app] 預設值，不是沒有上限。只能透過 deps.effective_cloud_limit 讀。"@zh-TW ;
+    gw:rationale "The per-backend Azure and Bedrock sub-limits were replaced by one cap over both so that a user splits one cloud budget between the two backends as they like. The cap is per user over a gateway-wide default because different users need different cloud budgets, and an empty value follows the default so that changing the default moves everyone who has no value of their own."@en ,
+                 "原本 Azure 與 Bedrock 各自的子額度改成一個合併上限，讓使用者可以自行在兩個後端之間分配同一筆雲端預算。上限採「每位使用者的值優先於全站預設值」，因為不同使用者需要不同的雲端預算；留空代表跟隨預設值，所以調整預設值時，沒有自訂值的人會一起變動。"@zh-TW ;
+    gw:history "#125" , "4b20f94" .
 
 gw:ConcurrencyLimit a owl:Class ;
     rdfs:subClassOf gw:AccountLimit ;
@@ -61,7 +67,10 @@ gw:ConcurrencyLimit a owl:Class ;
     gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
     gw:test "tests/test_concurrency_limit.py" ;
     gw:caution "Unlimited is mode off, never 0. A lease is held for the whole stream."@en ,
-               "無上限是 mode 設 off，不是 0。租約在整個串流期間都會保留。"@zh-TW .
+               "無上限是 mode 設 off，不是 0。租約在整個串流期間都會保留。"@zh-TW ;
+    gw:rationale "The limit exists because concurrent requests to a local model compete for the same GPUs; Azure and Bedrock have no such contention, which is why cloud requests were later counted apart under their own wider limit. Leases are rows in a table so that the count holds across all gateway workers, taken and released in short transactions with no database connection held in between, so the limit cannot bring back the QueuePool exhaustion."@en ,
+                 "這個上限存在的原因是：對本地模型的併發請求會搶同一批 GPU；Azure 與 Bedrock 沒有這種競爭，所以後來雲端請求改為分開計數，並有自己較寬的上限。lease 存在資料表中，讓計數跨所有 gateway worker 都成立；取得與釋放都是短交易，中間不佔用資料庫連線，因此不會讓 QueuePool 耗盡的問題重現。"@zh-TW ;
+    gw:history "#120" , "#151" .
 
 gw:OffPeak a owl:Class ;
     rdfs:label "Off-peak hours"@en , "離峰時段"@zh-TW ;
@@ -73,7 +82,10 @@ gw:OffPeak a owl:Class ;
     gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
     gw:test "tests/test_concurrency_limit.py" ;
     gw:caution "Lifts the local pool only; a request still takes its lease then."@en ,
-               "只解除 local；離峰時請求還是會拿租約。"@zh-TW .
+               "只解除 local；離峰時請求還是會拿租約。"@zh-TW ;
+    gw:rationale "During the off-peak window a local request still takes a lease, so that the in-flight count is true when the window closes and the admin card keeps showing the load. A malformed setting reads as no window, so that a typo never lifts the limit."@en ,
+                 "在離峰時段內，本地請求仍然會取得 lease，這樣時段結束時進行中的請求數才正確，管理頁的卡片也能持續顯示負載。格式錯誤的設定視為沒有時段，所以打錯字不會解除上限。"@zh-TW ;
+    gw:history "#158" .
 
 gw:OverflowBudget a owl:Class ;
     rdfs:label "Overflow budget"@en , "尖峰溢出預算"@zh-TW ;
@@ -84,4 +96,7 @@ gw:OverflowBudget a owl:Class ;
     gw:setting "[app].overflow_daily_budget_usd" ;
     gw:code "app/services/overflow.py" ;
     gw:doc "docs/architecture.md#peak-overflow-appservicesoverflowpy" ;
-    gw:test "tests/test_overflow.py" .
+    gw:test "tests/test_overflow.py" ;
+    gw:rationale "Peak overflow was built to send on-prem traffic to Azure / AWS while a server is congested, and its stated purpose is to do so within a daily budget. The $100 a day default is the owner's; the mode defaulting to off is what keeps the budget unspent until an admin switches overflow on, and a budget that cannot be read as a number is $0, not the default."@en ,
+                 "尖峰溢出是為了在本地伺服器壅塞期間把流量送往 Azure / AWS 而建，PR 明言要在每日預算之內進行。每天 $100 的預設值是 owner 定的；模式預設為 off，所以在管理員開啟溢出之前不會花到這筆預算；無法解讀為數字的預算視為 $0，而不是預設值。"@zh-TW ;
+    gw:history "#169" , "cfa68ec" .

@@ -24,4 +24,7 @@ gw:Application a owl:Class ;
     gw:test "tests/test_observability.py" ;
     gw:caution "Which application sent a request is in Langfuse only (the generation's version, the client score and tag), never a usage column or a Prometheus label, and nothing may route, limit or refuse by it."@en ,
                "哪個應用送的請求只記在 Langfuse（generation 的 version、client score 和 tag），不在用量紀錄的欄位、也不是 Prometheus label；不能據此路由、限制或拒絕。"@zh-TW ;
-    gw:notToConfuseWith gw:ServiceAccount .
+    gw:notToConfuseWith gw:ServiceAccount ;
+    gw:rationale "The client label came with Langfuse observability, to give cost and usage analytics per user, per model and per client. It first knew only Claude Code and Roo Code and put everything else in an endpoint-family bucket, so it could not show which agents and applications really call the gateway; classify_client was then changed to give every client a name of its own (X-Title, a known tool, else the User-Agent's product). The label is carried in the generation's version because the Langfuse Metrics API groups only by a single-valued top-level field, and it is cut to a bounded slug because it is text the client sent."@en ,
+                 "client 標籤是隨 Langfuse observability 一起加入的，目的是能依使用者、模型與 client 分析成本與用量。最初它只認得 Claude Code 和 Roo Code，其餘都歸到依端點類型分的桶子裡，看不出實際上是哪些 agent 和應用程式在呼叫 gateway；因此 classify_client 改成讓每個 client 都有自己的名字（X-Title、已知工具，否則取 User-Agent 的產品名）。標籤放在 generation 的 version，是因為 Langfuse Metrics API 只能依單一值的頂層欄位分組；又因為它是 client 送來的文字，所以一律裁成有長度上限的 slug。"@zh-TW ;
+    gw:history "#160" , "d03930c" .

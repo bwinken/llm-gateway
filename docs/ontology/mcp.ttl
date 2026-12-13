@@ -38,7 +38,10 @@ gw:McpMetaTool a owl:Class ;
     gw:test "tests/test_mcp_gateway.py" ;
     gw:notToConfuseWith gw:McpSourceTool ;
     gw:caution "A client's permission prompt sees only gateway__call_tool, whatever tool it calls. A tool that is not there and arguments a tool refuses are results with isError, which the model reads, not JSON-RPC errors."@en ,
-               "client 的權限提示只看得到 gateway__call_tool，分不出它呼叫的是哪個工具。找不到的工具、被工具拒絕的參數，回的是帶 isError 的結果（模型讀得到），不是 JSON-RPC 錯誤。"@zh-TW .
+               "client 的權限提示只看得到 gateway__call_tool，分不出它呼叫的是哪個工具。找不到的工具、被工具拒絕的參數，回的是帶 isError 的結果（模型讀得到），不是 JSON-RPC 錯誤。"@zh-TW ;
+    gw:rationale "A client is always listed the same three tools of the gateway's own so that tools/list does not get larger however many data sources are put behind the gateway."@en ,
+                 "client 固定只看到 gateway 自己的三個工具，這樣不管 gateway 後面接了多少資料來源，tools/list 都不會變大。"@zh-TW ;
+    gw:history "#193" .
 
 gw:McpSourceTool a owl:Class ;
     rdfs:subClassOf gw:McpTool ,
@@ -54,7 +57,10 @@ gw:McpSourceTool a owl:Class ;
     gw:doc "docs/mcp-gateway/how-it-works.md#呼叫工具" ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_downstream.py" ;
     gw:caution "A tool of a source the caller may not use is answered exactly like a tool that does not exist. A call to a registered server is never sent twice after a timeout (the tool may have run), and a server that fails is a tool error with a fixed sentence, never the server's address or an exception's text."@en ,
-               "呼叫者不能用的資料來源的工具，回應和不存在的工具完全一樣。對下游的呼叫逾時後絕不重送（工具可能已經執行）；下游失敗時回的是固定句子的工具錯誤，不含下游的位址或例外的文字。"@zh-TW .
+               "呼叫者不能用的資料來源的工具，回應和不存在的工具完全一樣。對下游的呼叫逾時後絕不重送（工具可能已經執行）；下游失敗時回的是固定句子的工具錯誤，不含下游的位址或例外的文字。"@zh-TW ;
+    gw:rationale "A data source's tools are not entries of tools/list and are reached through the three meta-tools, so that the list does not grow with the number of data sources. The first such tools were the gateway's own two diagnostic ones, built while nothing was forwarded downstream yet."@en ,
+                 "資料來源的工具不列在 tools/list 裡，而是透過三個 meta-tool 取用，這樣清單不會隨資料來源的數量變大。最早的這類工具是 gateway 自己的兩個診斷工具，當時還沒有轉發到任何下游。"@zh-TW ;
+    gw:history "#193" , "#204" .
 
 gw:McpSource a owl:Class ;
     rdfs:label "MCP data source"@en , "MCP 資料來源"@zh-TW ;
@@ -69,7 +75,10 @@ gw:McpSource a owl:Class ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_servers.py" , "tests/test_mcp_downstream.py" , "tests/test_mcp_admin.py" ;
     gw:notToConfuseWith gw:Application ;
     gw:caution "Whatever finds, names or calls a tool reads mcp_gateway.sources_for / catalog_for, the one place that says what a caller may use; a source the caller holds no role in appears nowhere, not even in a description. A server's address comes from the registry only, never from a request, and one server that fails is left alone for a while without touching the others."@en ,
-               "找工具、列來源、呼叫工具都讀 mcp_gateway.sources_for / catalog_for，那是唯一決定呼叫者能用什麼的地方；沒有角色的資料來源不會以任何形式出現，連說明文字裡也沒有。下游的位址只來自登記表，不來自請求；一個下游壞了會被暫停一小段時間，不影響其他下游。"@zh-TW .
+               "找工具、列來源、呼叫工具都讀 mcp_gateway.sources_for / catalog_for，那是唯一決定呼叫者能用什麼的地方；沒有角色的資料來源不會以任何形式出現，連說明文字裡也沒有。下游的位址只來自登記表，不來自請求；一個下游壞了會被暫停一小段時間，不影響其他下游。"@zh-TW ;
+    gw:rationale "The MCP gateway was built to stand in front of the MCP servers that other applications run themselves, doing only routing and control. Registered servers are added one at a time, and one that is switched off is still checked, so that a server can be tried before people are offered it. The admin card with its Test was added because the registry could only be edited by hand and trying a server meant running the preflight script."@en ,
+                 "MCP gateway 是為了擋在各應用程式自己的 MCP server 前面而做的，本身只做導流和管控。登記的 server 一次加一個，關閉中的 server 也照樣可以檢查，這樣就能在開放給使用者之前先試過。管理頁的卡片和它的 Test 是後來加的，因為登記表原本只能手動編輯，而要試一個 server 就得跑 preflight 指令稿。"@zh-TW ;
+    gw:history "#193" , "43eef55" .
 
 gw:TokenExchange a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:exchangedFrom ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:SsoSignIn ] ;
@@ -84,7 +93,10 @@ gw:TokenExchange a owl:Class ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_preflight.py" ;
     gw:notToConfuseWith gw:KeyForToken , gw:ApiToken ;
     gw:caution "The caller's own token is never forwarded to an application (token passthrough). Neither token, nor the client secret, is logged or part of an answer; a failure to reach Keycloak is told by its exception type only. The call to Keycloak runs on a small thread pool of its own, so a slow Keycloak cannot hold up another endpoint."@en ,
-               "呼叫者自己的 token 絕不轉給應用程式（token passthrough）。兩張 token 和 client 密鑰都不寫進 log，也不出現在回應裡；連不上 Keycloak 時只說例外的型別。對 Keycloak 的呼叫用自己的小執行緒池，Keycloak 變慢不會拖住別的端點。"@zh-TW .
+               "呼叫者自己的 token 絕不轉給應用程式（token passthrough）。兩張 token 和 client 密鑰都不寫進 log，也不出現在回應裡；連不上 Keycloak 時只說例外的型別。對 Keycloak 的呼叫用自己的小執行緒池，Keycloak 變慢不會拖住別的端點。"@zh-TW ;
+    gw:rationale "The gateway asks Keycloak for a token the downstream application accepts so that the person's own token is never passed on to an application. The call to Keycloak has a small thread pool of its own so that a broken MCP gateway breaks only itself and does not take the threads that model API authentication and usage_logs writes use. Since the gateway has one Keycloak client only (MCP no longer has gateway-mcp), the exchange is made with that client's secret, KEYCLOAK_CLIENT_SECRET."@en ,
+                 "gateway 向 Keycloak 換一張下游應用程式接受的 token，這樣使用者自己的 token 就不會轉給應用程式。呼叫 Keycloak 走它自己的小 thread pool，讓 MCP 壞了只壞自己，不佔用模型 API 驗證和 usage_logs 寫入用的執行緒。之後 gateway 在 Keycloak 只剩一個 client（MCP 不再有 gateway-mcp），所以交換改用這個 client 的密鑰 KEYCLOAK_CLIENT_SECRET。"@zh-TW ;
+    gw:history "#193" , "#200" .
 
 gw:McpMethod a owl:Class ;
     rdfs:label "MCP method"@en , "MCP 方法"@zh-TW ;

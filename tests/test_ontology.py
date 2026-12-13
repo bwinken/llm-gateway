@@ -301,6 +301,38 @@ def test_the_anchor_slug_is_githubs():
     assert _slug("Unified `/v1/*` dispatch") == "unified-v1-dispatch"
 
 
+# ── why: gw:rationale, gw:history ──
+
+def test_a_reason_is_in_both_languages_and_says_where_it_was_said(graph):
+    # A reason comes from the history: the pull request or commit that said it is named,
+    # so a reader can open it. A source without a reason, or a reason without one, is a slip.
+    with_reason = {s for s in graph.subjects(GW.rationale, None)}
+    with_history = {s for s in graph.subjects(GW.history, None)}
+    assert len(with_reason) >= 40, "the reasons taken from the history are gone"
+    assert with_reason == with_history, sorted(with_reason ^ with_history)
+    for s in with_reason:
+        assert (s, RDF.type, OWL.Class) in graph, f"{s}: a reason is a concept's"
+        assert _langs(graph, s, GW.rationale) == LANGS, s
+        for lang in LANGS:
+            assert len([o for o in graph.objects(s, GW.rationale) if o.language == lang]) == 1, (s, lang)
+    for s, source in _values(graph, "history"):
+        assert re.fullmatch(r"#[1-9]\d*|[0-9a-f]{7}", source), f"{s}: {source} is not #<pull request> or a commit"
+
+
+def test_a_reason_is_not_the_what_or_the_caution_again(graph):
+    for s in graph.subjects(GW.rationale, None):
+        said = {str(o) for p in (RDFS.comment, GW.caution) for o in graph.objects(s, p)}
+        for reason in graph.objects(s, GW.rationale):
+            assert str(reason) not in said, s
+
+
+def test_about_prints_the_reason_with_its_sources(graph):
+    script = _script()
+    text = script.render_about(graph, [script.about(graph, "app/services/overflow.py")])
+    assert "WHY:" in text and "#169" in text
+    assert "WHY:" in script.render_about(graph, [script.about(graph, "app/services/overflow.py")], lang="zh")
+
+
 # ── asked from the code: scripts/ontology.py about ──
 
 # Modules no concept names, each with why: what they hold is a rule, not a thing people talk

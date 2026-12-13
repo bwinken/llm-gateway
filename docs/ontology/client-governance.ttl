@@ -24,7 +24,10 @@ gw:ClientCheck a owl:Class ;
     gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
     gw:test "tests/test_client_rules.py" ;
     gw:caution "What is detected is code, never admin input. A check leaves as deprecated, then retired; its id is never reused."@en ,
-               "偵測什麼寫在程式裡，不是管理員設定。檢查退場分兩步：deprecated 再 retired，編號永不重用。"@zh-TW .
+               "偵測什麼寫在程式裡，不是管理員設定。檢查退場分兩步：deprecated 再 retired，編號永不重用。"@zh-TW ;
+    gw:rationale "Many people reported that Claude Code's auto mode refused every action behind the gateway, and the fix is a setting on the user's machine that the gateway cannot change, so the gateway finds who needs the change and tells them. What a check detects was first written by an admin in the panel and was moved into code with fixed ids, because nobody should have to know a request field name such as `safeguards`. Checks leave in stages (deprecated, then retired) because they go stale: the client changes, the port closes, everyone has the fix."@en ,
+                 "很多人回報 Claude Code 的 auto mode 在 gateway 後面每個動作都被拒絕，而修法是使用者機器上的設定，gateway 無法代改，所以由 gateway 找出誰需要改並通知他們。偵測條件原本由 admin 在面板上填寫，後來改成寫在程式裡並給固定編號，因為不該要求任何人知道 `safeguards` 這類請求欄位名稱。檢查分階段退場（deprecated，再 retired），因為檢查會過時：client 改版、連接埠關閉、所有人都已修正。"@zh-TW ;
+    gw:history "#145" , "19b9f5d" , "765225c" .
 
 gw:Violation a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:ofCheck ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:ClientCheck ] ,
@@ -38,7 +41,10 @@ gw:Violation a owl:Class ;
     gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
     gw:test "tests/test_client_rules.py" ;
     gw:caution "Resolved is client_rules.is_resolved: the account pressed I've applied it and was not seen violating after the 14 quiet days. One clean request proves nothing."@en ,
-               "是否已解決只看 client_rules.is_resolved：帳號按了 I've applied it，而且之後 14 天的靜默期過後沒再違反。一次正常的請求不代表什麼。"@zh-TW .
+               "是否已解決只看 client_rules.is_resolved：帳號按了 I've applied it，而且之後 14 天的靜默期過後沒再違反。一次正常的請求不代表什麼。"@zh-TW ;
+    gw:rationale "The gateway sees requests, not settings files, so it records which account tripped which check and cannot see a fix: a user who had fixed the setting kept seeing the notice, which is why the account can say it applied the fix. A violation stops counting 15 days after it was last seen so that an account that fixed its settings quietly or stopped using Claude Code is left alone. The 14 quiet days after the button were added because a notice that came back within the hour read as the button not working (a second machine not patched yet, a session still on the old settings)."@en ,
+                 "gateway 看得到請求、看不到設定檔，所以它記錄哪個帳號觸發哪條檢查，卻看不出是否已修正：已經改好設定的使用者仍一直看到提醒，因此讓帳號可以自己回報已套用。違規在最後一次出現的 15 天後不再計入，讓默默改好設定或不再使用 Claude Code 的帳號不再被打擾。按下按鈕後安靜 14 天，是因為提醒在一小時內又出現會讓人以為按鈕沒作用（第二台機器還沒 patch、仍在跑舊設定的 session）。"@zh-TW ;
+    gw:history "#145" , "606429f" , "cd06227" , "ffb9394" .
 
 gw:Notice a owl:Class ;
     rdfs:label "Notice"@en , "提醒"@zh-TW ;
@@ -49,7 +55,10 @@ gw:Notice a owl:Class ;
     gw:route "GET /v1/notices" , "POST /v1/notices/resolved" ;
     gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
     gw:test "tests/test_client_rules.py" , "tests/test_status_usage.py" ;
-    gw:notToConfuseWith gw:ModelChange .
+    gw:notToConfuseWith gw:ModelChange ;
+    gw:rationale "The fix for a client problem is a setting on the user's machine that the gateway cannot write, so the gateway shows the account what to change on its dashboard. The patch became one download per account, for one notice or several, so that an account has one thing to click. `GET /v1/notices` was added because a terminal tool lives in its own repository and must be able to read what the dashboard shows, through the same functions."@en ,
+                 "client 問題的修法是使用者機器上的設定，gateway 無法代寫，所以 gateway 在帳號的 dashboard 上顯示該改什麼。patch 後來改成一個帳號只有一個下載，不論一則或多則提醒，讓帳號只需要點一個東西。新增 `GET /v1/notices` 是因為終端機工具在自己的 repository，必須能透過同一組函式讀到 dashboard 顯示的內容。"@zh-TW ;
+    gw:history "#145" , "#147" , "#150" .
 
 gw:SettingsPatch a owl:Class ;
     rdfs:label "Settings patch"@en , "設定 patch"@zh-TW ;
@@ -63,7 +72,10 @@ gw:SettingsPatch a owl:Class ;
     gw:test "tests/test_client_rules.py" ;
     gw:caution "The env block only. A line NAME=@setup takes its value from the client settings; every reader goes through client_rules.effective_env."@en ,
                "只動 env 區塊。NAME=@setup 這種寫法的值來自 client 設定；每個讀取的地方都經過 client_rules.effective_env。"@zh-TW ;
-    gw:notToConfuseWith gw:ClientSetting .
+    gw:notToConfuseWith gw:ClientSetting ;
+    gw:rationale "The fix is on the user's side and the gateway cannot change a user's settings, so it hands the account the change as text and as a script. A patch was first a JSON Merge Patch over the whole file and was reduced to environment variables in the `env` block so that nothing else in the user's file can be expressed or touched; it has three variants because the right values differ by what an account may use. `NAME=@setup` was added so that a value both a notice and Client setup name is written once."@en ,
+                 "修法在使用者端，gateway 無法替使用者改設定，所以把要改的內容以文字和腳本交給帳號。patch 最初是對整個檔案的 JSON Merge Patch，後來縮成只動 `env` 區塊的環境變數，讓使用者檔案裡其他部分既無法表達也不會被動到；分成三種版本是因為正確的值取決於帳號能用什麼。加入 `NAME=@setup` 是為了讓提醒和 Client setup 都會提到的值只寫一次。"@zh-TW ;
+    gw:history "#145" , "#163" , "308b63f" .
 
 gw:ModelChange a owl:Class ;
     rdfs:label "Model change"@en , "模型汰換公告"@zh-TW ;
@@ -77,7 +89,10 @@ gw:ModelChange a owl:Class ;
     gw:doc "docs/architecture.md#model-changes-appservicesmodel_changespy" ;
     gw:test "tests/test_model_changes.py" ;
     gw:caution "An announcement, not a violation: it detects nothing, and in GET /v1/notices it is the model_changes block, never an entry of notices."@en ,
-               "是公告不是違規：什麼都不偵測；在 GET /v1/notices 裡是 model_changes 區塊，不會出現在 notices 清單。"@zh-TW .
+               "是公告不是違規：什麼都不偵測；在 GET /v1/notices 裡是 model_changes 區塊，不會出現在 notices 清單。"@zh-TW ;
+    gw:rationale "Retiring a model means every Claude Code setup that names it has to name another one, so an admin needed a way to announce the rename and hand out a script for it. It was first carried inside the notices and their patch, then made a flow of its own because a model change is not a violation: nothing was detected, the account is simply one the change is for. It later returned to `GET /v1/notices` as a separate block so a client learns of it from the same call while programs built against the `notices` list see what they always saw."@en ,
+                 "汰換模型時，每個指名該模型的 Claude Code 設定都得改指另一個模型，所以 admin 需要一個方式公告改名並提供腳本。它最初放在提醒和提醒的 patch 裡，後來獨立成自己的流程，因為模型汰換不是違規：沒有偵測到任何東西，帳號只是這次汰換的對象。之後又以獨立區塊回到 `GET /v1/notices`，讓 client 一次呼叫就能得知，同時依 `notices` 清單開發的程式看到的內容不變。"@zh-TW ;
+    gw:history "#168" , "#174" , "dd54c92" , "eb54900" .
 
 gw:ClientSetting a owl:Class ;
     rdfs:label "Client setting"@en , "client 設定"@zh-TW ;
@@ -90,7 +105,10 @@ gw:ClientSetting a owl:Class ;
     gw:doc "docs/architecture.md#settings-fields-v1settings" ;
     gw:test "tests/test_status_usage.py" ;
     gw:caution "Never reads the checks or their patches: a patch may take a value from here, never the other way."@en ,
-               "不讀檢查也不讀 patch：patch 可以從這裡取值，反過來不行。"@zh-TW .
+               "不讀檢查也不讀 patch：patch 可以從這裡取值，反過來不行。"@zh-TW ;
+    gw:rationale "A terminal tool that asks the user whether to change a setting needs to know which settings there are, the value to suggest and what else may be picked, and these differ per account. The defaults were first derived from what the client checks tell an account to set; within the same pull request they became a JSON file the admin owns, so that what a notice says and what setup offers are separate."@en ,
+                 "終端機工具要問使用者「要不要改這個設定」時，需要知道有哪些設定、建議值是什麼、還能選什麼，而這些因帳號而異。預設值最初是從 client 檢查要帳號設定的內容推導出來的；在同一個 pull request 裡改成 admin 自己維護的 JSON 檔，讓提醒說的內容和 setup 提供的內容分開。"@zh-TW ;
+    gw:history "#152" , "308beb7" , "4806fb8" .
 
 gw:ClientEvent a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:reportedBy ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Account ] ,
@@ -107,7 +125,10 @@ gw:ClientEvent a owl:Class ;
     gw:doc "docs/architecture.md#client-events-appservicesclient_eventspy" ;
     gw:test "tests/test_client_events.py" ;
     gw:caution "The client's claim, telemetry only: nothing routes, limits, refuses or mails by it."@en ,
-               "是 client 自己說的，只是遙測：不會據此路由、限制、拒絕或寄信。"@zh-TW .
+               "是 client 自己說的，只是遙測：不會據此路由、限制、拒絕或寄信。"@zh-TW ;
+    gw:rationale "A terminal tool or desktop app that sets clients up for a user had nothing to tell the gateway what it installed, so a route was added for it to report that. It was widened from Claude Code to any program because setup tools will also report VS Code, Codex, Claude Desktop and the skills and MCP servers added to them."@en ,
+                 "替使用者設定 client 的終端機工具或桌面程式，原本沒有辦法告訴 gateway 它安裝了什麼，所以新增一條路由讓它回報。後來從只記 Claude Code 放寬到任何程式，因為 setup 工具也會回報 VS Code、Codex、Claude Desktop，以及加在它們上面的 skill 和 MCP server。"@zh-TW ;
+    gw:history "#163" , "c862120" .
 
 gw:Machine a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:onOs ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:OsFamily ] ;
@@ -118,7 +139,10 @@ gw:Machine a owl:Class ;
     gw:storedIn "client_events.hostname" , "client_events.os" ;
     gw:code "app/services/client_events.py" ;
     gw:doc "docs/architecture.md#client-events-appservicesclient_eventspy" ;
-    gw:test "tests/test_client_events.py" .
+    gw:test "tests/test_client_events.py" ;
+    gw:rationale "The first version had a separate `machine_id`, which was dropped: a tool had to make one up and keep it, and nobody reading the admin's list could tell what it named. A machine became the account, the host name the tool reports and the OS, the OS being part of it because a WSL distribution reports its Windows host's name."@en ,
+                 "第一版有獨立的 `machine_id`，後來拿掉：工具得自己編一個並保存，而看 admin 清單的人看不出它指的是哪台機器。機器改成帳號、工具回報的主機名稱加上作業系統；作業系統是其中一部分，因為 WSL 發行版回報的是它 Windows 主機的名稱。"@zh-TW ;
+    gw:history "#163" , "ac13cda" .
 
 gw:ClientMail a owl:Class ;
     rdfs:label "Client mail"@en , "通知信"@zh-TW ;
@@ -131,7 +155,10 @@ gw:ClientMail a owl:Class ;
     gw:doc "docs/architecture.md#client-rules-appservicesclient_checkspy-client_rulespy-mailerpy" ;
     gw:test "tests/test_client_rules.py" ;
     gw:caution "Nothing is mailed unasked: only an admin's click or the monthly reminder queues mail."@en ,
-               "不會自己寄信：只有管理員按下按鈕或每月提醒才會排入寄送。"@zh-TW .
+               "不會自己寄信：只有管理員按下按鈕或每月提醒才會排入寄送。"@zh-TW ;
+    gw:rationale "The fix for a client problem is on the user's machine, so mail is one of the ways the gateway tells the people concerned, sent the way AuthCenter already sends mail (Exchange EWS). It became one mail per account because an account that violated three checks got three mails and three patches, and every send became a paced batch so that mail never reaches the mail server as one burst."@en ,
+                 "client 問題的修法在使用者機器上，所以寄信是 gateway 通知當事人的方式之一，做法沿用 AuthCenter 已在用的 Exchange EWS。後來改成一個帳號一封信，因為違反三條檢查的帳號會收到三封信和三份 patch；所有寄送也改成分批、有間隔，讓信件不會一次大量湧進郵件伺服器。"@zh-TW ;
+    gw:history "#145" , "4ecc040" , "676ecfa" .
 
 gw:ClientEventType a owl:Class ;
     rdfs:label "Client event type"@en , "client 事件種類"@zh-TW ;
@@ -149,7 +176,10 @@ gw:ComponentKind a owl:Class ;
     gw:area "client-governance" ;
     gw:storedIn "client_events.kind" ;
     gw:code "app/services/client_events.py" ;
-    gw:test "tests/test_client_events.py" .
+    gw:test "tests/test_client_events.py" ;
+    gw:rationale "Setup tools will report more than Claude Code: other programs, and the skills and MCP servers added to them. The kind says what sort of thing a component is, and a skill, MCP server or plugin names the program it was added to, so that the same MCP server in two clients is two installs."@en ,
+                 "setup 工具回報的不只 Claude Code，還有其他程式，以及加在這些程式上的 skill 和 MCP server。kind 說明元件是哪一類，而 skill、MCP server、plugin 會指出它加在哪個程式上，所以同一個 MCP server 裝在兩個 client 上算兩筆安裝。"@zh-TW ;
+    gw:history "#163" , "c862120" .
 
 gw:OsFamily a owl:Class ;
     rdfs:label "OS family"@en , "作業系統"@zh-TW ;
@@ -158,4 +188,7 @@ gw:OsFamily a owl:Class ;
     gw:area "client-governance" ;
     gw:storedIn "client_events.os" ;
     gw:code "app/services/client_events.py" ;
-    gw:test "tests/test_client_events.py" .
+    gw:test "tests/test_client_events.py" ;
+    gw:rationale "The OS is part of what a machine is because a WSL distribution reports its Windows host's name."@en ,
+                 "作業系統是機器定義的一部分，因為 WSL 發行版回報的是它 Windows 主機的名稱。"@zh-TW ;
+    gw:history "#163" , "ac13cda" .
