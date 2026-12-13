@@ -98,3 +98,50 @@ def test_the_area_files_are_shared_and_claudes_local_state_is_not():
     ignored = subprocess.run(["git", "check-ignore", "-q", ".claude/rules/audit-log.md"], cwd=ROOT).returncode
     assert ignored == 1                                                     # not ignored
     assert subprocess.run(["git", "check-ignore", "-q", ".claude/settings.local.json"], cwd=ROOT).returncode == 0
+
+
+# ── Claude Code's skills (.claude/skills/<name>/SKILL.md) ──
+
+SKILLS = ROOT / ".claude" / "skills"
+# What a skill may run without asking: the read-only scripts. A project skill's allowed-tools are
+# applied even in a folder nobody trusted, so nothing that writes (ontology.py abox, questions,
+# merge -o) and no pattern wider than one script's command.
+READ_ONLY = ("uv run python scripts/search.py ", "uv run python scripts/ontology.py about ",
+             "uv run python scripts/ontology.py search ")
+
+
+def _skill(path: Path) -> tuple[dict, str]:
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\n"), path
+    head, _, body = text[4:].partition("\n---\n")
+    fields = dict(re.match(r"^([\w-]+):\s*(.*)$", line).groups() for line in head.splitlines() if line.strip())
+    return fields, body
+
+
+def test_every_skill_says_what_it_is_and_when_to_use_it():
+    skills = sorted(SKILLS.glob("*/SKILL.md"))
+    assert skills
+    for path in skills:
+        fields, body = _skill(path)
+        assert fields.get("name") == path.parent.name, path
+        description = fields.get("description", "")
+        assert "Use when" in description and len(description + fields.get("when_to_use", "")) < 1536, path
+        assert body.strip() and len(body.splitlines()) < 500, path
+
+
+def test_a_skill_pre_approves_only_what_reads():
+    for path in sorted(SKILLS.glob("*/SKILL.md")):
+        granted = re.findall(r"Bash\(([^)]*)\)", _skill(path)[0].get("allowed-tools", ""))
+        assert all(g.startswith(READ_ONLY) and g.endswith("*") and g.count("*") == 1 for g in granted), granted
+        assert "Bash(*)" not in _skill(path)[0].get("allowed-tools", "")
+
+
+def test_the_find_skill_runs_the_scripts_that_exist():
+    fields, body = _skill(SKILLS / "find-in-repo" / "SKILL.md")
+    script = _script()
+    assert (ROOT / "scripts" / "search.py").exists() and hasattr(script, "area_files_for")
+    commands = re.findall(r"^uv run python (scripts/\S+) (\S+)", body, re.M)
+    assert {path for path, _ in commands} == {"scripts/search.py", "scripts/ontology.py"}
+    assert {sub for path, sub in commands if path == "scripts/ontology.py"} == {"about", "search"}
+    ignored = subprocess.run(["git", "check-ignore", "-q", ".claude/skills/find-in-repo/SKILL.md"], cwd=ROOT)
+    assert ignored.returncode == 1                                          # shared, not ignored
