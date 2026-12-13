@@ -4,7 +4,7 @@ What each thing in the gateway *is* (a service account, a tier, a stand-in, a no
 
 ## Two layers
 
-1. **Concepts**, each declared once, in the file of its area: what it is, its other and retired names, where it lives (tables, modules, routes, settings), its test and doc section, what is easy to get wrong, what it is confused with.
+1. **Concepts**, each declared once, in the file of its area: what it is, its other and retired names, where it lives (tables, modules, routes, settings), its test and doc section, what is easy to get wrong, what it is confused with, and **why it was built this way** (`gw:rationale`), with the pull request or commit that said so (`gw:history`).
 2. **Views**, one file per role in `views/`: the questions that role asks about the gateway and the concepts each involves. A role is interested in the concepts its questions involve. A question is one of two kinds:
    - a **concern** (`gw:Concern`, as ISO/IEC/IEEE 42010 calls it): its answer is data of the running gateway (what was spent, who changed what), so the view says where it is answered, a route or a file;
    - a **competency question** (`gw:CompetencyQuestion`, as ontology engineering calls it): the ontology answers it itself, with a SPARQL query (`gw:sparql`) and answers it must give (`gw:expects`). The tests run every one, so they are the ontology's own unit tests; `uv run python scripts/ontology.py ask [--role finance]` prints the answers.
@@ -90,7 +90,7 @@ It prints, for what was asked about:
 | Part | From |
 |---|---|
 | What the code fixes of it: the routes a module serves, the module that handles a route | `abox.ttl` |
-| Each concept that lives there: what it is, **what is easy to get wrong** (`CAUTION`), what it is confused with, its tests and its doc section | the concept's annotations |
+| Each concept that lives there: what it is, **why it was built this way** (`WHY`, with the pull requests that said so), **what is easy to get wrong** (`CAUTION`), what it is confused with, its tests and its doc section | the concept's annotations |
 | The questions answered at that file or route, with the role that asks | the views |
 | The sections of `CLAUDE.md`'s rules that name it, with how many rules each | `CLAUDE.md`, searched for the way a rule names it (`deps._authenticate`, `admin.users._owners`, `users.org_code`) |
 | The tests to run, as one `uv run pytest` line | the concepts' `gw:test`, the test files those rules name, `tests/test_<module>.py` |
@@ -98,6 +98,17 @@ It prints, for what was asked about:
 `--full` adds where each concept lives (tables, code, routes, settings), its relations and rules, and which roles ask about it (a name is always answered in full). `--rules` prints the rules themselves. `--lang zh` gives the explanations in Chinese. Several things can be asked at once; each concept is then printed once.
 
 A concept is found from a file by its `gw:code`, so every module under `app/` and every template is named by a concept (a test fails for one that is not; the two modules that hold rules and no concept are listed in the test, each with why). The rules are found by text, not by a link: the rule's wording stays in `CLAUDE.md` and is not copied here.
+
+## Why a thing is the way it is
+
+A concept's `gw:rationale` says why it exists or is designed this way: the problem it solved, what was rejected, who decided. It is **what the history said**, in a pull request's description or a commit's message, and `gw:history` names where (`#203` for a pull request, a 7-character hash for a commit), so a reader can open the source and read the whole argument.
+
+- It is never inferred from the code and never copied from `CLAUDE.md`: a concept whose history gives no reason has no `gw:rationale`. Most of the first pull requests had no description, so the oldest concepts (an account, a daily limit, a route) are the ones without.
+- It says why, not what (`rdfs:comment`) and not what is easy to get wrong (`gw:caution`).
+- When a concept is redesigned, its reason is rewritten to say what is so now, and the pull request that changed it is added to `gw:history`.
+- A new concept gets its reason once its pull request has a number: in that pull request, or in the next one.
+
+The reasons in these files were first taken from the 196 merged pull requests and the commit messages of `main`, each with a sentence quoted from its source and checked to be there word for word.
 
 ## Opening it
 
@@ -112,7 +123,7 @@ A concept is found from a file by its `gw:code`, so every module under `app/` an
 | File | What it holds |
 |---|---|
 | `gateway.ttl` | Imports every other file: what you open |
-| `core.ttl` | The annotation properties (`gw:storedIn`, `gw:code`, `gw:route`, `gw:setting`, `gw:test`, `gw:doc`, `gw:caution`, `gw:notToConfuseWith`, `gw:involves`, `gw:answeredAt`, `gw:sparql`, ...) and the classes of the views: `Role`, `Question`, `Concern`, `CompetencyQuestion` |
+| `core.ttl` | The annotation properties (`gw:storedIn`, `gw:code`, `gw:route`, `gw:setting`, `gw:test`, `gw:doc`, `gw:caution`, `gw:rationale`, `gw:history`, `gw:notToConfuseWith`, `gw:involves`, `gw:answeredAt`, `gw:sparql`, ...) and the classes of the views: `Role`, `Question`, `Concern`, `CompetencyQuestion` |
 | `identity.ttl`, `applications.ttl`, `models-and-routing.ttl`, `limits.ttl`, `usage.ttl`, `client-governance.ttl`, `security-and-ops.ttl`, `surfaces.ttl`, `mcp.ttl`, `code.ttl` | The concepts (`owl:Class`) of one area each: the nodes. `mcp.ttl` is what is behind the MCP gateway's endpoint (the tools a client is listed, the data sources and their tools, the token exchange, the protocol); the endpoint itself is a surface, in `surfaces.ttl`. `code.ttl` (packages, modules, tables) is the developer's |
 | `relations.ttl` | Every relation (`owl:ObjectProperty`) between two concepts, whichever files they are in: the edges |
 | `alignments.ttl` | Where a concept matches a standard vocabulary: schema.org, W3C PROV-O, FOAF, W3C ORG, OWL-Time, Hydra (`rdfs:subClassOf` when every instance of ours is one of theirs, `skos:closeMatch` when it is only close). Only here: the area files stay free of other vocabularies |
@@ -156,6 +167,7 @@ Only what the code itself fixes, generated by `uv run python scripts/ontology.py
 - a concern's answer (`gw:answeredAt`, `gw:answeredBy`) no longer exists, a question names no concept, **a competency question no longer gives an answer it expects** (or, with `gw:exact`, gives one it does not), a security or integrator question is not exact, a role has no competency question, or **a concept is asked about by no role** (it has no reason to be here);
 - an alignment points at a vocabulary other than the six, or another vocabulary appears in an area file;
 - a restriction is on a class outside its relation's domain or names a class outside its range, `gw:Account` stops being the disjoint union of its two kinds, or the cloud access in `abox.ttl` reads other tiers than `client_settings.pick`;
+- a `gw:rationale` is not in both languages or names no pull request or commit (`gw:history`), or a `gw:history` stands without a reason;
 - a term is used but not declared, declared in the wrong file (a class outside its area's file, a relation outside `relations.ttl`, an individual outside `abox.ttl` and `views/`), or lacks its English and Chinese label;
 - `gateway.ttl` or `catalog-v001.xml` misses a file;
 - `abox.ttl` is not what the code generates now (run `uv run python scripts/ontology.py abox` and commit it);

@@ -47,6 +47,16 @@ gw:caution a owl:AnnotationProperty ;
     rdfs:label "caution"@en , "注意"@zh-TW ;
     rdfs:comment "What is easy to get wrong about it."@en , "容易搞錯的地方。"@zh-TW .
 
+gw:rationale a owl:AnnotationProperty ;
+    rdfs:label "why"@en , "設計原因"@zh-TW ;
+    rdfs:comment "Why it exists or is designed this way, as the pull request or commit that introduced or redesigned it said (gw:history): the problem it solved, what was rejected, who decided. Taken from the history, never inferred from the code: a concept whose history gives no reason has none."@en ,
+                 "它為什麼存在、為什麼這樣設計：引進或改寫它的 PR / commit（gw:history）當時怎麼說的，例如解決了什麼問題、放棄了哪個做法、是誰決定的。只取自歷史紀錄，不從程式碼推測；歷史沒寫原因的概念就沒有這一項。"@zh-TW .
+
+gw:history a owl:AnnotationProperty ;
+    rdfs:label "said in"@en , "出處"@zh-TW ;
+    rdfs:comment "Where its gw:rationale was said: a pull request of this repository as #203, or a commit of main as its 7-character hash."@en ,
+                 "gw:rationale 的出處：這個 repo 的 PR（寫成 #203），或 main 上的 commit（7 碼 hash）。"@zh-TW .
+
 gw:notToConfuseWith a owl:AnnotationProperty ;
     rdfs:label "not to confuse with"@en , "不要和它混淆"@zh-TW ;
     rdfs:comment "A concept it is easily mixed up with (read both ways)."@en , "容易混在一起的概念（雙向）。"@zh-TW .

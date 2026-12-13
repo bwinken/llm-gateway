@@ -763,6 +763,11 @@ def _said(graph, node, prop, lang: str) -> list[str]:
     return sorted(values.get(lang) or values.get("en") or values.get(None) or [])
 
 
+def _history_order(source: str):
+    """Pull requests by number, then commits."""
+    return (0, int(source[1:])) if source.startswith("#") else (1, source)
+
+
 def restrictions(graph, cls, lang: str = "en") -> list[str]:
     """A class's rules, as `<relation> <only | some | exactly n | at most n | at least n> <class>`."""
     from rdflib import OWL, RDF, RDFS
@@ -805,7 +810,8 @@ def tests_for(graph, results: list[dict]) -> list[str]:
 
 def render_about(graph, results: list[dict], lang: str = "en", full: bool = False, show_rules: bool = False) -> str:
     """What `about` found, as text: per thing asked about what the code fixes of it, then each
-    concept once (what it is, what is easy to get wrong, its tests and doc; with `full` also
+    concept once (what it is, why it was built this way and where that was said, what is easy
+    to get wrong, its tests and doc; with `full` also
     where it lives and its relations), the questions answered there, CLAUDE.md's rules that
     name it, and the tests to run."""
     import textwrap
@@ -869,6 +875,9 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
             lines.append(f"    {ends[0]} -> {ends[1]}")
         for text in _said(graph, s, RDFS.comment, lang):
             lines.extend(wrapped(text))
+        said_in = ", ".join(sorted((str(o) for o in graph.objects(s, gw.history)), key=_history_order))
+        for text in _said(graph, s, gw.rationale, lang):
+            lines.extend(wrapped(f"{text} ({said_in})", first="    WHY:     "))
         for text in _said(graph, s, gw.caution, lang):
             lines.extend(wrapped(text, first="    CAUTION: "))
         row("not:", (_label(graph, o, lang) for o in sorted(graph.objects(s, gw.notToConfuseWith))))
