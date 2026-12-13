@@ -13,7 +13,7 @@
 
 各框架與面向的逐項盤點（有沒有漏）在 [checklists/](checklists/README.md)。盤點時新發現的缺口已排進來（REL-1 ~ REL-6、CMP-7 ~ CMP-11、AUD-5）。
 
-新增項目放在所屬主題下；主題完成後整段移到最下方的「已完成」。標示 **⚠ 牽動規則** 的項目會改變 [CLAUDE.md](../CLAUDE.md) *Rules* 裡的某一條，動工前要先決定是否修改那條規則，並同步更新文件與釘住它的測試。
+新增項目放在所屬主題下；主題完成後整段移到最下方的「已完成」。標示 **⚠ 牽動規則** 的項目會改變規則檔（[AGENTS.md](../AGENTS.md)、[`.claude/rules/`](../.claude/rules/)）裡的某一條，動工前要先決定是否修改那條規則，並同步更新文件與釘住它的測試。
 
 ## 現況（2026-11-14）
 
@@ -145,27 +145,27 @@
 - **缺口**：多台 host 時，模型路由、價格、client settings 會因「這個請求落在哪台」而不同，計費與路由不一致。
 - **方向**：
   1. 共用 `CONFIG_DIR`（NFS / 共享磁碟）。`save_config` 是同目錄 temp file + `os.replace`，在 NFS 上仍是原子替換；需確認 NFS 的 mtime 精度與 attribute cache 不會讓重新載入延遲太久。
-  2. 或：設定改存 PostgreSQL（較大的改動，牽涉 `save_config`、`reload_config`、測試的 patch 方式，以及 CLAUDE.md 多條規則）。
+  2. 或：設定改存 PostgreSQL（較大的改動，牽涉 `save_config`、`reload_config`、測試的 patch 方式，以及多條規則）。
   3. 短期權宜：只在一台 host 上編輯，以部署工具同步到其他 host；並在 Admin 頁面上標示「這台的設定版本」。
 - `AUTH_CENTER_PUBLIC_KEY_PATH` 的公鑰檔也要在每台 host 一致（它已依 mtime 重新載入）。
 
 ### HA-3　前端拓樸：LB → 各 host nginx → gateway — 等待（server 集群） · 未開始
 
 - **決定（2026-11-14）**：分兩步。**現在（冷備）**：服務名稱指向浮動 IP（VIP），切換時把 VIP 移到 B；B 上裝好 nginx、oauth2-proxy、gateway，gateway 的 systemd unit 設為 disable（B 本機的 PG 是唯讀備機，而且 gateway 一連上可寫的資料庫就會開始跑排程工作、寄信）。VIP 需要 A、B 在同一個網段；如果 B 在另一個機房，要改用 DNS 或既有的 LB。B 的出口 IP 要事先加進所有檢查來源的地方（Azure OpenAI 防火牆 / private endpoint、vLLM 主機、AuthCenter、Exchange EWS、Langfuse），TLS 憑證與 `OAUTH2_COOKIE_SECRET` 和 A 相同。**之後（HA-11）**：VIP 改接 LB，兩台同時服務；下面的 LB 相關事項屬於那個階段。
-- **現況**：`deploy/llm-gateway-example.nginx.conf` 是單機架構，`proxy_pass http://127.0.0.1:8050`。容器版綁 `127.0.0.1` 並用 `network_mode: host`（刻意如此，見 CLAUDE.md *Containers*）。
+- **現況**：`deploy/llm-gateway-example.nginx.conf` 是單機架構，`proxy_pass http://127.0.0.1:8050`。容器版綁 `127.0.0.1` 並用 `network_mode: host`（刻意如此，見 `.claude/rules/deploy.md` *Containers*）。
 - **缺口**：沒有多台 host 的參考架構與設定範例。
 - **方向**：
   - 每台 host 保留自己的 nginx + oauth2-proxy + gateway；前面一層 LB 以 `/readyz` 做健康檢查。
   - LB 的位址加進 `--forwarded-allow-ips` / `FORWARDED_ALLOW_IPS`，否則所有請求的來源 IP 都變成 LB，IP allowlist、failed-auth throttle、audit `client`、`CC002` 全部錯（`docs/architecture.md`，*API IP allowlist*）。nginx 那層也要設定 `real_ip` 相關信任。
   - 各 host 的 oauth2-proxy 使用相同的 `OAUTH2_COOKIE_SECRET`，否則換一台就要重新登入；確認 session 存在 cookie 而非單機 store。
   - LB 的 idle / read timeout 要大於 nginx 的 300 s，且不能 buffer SSE。
-  - 整理成 `deploy/` 下的一份多 host 說明與 nginx / LB 範例（依 CLAUDE.md，不得改動既有的 `deploy/docker-compose.yml` 與 `.env.example`）。
+  - 整理成 `deploy/` 下的一份多 host 說明與 nginx / LB 範例（依 `.claude/rules/deploy.md`，不得改動既有的 `deploy/docker-compose.yml` 與 `.env.example`）。
 
 ### HA-4　優雅下線（drain） — 等待（server 集群） · 未開始
 
 - **現況**：沒有 drain 機制。`deploy/llm-gateway.service` 沒設 stop timeout（systemd 預設 90 s 後 SIGKILL），`/readyz` 在關機過程中不會先變成 not ready。
 - **缺口**：滾動更新或下線一台 host 時，LB 仍會送新請求進來，正在跑的 stream 可能被砍斷；Claude Code 會重試，但其他 client 未必。
-- **方向**：收到 SIGTERM 後先讓 `/readyz` 回 503，等 LB 摘除（數秒），再等進行中的 stream 結束（設上限）才退出；systemd 的 `TimeoutStopSec` 與 uvicorn 的 `--timeout-graceful-shutdown` 配合調整。要遵守 CLAUDE.md *Streams* 與 *DB connections* 的規則（不在 stream 期間持有 DB 連線、teardown 要 shield）。
+- **方向**：收到 SIGTERM 後先讓 `/readyz` 回 503，等 LB 摘除（數秒），再等進行中的 stream 結束（設上限）才退出；systemd 的 `TimeoutStopSec` 與 uvicorn 的 `--timeout-graceful-shutdown` 配合調整。要遵守 AGENTS.md *Streams* 與 *DB connections* 的規則（不在 stream 期間持有 DB 連線、teardown 要 shield）。
 
 ### HA-5　跨 instance 的 failed-auth throttle — 等待（server 集群） · 未開始
 
@@ -249,7 +249,7 @@
 
 ### REL-6　故障排除文件 — 階段 1 · 未開始
 
-- **現況**：知識散在 `docs/architecture.md` 和 CLAUDE.md，沒有一份「出事時先看這裡」。
+- **現況**：知識散在 `docs/architecture.md` 和規則檔，沒有一份「出事時先看這裡」。
 - **方向**：一份 runbook：vLLM 主機 DOWN、連線池滿、雲端 429、登入失敗、磁碟滿、gateway 起不來（設定檔改壞）、憑證與公鑰更換。每一種寫明症狀、怎麼確認、怎麼處理。
 
 ---
@@ -288,7 +288,7 @@
   - **ISO 42001 Annex A**：A.4 AI 系統資源（模型與後端清冊，AUD-4）、A.5 影響評估（AUD-4）、A.6 生命週期中的運作與監控（Langfuse、週報）、A.8 對利害關係人的資訊（dashboard 公告、client notices）、A.9 AI 系統的使用（預算、guardrail、使用政策）、A.10 第三方（Azure、AWS 供應商管理）。
   - **NIST AI RMF**：GOVERN（角色與權限、政策）、MAP（AI 系統清冊與使用情境，AUD-4）、MEASURE（guardrail 判定率、錯誤率、延遲：週報）、MANAGE（block 模式、模型下架、事件處理 CMP-5）。
   - **OWASP LLM Top 10（2025）**：LLM01 Prompt Injection（部分：Qwen3Guard 的 Jailbreak 類別只看使用者最新一輪 → GRD-4）、LLM02 Sensitive Information Disclosure（部分：log 已遮蔽；請求內容無 PII 處理 → GRD-1、GRD-2）、LLM03 Supply Chain（pip-audit、gitleaks；模型來源未記錄 → AUD-4）、LLM04 Data and Model Poisoning（gateway 不訓練模型，記錄模型來源即可）、LLM05 Improper Output Handling（輸出未檢查 → GRD-5；實際的輸出處理在 client 端）、LLM06 Excessive Agency（tool 執行在 client 端，gateway 看不到，寫明不在範圍）、LLM07 System Prompt Leakage（gateway 不注入 system prompt，風險低）、LLM08 Vector and Embedding Weaknesses（embeddings / rerank 直接轉送，RAG 在 client 端）、LLM09 Misinformation（不在 gateway 範圍）、LLM10 Unbounded Consumption（已涵蓋：每日預算、雲端上限、併發限制、throttle）。
-- 對照表要隨程式變更維護：可以在 CLAUDE.md 加一條「改到對照表引用的控制，要同步更新 `docs/checklists/`」。
+- 對照表要隨程式變更維護：可以在 AGENTS.md 加一條「改到對照表引用的控制，要同步更新 `docs/checklists/`」。
 
 ### CMP-2　機密資料加密 — 階段 3 · 未開始
 
@@ -305,7 +305,7 @@
 - **決定（2026-12-01）**：換 key 和寄信都是可以設定的開關，預設都不開啟。寄信是另一個開關 `UNUSED_KEY_MAIL=on`：被換掉 key 的人會收到一封信（不含 key，說明發生了什麼、新 key 在哪裡），走既有寄信工作的批次，寫進 mail log（`key_replaced`）；超過 7 天的更換不補寄。
 - **剩下的**：(1) 正式環境先開 `monitor`，看清單合不合理；(2) 再改 `enforce`，要通知本人的話同時設 `UNUSED_KEY_MAIL=on`；(3) 強制效期仍然不做。
 - **現況**：key 沒有到期日；有發行與最後使用時間，舊格式 key 有 dashboard 提醒。
-- **方向**：可設定的最長效期（到期前 dashboard 與信件提醒）、長期未用 key 自動停用（例如 90 天，service account 另訂）、輪替紀錄進稽核。要遵守 CLAUDE.md「不得依格式拒絕舊 key」與「只透過 `schema.issue_api_key` 發行」兩條規則。
+- **方向**：可設定的最長效期（到期前 dashboard 與信件提醒）、長期未用 key 自動停用（例如 90 天，service account 另訂）、輪替紀錄進稽核。要遵守 AGENTS.md「不得依格式拒絕舊 key」與「只透過 `schema.issue_api_key` 發行」兩條規則。
 
 ### CMP-4　設定變更歷史 — 階段 3 · 未開始
 
@@ -324,7 +324,7 @@
 
 - **決定（2026-11-14）**：`usage_logs` 明細保存 1 年（`USAGE_LOG_RETENTION_DAYS=365`）；`usage_daily` 彙總永久保存，報表數字不受影響。其他資料（log、Langfuse、備份）的期限還沒訂。
 - **現況**：`usage_logs` 保存預設關閉（`USAGE_LOG_RETENTION_DAYS`，刻意不預設）；`audit_log` 不刪；應用程式 log 保存 `LOG_RETENTION`（預設 14 天）；Langfuse 的保存由 Langfuse 端設定；備份有自己的保留期。
-- **方向**：一份保存期限表（每種資料：內容、是否含個資、保存期限、依據、刪除方式），由組織決定期限；gateway 端照表設定。注意 CLAUDE.md 的規則：retention 不得刪到 rollup watermark 之後，`usage_logs` 是計費紀錄。
+- **方向**：一份保存期限表（每種資料：內容、是否含個資、保存期限、依據、刪除方式），由組織決定期限；gateway 端照表設定。注意 `.claude/rules/periodic-jobs.md` 的規則：retention 不得刪到 rollup watermark 之後，`usage_logs` 是計費紀錄。
 
 ### CMP-7　離職者帳號自動停用 — 階段 2 · 進行中
 
@@ -380,7 +380,7 @@
 
 ### AUD-3　風險登錄表 — 階段 1 · 未開始
 
-- **方向**：`docs/checklists/risk-register.md`（或組織既有的風險管理工具）：每項風險的描述、可能性、衝擊、現有控制（連到程式）、殘餘風險、處置（降低 / 接受 / 移轉）、負責人、檢視日期。初始內容可以從本 roadmap 的缺口和 CLAUDE.md *Rules* 整理而來，例如：PG 單點故障（HA-1）、明文 key（CMP-2）、guardrail fail-open（GRD-8）、雲端流量未篩檢（GRD-3）、資料送往境外雲端（GRD-1）。
+- **方向**：`docs/checklists/risk-register.md`（或組織既有的風險管理工具）：每項風險的描述、可能性、衝擊、現有控制（連到程式）、殘餘風險、處置（降低 / 接受 / 移轉）、負責人、檢視日期。初始內容可以從本 roadmap 的缺口和規則檔的 *Rules* 整理而來，例如：PG 單點故障（HA-1）、明文 key（CMP-2）、guardrail fail-open（GRD-8）、雲端流量未篩檢（GRD-3）、資料送往境外雲端（GRD-1）。
 
 ### AUD-4　AI 系統清冊與影響評估 — 階段 1 · 未開始
 
@@ -469,8 +469,8 @@
 
 - **分兩步**：Azure 的內容篩選政策在 Azure 端設定就生效，不必改 gateway，可以先做；Bedrock Guardrails 要在請求裡帶 `guardrailConfig`，以及把兩邊的篩選結果記進 Langfuse 與週報，才需要改程式。
 
-- **決定（2026-11-14）**：用供應商原生過濾（Azure 內容篩選、Bedrock Guardrails），不把 Qwen3Guard 加到雲端路徑，CLAUDE.md 的規則維持不變。
-- **現況**：CLAUDE.md 明定 guardrail **只**篩檢地端流量，不得加到 Azure / Bedrock 路徑（`test_cloud_traffic_is_not_screened`）。
+- **決定（2026-11-14）**：用供應商原生過濾（Azure 內容篩選、Bedrock Guardrails），不把 Qwen3Guard 加到雲端路徑，規則維持不變。
+- **現況**：`.claude/rules/guardrail.md` 明定 guardrail **只**篩檢地端流量，不得加到 Azure / Bedrock 路徑（`test_cloud_traffic_is_not_screened`）。
 - **方向**：優先用供應商原生的過濾，而不是把 Qwen3Guard 搬過去：Azure OpenAI 的內容篩選（content filtering）政策、Bedrock Guardrails（Converse 的 `guardrailConfig`）。gateway 端要做的是：設定哪些部署套用哪個政策、把供應商回傳的篩選結果記進 Langfuse 與 guardrail 週報、被擋時回給 client 一致的錯誤格式。如果決定要自己篩檢雲端流量，就要修改那條規則與測試。
 
 ### GRD-4　間接 prompt injection — 等待（GPU 與人力） · 未開始
@@ -490,7 +490,7 @@
 ### GRD-6　公司自訂內容政策 — 等待（GPU 與人力） · 未開始
 
 - **現況**：Qwen3Guard 的安全政策是固定的，只能調整 gateway 如何對判定結果採取動作。
-- **方向**：admin 可維護的關鍵字 / regex 清單（例如機密專案代號、客戶名稱），以及依帳號群組限制的主題；命中動作同 GRD-1。注意 CLAUDE.md 對 client rules 的原則（判斷邏輯在程式、不在 admin 輸入）不適用於這裡，但清單本身可能就是機密（專案代號、客戶名稱），它的變更要進稽核紀錄，而且不能把清單內容寫進 log。
+- **方向**：admin 可維護的關鍵字 / regex 清單（例如機密專案代號、客戶名稱），以及依帳號群組限制的主題；命中動作同 GRD-1。注意 `.claude/rules/client-rules.md` 對 client rules 的原則（判斷邏輯在程式、不在 admin 輸入）不適用於這裡，但清單本身可能就是機密（專案代號、客戶名稱），它的變更要進稽核紀錄，而且不能把清單內容寫進 log。
 
 ### GRD-7　從 monitor 切到 block 的條件 — 階段 1 · 未開始
 
@@ -499,7 +499,7 @@
 ### GRD-8　Guardrail 失敗時的處置 — 階段 1 · 已決定（待寫入 AUD-3）
 
 - **決定（2026-11-14）**：維持 fail-open（方向 a），寫成風險接受放進 AUD-3，理由是可用性優先；以週報的「guard 沒在判定 ≥ 5%」監控。不改程式、不改規則。
-- **現況**：guardrail 在 `block` 模式也 fail open（逾時、錯誤、無法解析都放行），這是 CLAUDE.md 的規則（`test_block_mode_fails_open_on_timeout`）。Guard 模型目前也沒有 HA。
+- **現況**：guardrail 在 `block` 模式也 fail open（逾時、錯誤、無法解析都放行），這是 `.claude/rules/guardrail.md` 的規則（`test_block_mode_fails_open_on_timeout`）。Guard 模型目前也沒有 HA。
 - **方向**：(a) 維持 fail-open，寫進風險登錄表（AUD-3）作為風險接受，並監控 fail-open 的比例（週報已有「guard 沒在判定 ≥ 5%」的提醒）；(b) 或為特定類別 / 特定後端（例如雲端 + PII）提供 fail-closed 選項，需修改規則與測試。Guard 模型本身多台部署併入 HA 主題。
 
 ---
@@ -516,7 +516,7 @@
 - **現況**：互動請求和 pipeline 的請求在 vLLM 裡先到先服務。pipeline 白天跑就會和人搶；只能靠它自己排在晚上。
 - **方向**：vLLM 有優先權排程：server 以 `--scheduling-policy priority` 啟動後，請求可以帶 `priority`（預設 0，數字小的先處理，同數字先到先處理）。admin 把某個 service account 標為「背景」，gateway 就在轉送它的地端請求時帶上較低的優先權（較大的數字），互動請求會排到它前面。不存 prompt、不加資料表、對 client 是普通的 API 呼叫。
 - **動工前要確認**：(1) 正式環境的 vLLM 版本支援，而且願意以該參數重啟；(2) server **沒有**以該參數啟動時，帶非 0 的 `priority` 會被拒絕而不是忽略（vLLM 文件的說法），所以這必須是每個模型在設定裡宣告的開關（放進 `_LOCAL_ROUTING_KEYS`），沒宣告的模型一律不帶；(3) 只對 chat / responses 有意義還是 embeddings 也適用，要對著實際版本試；(4) 優先權只影響排隊順序，已經在跑的請求不會被搶佔，長輸出的背景請求仍然佔著位置。
-- **要遵守的規則**：開關是 admin 的明確設定（`enabled=on|off`），只給 service account，算進 *Special access*（CLAUDE.md *IP allowlist* 最後一條）；不得依 client 送來的任何字串決定優先權。
+- **要遵守的規則**：開關是 admin 的明確設定（`enabled=on|off`），只給 service account，算進 *Special access*（`.claude/rules/ip-allowlist.md` *IP allowlist* 最後一條）；不得依 client 送來的任何字串決定優先權。
 
 ### BAT-2　Batch API（`/v1/files` + `/v1/batches`） — 等待 · 未開始
 
@@ -529,7 +529,7 @@
   - 何時跑：`.env` 的模式 `off`（預設）/ `offpeak`（沿用併發上限的離峰時段）/ `always`；任何模式下，server 的 vLLM 等待佇列到門檻就不再送新的行，互動使用者優先。一個 `scheduler.Job` 認領並執行，全站並行數有上限。
   - 計費：每一行照正常價格記在帳號上、計入每日上限，`usage_logs.endpoint` 記為 `/v1/batches` 以便報表區分（`billing` 以 contextvar 標記，比照 overflow 的標記）。每日上限用完時 batch 暫停，過了午夜（Asia/Taipei）繼續。chat 的行照地端流量經過 guardrail。
   - 消化不完時：依**帳號**輪流取件（不是依 batch），一個人丟五萬筆不會擋住別人的一百筆；收件管制四層，都在建立時檢查：單一行（1 MB、embedding 每行 256 筆 input）、單一 batch（50,000 行、100 MB）、帳號（進行中 20 個 batch、待處理 100,000 行、存放 2 GB）、全站（待處理 500,000 行），超過回 429 / 413，寧可拒收也不要收下來放到過期；`completion_window` 預設 24 小時、最長 168 小時，期限內沒跑到的行標為 expired，client 只重送那些。admin 要有一張佇列卡片：待處理行數與帳號分布、昨晚消化量、照最近的吞吐量要幾個晚上清完。
-  - 回覆太大：chat 的輸出受模型上限限制；會變大的是 embedding（4096 維的向量寫成 JSON 約 80 KB），所以限制每行的 input 筆數並建議 `encoding_format: "base64"`，不做「回來太大就丟掉」（GPU 已經跑完、錢也算了）。結果檔以串流下載，每次從資料庫讀幾百行就放掉連線（CLAUDE.md：不在 stream 期間持有 DB 連線）。
+  - 回覆太大：chat 的輸出受模型上限限制；會變大的是 embedding（4096 維的向量寫成 JSON 約 80 KB），所以限制每行的 input 筆數並建議 `encoding_format: "base64"`，不做「回來太大就丟掉」（GPU 已經跑完、錢也算了）。結果檔以串流下載，每次從資料庫讀幾百行就放掉連線（AGENTS.md：不在 stream 期間持有 DB 連線）。
   - 保存：這是 gateway 第一次存 prompt，所以時間要最短：請求內容在該行跑完就清掉，輸入檔在 batch 結束時刪除，結果保存 7 天，batch 本身的紀錄（不含內容）90 天，用量照 `usage_logs`。使用者可以提早刪除；`delete_user` 要一併清掉；`backup-db.sh` 要排除 batch 內容的資料，否則 7 天的期限會被保存數月的備份架空（代價：還原後進行中的 batch 要重送）；搬遷演練的 bundle 同理。要寫進 CMP-6 的資料保存期限表。
 - **⚠ 牽動規則**：`/v1` 目前是兩個 router（模型 API、帳號端點），batch 的路由屬於模型 API；新表要進 `delete_user`、ontology 與 `docs/endpoints.md`；nginx 範例要為上傳加大 body 上限。
 
@@ -548,7 +548,7 @@
 - **方向**：[mcp-gateway/design.md](mcp-gateway/design.md#分階段執行) 的五個階段。0：Keycloak 設定與驗證（不寫程式，只用管理介面和 `curl`）→ 1：gateway 最小端點（程式已完成，待部署驗證）→ 2：第一個下游（程式已完成，待接上真的下游驗證）→ 3：管理與稽核 → 4：擴大。每個階段有通過條件，沒過不進下一個。
 - **決定（2026-12-06）**：使用者用 Keycloak token（不用 API key）；Keycloak 是授權伺服器，gateway 只驗證；所有 MCP client 共用一個預先建立的公開 client；權限沿用各應用程式既有的 Keycloak client role；gateway 向 Keycloak 換一張給該應用程式的 token（RFC 8693）再轉給下游，使用者的 token 不轉；下游是各自獨立的 process；`X-On-Behalf-Of` 只用在模型 API；下游的工具不直接列給 client，而是由 gateway 的「找工具」和「呼叫工具」兩個 meta-tool 提供（資料來源會很多，client 看到的工具數不能跟著變多）；能用 MCP 的人和能用 gateway 的人一致（要有網頁登入 client 的 `read`）。各項的理由與被否決的做法見[決策紀錄](mcp-gateway/design.md#決策紀錄)。
 - **下一步**：階段 0（[mcp-gateway/keycloak.md](mcp-gateway/keycloak.md#逐步設定與驗證) 有逐步指令與九項檢查），再照 [mcp-gateway/setup.md](mcp-gateway/setup.md#開啟與驗證) 開啟 gateway 這一端，然後照[把下游接上來](mcp-gateway/setup.md#把下游接上來) 接第一個下游、走階段 2 的通過條件。另有十三個待回答的問題（[未決問題](mcp-gateway/design.md#未決問題)），第一個是各應用程式驗證 token 時看的是 `aud` 還是 `azp`。
-- **⚠ 牽動規則**：多了一個收 Keycloak token 的入口（收的是網頁登入的同一種 token）、一個不經過 `get_current_user` / `get_account_user` 的 API 路由（不查 IP 白名單、不計入錯誤 key 的鎖定）。已寫進 CLAUDE.md 的 *MCP gateway* 一節；對照表在[牽動規則](mcp-gateway/design.md#牽動規則)。
+- **⚠ 牽動規則**：多了一個收 Keycloak token 的入口（收的是網頁登入的同一種 token）、一個不經過 `get_current_user` / `get_account_user` 的 API 路由（不查 IP 白名單、不計入錯誤 key 的鎖定）。已寫進 `.claude/rules/mcp-gateway.md` 的 *MCP gateway* 一節；對照表在[牽動規則](mcp-gateway/design.md#牽動規則)。
 
 ---
 

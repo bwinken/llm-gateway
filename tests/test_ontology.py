@@ -296,7 +296,7 @@ def test_every_doc_anchor_is_a_heading(graph):
 
 
 def test_the_anchor_slug_is_githubs():
-    # The slugs CLAUDE.md already links to.
+    # The slugs the rule files already link to.
     assert _slug("Account endpoints (`/v1/me`, `/v1/status`)") == "account-endpoints-v1me-v1status"
     assert _slug("Unified `/v1/*` dispatch") == "unified-v1-dispatch"
 
@@ -336,9 +336,9 @@ def test_about_prints_the_reason_with_its_sources(graph):
 # ── asked from the code: scripts/ontology.py about ──
 
 # Modules no concept names, each with why: what they hold is a rule, not a thing people talk
-# about. `about` still answers for them with CLAUDE.md's rules and their test file.
+# about. `about` still answers for them with the rules and their test file.
 PLUMBING = {
-    "app/core/logger.py": "where the log files go; what a line may hold is CLAUDE.md's Security and logs",
+    "app/core/logger.py": "where the log files go; what a line may hold is AGENTS.md's Security and logs",
     "app/services/redact.py": "what a log line and an error shown to a client may hold: rules, no concept of its own",
 }
 
@@ -423,13 +423,19 @@ def test_what_is_not_there_is_said_not_guessed(graph):
     assert "nothing in docs/ontology" in script.render_about(graph, [script.about(graph, "no-such-thing-at-all")])
 
 
-def test_the_rules_of_claude_md_that_name_it_are_found():
+def test_the_rules_that_name_it_are_found():
     script = _script()
     rules = script.rule_sections()
     sections = {section for section, _ in rules}
-    # The parser reads CLAUDE.md's layout (## Rules, a bold line per section, a bullet per rule).
+    # The parser reads the rule files' layout (## Rules, a bold line per section, a bullet per rule):
+    # AGENTS.md's for every file, an area's in .claude/rules/.
     assert len(rules) > 200 and {"Streams", "Peak overflow", "Audit log", "Lint and config"} <= sections
     assert {s for s, _ in script.rules_naming("path", "app/services/overflow.py")} == {"Peak overflow"}
+    assert script.section_files()["Peak overflow"] == ".claude/rules/peak-overflow.md"
+    assert script.section_files()["Streams"] == "AGENTS.md"
+    # And the area files written for a path: what Claude Code loads with it.
+    assert script.area_files_for("app/services/overflow.py") == [".claude/rules/peak-overflow.md"]
+    assert ".claude/rules/dashboard.md" in script.area_files_for("app/routers/dashboard")
     # A module in a package under the routers is named with its package: the users table is not it.
     named = script.rules_naming("path", "app/routers/admin/users.py")
     assert named and all("admin.users" in rule for _, rule in named)
@@ -698,7 +704,7 @@ def test_an_endpoint_is_its_routes_under_every_prefix(graph):
     routes = {str(r) for r in graph.subjects(GW.partOfEndpoint, chat)}
     for path in ("/v1/chat/completions", "/chat/completions", "/azure/v1/chat/completions", "/aws/v1/chat/completions"):
         assert NS + "route/POST" + path in routes
-    # The rule in CLAUDE.md: leases on chat completions, responses and messages only.
+    # The rule (.claude/rules/routing-and-config.md): leases on chat completions, responses and messages only.
     limited = {str(o) for o in graph.objects(None, GW.concurrencyLimited)}
     assert limited == {"true", "false"}
     taking = {str(next(graph.objects(e, RDFS.label))) for e in graph.subjects(GW.concurrencyLimited, Literal(True))}

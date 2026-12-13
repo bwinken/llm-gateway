@@ -371,7 +371,7 @@ uv run pytest tests/ -q     # in-memory SQLite、模擬下游，不需要 config
 uv run ruff check .
 ```
 
-CI 會在每個 pull request 跑這兩項，另外還有相依套件稽核與金鑰掃描。[CLAUDE.md](CLAUDE.md) 是貢獻者的地圖：東西放在哪裡，以及容易踩到的規則。
+CI 會在每個 pull request 跑這兩項，另外還有相依套件稽核與金鑰掃描。[AGENTS.md](AGENTS.md) 是給人與 coding agent 的貢獻者地圖：怎麼找東西，以及每個檔案都要守的規則；各領域自己的規則在 [`.claude/rules/`](.claude/rules/)，東西放在哪裡見 [docs/repo-map.md](docs/repo-map.md)。[CLAUDE.md](CLAUDE.md) 讓 Claude Code 把它載入。
 
 ## 更多文件
 

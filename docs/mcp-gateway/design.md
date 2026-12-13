@@ -272,7 +272,7 @@ flowchart TB
 
 ## 牽動規則
 
-這個功能動到 [CLAUDE.md](../../CLAUDE.md) *Rules* 裡的幾條。階段 1 與 2 已經照下面的方式處理並寫進 CLAUDE.md 的 *MCP gateway* 一節；之後的階段動工前先看一次。
+這個功能動到規則檔裡的幾條。階段 1 與 2 已經照下面的方式處理並寫進 [`.claude/rules/mcp-gateway.md`](../../.claude/rules/mcp-gateway.md) 的 *MCP gateway* 一節；之後的階段動工前先看一次。
 
 | 既有的規則 | 這裡怎麼處理 |
 |---|---|

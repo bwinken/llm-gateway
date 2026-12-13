@@ -283,7 +283,7 @@ Status: Phase 2 I/O capture wired for all conversational paths on both backends 
   media handling** (Option B). Keep reasoning/thinking as a separate field.
 - **Phase 3 — remove monitor.** Delete `app/services/monitor.py`, the `/admin/monitor`
   and `/admin/users/{id}/monitor` endpoints, the monitor toggle in the admin UI, and the
-  `monitor/` writes. Update README/CLAUDE.md.
+  `monitor/` writes. Update README and the rules.
 
 ## Success Criteria
 

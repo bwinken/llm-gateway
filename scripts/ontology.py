@@ -14,7 +14,8 @@ questions, generate its ABox and merge its files for a viewer.
                                                       # --view: only what one role is interested in
     uv run python scripts/ontology.py about app/core/deps.py [--full] [--rules] [--lang zh]
                                                       # before changing a file: the concepts that live there, what is
-                                                      # easy to get wrong, CLAUDE.md's rules that name it, the tests to run
+                                                      # easy to get wrong, the rule files written for it and the rules
+                                                      # that name it (AGENTS.md, .claude/rules/), the tests to run
     uv run python scripts/ontology.py about users.org_code "GET /v1/usage" OVERFLOW_TICK_S "service account"
                                                       # the same for a table or column, a route, a setting, a name
     uv run python scripts/ontology.py about --changed # the same for every file this branch changed
@@ -68,7 +69,7 @@ SURFACE_OF_MODULE = {
     "fastapi.applications": "ApiDocs",  # /docs and /openapi.json, switched on in app/main.py
 }
 
-# What an API version covers (api_docs / CLAUDE.md: /v1/*, /auth/api-key, /dashboard/api/*).
+# What an API version covers (api_docs / .claude/rules/api-versions.md: /v1/*, /auth/api-key, /dashboard/api/*).
 VERSIONED_SURFACES = ("ModelApi", "AccountEndpoints", "KeyForToken", "Dashboard")
 
 
@@ -560,7 +561,8 @@ def is_exact(graph, question) -> bool:
 # What a file, a table, a route, a setting or a name is about
 # ---------------------------------------------------------------------------
 
-RULES_FILE = ROOT / "CLAUDE.md"
+RULES_FILE = ROOT / "AGENTS.md"          # the rules for every file
+AREA_RULES = ROOT / ".claude" / "rules"   # the rules of one area each, loaded for the paths they name
 _ROUTE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(/\S*)$", re.IGNORECASE)
 _TOP_PACKAGES = {"app", "app/core", "app/services", "app/routers", "app/models"}
 _LANGS = {"en": "en", "zh": "zh-TW", "zh-TW": "zh-TW"}
@@ -592,21 +594,77 @@ def _as_path(what: str) -> str:
     return text.rstrip("/")
 
 
-def rule_sections() -> list[tuple[str, str]]:
-    """(section, rule) for every rule under `## Rules` in CLAUDE.md, in order."""
-    out, section, inside = [], "", False
-    for line in RULES_FILE.read_text(encoding="utf-8").splitlines():
-        if line.startswith("## "):
-            inside = line.strip() == "## Rules"
-            continue
-        if not inside:
-            continue
-        heading = re.match(r"^\*\*(.+)\*\*\s*$", line)
-        if heading:
-            section = heading.group(1).replace("`", "")
-        elif line.startswith("- ") and section:
-            out.append((section, line[2:].strip()))
+def rule_files() -> list[Path]:
+    """The files that hold the rules: AGENTS.md (every file), then the areas' in name order."""
+    return [RULES_FILE, *sorted(AREA_RULES.glob("*.md"))]
+
+
+def _front_matter(text: str) -> tuple[dict, str]:
+    """An area file's `paths` (the YAML list Claude Code reads), and the text after it."""
+    if not text.startswith("---\n"):
+        return {}, text
+    head, _, rest = text[4:].partition("\n---\n")
+    paths = [m.group(1) for m in re.finditer(r'^\s*-\s*"?([^"\n]+?)"?\s*$', head, re.M)]
+    return ({"paths": paths} if re.search(r"^paths:\s*$", head, re.M) else {}), rest
+
+
+def rules_by_file() -> list[tuple[str, str, str]]:
+    """(file, section, rule) for every rule under a `## Rules` heading of the rule files, in order:
+    a bold line names the section, a bullet is one rule."""
+    out = []
+    for path in rule_files():
+        _, text = _front_matter(path.read_text(encoding="utf-8"))
+        section, inside = "", False
+        for line in text.splitlines():
+            if line.startswith("## "):
+                inside = line.strip() == "## Rules"
+                continue
+            if not inside:
+                continue
+            heading = re.match(r"^\*\*(.+)\*\*\s*$", line)
+            if heading:
+                section = heading.group(1).replace("`", "")
+            elif line.startswith("- ") and section:
+                out.append((path.relative_to(ROOT).as_posix(), section, line[2:].strip()))
     return out
+
+
+def rule_sections() -> list[tuple[str, str]]:
+    """(section, rule) for every rule of AGENTS.md and `.claude/rules/`, in order."""
+    return [(section, rule) for _, section, rule in rules_by_file()]
+
+
+def _glob(pattern: str) -> re.Pattern:
+    """A `paths` glob as Claude Code reads it: `*` within a folder, `**` across folders."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+def area_paths() -> dict[str, list[str]]:
+    """Each area file and the `paths` it is loaded for."""
+    return {path.relative_to(ROOT).as_posix(): _front_matter(path.read_text(encoding="utf-8"))[0].get("paths", [])
+            for path in rule_files()[1:]}
+
+
+def area_files_for(path: str) -> list[str]:
+    """The area files written for a path (their `paths` match it): what Claude Code loads with it,
+    and what another agent reads before changing it. For a folder, the files of anything in it."""
+    def matches(pattern: str) -> bool:
+        glob = _glob(pattern)
+        return bool(glob.match(path)) or (not Path(path).suffix and (
+            pattern.startswith(path.rstrip("/") + "/") or bool(glob.match(path.rstrip("/") + "/x"))))
+    return [area for area, patterns in area_paths().items() if any(matches(p) for p in patterns)]
 
 
 def _rule_patterns(kind: str, name: str) -> list[str]:
@@ -628,9 +686,14 @@ def _rule_patterns(kind: str, name: str) -> list[str]:
 
 
 def rules_naming(kind: str, name: str) -> list[tuple[str, str]]:
-    """The rules of CLAUDE.md that name it, as (section, rule)."""
+    """The rules (AGENTS.md and `.claude/rules/`) that name it, as (section, rule)."""
     patterns = [re.compile(p) for p in _rule_patterns(kind, name)]
     return [(section, rule) for section, rule in rule_sections() if any(p.search(rule) for p in patterns)]
+
+
+def section_files() -> dict[str, str]:
+    """The rule file each section is in."""
+    return {section: path for path, section, _ in rules_by_file()}
 
 
 def about(graph, what: str) -> dict:
@@ -638,7 +701,8 @@ def about(graph, what: str) -> dict:
     a route, a setting or a concept's name (a label in either language, an older name).
 
     Returns `kind`, `name`, `hits` (the concepts, relations and questions, each with why
-    it was found), `facts` (what the code fixes of it) and `rules` (CLAUDE.md's)."""
+    it was found), `facts` (what the code fixes of it), `rules` (those of AGENTS.md and
+    `.claude/rules/` that name it) and `areas` (the area files written for a path)."""
     import rdflib
     from rdflib import OWL, RDF, RDFS, SKOS
 
@@ -752,7 +816,8 @@ def about(graph, what: str) -> dict:
                             hit(s, "its name has it")
 
     rules = rules_naming(kind, name) if kind != "name" else []
-    return {"what": what, "kind": kind, "name": name, "hits": hits, "facts": facts, "rules": rules}
+    areas = area_files_for(name) if kind == "path" else []
+    return {"what": what, "kind": kind, "name": name, "hits": hits, "facts": facts, "rules": rules, "areas": areas}
 
 
 def _label(graph, node, lang: str = "en") -> str:
@@ -818,8 +883,8 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
     """What `about` found, as text: per thing asked about what the code fixes of it, then each
     concept once (what it is, why it was built this way and where that was said, what is easy
     to get wrong, its tests and doc; with `full` also
-    where it lives and its relations), the questions answered there, CLAUDE.md's rules that
-    name it, and the tests to run."""
+    where it lives and its relations), the questions answered there, the area files written for
+    it, the rules that name it, and the tests to run."""
     import textwrap
 
     import rdflib
@@ -859,8 +924,10 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
             if closest:
                 lines.extend(wrapped(", ".join(closest), first="  closest by search: "))
         if result["rules"]:
-            lines.append(f"  {len(result['rules'])} rules of CLAUDE.md name it" if len(result["rules"]) > 1
-                         else "  1 rule of CLAUDE.md names it")
+            lines.append(f"  {len(result['rules'])} rules name it" if len(result["rules"]) > 1
+                         else "  1 rule names it")
+        if result.get("areas"):
+            lines.extend(wrapped(", ".join(result["areas"]), first="  rules written for it: "))
         lines.append("")
         for subject, reasons in result["hits"].items():
             seen = why.setdefault(subject, [])
@@ -927,9 +994,10 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
             if rule not in rules.setdefault(section, []):
                 rules[section].append(rule)
     if rules:
-        lines.append("Rules that name it (CLAUDE.md, under Rules)" + ("" if show_rules else "; --rules prints them"))
+        files = section_files()
+        lines.append("Rules that name it" + ("" if show_rules else "; --rules prints them"))
         for section, found in rules.items():
-            lines.append(f"    {section}: {len(found)}")
+            lines.append(f"    {section} ({files.get(section, RULES_FILE.name)}): {len(found)}")
             if show_rules:
                 for rule in found:
                     lines.extend(wrapped(rule, first="      - "))
@@ -1107,13 +1175,13 @@ def main() -> int:
     k.add_argument("--role", default="", help="only this role's questions")
     t = sub.add_parser("questions", help="write the list of competency questions into docs/ontology/README.md")
     t.add_argument("--check", action="store_true", help="only say whether README.md's list is current")
-    b = sub.add_parser("about", help="what the ontology and CLAUDE.md's rules say of a file, a table, a route, a setting or a name")
+    b = sub.add_parser("about", help="what the ontology and the rules (AGENTS.md, .claude/rules/) say of a file, a table, a route, a setting or a name")
     b.add_argument("what", nargs="*", help="a file or directory, a table or table.column, a route (\"GET /v1/usage\" or "
                                            "/v1/usage), a setting, or a concept's name in either language")
     b.add_argument("--changed", nargs="?", const="", metavar="BASE",
                    help="the files this branch changed since BASE (default origin/main), committed or not")
     b.add_argument("--full", action="store_true", help="also where each concept lives, its relations and who asks about it")
-    b.add_argument("--rules", action="store_true", help="print the rules of CLAUDE.md that name it, not only their sections")
+    b.add_argument("--rules", action="store_true", help="print the rules that name it, not only their sections")
     b.add_argument("--lang", choices=sorted(_LANGS), default="en", help="the language of the explanations (default en)")
     f = sub.add_parser("search", help="the concepts that words describe, best first, in English or Chinese")
     f.add_argument("words", nargs="+", help="what you are looking for, in your own words (\"why is the key replaced\", 金鑰 汰換)")

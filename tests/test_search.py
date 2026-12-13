@@ -82,7 +82,7 @@ def test_every_kind_is_in_the_index(index):
     kinds = {}
     for page in index.pages.values():
         kinds[page.kind] = kinds.get(page.kind, 0) + 1
-    # The concepts, every rule of CLAUDE.md, the passages of the docs, the code and the tests.
+    # The concepts, every rule (AGENTS.md, .claude/rules/), the passages of the docs, the code and the tests.
     assert kinds["concept"] > 80 and kinds["rule"] > 250 and kinds["doc"] > 1000
     assert kinds["code"] > 1000 and kinds["test"] > 3000
 
@@ -127,7 +127,7 @@ def test_the_command_prints_an_overview_and_json(search, monkeypatch, capsys):
     assert search.main() == 0
     out = capsys.readouterr().out
     assert out.startswith("== search: cloud cap zero ==")
-    assert "\nrule\n" in out and "CLAUDE.md:" in out and "Read one at its path and line" in out
+    assert "\nrule\n" in out and ".claude/rules/" in out and "Read one at its path and line" in out
 
     monkeypatch.setattr("sys.argv", ["search.py", "cloud", "cap", "--kind", "code", "--limit", "2", "--json"])
     assert search.main() == 0

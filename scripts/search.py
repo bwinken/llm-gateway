@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search the whole repository in your own words: concepts, docs, CLAUDE.md's rules, code, tests.
+"""Search the whole repository in your own words: concepts, docs, rules, code, tests.
 
     uv run python scripts/search.py why must stream teardown be shielded
     uv run python scripts/search.py 雲端預算 --lang zh
@@ -14,9 +14,11 @@ Every result is a page, as on a web search:
 
     concept  a class or relation of docs/ontology: its names (title), where it lives, what it is,
              what is easy to get wrong and why it was built so
-    doc      a section of a Markdown file (docs/, the READMEs, CLAUDE.md outside its rules), cut at
-             its headings; CLAUDE.md's repo map rows and subsystem paragraphs are a page each
-    rule     a bullet of CLAUDE.md's Rules (and of Testing, Database and migrations)
+    doc      a section of a Markdown file (docs/, the READMEs, AGENTS.md and .claude/rules/ outside
+             their rules), cut at its headings; a row of docs/repo-map.md and a subsystem's
+             paragraph (an area file's Overview) are a page each
+    rule     a bullet under Rules of AGENTS.md or an area file of .claude/rules/ (and of AGENTS.md's
+             Testing, Database and migrations)
     code     a module under app/ or scripts/ (its docstring is its description), and each function,
              class and method in it (its name, docstring and route)
     test     a test file, class or function under tests/ (the names say what is held)
@@ -62,11 +64,18 @@ CITED_BOOST = 0.10
 KIND_FLOOR, GLOBAL_FLOOR = 0.4, 0.1
 # The search's own files hold example queries in their docstrings: they would answer every example.
 NOT_INDEXED = {"scripts/search.py", "scripts/bm25f.py"}
-MARKDOWN = ("CLAUDE.md", "README.md", "README.zh-TW.md", "docs", "deploy/migration")
+MARKDOWN = ("AGENTS.md", "CLAUDE.md", ".claude/rules", "README.md", "README.zh-TW.md", "docs", "deploy/migration")
 CODE = ("app", "scripts")
 _TOP_PACKAGES = {"app", "app/core", "app/services", "app/routers", "app/models"}
 _LANGS = {"en": "en", "zh": "zh-TW", "zh-TW": "zh-TW"}
 RULE_SECTIONS = ("Rules", "Testing", "Database and migrations")
+OVERVIEW_SECTIONS = ("Subsystems", "Overview")   # a bullet there is a subsystem's paragraph
+# The files that hold the rules, the subsystems and the repo map, read by `_rule_md`.
+RULE_MD = ("AGENTS.md", "CLAUDE.md", "docs/repo-map.md")
+
+
+def _is_rule_md(path: str) -> bool:
+    return path in RULE_MD or path.startswith(".claude/rules/")
 
 
 @dataclass
@@ -120,7 +129,7 @@ def _first_sentence(text: str, limit: int = 160) -> str:
     return sentence if len(sentence) <= limit else sentence[: limit - 1].rstrip() + "…"
 
 
-# ── Markdown: sections, and CLAUDE.md's rules, map rows and subsystems ──
+# ── Markdown: sections, and the rules, map rows and subsystems ──
 
 def _markdown_files() -> list[Path]:
     out = []
@@ -209,10 +218,14 @@ def _sections(path: str, lines: list[str]) -> list[Page]:
     return pages
 
 
-def _claude_md(path: str, lines: list[str]) -> list[Page]:
-    """CLAUDE.md: a page per rule (its first sentence is its title, its section where it lives),
-    per repo map row (the path is its title) and per subsystem paragraph; the other parts as
-    sections."""
+def _rule_md(path: str, lines: list[str]) -> list[Page]:
+    """AGENTS.md, an area file of .claude/rules/, docs/repo-map.md: a page per rule (its first
+    sentence is its title, its section where it lives), per repo map row (the path is its title)
+    and per subsystem paragraph; the other parts as sections. An area file's front matter (the
+    paths Claude Code loads it for) is no passage."""
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        end = lines.index("---", 1)
+        lines = [""] * (end + 1) + lines[end + 1:]
     pages: list[Page] = []
     h2, bold, current = "", "", None
 
@@ -247,7 +260,7 @@ def _claude_md(path: str, lines: list[str]) -> list[Page]:
             close()
             bold = line.strip("* \n")
             continue
-        if (in_rules or h2 == "Subsystems") and line.startswith("- "):
+        if (in_rules or h2 in OVERVIEW_SECTIONS) and line.startswith("- "):
             close()
             kind = "rule" if in_rules else "doc"
             current = (Page(kind=kind, title="", path=path, line=i, end=i, fields={},
@@ -257,7 +270,7 @@ def _claude_md(path: str, lines: list[str]) -> list[Page]:
             current[1].append(line.strip())
             continue
         close()
-        if h2 == "Repo map" and line.startswith("| `"):
+        if (h2 == "Repo map" or path == "docs/repo-map.md") and line.startswith("| `"):
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             title = _plain(cells[0])
             pages.append(Page(kind="doc", title=title, path=path, line=i, end=i,
@@ -268,7 +281,7 @@ def _claude_md(path: str, lines: list[str]) -> list[Page]:
     # The rest (the introduction, Commands, Request flow, CI, the prose around the rules) as
     # passages; a rule, a subsystem and a map row are pages of their own already.
     for page in _sections(path, lines):
-        own = page.title.strip() in (*RULE_SECTIONS, "Subsystems", "Repo map")
+        own = page.title.strip() in (*RULE_SECTIONS, *OVERVIEW_SECTIONS, "Repo map")
         if not (own and page.lines and page.lines[0][1].lstrip().startswith(("- ", "|", "**"))):
             pages.append(page)
     return pages
@@ -278,7 +291,7 @@ def markdown_pages() -> list[Page]:
     pages: list[Page] = []
     for p in _markdown_files():
         path, lines = _rel(p), p.read_text(encoding="utf-8").splitlines()
-        pages += _claude_md(path, lines) if path == "CLAUDE.md" else _sections(path, lines)
+        pages += _rule_md(path, lines) if _is_rule_md(path) else _sections(path, lines)
     return pages
 
 

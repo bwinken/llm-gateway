@@ -8,7 +8,7 @@ panel that changes it. Pure data and look-ups: no database, no request.
 Keep it true. An entry is added or changed in the same commit as the
 setting it describes (``tests/test_admin_guide.py`` fails when an ``[app]``
 key of the Limits tab has no entry, or a card links to an entry that is not
-here). ``why`` and ``tradeoffs`` say what is in ``CLAUDE.md`` /
+here). ``why`` and ``tradeoffs`` say what is in the rules /
 ``docs/architecture.md`` or what the owner decided, in plain words; they do
 not guess. ``decided`` marks a choice the owner made, as opposed to one the
 code forces.

@@ -1,7 +1,7 @@
 """The database engine and sessions: one SQLModel engine for the app (PostgreSQL in production,
 with a pre-pinged pool of 20 + 15; SQLite in the tests), `init_db` and the request-scoped
 `get_session` the web and admin routers use. API-path auth opens its own short-lived session
-instead (CLAUDE.md, DB connections and request lifetime)."""
+instead (AGENTS.md, DB connections and request lifetime)."""
 
 from __future__ import annotations
 
