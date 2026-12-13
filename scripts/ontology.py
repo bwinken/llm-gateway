@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The gateway's ontology (docs/ontology/): generate its ABox, merge its files.
+"""The gateway's ontology (docs/ontology/): ask it what a file, table, route, setting
+or name is about before changing it, run its competency questions, generate its ABox
+and merge its files for a viewer.
 
     uv run python scripts/ontology.py abox            # rewrite docs/ontology/abox.ttl from the code
     uv run python scripts/ontology.py abox --check    # exit 1 when abox.ttl is not what the code says
