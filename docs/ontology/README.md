@@ -117,7 +117,7 @@ How it ranks:
 | Fields | Each with its weight: the names (`rdfs:label`, `skos:altLabel`, the IRI) 3, where it lives (`gw:code`, `gw:storedIn`, `gw:setting`, `gw:route`) 1.5, what the code fixes of it 1.5, what it is (`rdfs:comment`) 1, `gw:caution` 1, `gw:rationale` 0.8. Both languages are searched whatever `--lang` is |
 | English | Cut at spaces, `snake_case`, camelCase, dots and slashes, and brought to a rough stem (replaced, replaces, replace are one word). A word of four letters or more that no text holds also counts as the start of a word, at half weight. Stop words (why, is, the, ...) are left out |
 | Chinese | Compared two characters at a time. A pair no text holds (替換) is compared again character by character, at a third of the weight, so 替換 still finds 汰換. 的, 是, 什麼, 怎麼 and the like are left out |
-| Score | BM25F over those fields; ties go by label, so the order is the same every run. The percentage beside each is its score against the first |
+| Score | BM25F over those fields (`scripts/bm25f.py`, shared with `scripts/search.py`, which searches the whole repository the same way), times the share of the query's terms the concept holds, so one that says all the words is not outranked by one that says one of them briefly. Ties go by IRI, so the order is the same every run. The percentage beside each is its score against the first |
 
 The questions of the role views that match are listed after the concepts. When `about` finds nothing called what it was given, it names the three closest by search.
 

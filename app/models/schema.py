@@ -1,3 +1,12 @@
+"""The database tables (SQLModel) and the helpers that read an account the one right way.
+
+Every table of the gateway is a class here, its timestamps `NaiveDatetime` (UTC, without a time
+zone). Beside the tables: API keys (`issue_api_key`, `mask_api_key`, `is_legacy_api_key`), what
+makes an account a service account (`service_account_clause`, `service_account_names`), the
+department test (`in_department`), and what one request carries on its account outside the
+model's fields (`set_via_service_account` / `via_service_account`, `mark_signed_in_by_sso`,
+`set_request_tags`)."""
+
 from __future__ import annotations
 
 import re

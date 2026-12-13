@@ -482,26 +482,34 @@ def test_what_people_type_finds_the_concept(graph):
         assert expected in top, f"{query!r}: {top}"
 
 
+def _bm25f():
+    spec = importlib.util.spec_from_file_location("bm25f", ROOT / "scripts" / "bm25f.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_words_are_cut_and_stemmed_alike_in_a_text_and_a_query():
-    script = _script()
+    bm25f = _bm25f()
     # snake_case, camelCase, dots and slashes cut words; inflections meet at one stem.
-    assert {"unus", "key"} <= set(script._terms("unused_keys.py"))
-    assert set(script._terms("ConcurrencyLease")) == set(script._terms("concurrency leases"))
-    assert script._stem("replaced") == script._stem("replaces") == script._stem("replace")
-    assert script._stem("policies") == script._stem("policy") and script._stem("process") == script._stem("processes")
+    assert {"unus", "key"} <= set(bm25f.terms("unused_keys.py"))
+    assert set(bm25f.terms("ConcurrencyLease")) == set(bm25f.terms("concurrency leases"))
+    assert bm25f.stem("replaced") == bm25f.stem("replaces") == bm25f.stem("replace")
+    assert bm25f.stem("policies") == bm25f.stem("policy") and bm25f.stem("process") == bm25f.stem("processes")
     # Stop words are not terms; Chinese is pairs in a query, pairs and characters in a text.
-    assert script._terms("why is the", query=True) == [] and script._terms("為什麼", query=True) == []
-    assert script._terms("汰換", query=True) == ["汰換"] and {"汰", "換", "汰換"} <= set(script._terms("汰換"))
+    assert bm25f.terms("why is the", query=True) == [] and bm25f.terms("為什麼", query=True) == []
+    assert bm25f.terms("汰換", query=True) == ["汰換"] and {"汰", "換", "汰換"} <= set(bm25f.terms("汰換"))
 
 
 def test_a_pair_no_text_holds_falls_back_to_its_characters(graph):
-    script = _script()
-    index = script.search_index(graph)
-    # No text says 鑰匙 or 替換; 鑰 (金鑰) and 換 (汰換) are said, and count at a discount.
-    assert "鑰匙" not in index["df"] and "替換" not in index["df"]
-    assert script._query_terms(index, "鑰匙") == [("鑰", 1 / 3)]
-    assert script._query_terms(index, "替換") == [("替", 1 / 3), ("換", 1 / 3)] or \
-        script._query_terms(index, "替換") == [("換", 1 / 3)]
+    index = _script().search_index(graph)["index"]
+    # No text says 鑰匙 or 替換; 鑰 (金鑰) and 換 (汰換) are said, and count at a third.
+    assert index.df("鑰匙") == 0 and index.df("替換") == 0
+    assert index.query_terms("鑰匙") == [(("鑰",), 1 / 3)]
+    assert (("換",), 1 / 3) in index.query_terms("替換")
+    # An English word nobody wrote whole is the start of the words that begin with it.
+    (stands_for, weight), = index.query_terms("overfl")
+    assert weight == 0.5 and "overflow" in stands_for
 
 
 def test_the_order_is_the_same_every_run_and_nothing_is_not_guessed(graph):
@@ -509,8 +517,14 @@ def test_the_order_is_the_same_every_run_and_nothing_is_not_guessed(graph):
     first = [s for _, s, _ in script.search(graph, "key")]
     assert first and first == [s for _, s, _ in script.search(graph, "key")]
     assert script.search(graph, "zzqx") == [] and script.search(graph, "the why") == []
-    assert all(kind in ("concept", "relation") for kind in
-               (script.search_index(graph)["docs"][s]["kind"] for _, s, _ in script.search(graph, "key", ("concept", "relation"))))
+    kinds = script.search_index(graph)["kind"]
+    assert {kinds[s] for _, s, _ in script.search(graph, "key", ("concept", "relation"))} <= {"concept", "relation"}
+
+
+def test_a_field_without_a_weight_is_refused():
+    index = _bm25f().Index({"title": 2.0})
+    with pytest.raises(ValueError):
+        index.add("a", {"titel": "typo"})
 
 
 def test_what_the_code_fixes_is_found_under_its_concept(graph):
