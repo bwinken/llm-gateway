@@ -55,6 +55,11 @@ SEARCHES = [
     ("X-On-Behalf-Of header missing", "doc", 3, lambda p: p.title.startswith("Acting for a user")),
     ("how do I add a new periodic job", "rule", 3, lambda p: p.title.startswith("A new periodic job")),
     ("how do I add a new periodic job", "code", 4, lambda p: p.path == "app/services/scheduler.py"),
+    ("雲端預算", "rule", 3, lambda p: p.title.startswith("Cloud spending has one cap")),
+    ("雲端預算", "code", 4, lambda p: p.title in ("_check_backend_daily_limit", "get_cloud_daily_limit")),
+    ("雲端預算", "test", 3, lambda p: p.path == "tests/test_cloud_limit.py"),
+    ("雲端預算用完怎麼辦", "rule", 3, lambda p: p.title.startswith("An exhausted cloud cap is a 429")),
+    ("金鑰 替換", "code", 4, lambda p: p.path == "app/services/unused_keys.py"),
     ("金鑰 替換", "concept", 2, lambda p: p.title.startswith("Unused-key replacement")),
     ("who may use mcp", "code", 3, lambda p: p.title == "may_use"),
     ("which file holds the database tables", "code", 4, lambda p: p.path == "app/models/schema.py" and p.line == 1),
@@ -65,6 +70,17 @@ SEARCHES = [
 def test_what_people_type_finds_what_they_mean(index, search, query, kind, within, is_it):
     top = _top(index, search, query, kind, within)
     assert any(is_it(p) for p in top), [f"{p.path}:{p.line} {p.title}" for p in top]
+
+
+def test_chinese_reaches_the_english_rules_through_a_concept(index):
+    # Through the concept's English name and the names the code gives it, read from the ontology.
+    (concept, weight), *_ = index.bridges("雲端預算")
+    assert concept.title.startswith("Cloud cap") and "cloud_daily_limit_usd" in concept.bridge and 0 < weight <= 1
+    rules = [f for f in index.search("雲端預算", kinds=("rule",))]
+    assert rules and all(f.via.startswith("Cloud cap") or not f.via for f in rules) and rules[0].via
+    # An English query that already finds rules and code is searched as it was typed, nothing added.
+    assert index.bridges("cloud cap zero") == []
+    assert not any(f.via for f in index.search("cloud cap zero"))
 
 
 def test_every_result_is_a_place_to_read(index):

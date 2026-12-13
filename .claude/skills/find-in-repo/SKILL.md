@@ -17,7 +17,8 @@ If this skill was called with words (`$ARGUMENTS`), run the matching command bel
 uv run python scripts/search.py <words>                     # an overview: a few of each kind
 uv run python scripts/search.py <words> --kind rule         # more of one kind: concept|doc|rule|code|test
 uv run python scripts/search.py <words> --limit 10 --json   # for a longer list or a program
-uv run python scripts/search.py 雲端預算 --lang zh            # Chinese words; --lang zh shows concepts in Chinese
+uv run python scripts/search.py 雲端預算 --lang zh            # Chinese: concepts in Chinese, and the English rules,
+                                                            # code and tests through them, marked (via <concept>)
 ```
 
 - Write what you are looking for as a person would say it ("who may use mcp", "why must stream teardown be shielded", "金鑰 替換"), not a regex. Names work too (`_release_stream`, `X-On-Behalf-Of`, `OVERFLOW_TICK_S`).
