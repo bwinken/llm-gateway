@@ -454,6 +454,98 @@ def test_the_command_prints_it(monkeypatch, capsys):
     assert script.main() == 1 and "nothing to look up" in capsys.readouterr().err
 
 
+# ── searched in words: scripts/ontology.py search ──
+
+# What people type, and the concept that must come up in the first three. A search that stops
+# finding one is a regression of the ranking, or a concept that lost the words it is known by:
+# give it them back as a skos:altLabel, never as a synonym list in the script.
+SEARCHES = {
+    "unused key": "UnusedKeyReplacement",
+    "why is the key replaced": "UnusedKeyReplacement",
+    "金鑰 替換": "UnusedKeyReplacement",
+    "service account": "ServiceAccount",
+    "服務帳號": "ServiceAccount",
+    "lease": "ConcurrencyLimit",
+    "併發限制": "ConcurrencyLimit",
+    "overflow budget": "OverflowBudget",
+    "誰離職了": "OffboardingMark",
+    "on behalf lookup keycloak": "OnBehalfLookup",
+    "status lights": "StatusCheck",
+    "weekly report mail": "WeeklyReport",
+}
+
+
+def test_what_people_type_finds_the_concept(graph):
+    script = _script()
+    for query, expected in SEARCHES.items():
+        top = [str(s).removeprefix(NS) for _, s, _ in script.search(graph, query)[:3]]
+        assert expected in top, f"{query!r}: {top}"
+
+
+def test_words_are_cut_and_stemmed_alike_in_a_text_and_a_query():
+    script = _script()
+    # snake_case, camelCase, dots and slashes cut words; inflections meet at one stem.
+    assert {"unus", "key"} <= set(script._terms("unused_keys.py"))
+    assert set(script._terms("ConcurrencyLease")) == set(script._terms("concurrency leases"))
+    assert script._stem("replaced") == script._stem("replaces") == script._stem("replace")
+    assert script._stem("policies") == script._stem("policy") and script._stem("process") == script._stem("processes")
+    # Stop words are not terms; Chinese is pairs in a query, pairs and characters in a text.
+    assert script._terms("why is the", query=True) == [] and script._terms("為什麼", query=True) == []
+    assert script._terms("汰換", query=True) == ["汰換"] and {"汰", "換", "汰換"} <= set(script._terms("汰換"))
+
+
+def test_a_pair_no_text_holds_falls_back_to_its_characters(graph):
+    script = _script()
+    index = script.search_index(graph)
+    # No text says 鑰匙 or 替換; 鑰 (金鑰) and 換 (汰換) are said, and count at a discount.
+    assert "鑰匙" not in index["df"] and "替換" not in index["df"]
+    assert script._query_terms(index, "鑰匙") == [("鑰", 1 / 3)]
+    assert script._query_terms(index, "替換") == [("替", 1 / 3), ("換", 1 / 3)] or \
+        script._query_terms(index, "替換") == [("換", 1 / 3)]
+
+
+def test_the_order_is_the_same_every_run_and_nothing_is_not_guessed(graph):
+    script = _script()
+    first = [s for _, s, _ in script.search(graph, "key")]
+    assert first and first == [s for _, s, _ in script.search(graph, "key")]
+    assert script.search(graph, "zzqx") == [] and script.search(graph, "the why") == []
+    assert all(kind in ("concept", "relation") for kind in
+               (script.search_index(graph)["docs"][s]["kind"] for _, s, _ in script.search(graph, "key", ("concept", "relation"))))
+
+
+def test_what_the_code_fixes_is_found_under_its_concept(graph):
+    script = _script()
+    # CC001 is an individual of the client checks: its concept comes up, not the individual.
+    top = [str(s).removeprefix(NS) for _, s, f in script.search(graph, "CC001")[:3]]
+    assert top and all("#" not in t for t in top)
+    found = {str(s).removeprefix(NS): f for _, s, f in script.search(graph, "CC001")}
+    assert any("members" in f for f in found.values())
+
+
+def test_about_names_the_closest_when_nothing_is_called_that(graph):
+    script = _script()
+    text = script.render_about(graph, [script.about(graph, "unused keys")])
+    assert "nothing in docs/ontology is called that" in text
+    assert "closest by search: Unused-key replacement" in text
+
+
+def test_the_search_command_prints_it(monkeypatch, capsys):
+    script = _script()
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "why", "is", "the", "key", "replaced"])
+    assert script.main() == 0
+    out = capsys.readouterr().out
+    assert out.startswith("== search: why is the key replaced ==") and "Unused-key replacement" in out
+    assert "More of one: uv run python scripts/ontology.py about" in out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "金鑰", "替換", "--lang", "zh", "--limit", "2"])
+    assert script.main() == 0
+    out = capsys.readouterr().out
+    assert "閒置 key 汰換" in out and "(--limit)" in out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "zzqx"])
+    assert script.main() == 0 and "nothing in docs/ontology says that" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "the", "why"])
+    assert script.main() == 1 and "nothing to search for" in capsys.readouterr().err
+
+
 # ── the generated part ──
 
 def test_abox_is_what_the_code_says_now():

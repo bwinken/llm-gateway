@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The gateway's ontology (docs/ontology/): ask it what a file, table, route, setting
-or name is about before changing it, run its competency questions, generate its ABox
-and merge its files for a viewer.
+or name is about before changing it, search it in your own words, run its competency
+questions, generate its ABox and merge its files for a viewer.
 
     uv run python scripts/ontology.py abox            # rewrite docs/ontology/abox.ttl from the code
     uv run python scripts/ontology.py abox --check    # exit 1 when abox.ttl is not what the code says
@@ -18,6 +18,9 @@ and merge its files for a viewer.
     uv run python scripts/ontology.py about users.org_code "GET /v1/usage" OVERFLOW_TICK_S "service account"
                                                       # the same for a table or column, a route, a setting, a name
     uv run python scripts/ontology.py about --changed # the same for every file this branch changed
+    uv run python scripts/ontology.py search why is the key replaced [--lang zh] [--limit 8]
+                                                      # in your own words, English or Chinese: the concepts best first,
+                                                      # each with the sentence that holds the words
 
 The ABox holds only what the code itself fixes: the backends, tiers, cloud access, pools,
 client checks, scheduled jobs, anomaly rules, client event vocabularies, model
@@ -851,6 +854,9 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
             lines.append("  no concept of docs/ontology names it")
         else:
             lines.append("  nothing in docs/ontology is called that, stored there or changed by it")
+            closest = [_label(graph, s, lang) for _, s, _ in search(graph, result["what"], kinds=("concept", "relation"))[:3]]
+            if closest:
+                lines.extend(wrapped(", ".join(closest), first="  closest by search: "))
         if result["rules"]:
             lines.append(f"  {len(result['rules'])} rules of CLAUDE.md name it" if len(result["rules"]) > 1
                          else "  1 rule of CLAUDE.md names it")
@@ -952,6 +958,232 @@ def changed_files(base: str = "") -> list[str]:
     return sorted({n for n in names if (ROOT / n).exists()})
 
 
+# ---------------------------------------------------------------------------
+# search: words in, concepts out, ranked
+# ---------------------------------------------------------------------------
+#
+# Each concept, relation and role question is a document with fields of their own weight:
+# its names, where it lives in the code, what it is, what is easy to get wrong, why it was
+# built so. Ranked by BM25F over those fields. English words are cut at snake_case, camelCase,
+# dots and slashes and brought to a rough stem (replaced, replaces, replace are one word);
+# Chinese is compared two characters at a time, and a pair that nothing in the ontology holds
+# is compared again character by character (替換 still finds 汰換, at a discount). Nothing but
+# the ontology's own text is read: a word that finds nothing is fixed by giving the concept that
+# word as a skos:altLabel, never by a list of synonyms here.
+
+SEARCH_FIELDS = {"name": 3.0, "code": 1.5, "members": 1.5, "what": 1.0, "caution": 1.0, "why": 0.8}
+_BM25_K1, _BM25_B = 1.2, 0.75
+_STOP_EN = frozenset(
+    "a an and are as at be by can could did do does for from has have how i if in into is it its "
+    "me my no not of on or our should so than that the their then there this to was we were what "
+    "when where which who why will with would you your".split())
+_STOP_ZH = frozenset("的 是 了 在 和 與 或 不 有 會 要 為 什 麼 怎 樣 嗎 呢 一 個 這 那 也 就 都 被 把 它 什麼 為什 怎麼 如何 為何 哪些 是否 可以".split())
+_CJK = re.compile(r"[㐀-鿿豈-﫿]+")
+_STRUCTURE = ("Route", "Module", "Package", "Table", "Endpoint", "Role", "Concern", "CompetencyQuestion")
+
+
+def _stem(word: str) -> str:
+    """A rough English stem, the same for a word and its inflections: enough to rank, not a lemma."""
+    if len(word) <= 3 or not word.isalpha():
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and not word.endswith("ss") and len(word) - len(suffix) >= (3 if suffix == "ing" else 2):
+            word = word[: -len(suffix)]
+            break
+    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+
+
+def _terms(text: str, query: bool = False) -> list[str]:
+    """The terms of a text: English stems, and Chinese as pairs of characters (in a document
+    also single characters, which a query falls back to). Stop words are left out."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKC", text)
+    out: list[str] = []
+    for run in _CJK.findall(text):
+        pairs = [run[i:i + 2] for i in range(len(run) - 1)] or [run]
+        out += [t for t in pairs if t not in _STOP_ZH]
+        if not query:
+            out += [c for c in run if c not in _STOP_ZH] if len(run) > 1 else []
+    latin = _CJK.sub(" ", text)
+    latin = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", latin)
+    for word in re.findall(r"[a-z0-9]+", latin.lower()):
+        if word not in _STOP_EN:
+            out.append(_stem(word))
+    return out
+
+
+_INDEX: dict = {}
+
+
+def search_index(graph) -> dict:
+    """The documents to search, built once per graph: per subject its kind and its terms per field."""
+    import rdflib
+    from rdflib import OWL, RDF, RDFS, SKOS
+
+    if id(graph) in _INDEX:
+        return _INDEX[id(graph)]
+    gw = rdflib.Namespace(NS)
+    docs: dict = {}
+
+    def add(subject, field: str, text) -> None:
+        if text:
+            docs[subject]["fields"].setdefault(field, []).extend(_terms(str(text)))
+
+    subjects = [(s, "concept") for s in sorted(set(graph.subjects(RDF.type, OWL.Class))) if str(s).startswith(NS)]
+    subjects += [(s, "relation") for s in sorted(set(graph.subjects(RDF.type, OWL.ObjectProperty))) if str(s).startswith(NS)]
+    subjects += [(s, "question") for s in sorted(set(graph.subjects(gw.askedBy, None)))]
+    for s, kind in subjects:
+        docs[s] = {"kind": kind, "fields": {}}
+        local = str(s).removeprefix(NS)
+        for text in [local if kind != "question" else "", *graph.objects(s, RDFS.label), *graph.objects(s, SKOS.altLabel)]:
+            add(s, "name" if kind != "question" else "what", text)
+        for prop in (gw.code, gw.storedIn, gw.setting, gw.route):
+            for text in graph.objects(s, prop):
+                add(s, "code", text)
+        for prop, field in ((RDFS.comment, "what"), (gw.caution, "caution"), (gw.rationale, "why")):
+            for text in graph.objects(s, prop):
+                add(s, field, text)
+    # What the code fixes of a concept (its checks, jobs, rules, tools) is found under it.
+    structure = {gw[name] for name in _STRUCTURE}
+    for individual in set(graph.subjects(RDF.type, OWL.NamedIndividual)):
+        for cls in graph.objects(individual, RDF.type):
+            if cls in docs and cls not in structure:
+                for text in [*graph.objects(individual, RDFS.label), *graph.objects(individual, RDFS.comment)]:
+                    add(cls, "members", text)
+    df: dict = {}
+    lengths: dict = {}
+    for doc in docs.values():
+        for term in {t for terms in doc["fields"].values() for t in terms}:
+            df[term] = df.get(term, 0) + 1
+        for field, terms in doc["fields"].items():
+            lengths.setdefault(field, []).append(len(terms))
+    _INDEX[id(graph)] = index = {
+        "docs": docs, "df": df, "n": len(docs),
+        "avg": {f: (sum(v) / len(v)) for f, v in lengths.items()},
+    }
+    return index
+
+
+def _query_terms(index: dict, query: str) -> list[tuple[str, float]]:
+    """The query's terms with their weight. A Chinese pair that no document holds is replaced
+    by its characters at a third of the weight; an English word of four letters or more that no
+    document holds also counts as the start of a word."""
+    out: list[tuple[str, float]] = []
+    for term in dict.fromkeys(_terms(query, query=True)):
+        if term in index["df"]:
+            out.append((term, 1.0))
+        elif _CJK.fullmatch(term):
+            out += [(c, 1 / 3) for c in term if c not in _STOP_ZH and c in index["df"]]
+        elif len(term) >= 4:
+            out.append((term + "*", 0.5))
+    return out
+
+
+def search(graph, query: str, kinds=("concept", "relation", "question")) -> list[tuple[float, object, list[str]]]:
+    """The subjects that match `query`, best first, as (score, subject, the fields it matched in).
+    Ties go by label, so the order is the same every run."""
+    import math
+
+    index = search_index(graph)
+    terms = _query_terms(index, query)
+    n = index["n"]
+    out = []
+    for subject, doc in index["docs"].items():
+        if doc["kind"] not in kinds:
+            continue
+        score, matched = 0.0, set()
+        for term, weight in terms:
+            prefix = term.endswith("*")
+            stem = term.rstrip("*")
+            df = sum(1 for d in index["docs"].values() if any(t.startswith(stem) for ts in d["fields"].values() for t in ts)) \
+                if prefix else index["df"].get(term, 0)
+            if not df:
+                continue
+            idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+            tf = 0.0
+            for field, terms_of in doc["fields"].items():
+                count = sum(1 for t in terms_of if t.startswith(stem)) if prefix else terms_of.count(term)
+                if count:
+                    matched.add(field)
+                    norm = 1 - _BM25_B + _BM25_B * len(terms_of) / index["avg"][field]
+                    tf += SEARCH_FIELDS[field] * count / norm
+            if tf:
+                score += weight * idf * tf / (_BM25_K1 + tf)
+        if score > 0:
+            out.append((score, subject, [f for f in SEARCH_FIELDS if f in matched]))
+    out.sort(key=lambda r: (-r[0], _label(graph, r[1]).lower()))
+    return out
+
+
+def render_search(graph, query: str, lang: str = "en", limit: int = 8) -> str:
+    """What `search` found, as text: the concepts and relations best first, each with what it is
+    (or, where the words were found elsewhere, the sentence that holds most of them), then the
+    role questions that ask about it."""
+    import textwrap
+
+    import rdflib
+    from rdflib import RDFS
+
+    gw = rdflib.Namespace(NS)
+    lang = _LANGS.get(lang, "en")
+    wanted = {t for t, _ in _query_terms(search_index(graph), query)}
+    lines = [f"== search: {query} =="]
+    found = search(graph, query, kinds=("concept", "relation"))
+    if not found:
+        lines.append("  nothing in docs/ontology says that: try other words, or English and Chinese both")
+        return "\n".join(lines) + "\n"
+
+    def hits(sentence: str) -> int:
+        have = set(_terms(sentence))
+        return sum(1 for w in wanted if w in have or (w.endswith("*") and any(h.startswith(w[:-1]) for h in have)))
+
+    def sentences(subject, in_lang: str) -> list[tuple[str, str]]:
+        props = {"what": RDFS.comment, "caution": gw.caution, "why": gw.rationale}
+        return [(field, part) for field, prop in props.items() for text in _said(graph, subject, prop, in_lang)
+                for part in re.split(r"(?<=[.;])\s+|(?<=[。；])", text) if part.strip()]
+
+    def best_sentence(subject) -> str:
+        """The sentence that holds most of the words, in the language asked for, else in the
+        other one (English words asked in a Chinese listing), else what the concept is."""
+        for in_lang in dict.fromkeys((lang, "en", "zh-TW")):
+            said = sentences(subject, in_lang)
+            if said and (best := max(said, key=lambda fs: (hits(fs[1]), fs[0] == "what")))[1] and hits(best[1]):
+                field, sentence = best
+                return {"what": "", "caution": "CAUTION: ", "why": "WHY: "}[field] + sentence.strip()
+        said = sentences(subject, lang)
+        return said[0][1].strip() if said else ""
+
+    top = found[0][0]
+    for rank, (score, subject, fields) in enumerate(found[:limit], 1):
+        en, zh = _label(graph, subject, "en"), _label(graph, subject, "zh-TW")
+        title = en if zh == en else f"{en} · {zh}"
+        kind = search_index(graph)["docs"][subject]["kind"]
+        where = "relations.ttl" if kind == "relation" else f"{next(iter(graph.objects(subject, gw.area)), 'core')}.ttl"
+        lines.append(f"{rank:>2}. {title}   [{kind}, {where}]")
+        lines.append(f"      found in: {', '.join(fields)}   ({score / top:.0%})")
+        sentence = best_sentence(subject)
+        if sentence:
+            lines.extend(textwrap.wrap(sentence, width=100, initial_indent="      ", subsequent_indent="      ",
+                                       max_lines=3, placeholder=" …"))
+    if len(found) > limit:
+        lines.append(f"    ... {len(found) - limit} more (--limit)")
+    questions = search(graph, query, kinds=("question",))[:3]
+    if questions:
+        lines.append("")
+        lines.append("Questions that ask it")
+        for _, q, _ in questions:
+            role = str(next(graph.objects(q, gw.askedBy))).removeprefix(NS + "role.")
+            lines.extend(textwrap.wrap(_label(graph, q, lang), width=100, initial_indent=f"    [{role}] ",
+                                       subsequent_indent="    "))
+    lines.append("")
+    first = _label(graph, found[0][1], "en")
+    lines.append(f'More of one: uv run python scripts/ontology.py about "{first}"')
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -973,7 +1205,19 @@ def main() -> int:
     b.add_argument("--full", action="store_true", help="also where each concept lives, its relations and who asks about it")
     b.add_argument("--rules", action="store_true", help="print the rules of CLAUDE.md that name it, not only their sections")
     b.add_argument("--lang", choices=sorted(_LANGS), default="en", help="the language of the explanations (default en)")
+    f = sub.add_parser("search", help="the concepts that words describe, best first, in English or Chinese")
+    f.add_argument("words", nargs="+", help="what you are looking for, in your own words (\"why is the key replaced\", 金鑰 汰換)")
+    f.add_argument("--lang", choices=sorted(_LANGS), default="en", help="the language of the explanations (default en)")
+    f.add_argument("--limit", type=int, default=8, help="how many to show (default 8)")
     args = parser.parse_args()
+
+    if args.command == "search":
+        query = " ".join(args.words).strip()
+        if not _terms(query, query=True):
+            print("nothing to search for: give a word that is not a stop word", file=sys.stderr)
+            return 1
+        sys.stdout.write(render_search(merge(), query, lang=args.lang, limit=max(1, args.limit)))
+        return 0
 
     if args.command == "about":
         targets = list(args.what) + (changed_files(args.changed) if args.changed is not None else [])

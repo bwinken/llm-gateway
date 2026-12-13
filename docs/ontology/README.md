@@ -99,6 +99,30 @@ It prints, for what was asked about:
 
 A concept is found from a file by its `gw:code`, so every module under `app/` and every template is named by a concept (a test fails for one that is not; the two modules that hold rules and no concept are listed in the test, each with why). The rules are found by text, not by a link: the rule's wording stays in `CLAUDE.md` and is not copied here.
 
+## Searching it in your own words
+
+`about` needs a name it knows. When you only know what you mean, `search` ranks the concepts and relations by the words you give, in English or Chinese, and says for each where the words were found and the sentence that holds most of them:
+
+```bash
+uv run python scripts/ontology.py search why is the key replaced
+uv run python scripts/ontology.py search 金鑰 替換 --lang zh
+uv run python scripts/ontology.py search lease --limit 3
+```
+
+How it ranks:
+
+| Step | What it does |
+|---|---|
+| Documents | One per concept, relation and role question. A concept's checks, jobs, rules and tools (the individuals `abox.ttl` gives it) are searched as part of it. Routes, modules and tables are not: `about` finds those by name |
+| Fields | Each with its weight: the names (`rdfs:label`, `skos:altLabel`, the IRI) 3, where it lives (`gw:code`, `gw:storedIn`, `gw:setting`, `gw:route`) 1.5, what the code fixes of it 1.5, what it is (`rdfs:comment`) 1, `gw:caution` 1, `gw:rationale` 0.8. Both languages are searched whatever `--lang` is |
+| English | Cut at spaces, `snake_case`, camelCase, dots and slashes, and brought to a rough stem (replaced, replaces, replace are one word). A word of four letters or more that no text holds also counts as the start of a word, at half weight. Stop words (why, is, the, ...) are left out |
+| Chinese | Compared two characters at a time. A pair no text holds (替換) is compared again character by character, at a third of the weight, so 替換 still finds 汰換. 的, 是, 什麼, 怎麼 and the like are left out |
+| Score | BM25F over those fields; ties go by label, so the order is the same every run. The percentage beside each is its score against the first |
+
+The questions of the role views that match are listed after the concepts. When `about` finds nothing called what it was given, it names the three closest by search.
+
+Nothing but the ontology's own text is read: no model and no network, so a result is the same on every machine and the tests can hold it. A word people use that finds nothing is fixed in the ontology, by giving the concept that word as a `skos:altLabel` (the API key is also `金鑰`), never by a synonym list in the script. `tests/test_ontology.py` keeps a list of what people type and the concept that must come up in the first three (`SEARCHES`): add a line when a search disappointed you and you fixed it.
+
 ## Why a thing is the way it is
 
 A concept's `gw:rationale` says why it exists or is designed this way: the problem it solved, what was rejected, who decided. It is **what the history said**, in a pull request's description or a commit's message, and `gw:history` names where (`#203` for a pull request, a 7-character hash for a commit), so a reader can open the source and read the whole argument.
