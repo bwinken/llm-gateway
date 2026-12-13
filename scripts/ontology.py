@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The gateway's ontology (docs/ontology/): ask it what a file, table, route, setting
-or name is about before changing it, run its competency questions, generate its ABox
-and merge its files for a viewer.
+or name is about before changing it, search it in your own words, run its competency
+questions, generate its ABox and merge its files for a viewer.
 
     uv run python scripts/ontology.py abox            # rewrite docs/ontology/abox.ttl from the code
     uv run python scripts/ontology.py abox --check    # exit 1 when abox.ttl is not what the code says
@@ -14,10 +14,14 @@ and merge its files for a viewer.
                                                       # --view: only what one role is interested in
     uv run python scripts/ontology.py about app/core/deps.py [--full] [--rules] [--lang zh]
                                                       # before changing a file: the concepts that live there, what is
-                                                      # easy to get wrong, CLAUDE.md's rules that name it, the tests to run
+                                                      # easy to get wrong, the rule files written for it and the rules
+                                                      # that name it (AGENTS.md, .claude/rules/), the tests to run
     uv run python scripts/ontology.py about users.org_code "GET /v1/usage" OVERFLOW_TICK_S "service account"
                                                       # the same for a table or column, a route, a setting, a name
     uv run python scripts/ontology.py about --changed # the same for every file this branch changed
+    uv run python scripts/ontology.py search why is the key replaced [--lang zh] [--limit 8]
+                                                      # in your own words, English or Chinese: the concepts best first,
+                                                      # each with the sentence that holds the words
 
 The ABox holds only what the code itself fixes: the backends, tiers, cloud access, pools,
 client checks, scheduled jobs, anomaly rules, client event vocabularies, model
@@ -39,6 +43,7 @@ import inspect
 import pkgutil
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 from urllib.parse import quote
 
@@ -64,7 +69,7 @@ SURFACE_OF_MODULE = {
     "fastapi.applications": "ApiDocs",  # /docs and /openapi.json, switched on in app/main.py
 }
 
-# What an API version covers (api_docs / CLAUDE.md: /v1/*, /auth/api-key, /dashboard/api/*).
+# What an API version covers (api_docs / .claude/rules/api-versions.md: /v1/*, /auth/api-key, /dashboard/api/*).
 VERSIONED_SURFACES = ("ModelApi", "AccountEndpoints", "KeyForToken", "Dashboard")
 
 
@@ -556,7 +561,8 @@ def is_exact(graph, question) -> bool:
 # What a file, a table, a route, a setting or a name is about
 # ---------------------------------------------------------------------------
 
-RULES_FILE = ROOT / "CLAUDE.md"
+RULES_FILE = ROOT / "AGENTS.md"          # the rules for every file
+AREA_RULES = ROOT / ".claude" / "rules"   # the rules of one area each, loaded for the paths they name
 _ROUTE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(/\S*)$", re.IGNORECASE)
 _TOP_PACKAGES = {"app", "app/core", "app/services", "app/routers", "app/models"}
 _LANGS = {"en": "en", "zh": "zh-TW", "zh-TW": "zh-TW"}
@@ -588,21 +594,77 @@ def _as_path(what: str) -> str:
     return text.rstrip("/")
 
 
-def rule_sections() -> list[tuple[str, str]]:
-    """(section, rule) for every rule under `## Rules` in CLAUDE.md, in order."""
-    out, section, inside = [], "", False
-    for line in RULES_FILE.read_text(encoding="utf-8").splitlines():
-        if line.startswith("## "):
-            inside = line.strip() == "## Rules"
-            continue
-        if not inside:
-            continue
-        heading = re.match(r"^\*\*(.+)\*\*\s*$", line)
-        if heading:
-            section = heading.group(1).replace("`", "")
-        elif line.startswith("- ") and section:
-            out.append((section, line[2:].strip()))
+def rule_files() -> list[Path]:
+    """The files that hold the rules: AGENTS.md (every file), then the areas' in name order."""
+    return [RULES_FILE, *sorted(AREA_RULES.glob("*.md"))]
+
+
+def _front_matter(text: str) -> tuple[dict, str]:
+    """An area file's `paths` (the YAML list Claude Code reads), and the text after it."""
+    if not text.startswith("---\n"):
+        return {}, text
+    head, _, rest = text[4:].partition("\n---\n")
+    paths = [m.group(1) for m in re.finditer(r'^\s*-\s*"?([^"\n]+?)"?\s*$', head, re.M)]
+    return ({"paths": paths} if re.search(r"^paths:\s*$", head, re.M) else {}), rest
+
+
+def rules_by_file() -> list[tuple[str, str, str]]:
+    """(file, section, rule) for every rule under a `## Rules` heading of the rule files, in order:
+    a bold line names the section, a bullet is one rule."""
+    out = []
+    for path in rule_files():
+        _, text = _front_matter(path.read_text(encoding="utf-8"))
+        section, inside = "", False
+        for line in text.splitlines():
+            if line.startswith("## "):
+                inside = line.strip() == "## Rules"
+                continue
+            if not inside:
+                continue
+            heading = re.match(r"^\*\*(.+)\*\*\s*$", line)
+            if heading:
+                section = heading.group(1).replace("`", "")
+            elif line.startswith("- ") and section:
+                out.append((path.relative_to(ROOT).as_posix(), section, line[2:].strip()))
     return out
+
+
+def rule_sections() -> list[tuple[str, str]]:
+    """(section, rule) for every rule of AGENTS.md and `.claude/rules/`, in order."""
+    return [(section, rule) for _, section, rule in rules_by_file()]
+
+
+def _glob(pattern: str) -> re.Pattern:
+    """A `paths` glob as Claude Code reads it: `*` within a folder, `**` across folders."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+def area_paths() -> dict[str, list[str]]:
+    """Each area file and the `paths` it is loaded for."""
+    return {path.relative_to(ROOT).as_posix(): _front_matter(path.read_text(encoding="utf-8"))[0].get("paths", [])
+            for path in rule_files()[1:]}
+
+
+def area_files_for(path: str) -> list[str]:
+    """The area files written for a path (their `paths` match it): what Claude Code loads with it,
+    and what another agent reads before changing it. For a folder, the files of anything in it."""
+    def matches(pattern: str) -> bool:
+        glob = _glob(pattern)
+        return bool(glob.match(path)) or (not Path(path).suffix and (
+            pattern.startswith(path.rstrip("/") + "/") or bool(glob.match(path.rstrip("/") + "/x"))))
+    return [area for area, patterns in area_paths().items() if any(matches(p) for p in patterns)]
 
 
 def _rule_patterns(kind: str, name: str) -> list[str]:
@@ -624,9 +686,14 @@ def _rule_patterns(kind: str, name: str) -> list[str]:
 
 
 def rules_naming(kind: str, name: str) -> list[tuple[str, str]]:
-    """The rules of CLAUDE.md that name it, as (section, rule)."""
+    """The rules (AGENTS.md and `.claude/rules/`) that name it, as (section, rule)."""
     patterns = [re.compile(p) for p in _rule_patterns(kind, name)]
     return [(section, rule) for section, rule in rule_sections() if any(p.search(rule) for p in patterns)]
+
+
+def section_files() -> dict[str, str]:
+    """The rule file each section is in."""
+    return {section: path for path, section, _ in rules_by_file()}
 
 
 def about(graph, what: str) -> dict:
@@ -634,7 +701,8 @@ def about(graph, what: str) -> dict:
     a route, a setting or a concept's name (a label in either language, an older name).
 
     Returns `kind`, `name`, `hits` (the concepts, relations and questions, each with why
-    it was found), `facts` (what the code fixes of it) and `rules` (CLAUDE.md's)."""
+    it was found), `facts` (what the code fixes of it), `rules` (those of AGENTS.md and
+    `.claude/rules/` that name it) and `areas` (the area files written for a path)."""
     import rdflib
     from rdflib import OWL, RDF, RDFS, SKOS
 
@@ -748,7 +816,8 @@ def about(graph, what: str) -> dict:
                             hit(s, "its name has it")
 
     rules = rules_naming(kind, name) if kind != "name" else []
-    return {"what": what, "kind": kind, "name": name, "hits": hits, "facts": facts, "rules": rules}
+    areas = area_files_for(name) if kind == "path" else []
+    return {"what": what, "kind": kind, "name": name, "hits": hits, "facts": facts, "rules": rules, "areas": areas}
 
 
 def _label(graph, node, lang: str = "en") -> str:
@@ -814,8 +883,8 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
     """What `about` found, as text: per thing asked about what the code fixes of it, then each
     concept once (what it is, why it was built this way and where that was said, what is easy
     to get wrong, its tests and doc; with `full` also
-    where it lives and its relations), the questions answered there, CLAUDE.md's rules that
-    name it, and the tests to run."""
+    where it lives and its relations), the questions answered there, the area files written for
+    it, the rules that name it, and the tests to run."""
     import textwrap
 
     import rdflib
@@ -851,9 +920,14 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
             lines.append("  no concept of docs/ontology names it")
         else:
             lines.append("  nothing in docs/ontology is called that, stored there or changed by it")
+            closest = [_label(graph, s, lang) for _, s, _ in search(graph, result["what"], kinds=("concept", "relation"))[:3]]
+            if closest:
+                lines.extend(wrapped(", ".join(closest), first="  closest by search: "))
         if result["rules"]:
-            lines.append(f"  {len(result['rules'])} rules of CLAUDE.md name it" if len(result["rules"]) > 1
-                         else "  1 rule of CLAUDE.md names it")
+            lines.append(f"  {len(result['rules'])} rules name it" if len(result["rules"]) > 1
+                         else "  1 rule names it")
+        if result.get("areas"):
+            lines.extend(wrapped(", ".join(result["areas"]), first="  rules written for it: "))
         lines.append("")
         for subject, reasons in result["hits"].items():
             seen = why.setdefault(subject, [])
@@ -920,9 +994,10 @@ def render_about(graph, results: list[dict], lang: str = "en", full: bool = Fals
             if rule not in rules.setdefault(section, []):
                 rules[section].append(rule)
     if rules:
-        lines.append("Rules that name it (CLAUDE.md, under Rules)" + ("" if show_rules else "; --rules prints them"))
+        files = section_files()
+        lines.append("Rules that name it" + ("" if show_rules else "; --rules prints them"))
         for section, found in rules.items():
-            lines.append(f"    {section}: {len(found)}")
+            lines.append(f"    {section} ({files.get(section, RULES_FILE.name)}): {len(found)}")
             if show_rules:
                 for rule in found:
                     lines.extend(wrapped(rule, first="      - "))
@@ -952,6 +1027,141 @@ def changed_files(base: str = "") -> list[str]:
     return sorted({n for n in names if (ROOT / n).exists()})
 
 
+# ---------------------------------------------------------------------------
+# search: words in, concepts out, ranked
+# ---------------------------------------------------------------------------
+#
+# Each concept, relation and role question is a document of fields with weights of their own:
+# its names, where it lives in the code, what the code fixes of it, what it is, what is easy to
+# get wrong, why it was built so. Ranked by BM25F (scripts/bm25f.py, which scripts/search.py
+# shares). Nothing but the ontology's own text is read: a word that finds nothing is fixed by
+# giving the concept that word as a skos:altLabel, never by a list of synonyms here.
+
+SEARCH_FIELDS = {"name": 3.0, "code": 1.5, "members": 1.5, "what": 1.0, "caution": 1.0, "why": 0.8}
+_STRUCTURE = ("Route", "Module", "Package", "Table", "Endpoint", "Role", "Concern", "CompetencyQuestion")
+_INDEX: dict = {}
+
+
+def _bm25f():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import bm25f
+
+    return bm25f
+
+
+def search_index(graph) -> dict:
+    """The documents to search, built once per graph: `index` (a bm25f.Index keyed by subject)
+    and `kind` (concept, relation or question per subject)."""
+    import rdflib
+    from rdflib import OWL, RDF, RDFS, SKOS
+
+    if id(graph) in _INDEX:
+        return _INDEX[id(graph)]
+    gw = rdflib.Namespace(NS)
+    kinds: dict = {}
+    subjects = [(s, "concept") for s in sorted(set(graph.subjects(RDF.type, OWL.Class))) if str(s).startswith(NS)]
+    subjects += [(s, "relation") for s in sorted(set(graph.subjects(RDF.type, OWL.ObjectProperty))) if str(s).startswith(NS)]
+    subjects += [(s, "question") for s in sorted(set(graph.subjects(gw.askedBy, None)))]
+    # What the code fixes of a concept (its checks, jobs, rules, tools) is found under it.
+    structure = {gw[name] for name in _STRUCTURE}
+    members: dict = defaultdict(list)
+    for individual in sorted(set(graph.subjects(RDF.type, OWL.NamedIndividual))):
+        for cls in graph.objects(individual, RDF.type):
+            if cls not in structure:
+                members[cls] += [str(t) for t in [*graph.objects(individual, RDFS.label), *graph.objects(individual, RDFS.comment)]]
+
+    def text(*values) -> str:
+        return "\n".join(str(v) for v in values)
+
+    index = _bm25f().Index(SEARCH_FIELDS)
+    for s, kind in subjects:
+        kinds[s] = kind
+        names = [*graph.objects(s, RDFS.label), *graph.objects(s, SKOS.altLabel)]
+        if kind == "question":
+            index.add(s, {"what": text(*names)})
+            continue
+        index.add(s, {
+            "name": text(str(s).removeprefix(NS), *names),
+            "code": text(*(o for p in (gw.code, gw.storedIn, gw.setting, gw.route) for o in graph.objects(s, p))),
+            "members": text(*members.get(s, [])),
+            "what": text(*graph.objects(s, RDFS.comment)),
+            "caution": text(*graph.objects(s, gw.caution)),
+            "why": text(*graph.objects(s, gw.rationale)),
+        })
+    _INDEX[id(graph)] = found = {"index": index, "kind": kinds}
+    return found
+
+
+def search(graph, query: str, kinds=("concept", "relation", "question")) -> list[tuple[float, object, list[str]]]:
+    """The subjects that match `query`, best first, as (score, subject, the fields it matched in).
+    Ties go by IRI, so the order is the same every run."""
+    found = search_index(graph)
+    return found["index"].search(query, keep=lambda s: found["kind"][s] in kinds)
+
+
+def render_search(graph, query: str, lang: str = "en", limit: int = 8) -> str:
+    """What `search` found, as text: the concepts and relations best first, each with the sentence
+    that holds most of the words (what it is, else where they were found), then the role
+    questions that ask about it."""
+    import textwrap
+
+    import rdflib
+    from rdflib import RDFS
+
+    gw = rdflib.Namespace(NS)
+    lang = _LANGS.get(lang, "en")
+    index = search_index(graph)["index"]
+    lines = [f"== search: {query} =="]
+    found = search(graph, query, kinds=("concept", "relation"))
+    if not found:
+        lines.append("  nothing in docs/ontology says that: try other words, or English and Chinese both")
+        return "\n".join(lines) + "\n"
+
+    def sentences(subject, in_lang: str) -> list[tuple[str, str]]:
+        props = {"what": RDFS.comment, "caution": gw.caution, "why": gw.rationale}
+        return [(field, part) for field, prop in props.items() for text in _said(graph, subject, prop, in_lang)
+                for part in re.split(r"(?<=[.;])\s+|(?<=[。；])", text) if part.strip()]
+
+    def best_sentence(subject) -> str:
+        """The sentence that holds most of the words, in the language asked for, else in the
+        other one (English words asked in a Chinese listing), else what the concept is."""
+        for in_lang in dict.fromkeys((lang, "en", "zh-TW")):
+            said = sentences(subject, in_lang)
+            if said:
+                field, sentence = max(said, key=lambda fs: (index.hits(query, fs[1]), fs[0] == "what"))
+                if index.hits(query, sentence):
+                    return {"what": "", "caution": "CAUTION: ", "why": "WHY: "}[field] + sentence.strip()
+        said = sentences(subject, lang)
+        return said[0][1].strip() if said else ""
+
+    top = found[0][0]
+    for rank, (score, subject, fields) in enumerate(found[:limit], 1):
+        en, zh = _label(graph, subject, "en"), _label(graph, subject, "zh-TW")
+        title = en if zh == en else f"{en} · {zh}"
+        kind = search_index(graph)["kind"][subject]
+        where = "relations.ttl" if kind == "relation" else f"{next(iter(graph.objects(subject, gw.area)), 'core')}.ttl"
+        lines.append(f"{rank:>2}. {title}   [{kind}, {where}]")
+        lines.append(f"      found in: {', '.join(fields)}   ({score / top:.0%})")
+        sentence = best_sentence(subject)
+        if sentence:
+            lines.extend(textwrap.wrap(sentence, width=100, initial_indent="      ", subsequent_indent="      ",
+                                       max_lines=3, placeholder=" …"))
+    if len(found) > limit:
+        lines.append(f"    ... {len(found) - limit} more (--limit)")
+    questions = search(graph, query, kinds=("question",))[:3]
+    if questions:
+        lines.append("")
+        lines.append("Questions that ask it")
+        for _, q, _ in questions:
+            role = str(next(graph.objects(q, gw.askedBy))).removeprefix(NS + "role.")
+            lines.extend(textwrap.wrap(_label(graph, q, lang), width=100, initial_indent=f"    [{role}] ",
+                                       subsequent_indent="    "))
+    lines.append("")
+    first = _label(graph, found[0][1], "en")
+    lines.append(f'More of one: uv run python scripts/ontology.py about "{first}"')
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -965,15 +1175,27 @@ def main() -> int:
     k.add_argument("--role", default="", help="only this role's questions")
     t = sub.add_parser("questions", help="write the list of competency questions into docs/ontology/README.md")
     t.add_argument("--check", action="store_true", help="only say whether README.md's list is current")
-    b = sub.add_parser("about", help="what the ontology and CLAUDE.md's rules say of a file, a table, a route, a setting or a name")
+    b = sub.add_parser("about", help="what the ontology and the rules (AGENTS.md, .claude/rules/) say of a file, a table, a route, a setting or a name")
     b.add_argument("what", nargs="*", help="a file or directory, a table or table.column, a route (\"GET /v1/usage\" or "
                                            "/v1/usage), a setting, or a concept's name in either language")
     b.add_argument("--changed", nargs="?", const="", metavar="BASE",
                    help="the files this branch changed since BASE (default origin/main), committed or not")
     b.add_argument("--full", action="store_true", help="also where each concept lives, its relations and who asks about it")
-    b.add_argument("--rules", action="store_true", help="print the rules of CLAUDE.md that name it, not only their sections")
+    b.add_argument("--rules", action="store_true", help="print the rules that name it, not only their sections")
     b.add_argument("--lang", choices=sorted(_LANGS), default="en", help="the language of the explanations (default en)")
+    f = sub.add_parser("search", help="the concepts that words describe, best first, in English or Chinese")
+    f.add_argument("words", nargs="+", help="what you are looking for, in your own words (\"why is the key replaced\", 金鑰 汰換)")
+    f.add_argument("--lang", choices=sorted(_LANGS), default="en", help="the language of the explanations (default en)")
+    f.add_argument("--limit", type=int, default=8, help="how many to show (default 8)")
     args = parser.parse_args()
+
+    if args.command == "search":
+        query = " ".join(args.words).strip()
+        if not _bm25f().terms(query, query=True):
+            print("nothing to search for: give a word that is not a stop word", file=sys.stderr)
+            return 1
+        sys.stdout.write(render_search(merge(), query, lang=args.lang, limit=max(1, args.limit)))
+        return 0
 
     if args.command == "about":
         targets = list(args.what) + (changed_files(args.changed) if args.changed is not None else [])

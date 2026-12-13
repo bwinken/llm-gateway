@@ -388,7 +388,7 @@ uv run pytest tests/ -q     # in-memory SQLite, mocked downstreams, no config.to
 uv run ruff check .
 ```
 
-CI runs both on every pull request, plus a dependency audit and a secret scan. [CLAUDE.md](CLAUDE.md) is the contributor map: where things live and the rules that are easy to break.
+CI runs both on every pull request, plus a dependency audit and a secret scan. [AGENTS.md](AGENTS.md) is the contributor map for people and coding agents: how to find things and the rules that hold for every file; the rules of one area are in [`.claude/rules/`](.claude/rules/), and [docs/repo-map.md](docs/repo-map.md) says where everything lives. [CLAUDE.md](CLAUDE.md) imports it for Claude Code.
 
 ## More documentation
 

@@ -1,0 +1,23 @@
+---
+paths:
+  - "app/services/client_events.py"
+  - "tests/test_client_events.py"
+---
+# Client events
+
+Claude Code loads this file when it reads a file its `paths` name; any other agent reads it before changing one (the index is in `AGENTS.md`, which holds the rules for every file). The overview links the section of `docs/architecture.md` to read before changing how this works.
+
+## Overview
+
+- **[Client events](../../docs/architecture.md#client-events-appservicesclient_eventspy)**: `POST /v1/events`, one event per request from a setup tool (a terminal tool, a desktop window): `event` (`installed` / `updated` / `uninstalled` / `settings_applied`), `tool` + `tool_version`, `kind` (`app` / `skill` / `mcp` / `plugin`) + `component` + `component_version` (+ `previous_version`), `client` (what a skill, MCP server or plugin was added to), `os` (`windows` / `linux` / `macos`) + `os_version` + `arch`, `method`, `hostname` (optional: the machine's name), `ok` + `message`. Any program is a component by its own name (Claude Code, Codex, VS Code, Claude Desktop, a skill, an MCP server). Appended to `client_events`, at most 300 an hour per account. Admin *Clients* → *Client installs*: machines per OS, per kind and component how many accounts and machines have it and in which versions, the newest installs (account × machine (`hostname` × `os`) × component), and the recent events with failures. Telemetry only: nothing acts on it.
+
+## Rules
+
+Each of these has broken production or a test before. The parenthesized test pins it.
+
+**Client events**
+- `POST /v1/events` records what a setup tool says it did on its user's machine (`client_events`: account, event, tool and version, kind, component and version, the client it was added to, OS, the machine's name, ok or failed). It is the client's claim: it is validated to short slugs and bounded text in `client_events.clean`, shown escaped, and decides nothing. Nothing may route, limit, refuse, resolve a notice or mail by it, and it is never a Prometheus label (`tests/test_client_events.py`).
+- What is installed is any program, named as it names itself (`claude-code`, `codex`, `vscode`, `claude-desktop`, `@scope/server-github`, `anthropic-skills:pdf`): `component` is a bounded name, never a list in code, so a new tool needs no gateway change. What sort of thing it is, is `kind`, and that is code (`client_events.KINDS`: `app`, the default, or `skill` / `mcp` / `plugin`). One of the last three is added to a program, which the event names in `client`, and that is part of what one install is (`_INSTALL_KEY`: account, hostname, OS, kind, component, client): the same MCP server in Claude Code and in Claude Desktop is two installs, and removing one leaves the other (`test_any_program_by_its_name`, `test_the_same_mcp_server_in_two_clients_is_two_installs`).
+- The event kinds, component kinds and OS families are code (`client_events.EVENTS`, `KINDS`, `OS_FAMILIES`): an unknown one is a 400, keys the gateway does not know are ignored, so tools and gateway can be updated apart. `os` is required: the same account may have a Windows desktop and a Linux server. A machine is the account × `hostname` × `os` (`client_events.machine_key`): the name is optional and is what the tool says, never an address the gateway read, and the OS is part of the key because a WSL distribution carries its Windows host's name. Without a name an account's machines of one OS count as one; don't add a second machine identifier beside it (`test_what_is_refused`, `test_each_machine_and_component_apart`, `test_wsl_under_the_same_name_is_its_own_machine`).
+- An account reports at most `MAX_PER_HOUR` events an hour, counted in the table, and the caller's key is taken out of the free text (an error message may quote a command line). Rows are appended and never changed; what is installed now is derived from them (`client_events.installs`: the last install or update that worked, unless an uninstall followed), picked in SQL as the highest id per install: never by reading the newest N events, which silently drops whatever was installed before them (`test_the_state_does_not_depend_on_how_many_events_there_are`). The card renders the newest 200 installs and counts all of them: don't render the whole list into `/admin`. `username` is not a foreign key, so `delete_user` leaves the rows (`test_an_account_cannot_fill_the_table`, `test_free_text_is_bounded_and_never_holds_the_key`, `test_the_rows_outlive_the_account`).
+- The service opens no session: the API path goes through `deps.record_client_event` (its own short-lived session), the admin card through the page's.

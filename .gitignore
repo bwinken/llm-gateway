@@ -9,7 +9,10 @@ mcp_servers.toml
 pgdata/
 keys/
 .pytest_cache/
-.claude/
+# Claude Code's local state stays out; its area rules and skills are shared (see AGENTS.md)
+.claude/*
+!.claude/rules/
+!.claude/skills/
 .playwright-mcp/
 monitor/
 logs/

@@ -296,7 +296,7 @@ def test_every_doc_anchor_is_a_heading(graph):
 
 
 def test_the_anchor_slug_is_githubs():
-    # The slugs CLAUDE.md already links to.
+    # The slugs the rule files already link to.
     assert _slug("Account endpoints (`/v1/me`, `/v1/status`)") == "account-endpoints-v1me-v1status"
     assert _slug("Unified `/v1/*` dispatch") == "unified-v1-dispatch"
 
@@ -336,9 +336,9 @@ def test_about_prints_the_reason_with_its_sources(graph):
 # ── asked from the code: scripts/ontology.py about ──
 
 # Modules no concept names, each with why: what they hold is a rule, not a thing people talk
-# about. `about` still answers for them with CLAUDE.md's rules and their test file.
+# about. `about` still answers for them with the rules and their test file.
 PLUMBING = {
-    "app/core/logger.py": "where the log files go; what a line may hold is CLAUDE.md's Security and logs",
+    "app/core/logger.py": "where the log files go; what a line may hold is AGENTS.md's Security and logs",
     "app/services/redact.py": "what a log line and an error shown to a client may hold: rules, no concept of its own",
 }
 
@@ -423,13 +423,19 @@ def test_what_is_not_there_is_said_not_guessed(graph):
     assert "nothing in docs/ontology" in script.render_about(graph, [script.about(graph, "no-such-thing-at-all")])
 
 
-def test_the_rules_of_claude_md_that_name_it_are_found():
+def test_the_rules_that_name_it_are_found():
     script = _script()
     rules = script.rule_sections()
     sections = {section for section, _ in rules}
-    # The parser reads CLAUDE.md's layout (## Rules, a bold line per section, a bullet per rule).
+    # The parser reads the rule files' layout (## Rules, a bold line per section, a bullet per rule):
+    # AGENTS.md's for every file, an area's in .claude/rules/.
     assert len(rules) > 200 and {"Streams", "Peak overflow", "Audit log", "Lint and config"} <= sections
     assert {s for s, _ in script.rules_naming("path", "app/services/overflow.py")} == {"Peak overflow"}
+    assert script.section_files()["Peak overflow"] == ".claude/rules/peak-overflow.md"
+    assert script.section_files()["Streams"] == "AGENTS.md"
+    # And the area files written for a path: what Claude Code loads with it.
+    assert script.area_files_for("app/services/overflow.py") == [".claude/rules/peak-overflow.md"]
+    assert ".claude/rules/dashboard.md" in script.area_files_for("app/routers/dashboard")
     # A module in a package under the routers is named with its package: the users table is not it.
     named = script.rules_naming("path", "app/routers/admin/users.py")
     assert named and all("admin.users" in rule for _, rule in named)
@@ -452,6 +458,112 @@ def test_the_command_prints_it(monkeypatch, capsys):
     assert "app/services/overflow.py: names it" in out and "overflow.target_for" in out
     monkeypatch.setattr("sys.argv", ["ontology.py", "about"])
     assert script.main() == 1 and "nothing to look up" in capsys.readouterr().err
+
+
+# ── searched in words: scripts/ontology.py search ──
+
+# What people type, and the concept that must come up in the first three. A search that stops
+# finding one is a regression of the ranking, or a concept that lost the words it is known by:
+# give it them back as a skos:altLabel, never as a synonym list in the script.
+SEARCHES = {
+    "unused key": "UnusedKeyReplacement",
+    "why is the key replaced": "UnusedKeyReplacement",
+    "金鑰 替換": "UnusedKeyReplacement",
+    "service account": "ServiceAccount",
+    "服務帳號": "ServiceAccount",
+    "lease": "ConcurrencyLimit",
+    "併發限制": "ConcurrencyLimit",
+    "overflow budget": "OverflowBudget",
+    "誰離職了": "OffboardingMark",
+    "on behalf lookup keycloak": "OnBehalfLookup",
+    "status lights": "StatusCheck",
+    "weekly report mail": "WeeklyReport",
+}
+
+
+def test_what_people_type_finds_the_concept(graph):
+    script = _script()
+    for query, expected in SEARCHES.items():
+        top = [str(s).removeprefix(NS) for _, s, _ in script.search(graph, query)[:3]]
+        assert expected in top, f"{query!r}: {top}"
+
+
+def _bm25f():
+    spec = importlib.util.spec_from_file_location("bm25f", ROOT / "scripts" / "bm25f.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_words_are_cut_and_stemmed_alike_in_a_text_and_a_query():
+    bm25f = _bm25f()
+    # snake_case, camelCase, dots and slashes cut words; inflections meet at one stem.
+    assert {"unus", "key"} <= set(bm25f.terms("unused_keys.py"))
+    assert set(bm25f.terms("ConcurrencyLease")) == set(bm25f.terms("concurrency leases"))
+    assert bm25f.stem("replaced") == bm25f.stem("replaces") == bm25f.stem("replace")
+    assert bm25f.stem("policies") == bm25f.stem("policy") and bm25f.stem("process") == bm25f.stem("processes")
+    # Stop words are not terms; Chinese is pairs in a query, pairs and characters in a text.
+    assert bm25f.terms("why is the", query=True) == [] and bm25f.terms("為什麼", query=True) == []
+    assert bm25f.terms("汰換", query=True) == ["汰換"] and {"汰", "換", "汰換"} <= set(bm25f.terms("汰換"))
+
+
+def test_a_pair_no_text_holds_falls_back_to_its_characters(graph):
+    index = _script().search_index(graph)["index"]
+    # No text says 鑰匙 or 替換; 鑰 (金鑰) and 換 (汰換) are said, and count at a third.
+    assert index.df("鑰匙") == 0 and index.df("替換") == 0
+    assert index.query_terms("鑰匙") == [(("鑰",), 1 / 3)]
+    assert (("換",), 1 / 3) in index.query_terms("替換")
+    # An English word nobody wrote whole is the start of the words that begin with it.
+    (stands_for, weight), = index.query_terms("overfl")
+    assert weight == 0.5 and "overflow" in stands_for
+
+
+def test_the_order_is_the_same_every_run_and_nothing_is_not_guessed(graph):
+    script = _script()
+    first = [s for _, s, _ in script.search(graph, "key")]
+    assert first and first == [s for _, s, _ in script.search(graph, "key")]
+    assert script.search(graph, "zzqx") == [] and script.search(graph, "the why") == []
+    kinds = script.search_index(graph)["kind"]
+    assert {kinds[s] for _, s, _ in script.search(graph, "key", ("concept", "relation"))} <= {"concept", "relation"}
+
+
+def test_a_field_without_a_weight_is_refused():
+    index = _bm25f().Index({"title": 2.0})
+    with pytest.raises(ValueError):
+        index.add("a", {"titel": "typo"})
+
+
+def test_what_the_code_fixes_is_found_under_its_concept(graph):
+    script = _script()
+    # CC001 is an individual of the client checks: its concept comes up, not the individual.
+    top = [str(s).removeprefix(NS) for _, s, f in script.search(graph, "CC001")[:3]]
+    assert top and all("#" not in t for t in top)
+    found = {str(s).removeprefix(NS): f for _, s, f in script.search(graph, "CC001")}
+    assert any("members" in f for f in found.values())
+
+
+def test_about_names_the_closest_when_nothing_is_called_that(graph):
+    script = _script()
+    text = script.render_about(graph, [script.about(graph, "unused keys")])
+    assert "nothing in docs/ontology is called that" in text
+    assert "closest by search: Unused-key replacement" in text
+
+
+def test_the_search_command_prints_it(monkeypatch, capsys):
+    script = _script()
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "why", "is", "the", "key", "replaced"])
+    assert script.main() == 0
+    out = capsys.readouterr().out
+    assert out.startswith("== search: why is the key replaced ==") and "Unused-key replacement" in out
+    assert "More of one: uv run python scripts/ontology.py about" in out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "金鑰", "替換", "--lang", "zh", "--limit", "2"])
+    assert script.main() == 0
+    out = capsys.readouterr().out
+    assert "閒置 key 汰換" in out and "(--limit)" in out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "zzqx"])
+    assert script.main() == 0 and "nothing in docs/ontology says that" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "search", "the", "why"])
+    assert script.main() == 1 and "nothing to search for" in capsys.readouterr().err
 
 
 # ── the generated part ──
@@ -592,7 +704,7 @@ def test_an_endpoint_is_its_routes_under_every_prefix(graph):
     routes = {str(r) for r in graph.subjects(GW.partOfEndpoint, chat)}
     for path in ("/v1/chat/completions", "/chat/completions", "/azure/v1/chat/completions", "/aws/v1/chat/completions"):
         assert NS + "route/POST" + path in routes
-    # The rule in CLAUDE.md: leases on chat completions, responses and messages only.
+    # The rule (.claude/rules/routing-and-config.md): leases on chat completions, responses and messages only.
     limited = {str(o) for o in graph.objects(None, GW.concurrencyLimited)}
     assert limited == {"true", "false"}
     taking = {str(next(graph.objects(e, RDFS.label))) for e in graph.subjects(GW.concurrencyLimited, Literal(True))}

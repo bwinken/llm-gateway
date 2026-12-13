@@ -82,7 +82,7 @@
 | Stream 心跳（10 秒 ping），避免中間設備切斷 | ✅ | `anthropic_adapter.py` |
 | Client 斷線時釋放連線與 lease | ✅ | `_release_stream`、`test_stream_disconnect_cleanup.py` |
 | Stream 期間不佔 DB 連線 | ✅ | `test_auth_session_scope.py` |
-| 計費、Langfuse、指標、併發計數失敗都不影響請求 | ✅ | CLAUDE.md *Side effects never break a request* |
+| 計費、Langfuse、指標、併發計數失敗都不影響請求 | ✅ | AGENTS.md *Side effects never break a request* |
 | 健康檢查用獨立的連線池，不被流量擠掉 | ✅ | `server_state.get_health_client` |
 | 健康狀態不抖動（連續 2 次失敗才標 DOWN） | ✅ | `health.py` |
 | 排程工作不會重複執行、不會把例外丟進主程式 | ✅ | `scheduler.py` |
@@ -106,5 +106,5 @@
 | 容器化與搬遷 | ✅ | `deploy/migration/README.md`（含演練步驟 1 ~ 7） |
 | 備份與還原 | ✅ | `deploy/README.md`、`restore-drill.sh` |
 | 冷備切換 | ⬜ | → HA-10 |
-| 常見故障排除（vLLM DOWN、連線池滿、雲端 429、登入失敗） | ⬜ | 知識散在 `docs/architecture.md` 和 CLAUDE.md，沒有一份「出事時先看這裡」。→ REL-6 |
+| 常見故障排除（vLLM DOWN、連線池滿、雲端 429、登入失敗） | ⬜ | 知識散在 `docs/architecture.md` 和規則檔，沒有一份「出事時先看這裡」。→ REL-6 |
 | 事件處理 | ⬜ | → CMP-5 |

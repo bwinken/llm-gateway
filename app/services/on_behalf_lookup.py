@@ -19,7 +19,7 @@ three of:
 That is what a first sign-in would have required. What it proves is less:
 Keycloak says the name is one of the company's people, not that this person
 is at the application's keyboard. The name stays the application's word
-(see *Acting for a user* in CLAUDE.md), and with this on a service account's
+(see *Acting for a user* in .claude/rules/acting-for-a-user.md), and with this on a service account's
 key can spend the daily limit of anyone who may use the gateway, not only of
 the people who already have an account.
 

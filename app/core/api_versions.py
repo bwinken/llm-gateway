@@ -51,7 +51,7 @@ def _release() -> str:
 
 
 # The gateway's own release, shown in /docs too (``app.main``). Every pull
-# request raises it (pyproject.toml, then ``uv lock``): see CLAUDE.md.
+# request raises it (pyproject.toml, then ``uv lock``): see .claude/rules/api-versions.md.
 GATEWAY_VERSION = _release()
 
 STABLE = "stable"
