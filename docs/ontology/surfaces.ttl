@@ -33,7 +33,10 @@ gw:ModelApi a owl:Class ;
     gw:route "POST /v1/chat/completions" , "POST /v1/messages" , "GET /v1/models" ;
     gw:doc "docs/architecture.md#unified-v1-dispatch" ;
     gw:test "tests/test_unified_dispatch.py" ;
-    gw:notToConfuseWith gw:AccountEndpoints .
+    gw:notToConfuseWith gw:AccountEndpoints ;
+    gw:rationale "The model API got a router of its own because /v1 held two different things under one prefix: inference, which is billed, limited and routed to a backend, and the account endpoints, which tell an account about itself and never call a model."@en ,
+                 "模型 API 有了自己的 router，因為 /v1 在同一個前綴下放了兩種不同的東西：推論（計費、受限制、轉送到後端），以及告訴帳號自身狀況、從不呼叫模型的帳號端點。"@zh-TW ;
+    gw:history "a3b5c6d" .
 
 gw:AccountEndpoints a owl:Class ;
     rdfs:subClassOf gw:Surface ,
@@ -49,7 +52,10 @@ gw:AccountEndpoints a owl:Class ;
     gw:doc "docs/architecture.md#account-endpoints-v1me-v1status-v1usage-v1service-accounts-v1notices-v1settings" ;
     gw:test "tests/test_status_usage.py" , "tests/test_account_schema.py" ;
     gw:caution "Shares the /v1 prefix with the model API and nothing else. X-On-Behalf-Of is refused here."@en ,
-               "和模型 API 共用 /v1 前綴，除此之外毫無關係。這裡不接受 X-On-Behalf-Of。"@zh-TW .
+               "和模型 API 共用 /v1 前綴，除此之外毫無關係。這裡不接受 X-On-Behalf-Of。"@zh-TW ;
+    gw:rationale "GET /v1/me was added so that a client can check its quota and reset time even when the daily limit is spent, without getting a 429. The account endpoints are the contract for a terminal tool that lives in its own repository and reads the JSON, so the gateway renders nothing and ships no client. They were moved out of the model API's router because /v1 held two different things under one prefix, and one route came to serve both an API key and an SSO sign-in in place of a second set of dashboard routes answering the same."@en ,
+                 "新增 GET /v1/me，是為了讓 client 在當日額度用完時仍能查詢額度與重置時間，而不會收到 429。帳號端點是給另一個 repository 裡的終端工具讀 JSON 用的契約，因此 gateway 不渲染畫面，也不附帶 client。它們從模型 API 的 router 分出來，是因為 /v1 在同一個前綴下放了兩種不同的東西；之後同一條路由同時接受 API key 與 SSO 登入，取代 dashboard 底下回答相同內容的第二組路由。"@zh-TW ;
+    gw:history "#122" , "15b785e" , "a3b5c6d" , "dfecfa6" .
 
 gw:Dashboard a owl:Class ;
     rdfs:subClassOf gw:Surface ,
@@ -63,7 +69,10 @@ gw:Dashboard a owl:Class ;
             "app/templates/base.html" , "app/core/static_assets.py" ;
     gw:route "GET /dashboard" ;
     gw:doc "docs/architecture.md#dashboard-approutersdashboard" ;
-    gw:test "tests/test_dashboard_api.py" .
+    gw:test "tests/test_dashboard_api.py" ;
+    gw:rationale "The user dashboard was separated from the other pages, backend first, as the first step of separating the frontend from the backend, so that a frontend of its own can replace the rendered page later. What an API key must never do, such as showing a key in full or regenerating one, stays under /dashboard, kept apart from the account endpoints by path."@en ,
+                 "使用者 dashboard 先從後端著手，與其他頁面分開，作為前後端分離的第一步，讓之後能由獨立的前端取代 gateway 渲染的頁面。API key 絕不能做的事（例如顯示完整的 key、重新產生 key）留在 /dashboard 底下，以路徑和帳號端點分開。"@zh-TW ;
+    gw:history "#176" , "160a5f0" , "dfecfa6" .
 
 gw:AdminPanel a owl:Class ;
     rdfs:subClassOf gw:Surface ,
@@ -79,7 +88,10 @@ gw:AdminPanel a owl:Class ;
             "app/templates/base.html" , "app/core/static_assets.py" ;
     gw:route "GET /admin" , "GET /admin/guide" ;
     gw:doc "docs/architecture.md#admin-users-tab-apptemplates_admin_user_tablehtml" ;
-    gw:test "tests/test_admin.py" .
+    gw:test "tests/test_admin.py" ;
+    gw:rationale "The admin page ran to about 4.5 screens and was split into tabs, with the Model Config page kept apart because its URL hash and unsaved-changes guard would clash with in-page tabs. Once the panel had grown to six long tabs with no way to find a setting but to remember where it lives, and a Users table of 15 rows carried 207 controls, a quick search and a section bar were added and the controls moved into the account's drawer, trading one more click for fewer mis-clicks."@en ,
+                 "管理頁原本長達約 4.5 個畫面，因此拆成分頁；Model Config 頁維持獨立，因為它的 URL hash 與未儲存變更的保護會和頁內分頁衝突。後來面板長到六個很長的分頁，找設定只能靠記得放在哪裡，而 Users 表 15 列帶著 207 個控制項，於是加上快速搜尋與區段列，並把控制項移到帳號的抽屜，以多一次點擊換取更少誤點。"@zh-TW ;
+    gw:history "#120" , "#174" .
 
 gw:KeyForToken a owl:Class ;
     rdfs:subClassOf gw:Surface ,
@@ -95,7 +107,10 @@ gw:KeyForToken a owl:Class ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_auth_exchange.py" ;
     gw:caution "Returns the existing key and never issues one; throttled, allowlisted and audited."@en ,
-               "回傳既有的 key，從不發新的；有失敗次數限制、IP 白名單和稽核紀錄。"@zh-TW .
+               "回傳既有的 key，從不發新的；有失敗次數限制、IP 白名單和稽核紀錄。"@zh-TW ;
+    gw:rationale "A client that is not a browser cannot hold the oauth2-proxy cookie session, so a terminal tool, which lives in its own repository, signs in with the SSO provider itself and trades the token here once for the account's API key, after which it is an ordinary API-key client. It lives under /auth with its own nginx location rather than under /v1, where every route authenticates by API key. Because it hands out a credential, it returns the existing key without replacing it, and invalid tokens, disabled accounts and the IP allowlist are checked."@en ,
+                 "非瀏覽器的 client 無法持有 oauth2-proxy 的 cookie session，因此終端工具（在它自己的 repository）自行向 SSO 登入，並在這裡用 token 換一次帳號的 API key，之後就是一般的 API key client。它放在 /auth 底下、有自己的 nginx location，而不是 /v1，因為 /v1 的每條路由都以 API key 驗證。由於它會發出憑證，它回傳既有的 key 而不更換，並檢查無效的 token、停用的帳號與 IP allowlist。"@zh-TW ;
+    gw:history "#150" , "3044eae" .
 
 gw:McpGateway a owl:Class ;
     rdfs:subClassOf gw:Surface ,
@@ -113,7 +128,10 @@ gw:McpGateway a owl:Class ;
     gw:doc "docs/architecture.md#mcp-gateway-appservicesmcp_gatewaypy" ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_preflight.py" ;
     gw:caution "An API key is a 401, and so is a token of another client: the token must be issued for the gateway's client (in aud, or as azp). It is the web sign-in's token, so one that opens MCP also reads the person's account endpoints and gets their key at POST /auth/api-key. A person without the read role of the gateway's client is a 403 and gets no account. Served only while SSO_PROVIDER is keycloak. Not part of the v1 promise."@en ,
-               "API key 是 401，別的 client 的 token 也是：token 必須是發給 gateway 那個 client 的（寫在 aud，或它就是 azp）。它就是網頁登入的 token，所以能進 MCP 的 token 也能讀這個人的帳號端點、在 POST /auth/api-key 拿到他的 key。沒有 gateway client 的 read 角色的人是 403，也不建帳號。只有 SSO_PROVIDER 是 keycloak 時才提供。不在 v1 的承諾內。"@zh-TW .
+               "API key 是 401，別的 client 的 token 也是：token 必須是發給 gateway 那個 client 的（寫在 aud，或它就是 azp）。它就是網頁登入的 token，所以能進 MCP 的 token 也能讀這個人的帳號端點、在 POST /auth/api-key 拿到他的 key。沒有 gateway client 的 read 角色的人是 403，也不建帳號。只有 SSO_PROVIDER 是 keycloak 時才提供。不在 v1 的承諾內。"@zh-TW ;
+    gw:rationale "It puts one MCP endpoint, for every MCP client, in front of the applications' own MCP servers, with the gateway only routing and controlling access. A client is listed three meta-tools of the gateway's own so that the tool list does not grow with the number of data sources behind it."@en ,
+                 "它為所有 MCP client 提供單一 MCP 端點，擋在各應用程式自己的 MCP server 前面，gateway 只負責導流與管控。client 只看到 gateway 自己的三個 meta-tool，讓工具清單不會隨背後資料來源的數量變大。"@zh-TW ;
+    gw:history "#193" , "4e88fad" .
 
 gw:WelcomePages a owl:Class ;
     rdfs:subClassOf gw:Surface ;
@@ -125,7 +143,10 @@ gw:WelcomePages a owl:Class ;
     gw:code "app/routers/web_ui.py" , "app/templates/setup.html" ;
     gw:route "GET /" , "GET /setup" ;
     gw:doc "docs/architecture.md#authentication" ;
-    gw:test "tests/test_setup_page.py" .
+    gw:test "tests/test_setup_page.py" ;
+    gw:rationale "The Setup page was made to hold first-time setup on one page instead of scattered across /setup and /dashboard, and after the CA certificate tab was removed it covers the Claude Code installer only. It can be switched off with SETUP_PAGE_ENABLED for a site whose users work on Linux, because the page is Windows-only."@en ,
+                 "Setup 頁的用意是把第一次設定集中在一頁，而不是散在 /setup 與 /dashboard；CA 憑證分頁移除後，它只剩 Claude Code 安裝程式。因為這頁只適用 Windows，使用者都在 Linux 的站台可以用 SETUP_PAGE_ENABLED 把它關掉。"@zh-TW ;
+    gw:history "#38" , "#109" , "23e47d8" .
 
 gw:HealthAndVersion a owl:Class ;
     rdfs:subClassOf gw:Surface ;
@@ -138,7 +159,10 @@ gw:HealthAndVersion a owl:Class ;
     gw:doc "docs/architecture.md#health-probes-approutershealth_apipy" ;
     gw:test "tests/test_health_probes.py" , "tests/test_api_version.py" ;
     gw:caution "/readyz gates on the database only; GET /v1/version is the one route under /v1 without a key and says nothing about the site."@en ,
-               "/readyz 只看資料庫；GET /v1/version 是 /v1 底下唯一不需要 key 的路由，不透露任何站內資訊。"@zh-TW .
+               "/readyz 只看資料庫；GET /v1/version 是 /v1 底下唯一不需要 key 的路由，不透露任何站內資訊。"@zh-TW ;
+    gw:rationale "/readyz gates on the database only, because the vLLM health cache is per-worker and empty for about 30 s after boot, and failing on a fleet-wide downstream outage would pull every instance out of the load balancer at once, turning a degraded service into a total one. GET /v1/version was added, without a key, for a frontend or a tool released apart from the gateway to learn which API versions are served."@en ,
+                 "/readyz 只以資料庫判斷是否就緒，因為 vLLM 的健康快取是每個 worker 各自一份，開機後約 30 秒是空的；若在下游全面故障時回報失敗，會讓所有 instance 同時被移出 load balancer，把部分降級變成全面停擺。GET /v1/version 不需要 key，是為了讓與 gateway 分開發布的前端或工具得知有哪些 API 版本在服務。"@zh-TW ;
+    gw:history "#97" , "160a5f0" .
 
 gw:ApiDocs a owl:Class ;
     rdfs:subClassOf gw:Surface ;
@@ -149,7 +173,10 @@ gw:ApiDocs a owl:Class ;
     gw:code "app/main.py" , "app/core/api_docs.py" ;
     gw:route "GET /docs" , "GET /openapi.json" ;
     gw:doc "docs/architecture.md#api-versions-get-v1version" ;
-    gw:test "tests/test_account_schema.py" .
+    gw:test "tests/test_account_schema.py" ;
+    gw:rationale "The routes' descriptions in /docs had a handler's name for a title or none at all, listed no error but FastAPI's 422, and gave a tool's author only prose to build from, so they were rewritten to one plan. Bodies in OpenAI's, Anthropic's or vLLM's format are described in words rather than copied, because a copied schema would go stale. The gateway's own answers got shapes that describe without filtering, because a shape that lagged would drop a new key and turn a missing optional one into null."@en ,
+                 "/docs 裡各路由的說明原本以 handler 名稱當標題或根本沒有說明，除了 FastAPI 的 422 之外不列任何錯誤，工具作者只能從散文推敲，因此全部改寫成同一個格式。OpenAI、Anthropic 或 vLLM 格式的 body 用文字描述而不複製，因為複製的 schema 會過時。gateway 自己的回應有了只描述、不過濾的 shape，因為落後的 shape 會丟掉新的 key，並把缺少的選填 key 變成 null。"@zh-TW ;
+    gw:history "1240f4a" , "6de522a" , "e2e6b66" .
 
 gw:Route a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:handledBy ;
@@ -160,7 +187,10 @@ gw:Route a owl:Class ;
     gw:area "surfaces" ;
     gw:code "app/routers" , "docs/endpoints.md" ;
     gw:doc "docs/architecture.md#request-flow" ;
-    gw:test "tests/test_endpoint_inventory.py" .
+    gw:test "tests/test_endpoint_inventory.py" ;
+    gw:rationale "docs/endpoints.md was started while separating the frontend, to list every route with who calls it and whether it stays. A route that no page calls is not removed for that reason alone, because a user or a script may call it; it is listed as a candidate with the access-log check to run first."@en ,
+                 "docs/endpoints.md 是在前後端分離時開始的，列出每條路由由誰呼叫、是否保留。沒有頁面呼叫的路由不會只因此被移除，因為使用者或腳本可能會呼叫；它會被列為候選，並附上要先做的 access log 檢查。"@zh-TW ;
+    gw:history "#176" , "160a5f0" .
 
 gw:ApiVersion a owl:Class ;
     rdfs:label "API version"@en , "API 版本"@zh-TW ;
@@ -171,7 +201,10 @@ gw:ApiVersion a owl:Class ;
     gw:route "GET /v1/version" ;
     gw:doc "docs/architecture.md#api-versions-get-v1version" ;
     gw:test "tests/test_api_version.py" ;
-    gw:caution "A breaking change is a new version; an addition is not."@en , "破壞相容的改動才需要新版本；新增欄位不用。"@zh-TW .
+    gw:caution "A breaking change is a new version; an addition is not."@en , "破壞相容的改動才需要新版本；新增欄位不用。"@zh-TW ;
+    gw:rationale "GET /v1/version and its list of versions were added so that a frontend or a tool released apart from the gateway can tell which API versions are served and the status of each. Additions get no second counter within v1, because a client looks for the key it wants."@en ,
+                 "新增 GET /v1/version 與版本清單，是為了讓與 gateway 分開發布的前端或工具得知有哪些 API 版本在服務、各自是什麼狀態。v1 內的新增不另設第二個計數，因為 client 會直接找它要的 key。"@zh-TW ;
+    gw:history "160a5f0" , "1d3119d" .
 
 gw:Endpoint a owl:Class ;
     rdfs:label "Endpoint"@en , "端點"@zh-TW ;

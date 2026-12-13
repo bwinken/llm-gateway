@@ -100,7 +100,10 @@ gw:Role a owl:Class ;
     rdfs:comment "Someone who looks at the gateway with interests of their own: a user, a client integrator (GUI, TUI), an admin, operations, AI governance, an auditor, finance, security, a developer."@en ,
                  "以自己的角度看 gateway 的人：使用者、前端與工具整合者（GUI、TUI）、管理員、維運、AI 治理、稽核、財務、資安、開發維護者。"@zh-TW ;
     gw:area "core" ;
-    gw:code "docs/ontology/views" .
+    gw:code "docs/ontology/views" ;
+    gw:rationale "Views per role were added on top of the concepts because the same concept matters differently to each role: a daily limit is what is left for a user, what the caps add up to for finance, what to set for an admin and what was changed for an auditor. A view asks about a concept and never redefines it."@en ,
+                 "在概念之上加上各角色的 view，是因為同一個概念對不同角色意義不同：daily limit 對使用者是還剩多少，對財務是上限加總，對 admin 是要設多少，對稽核是改了什麼。view 只對概念提問，從不重新定義它。"@zh-TW ;
+    gw:history "22d4952" .
 
 gw:Question a owl:Class ;
     rdfs:label "Question"@en , "問題"@zh-TW ;

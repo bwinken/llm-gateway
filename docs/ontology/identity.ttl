@@ -30,7 +30,10 @@ gw:Account a owl:Class ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_disable_user.py" ;
     gw:caution "Deleting an account keeps its usage rows (usage_logs, usage_daily): code reading usage must tolerate user ids with no account."@en ,
-               "刪除帳號會保留用量紀錄，讀用量的程式要能處理找不到帳號的 user id。"@zh-TW .
+               "刪除帳號會保留用量紀錄，讀用量的程式要能處理找不到帳號的 user id。"@zh-TW ;
+    gw:rationale "Deleting an account keeps its usage_logs and usage_daily rows, because they are the billing and audit record, and deleting only one of the two would make reports depend on rollup progress. Every other row that points at the account is cleared first, because a missed foreign key made PostgreSQL refuse the delete with a 500."@en ,
+                 "刪除帳號時保留它的 usage_logs 與 usage_daily，因為它們是計費與稽核紀錄，只刪其中一個會讓報表結果取決於 rollup 的進度。其他指向這個帳號的資料列會先清掉，因為漏掉一個 foreign key 曾讓 PostgreSQL 拒絕刪除而回 500。"@zh-TW ;
+    gw:history "18fe441" , "1a481ff" .
 
 gw:PersonalAccount a owl:Class ;
     rdfs:subClassOf gw:Account ;
@@ -42,7 +45,10 @@ gw:PersonalAccount a owl:Class ;
     gw:storedIn "users.is_service_account" , "users.display_name" ;
     gw:code "app/core/auth.py" ;
     gw:doc "docs/architecture.md#authentication" ;
-    gw:test "tests/test_service_accounts.py" .
+    gw:test "tests/test_service_accounts.py" ;
+    gw:rationale "A person's account is made by the web UI's own sign-in code, so a first sign-in from a terminal tool creates the account exactly as a first dashboard visit does. Since service accounts are no longer set apart by a name prefix, that same lookup refuses a service account's name, or a person whose username equals it would become that account and be handed its key."@en ,
+                 "個人帳號由 web UI 自己的登入程式建立，所以從終端工具第一次登入建立帳號的方式，和第一次打開 dashboard 完全一樣。因為 service account 不再以名稱前綴區分，同一個查找會拒絕 service account 的名稱，否則 username 剛好相同的人會變成那個帳號並拿到它的 key。"@zh-TW ;
+    gw:history "3044eae" , "9852706" .
 
 gw:ServiceAccount a owl:Class ;
     rdfs:subClassOf gw:Account ;
@@ -59,7 +65,10 @@ gw:ServiceAccount a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:ownedBy ; owl:allValuesFrom gw:PersonalAccount ] ,
                     [ a owl:Restriction ; owl:onProperty gw:actsFor ; owl:allValuesFrom gw:PersonalAccount ] ;
     gw:caution "One is a service account by users.is_service_account, never by its name: the app_ prefix decides nothing. Its owners and the people it acts for are personal accounts, never another service account."@en ,
-               "是不是服務帳號只看 users.is_service_account，名稱開頭是不是 app_ 沒有任何意義。擁有者和它代為送請求的對象都是個人帳號，不會是另一個服務帳號。"@zh-TW .
+               "是不是服務帳號只看 users.is_service_account，名稱開頭是不是 app_ 沒有任何意義。擁有者和它代為送請求的對象都是個人帳號，不會是另一個服務帳號。"@zh-TW ;
+    gw:rationale "Admins create service accounts because the OAuth login could not create them. Telling them apart by an app_ prefix went wrong: the SQL test LIKE 'app_%' also matched people such as apple or app1. A column, users.is_service_account, now makes an account one, so new ones are named freely."@en ,
+                 "service account 由 admin 建立，因為 OAuth 登入無法建立這種帳號。用 app_ 前綴來區分出過錯：SQL 的 LIKE 'app_%' 也會比對到 apple、app1 這樣的人。現在由欄位 users.is_service_account 決定一個帳號是不是 service account，所以新的可以自由命名。"@zh-TW ;
+    gw:history "#1" , "#129" , "#152" .
 
 gw:Department a owl:Class ;
     rdfs:label "Department"@en , "部門"@zh-TW ;
@@ -72,7 +81,10 @@ gw:Department a owl:Class ;
     gw:doc "docs/architecture.md#service-accounts" ;
     gw:test "tests/test_service_account_department.py" ;
     gw:caution "A service account's department opens no address in the IP allowlist: a rule for a department admits its people only."@en ,
-               "服務帳號的部門不會讓它通過 IP 白名單：以部門開的規則只放行那個部門的人。"@zh-TW .
+               "服務帳號的部門不會讓它通過 IP 白名單：以部門開的規則只放行那個部門的人。"@zh-TW ;
+    gw:rationale "A person's org code was only what their last sign-in said, so someone who changed department kept the old one, with its IP allowlist rules and service accounts, until they next opened the web UI; the leaver check can therefore update it from a Keycloak attribute. A service account's department is set by an admin and decides which owners may see it, and the IP allowlist does not read it."@en ,
+                 "一個人的 org code 原本只是他上次登入時帶來的值，換部門的人會一直保有舊部門，連同它的 IP 白名單規則和 service account，直到他下次打開 web UI；所以離職檢查可以從 Keycloak 的屬性更新它。service account 的部門由 admin 設定，決定哪些 owner 看得到它，IP 白名單不讀它。"@zh-TW ;
+    gw:history "17a826c" , "76fa8d2" , "c981757" .
 
 gw:Affiliation a owl:Class ;
     rdfs:label "Affiliation"@en , "所屬公司"@zh-TW ;
@@ -86,7 +98,10 @@ gw:Affiliation a owl:Class ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_sso_keycloak.py" ;
     gw:caution "A record only: both are let in alike, and nothing routes, limits or bills by it. A person holding a role of each list is a subsidiary's; empty until the person is next seen with a role, and always with AuthCenter."@en ,
-               "只是紀錄：兩種人的權限完全一樣，沒有任何路由、限制或計費依它決定。同時有兩份清單裡的角色的人算子公司；在這個人下次帶著角色出現之前是空的，用 AuthCenter 時永遠是空的。"@zh-TW .
+               "只是紀錄：兩種人的權限完全一樣，沒有任何路由、限制或計費依它決定。同時有兩份清單裡的角色的人算子公司；在這個人下次帶著角色出現之前是空的，用 AuthCenter 時永遠是空的。"@zh-TW ;
+    gw:rationale "It is recorded first and acted on by nothing: people of the parent company and of a subsidiary have exactly the same rights for now, and the pull request that added it says the data is only being written down."@en ,
+                 "先記錄下來，目前沒有任何地方依它行動：主公司和子公司的人現在權限完全相同，加入它的 PR 說明這只是先把資料記下來。"@zh-TW ;
+    gw:history "#203" .
 
 gw:OnBehalfLookup a owl:Class ;
     rdfs:label "On-behalf lookup"@en , "on-behalf 查詢"@zh-TW ;
@@ -99,7 +114,10 @@ gw:OnBehalfLookup a owl:Class ;
     gw:doc "docs/architecture.md#acting-for-a-user-x-on-behalf-of" ;
     gw:test "tests/test_on_behalf_lookup.py" ;
     gw:caution "Keycloak confirms the name is one of the company's people, not that the person is at the application: with it on, a service account's key can spend the daily limit of anyone who may use the gateway. The role is checked when the account is made, not again. Keycloak not reached is a 503, never an account."@en ,
-               "Keycloak 只確認這個名字是公司裡的人，不能確認用應用程式的就是他：打開後，拿到 service account key 的人可以花掉任何可以用 gateway 的人的每日額度。角色只在建立帳號時檢查，之後不再查。問不到 Keycloak 是 503，絕不會建立帳號。"@zh-TW .
+               "Keycloak 只確認這個名字是公司裡的人，不能確認用應用程式的就是他：打開後，拿到 service account key 的人可以花掉任何可以用 gateway 的人的每日額度。角色只在建立帳號時檢查，之後不再查。問不到 Keycloak 是 503，絕不會建立帳號。"@zh-TW ;
+    gw:rationale "Without it, a person an application named had to have an account already, because the owner decided nobody is provisioned on an application's word. The lookup keeps that by making the account only when Keycloak confirms an enabled user of exactly that name with a role, and never when Keycloak cannot be asked. It is bounded per worker because it is the only read of Keycloak's Admin API on the request path."@en ,
+                 "沒有這項功能時，應用程式指名的人必須已經有帳號，因為 owner 決定不能只憑應用程式的一句話建立帳號。這項查詢維持這一點：只有 Keycloak 確認是名稱完全相同、啟用中、有角色的使用者才建立帳號，問不到 Keycloak 時絕不建立。它在每個 worker 有上限，因為這是請求路徑上唯一會讀 Keycloak Admin API 的地方。"@zh-TW ;
+    gw:history "#170" , "#203" .
 
 gw:Credential a owl:Class ;
     rdfs:label "Credential"@en , "憑證"@zh-TW ;
@@ -107,7 +125,10 @@ gw:Credential a owl:Class ;
                  "請求用來證明身分的東西：API key、代替它的 API token，或 SSO 登入。"@zh-TW ;
     gw:area "identity" ;
     gw:code "app/core/deps.py" ;
-    gw:doc "docs/architecture.md#authentication" .
+    gw:doc "docs/architecture.md#authentication" ;
+    gw:rationale "The account endpoints take an API key or an SSO sign-in on the same route because the dashboard had a second set of routes answering the same from the same function. A tool with the key should be able to draw what the dashboard draws without holding a token that expires. The failed-auth throttle counts keys only, so expired sessions behind one office address cannot lock its API clients out."@en ,
+                 "帳號端點在同一條路由上接受 API key 或 SSO 登入，因為 dashboard 原本有另一組路由，用同一個函式回答同樣的內容。拿 key 的工具應該畫得出 dashboard 畫的東西，而不必持有會過期的 token。登入失敗的節流只計 key，這樣同一個辦公室位址後面過期的登入不會把該位址的 API client 鎖住。"@zh-TW ;
+    gw:history "dfecfa6" , "ea08d58" .
 
 gw:ApiKey a owl:Class ;
     rdfs:subClassOf gw:Credential ;
@@ -123,7 +144,10 @@ gw:ApiKey a owl:Class ;
     gw:test "tests/test_api_key_hardening.py" , "tests/test_api_key_exposure.py" ;
     gw:caution "Shown in full only under /dashboard and given only by POST /auth/api-key; an account endpoint masks it."@en ,
                "完整的 key 只在 /dashboard 顯示、只由 POST /auth/api-key 給出；帳號端點一律遮罩。"@zh-TW ;
-    gw:notToConfuseWith gw:SsoSignIn .
+    gw:notToConfuseWith gw:SsoSignIn ;
+    gw:rationale "New keys carry 256 random bits because the earlier format, a unix timestamp plus 8 hex characters, had about 32 random bits; this came from an ISO 27001 review. Older keys keep working. The failed-auth throttle counts distinct invalid keys per address so that one stale client behind a NAT never trips it."@en ,
+                 "新的 key 有 256 位元的亂數，因為舊格式是 unix 時間戳加 8 個十六進位字元，只有約 32 位元的亂數；這是 ISO 27001 檢視找出的缺口。舊的 key 照常可用。登入失敗的節流是以每個位址的「不同的」無效 key 計數，這樣 NAT 後面一個設定過期的 client 永遠不會觸發它。"@zh-TW ;
+    gw:history "#135" .
 
 gw:ApiToken a owl:Class ;
     rdfs:subClassOf gw:Credential ;
@@ -139,7 +163,10 @@ gw:ApiToken a owl:Class ;
     gw:test "tests/test_api_token.py" ;
     gw:caution "The same token as an SSO sign-in, judged differently: on the model API as the key (IP allowlist, a disabled account refused), on the account endpoints as the sign-in it always was. A write another site's page sent is refused, since a browser's session is such a token. Another client's token (the MCP gateway's) is none. A dead token is a 401 and is not counted as a wrong key. Served only while SSO_PROVIDER is keycloak; the gateway issues and renews none."@en ,
                "和 SSO 登入是同一張 token，只是待遇不同：在模型 API 上照 key 的規則（IP 白名單、停用的帳號拒絕），在帳號端點上仍是原本的登入。瀏覽器的 session 就是這種 token，所以別的網站的網頁送來的寫入請求會被拒絕。別的 client 的 token（例如 MCP gateway 的）不算。失效的 token 是 401，不算成錯誤的 key。只有 SSO_PROVIDER 是 keycloak 時才提供；gateway 不核發也不換新。"@zh-TW ;
-    gw:notToConfuseWith gw:SsoSignIn , gw:ApiKey .
+    gw:notToConfuseWith gw:SsoSignIn , gw:ApiKey ;
+    gw:rationale "The token taken in the key's place is the gateway's own sign-in token, by the owner's decision that whoever holds the gateway's access token is signed in, which relies on the token being short-lived. The gateway has one Keycloak client, so the separate MCP client was removed and keys keep working beside tokens."@en ,
+                 "放在 API key 位置的 token 就是 gateway 自己的登入 token，這是 owner 的決定：拿到 gateway 的 access token 就代表登入了，靠的是 token 短效。gateway 在 Keycloak 只有一個 client，所以 MCP 另外的 client 被拿掉，API key 照常與 token 並存。"@zh-TW ;
+    gw:history "#200" , "5cb936e" .
 
 gw:SsoSignIn a owl:Class ;
     rdfs:subClassOf gw:Credential ;
@@ -154,7 +181,10 @@ gw:SsoSignIn a owl:Class ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" , "tests/test_browser_security.py" , "tests/test_sso_preflight.py" ;
     gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API takes it only where a site has switched API tokens on, and then in the key's place. The MCP gateway takes this same token (it has no client of its own): a token that opens one opens the other. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
-               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 收的也是這張 token（它沒有自己的 client）：能進其中一個的 token 就能進另一個。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
+               "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 收的也是這張 token（它沒有自己的 client）：能進其中一個的 token 就能進另一個。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW ;
+    gw:rationale "Keycloak was added as a second SSO provider behind one setting, so a deployment that changes no setting behaves as before. With Keycloak the account is the username claim, not the sub UUID, so existing accounts, API keys and usage are found again. Logout also ends the Keycloak session, because deleting only the gateway's cookie let Keycloak sign the person straight back in and Logout looked as if it did nothing."@en ,
+                 "Keycloak 以一個設定開關加入成為第二個 SSO provider，不改設定的部署行為與之前相同。用 Keycloak 時帳號是 username claim，而不是 sub UUID，這樣既有的帳號、API key 與用量都能以同樣的 username 找回。登出也會結束 Keycloak 的 session，因為只刪 gateway 的 cookie 時，Keycloak 會直接把人登入回來，登出看起來像沒作用。"@zh-TW ;
+    gw:history "#155" , "24aeb54" .
 
 gw:AdminScope a owl:Class ;
     rdfs:label "Admin scope"@en , "管理員權限"@zh-TW ;
@@ -168,4 +198,7 @@ gw:AdminScope a owl:Class ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_admin_flag_retired.py" ;
     gw:caution "users.is_admin is retired and grants nothing; an API key carries no admin right."@en ,
-               "users.is_admin 已經不用、不授予任何權限；API key 不帶管理員權限。"@zh-TW .
+               "users.is_admin 已經不用、不授予任何權限；API key 不帶管理員權限。"@zh-TW ;
+    gw:rationale "users.is_admin was retired because it was a second, unsynchronized idea of admin beside the SSO token's admin scope, which the web UI had always used, and it gave API keys exemptions (cloud backends, the concurrency limit, a disabled account). With Keycloak the admin role names are a list in .env so that a role can be renamed by listing the old and new name together until nobody holds the old one."@en ,
+                 "users.is_admin 被停用，因為它是在 SSO token 的 admin scope 之外、另一個沒有同步的「管理員」概念，而 web UI 一直用的是 token 的 scope；它還讓 API key 得到豁免（雲端後端、並行上限、停用的帳號）。改用 Keycloak 後，admin 角色名稱是 .env 裡的清單，這樣改名時可以新舊名稱同時列著，等沒有人還拿舊的再拿掉。"@zh-TW ;
+    gw:history "#203" , "d1f4e02" .
