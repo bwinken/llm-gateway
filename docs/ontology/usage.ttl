@@ -24,9 +24,9 @@ gw:UsageRow a owl:Class ;
                  "一個計費請求：帳號、模型、後端、token、費用，以及經由哪個服務帳號。是帳單也是稽核紀錄。"@zh-TW ;
     gw:area "usage" ;
     gw:storedIn "usage_logs" , "usage_logs.via_user_id" ;
-    gw:code "app/services/billing.py" ;
+    gw:code "app/services/billing.py" , "app/services/analytics.py" , "app/services/usage_export.py" , "scripts/cleanup_usage_logs.py" ;
     gw:doc "docs/architecture.md#database" ;
-    gw:test "tests/test_pricing.py" , "tests/test_on_behalf.py" ;
+    gw:test "tests/test_pricing.py" , "tests/test_on_behalf.py" , "tests/test_usage_export.py" ;
     gw:caution "Written only by billing._log_usage. A report spanning more than today reads through usage_rollup.aggregate, never a new scan of this table."@en ,
                "只由 billing._log_usage 寫入。跨過今天的報表一律經過 usage_rollup.aggregate，不要另外掃這個表。"@zh-TW .
 

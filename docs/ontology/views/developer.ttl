@@ -22,6 +22,13 @@ gw:q.developer.dispatch a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:Endpoint , gw:ModelAlias , gw:Backend , gw:ModelSubstitution , gw:StandIn , gw:RateLimitFallback , gw:PeakOverflow , gw:CloudBudgetFallback , gw:ConcurrencyPool ;
     gw:answeredBy "docs/architecture.md" .
 
+gw:q.developer.formats a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.developer ;
+    rdfs:label "How does a request in one API's shape reach a backend that takes another?"@en ,
+        "某一種 API 格式的請求，怎麼送到收另一種格式的後端？"@zh-TW ;
+    gw:involves gw:FormatAdapter , gw:Backend , gw:Endpoint ;
+    gw:answeredBy "app/services/anthropic_adapter.py" , "app/services/responses_adapter.py" , "app/services/converse_adapter.py" .
+
 gw:q.developer.versions a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.developer ;
     rdfs:label "Does an API change need a new version?"@en ,

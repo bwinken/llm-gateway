@@ -34,12 +34,26 @@ gw:Backend a owl:Class ;
                  "實際服務請求的一方：vllm（地端，網頁上顯示為 local）、azure（Azure OpenAI）、bedrock（AWS Bedrock）。值見 stats.SPEND_BACKENDS。"@zh-TW ;
     gw:area "models-and-routing" ;
     gw:storedIn "usage_logs.backend" ;
-    gw:code "app/routers/v1_api.py" , "app/services/vllm_proxy.py" , "app/services/azure_proxy.py" , "app/services/bedrock_proxy.py" , "app/services/stats.py" ;
+    gw:code "app/routers/v1_api.py" , "app/services/vllm_proxy.py" , "app/services/azure_proxy.py" , "app/services/bedrock_proxy.py" , "app/services/stats.py" ,
+            "app/services/downstream.py" , "app/services/aws_sigv4.py" , "app/core/server_state.py" , "app/services/health.py" ;
     gw:doc "docs/architecture.md#unified-v1-dispatch" ;
     gw:test "tests/test_unified_dispatch.py" , "tests/test_service_layering.py" ;
     gw:caution "The URL prefix is /aws, everything else (config, flags, the backend tag) says bedrock; the stored value for on-prem is vllm, not local."@en ,
                "網址前綴是 /aws，其他地方（設定、欄位、backend 值）都叫 bedrock；地端存的值是 vllm，不是 local。"@zh-TW ;
     gw:notToConfuseWith gw:CloudAccess , gw:ConcurrencyPool .
+
+gw:FormatAdapter a owl:Class ;
+    rdfs:label "Format adapter"@en , "格式轉換"@zh-TW ;
+    skos:altLabel "pivot format"@en , "translation"@en , "adapter"@en ;
+    rdfs:comment "The translation between the shape a client sends and the shape a backend takes: Anthropic Messages to and from OpenAI chat (the internal pivot format), chat to Azure's Responses API, chat to Bedrock's Converse API and its binary event stream. Stateless, one module per shape."@en ,
+                 "client 送來的格式和後端收的格式之間的轉換：Anthropic Messages 和 OpenAI chat 互轉（chat 是內部的中介格式）、chat 轉 Azure 的 Responses API、chat 轉 Bedrock 的 Converse API 和它的二進位 event stream。不保存狀態，一種格式一個模組。"@zh-TW ;
+    gw:area "models-and-routing" ;
+    gw:code "app/services/anthropic_adapter.py" , "app/services/responses_adapter.py" , "app/services/converse_adapter.py" , "app/services/aws_eventstream.py" ;
+    gw:doc "docs/architecture.md#anthropic-messages-api-appservicesanthropic_adapterpy" , "docs/architecture.md#responses-adapter-appservicesresponses_adapterpy" ;
+    gw:test "tests/test_messages.py" , "tests/test_responses_adapter.py" ;
+    gw:caution "System messages appear only at index 0: a system or developer entry in the middle of a conversation is merged into the adjacent user turn as <system-reminder> text, never hoisted (that would break prefix caching). Thinking history replayed downstream carries both reasoning and reasoning_content."@en ,
+               "system 訊息只會出現在第 0 則：對話中間的 system / developer 訊息會以 <system-reminder> 文字併入相鄰的 user 回合，不會往前提（那會破壞 prefix cache）。往下游重播的 thinking 歷史同時帶 reasoning 和 reasoning_content。"@zh-TW ;
+    gw:notToConfuseWith gw:Backend .
 
 gw:CloudAccess a owl:Class ;
     rdfs:label "Cloud access"@en , "雲端權限"@zh-TW ;

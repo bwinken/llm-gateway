@@ -26,7 +26,7 @@ gw:Account a owl:Class ;
                  "users 表的一列：持有 API key、被計費的對象。一定是個人帳號或服務帳號其中之一（owl:disjointUnionOf）。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users" , "users.is_disabled" ;
-    gw:code "app/models/schema.py" , "app/core/deps.py" ;
+    gw:code "app/models/schema.py" , "app/core/deps.py" , "app/templates/disabled.html" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_disable_user.py" ;
     gw:caution "Deleting an account keeps its usage rows (usage_logs, usage_daily): code reading usage must tolerate user ids with no account."@en ,
@@ -149,9 +149,10 @@ gw:SsoSignIn a owl:Class ;
                  "AuthCenter 或 Keycloak 發的 access token（看 SSO_PROVIDER）。瀏覽器把它放在 oauth2-proxy 的 cookie 裡，由 nginx 轉成 Authorization: Bearer。"@zh-TW ;
     gw:area "identity" ;
     gw:setting "SSO_PROVIDER" , "OAUTH2_PROXY_BACKEND_LOGOUT_URL" ;
-    gw:code "app/core/auth.py" , "app/core/keycloak.py" , "deploy/docker-compose.yml" ;
+    gw:code "app/core/auth.py" , "app/core/keycloak.py" , "deploy/docker-compose.yml" ,
+            "app/core/browser_security.py" , "app/services/sso_preflight.py" , "scripts/keycloak_preflight.py" ;
     gw:doc "docs/architecture.md#authentication" ;
-    gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" ;
+    gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" , "tests/test_browser_security.py" , "tests/test_sso_preflight.py" ;
     gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API takes it only where a site has switched API tokens on, and then in the key's place. The MCP gateway takes this same token (it has no client of its own): a token that opens one opens the other. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
                "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 收的也是這張 token（它沒有自己的 client）：能進其中一個的 token 就能進另一個。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW .
 

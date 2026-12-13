@@ -84,7 +84,7 @@ gw:AnomalyFinding a owl:Class ;
     gw:area "security-and-ops" ;
     gw:storedIn "anomaly_events" ;
     gw:setting "ANOMALY_SCAN_INTERVAL_S" ;
-    gw:code "app/services/anomaly_scan.py" ;
+    gw:code "app/services/anomaly_scan.py" , "scripts/scan_anomalies.py" ;
     gw:doc "docs/architecture.md#database" ;
     gw:test "tests/test_anomaly_scan.py" .
 
@@ -96,7 +96,7 @@ gw:OffboardingMark a owl:Class ;
     gw:area "security-and-ops" ;
     gw:storedIn "users.sso_disabled_at" ;
     gw:setting "OFFBOARDING_MODE" ;
-    gw:code "app/services/offboarding.py" ;
+    gw:code "app/services/offboarding.py" , "scripts/offboarding_check.py" ;
     gw:doc "docs/architecture.md#people-who-left-or-moved-appservicesoffboardingpy" ;
     gw:test "tests/test_offboarding.py" ;
     gw:caution "What the provider said, not a permission: whether an account works is users.is_disabled alone."@en ,
@@ -137,7 +137,7 @@ gw:StatusCheck a owl:Class ;
     gw:area "security-and-ops" ;
     gw:storedIn "status_probes" ;
     gw:setting "STATUS_PROBE_INTERVAL_S" ;
-    gw:code "app/services/status_probe.py" , "app/services/system_status.py" ;
+    gw:code "app/services/status_probe.py" , "app/services/system_status.py" , "app/templates/_admin_status.html" ;
     gw:doc "docs/architecture.md#the-background-status-check-appservicesstatus_probepy" ;
     gw:test "tests/test_status_probe.py" , "tests/test_system_status.py" ;
     gw:caution "Reads only: no model is called, nothing is written, nobody is signed in. Keycloak is asked for its public signing keys with no credential. Green means the service answered a read, not that everything behind it works; Bedrock and mail are not asked."@en ,
@@ -150,7 +150,7 @@ gw:WeeklyReport a owl:Class ;
                  "兩封週報之一（用量、內容審查），內容是上一個本地週：token 和費用來自用量紀錄，延遲、錯誤和審查結果來自 Langfuse。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "report_schedules" ;
-    gw:code "app/services/weekly_reports.py" , "app/services/report_content.py" , "app/services/report_charts.py" ;
+    gw:code "app/services/weekly_reports.py" , "app/services/report_content.py" , "app/services/report_charts.py" , "scripts/weekly_report.py" ;
     gw:doc "docs/architecture.md#weekly-reports-appservicesweekly_reportspy" ;
     gw:test "tests/test_weekly_reports.py" .
 

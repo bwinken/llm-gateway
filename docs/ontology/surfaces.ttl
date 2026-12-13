@@ -59,7 +59,8 @@ gw:Dashboard a owl:Class ;
     rdfs:comment "A person's page, and what an API key must never do: a key in full, regenerating one, the patch scripts. By SSO sign-in only."@en ,
                  "個人頁面，以及 API key 絕不能做的事：看完整 key、重新產生 key、下載 patch 腳本。只收 SSO 登入。"@zh-TW ;
     gw:area "surfaces" ;
-    gw:code "app/routers/dashboard" , "app/services/dashboard_view.py" , "app/templates/dashboard.html" ;
+    gw:code "app/routers/dashboard" , "app/services/dashboard_view.py" , "app/templates/dashboard.html" ,
+            "app/templates/base.html" , "app/core/static_assets.py" ;
     gw:route "GET /dashboard" ;
     gw:doc "docs/architecture.md#dashboard-approutersdashboard" ;
     gw:test "tests/test_dashboard_api.py" .
@@ -72,7 +73,10 @@ gw:AdminPanel a owl:Class ;
     rdfs:comment "/admin, /admin/models and /admin/guide: by SSO sign-in with the admin scope."@en ,
                  "/admin、/admin/models、/admin/guide：SSO 登入且有管理員權限。"@zh-TW ;
     gw:area "surfaces" ;
-    gw:code "app/routers/admin" , "app/templates/admin.html" , "app/services/admin_nav.py" , "app/services/admin_guide.py" ;
+    gw:code "app/routers/admin" , "app/templates/admin.html" , "app/services/admin_nav.py" , "app/services/admin_guide.py" ,
+            "app/templates/_admin_tabs.html" , "app/templates/_admin_macros.html" , "app/templates/_admin_user_table.html" ,
+            "app/templates/_admin_user_detail.html" , "app/templates/admin_models.html" , "app/templates/admin_guide.html" ,
+            "app/templates/base.html" , "app/core/static_assets.py" ;
     gw:route "GET /admin" , "GET /admin/guide" ;
     gw:doc "docs/architecture.md#admin-users-tab-apptemplates_admin_user_tablehtml" ;
     gw:test "tests/test_admin.py" .
@@ -118,7 +122,7 @@ gw:WelcomePages a owl:Class ;
                  "/ 和 /setup：網站的首頁網址（轉到 dashboard；原本歡迎頁的使用說明在 dashboard 的 How to use 區段）和 Windows 安裝頁，在 proxy 的登入後面。"@zh-TW ;
     gw:area "surfaces" ;
     gw:setting "SETUP_PAGE_ENABLED" ;
-    gw:code "app/routers/web_ui.py" ;
+    gw:code "app/routers/web_ui.py" , "app/templates/setup.html" ;
     gw:route "GET /" , "GET /setup" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_setup_page.py" .
@@ -129,7 +133,7 @@ gw:HealthAndVersion a owl:Class ;
     rdfs:comment "The routes without a key: the probes, /metrics, GET /v1/version, which says which API versions are served, and the MCP gateway's sign-in metadata (/.well-known/oauth-protected-resource), which says which Keycloak realm to sign in at."@en ,
                  "不需要 key 的路由：健康檢查、/metrics、說明提供哪些 API 版本的 GET /v1/version，以及 MCP gateway 的登入資訊（/.well-known/oauth-protected-resource：要去哪個 Keycloak realm 登入）。"@zh-TW ;
     gw:area "surfaces" ;
-    gw:code "app/routers/health_api.py" , "app/core/api_versions.py" ;
+    gw:code "app/routers/health_api.py" , "app/core/api_versions.py" , "app/services/metrics.py" ;
     gw:route "GET /healthz" , "GET /readyz" , "GET /v1/version" ;
     gw:doc "docs/architecture.md#health-probes-approutershealth_apipy" ;
     gw:test "tests/test_health_probes.py" , "tests/test_api_version.py" ;
