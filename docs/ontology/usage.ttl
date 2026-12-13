@@ -24,11 +24,14 @@ gw:UsageRow a owl:Class ;
                  "一個計費請求：帳號、模型、後端、token、費用，以及經由哪個服務帳號。是帳單也是稽核紀錄。"@zh-TW ;
     gw:area "usage" ;
     gw:storedIn "usage_logs" , "usage_logs.via_user_id" ;
-    gw:code "app/services/billing.py" ;
+    gw:code "app/services/billing.py" , "app/services/analytics.py" , "app/services/usage_export.py" , "scripts/cleanup_usage_logs.py" ;
     gw:doc "docs/architecture.md#database" ;
-    gw:test "tests/test_pricing.py" , "tests/test_on_behalf.py" ;
+    gw:test "tests/test_pricing.py" , "tests/test_on_behalf.py" , "tests/test_usage_export.py" ;
     gw:caution "Written only by billing._log_usage. A report spanning more than today reads through usage_rollup.aggregate, never a new scan of this table."@en ,
-               "只由 billing._log_usage 寫入。跨過今天的報表一律經過 usage_rollup.aggregate，不要另外掃這個表。"@zh-TW .
+               "只由 billing._log_usage 寫入。跨過今天的報表一律經過 usage_rollup.aggregate，不要另外掃這個表。"@zh-TW ;
+    gw:rationale "The rows are the billing and audit record, so deleting an account keeps them; deleting them from usage_logs but not from usage_daily would make reports depend on how far the rollup had got. via_user_id was added because an application's one service account key hid who was using it, so usage and cost landed on the service account. The id was widened to bigint because a 32-bit serial would run out, and since a failed usage write never fails the request, the gateway would have kept serving without billing."@en ,
+                 "這些列是計費與稽核紀錄，所以刪除帳號時會保留；如果只從 usage_logs 刪除而 usage_daily 沒刪，報表結果就會取決於 rollup 的進度。加入 via_user_id 是因為應用程式只用一把服務帳號的 key，gateway 看不出實際是誰在用，用量與費用都記在服務帳號上。id 改為 bigint 是因為 32 位元的序號會用完，而寫入用量失敗不會讓請求失敗，gateway 會在沒有計費的情況下繼續服務。"@zh-TW ;
+    gw:history "#130" , "#167" , "#170" .
 
 gw:DailyUsageRow a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:perDay ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:LocalDay ] ,
@@ -44,7 +47,10 @@ gw:DailyUsageRow a owl:Class ;
     gw:test "tests/test_usage_rollup.py" ;
     gw:caution "Only the rollup writes it, never the request path. Days after the watermark are read from usage_logs, so every report gives the same numbers whether the rollup has run or not."@en ,
                "只有彙總程序會寫，請求路徑不會寫。watermark 之後的日子從 usage_logs 讀，所以不論有沒有彙總過，每份報表的數字都一樣。"@zh-TW ;
-    gw:notToConfuseWith gw:DailyRollup .
+    gw:notToConfuseWith gw:DailyRollup ;
+    gw:rationale "Multi-day reports scanned every request row of usage_logs and slowed down as traffic grew; a daily row keeps an account at a handful of rows a day however many requests it makes. The request path never writes these rows, so one account's requests do not contend on a hot row. via_user_id became part of the row's key when service accounts began sending requests for their users, because until then usage and cost landed on the application and not on the person using it."@en ,
+                 "跨多日的報表原本要掃描 usage_logs 的每一筆請求，流量成長後變慢；每日彙總列讓一個帳號不論發出多少請求，每天只有少數幾列。請求路徑從不寫入這些列，所以同一帳號的請求不會在同一列上互相競爭。服務帳號開始代使用者送出請求時，via_user_id 成為這一列主鍵的一部分，因為在那之前用量與費用都記在應用程式身上，而不是實際使用的人。"@zh-TW ;
+    gw:history "#130" , "#170" .
 
 gw:DailyRollup a owl:Class ;
     rdfs:label "Daily rollup"@en , "每日彙總程序"@zh-TW ;
@@ -59,7 +65,10 @@ gw:DailyRollup a owl:Class ;
     gw:test "tests/test_usage_rollup.py" ;
     gw:caution "Not a scheduled job: the one periodic work with its own loop. Being off or behind costs speed, never correctness."@en ,
                "不是排程工作：唯一自己跑迴圈的定期工作。關掉或落後只會變慢，數字不會錯。"@zh-TW ;
-    gw:notToConfuseWith gw:ScheduledJob .
+    gw:notToConfuseWith gw:ScheduledJob ;
+    gw:rationale "Reports got slower as traffic grew, because every /admin load scanned a month of usage_logs again, so closed days are summed once. The rollup runs inside the gateway, one day per transaction under an advisory lock so that exactly one worker rolls each day, so that no systemd timer is needed. Days past the watermark are read from usage_logs, so a rollup that is off or behind costs speed and never changes the numbers."@en ,
+                 "流量成長後報表變慢，因為每次載入 /admin 都要重新掃描一整個月的 usage_logs，所以已結束的日子改為只加總一次。rollup 在 gateway 內執行，每個交易處理一天，並以 advisory lock 確保每一天只由一個 worker 處理，因此不需要 systemd timer。watermark 之後的日子從 usage_logs 讀取，所以 rollup 關閉或落後只會變慢，數字不會不同。"@zh-TW ;
+    gw:history "#130" .
 
 gw:LocalDay a owl:Class ;
     rdfs:label "Local day"@en , "本地日"@zh-TW ;
@@ -70,4 +79,7 @@ gw:LocalDay a owl:Class ;
     gw:code "app/core/timeutil.py" ;
     gw:doc "docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy" ;
     gw:test "tests/test_monthly_overview.py" ;
-    gw:caution "Never a UTC day or month."@en , "不是 UTC 的日或月。"@zh-TW .
+    gw:caution "Never a UTC day or month."@en , "不是 UTC 的日或月。"@zh-TW ;
+    gw:rationale "The daily limit and the dashboard's \"today\" used to roll over at UTC 00:00, which is 08:00 in Taipei and confused local users, so the day boundary is computed in Asia/Taipei through one shared helper so that the limit check and the dashboard agree. Report months followed later, because UTC months put the first 8 local hours of each month into the previous one."@en ,
+                 "每日額度與 dashboard 的「今天」原本在 UTC 00:00 換日，也就是台北時間 08:00，讓當地使用者困惑；因此日界線改用 Asia/Taipei 計算，並透過同一個共用 helper，讓額度檢查與 dashboard 一致。報表的月份之後也跟進，因為 UTC 月份會把每個月當地時間的前 8 小時算進上個月。"@zh-TW ;
+    gw:history "#130" , "119c9d5" .

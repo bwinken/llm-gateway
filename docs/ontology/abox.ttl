@@ -1028,7 +1028,7 @@ gw:Actor gw:implementedIn gw:mod.app.services.audit ;
     gw:inTable gw:table.audit_log .
 
 gw:AdminPanel gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/guide> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin> ;
-    gw:implementedIn gw:mod.app.services.admin_guide , gw:mod.app.services.admin_nav , gw:pkg.app.routers.admin .
+    gw:implementedIn gw:mod.app.core.static_assets , gw:mod.app.services.admin_guide , gw:mod.app.services.admin_nav , gw:pkg.app.routers.admin .
 
 gw:AdminScope gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.keycloak ;
     gw:inTable gw:table.users .
@@ -1059,7 +1059,7 @@ gw:Application gw:implementedIn gw:mod.app.services.observability .
 gw:AuditRow gw:implementedIn gw:mod.app.services.audit ;
     gw:inTable gw:table.audit_log .
 
-gw:Backend gw:implementedIn gw:mod.app.routers.v1_api , gw:mod.app.services.azure_proxy , gw:mod.app.services.bedrock_proxy , gw:mod.app.services.stats , gw:mod.app.services.vllm_proxy ;
+gw:Backend gw:implementedIn gw:mod.app.core.server_state , gw:mod.app.routers.v1_api , gw:mod.app.services.aws_sigv4 , gw:mod.app.services.azure_proxy , gw:mod.app.services.bedrock_proxy , gw:mod.app.services.downstream , gw:mod.app.services.health , gw:mod.app.services.stats , gw:mod.app.services.vllm_proxy ;
     gw:inTable gw:table.usage_logs .
 
 gw:ClientCheck gw:implementedIn gw:mod.app.services.client_checks , gw:mod.app.services.client_rules ;
@@ -1108,7 +1108,7 @@ gw:DailyUsageRow gw:implementedIn gw:mod.app.models.schema , gw:mod.app.services
     gw:inTable gw:table.usage_daily .
 
 gw:Dashboard gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard> ;
-    gw:implementedIn gw:mod.app.services.dashboard_view , gw:pkg.app.routers.dashboard .
+    gw:implementedIn gw:mod.app.core.static_assets , gw:mod.app.services.dashboard_view , gw:pkg.app.routers.dashboard .
 
 gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.users , gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
@@ -1118,10 +1118,12 @@ gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/doc
 
 gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azure_api , gw:mod.app.routers.v1_api .
 
+gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
+
 gw:GuardrailVerdict gw:implementedIn gw:mod.app.services.guardrail , gw:mod.app.services.langfuse_reader .
 
 gw:HealthAndVersion gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/healthz> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/readyz> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/version> ;
-    gw:implementedIn gw:mod.app.core.api_versions , gw:mod.app.routers.health_api .
+    gw:implementedIn gw:mod.app.core.api_versions , gw:mod.app.routers.health_api , gw:mod.app.services.metrics .
 
 gw:IpAllowRule gw:implementedIn gw:mod.app.services.ip_allowlist ;
     gw:inTable gw:table.ip_allow_rules .
@@ -1209,7 +1211,7 @@ gw:ServiceAccount gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/d
 gw:SettingsPatch gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/api-key/patch.%7Bfmt%7D> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/client-rules/all/patch.%7Bfmt%7D> ;
     gw:implementedIn gw:mod.app.services.client_patch , gw:mod.app.services.client_rules .
 
-gw:SsoSignIn gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.keycloak .
+gw:SsoSignIn gw:implementedIn gw:mod.app.core.auth , gw:mod.app.core.browser_security , gw:mod.app.core.keycloak , gw:mod.app.services.sso_preflight .
 
 gw:StandIn gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
     gw:implementedIn gw:mod.app.services.model_fallback , gw:mod.app.services.vllm_proxy .
@@ -1219,7 +1221,7 @@ gw:StatusCheck gw:implementedIn gw:mod.app.services.status_probe , gw:mod.app.se
 
 gw:Surface gw:implementedIn gw:pkg.app.routers .
 
-gw:Table gw:implementedIn gw:mod.app.models.schema .
+gw:Table gw:implementedIn gw:mod.app.core.database , gw:mod.app.models.schema .
 
 gw:Tier gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/settings> ;
     gw:implementedIn gw:mod.app.services.client_rules , gw:mod.app.services.client_settings , gw:mod.app.services.model_changes .
@@ -1229,7 +1231,7 @@ gw:TokenExchange gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.ap
 gw:UnusedKeyReplacement gw:implementedIn gw:mod.app.services.unused_keys ;
     gw:inTable gw:table.users .
 
-gw:UsageRow gw:implementedIn gw:mod.app.services.billing ;
+gw:UsageRow gw:implementedIn gw:mod.app.services.analytics , gw:mod.app.services.billing , gw:mod.app.services.usage_export ;
     gw:inTable gw:table.usage_logs .
 
 gw:Violation gw:implementedIn gw:mod.app.services.client_rules ;

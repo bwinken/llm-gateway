@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The gateway's ontology (docs/ontology/): generate its ABox, merge its files.
+"""The gateway's ontology (docs/ontology/): ask it what a file, table, route, setting
+or name is about before changing it, run its competency questions, generate its ABox
+and merge its files for a viewer.
 
     uv run python scripts/ontology.py abox            # rewrite docs/ontology/abox.ttl from the code
     uv run python scripts/ontology.py abox --check    # exit 1 when abox.ttl is not what the code says
@@ -10,6 +12,12 @@
     uv run python scripts/ontology.py merge -o all.ttl [--format xml] [--view finance]
                                                       # every file in one, for a viewer that takes one file (WebVOWL);
                                                       # --view: only what one role is interested in
+    uv run python scripts/ontology.py about app/core/deps.py [--full] [--rules] [--lang zh]
+                                                      # before changing a file: the concepts that live there, what is
+                                                      # easy to get wrong, CLAUDE.md's rules that name it, the tests to run
+    uv run python scripts/ontology.py about users.org_code "GET /v1/usage" OVERFLOW_TICK_S "service account"
+                                                      # the same for a table or column, a route, a setting, a name
+    uv run python scripts/ontology.py about --changed # the same for every file this branch changed
 
 The ABox holds only what the code itself fixes: the backends, tiers, cloud access, pools,
 client checks, scheduled jobs, anomaly rules, client event vocabularies, model
@@ -544,6 +552,406 @@ def is_exact(graph, question) -> bool:
     return any(o.toPython() is True for o in graph.objects(question, rdflib.URIRef(NS + "exact")))
 
 
+# ---------------------------------------------------------------------------
+# What a file, a table, a route, a setting or a name is about
+# ---------------------------------------------------------------------------
+
+RULES_FILE = ROOT / "CLAUDE.md"
+_ROUTE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(/\S*)$", re.IGNORECASE)
+_TOP_PACKAGES = {"app", "app/core", "app/services", "app/routers", "app/models"}
+_LANGS = {"en": "en", "zh": "zh-TW", "zh-TW": "zh-TW"}
+
+
+def _as_route(what: str) -> tuple[str, str] | None:
+    """(method, path) when `what` is a route: `GET /v1/usage`, or `/v1/usage` for any method."""
+    found = _ROUTE.match(what)
+    if found:
+        return found.group(1).upper(), found.group(2)
+    if what.startswith("/") and not Path(what).exists():
+        return "", what
+    return None
+
+
+def _as_path(what: str) -> str:
+    """A path as the ontology writes it: from the repository's root, no `./`, no trailing slash."""
+    path = Path(what)
+    for base in (None, Path.cwd()):
+        candidate = path if base is None else base / path
+        if candidate.is_absolute() and candidate.exists():
+            try:
+                return candidate.resolve().relative_to(ROOT).as_posix()
+            except ValueError:
+                pass
+    text = what
+    while text.startswith("./"):
+        text = text[2:]
+    return text.rstrip("/")
+
+
+def rule_sections() -> list[tuple[str, str]]:
+    """(section, rule) for every rule under `## Rules` in CLAUDE.md, in order."""
+    out, section, inside = [], "", False
+    for line in RULES_FILE.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Rules"
+            continue
+        if not inside:
+            continue
+        heading = re.match(r"^\*\*(.+)\*\*\s*$", line)
+        if heading:
+            section = heading.group(1).replace("`", "")
+        elif line.startswith("- ") and section:
+            out.append((section, line[2:].strip()))
+    return out
+
+
+def _rule_patterns(kind: str, name: str) -> list[str]:
+    """How a rule would name it. A rule says `deps._authenticate`, `admin.users._owners`,
+    `_admin_user_table.html`, `users.org_code`, `OVERFLOW_TICK_S`: never a full path."""
+    if kind == "route":
+        return [] if name == "/" else [rf"(?<![\w/]){re.escape(name)}(?![\w/-])"]
+    if kind != "path":
+        return [rf"(?<=[`.]){re.escape(name)}(?![\w-])"]
+    patterns = [rf"(?<![\w./-]){re.escape(name)}(?![\w-])"]
+    path = Path(name)
+    if path.suffix == ".py" and name.startswith("app/"):
+        parent = path.parent.as_posix()
+        dotted = path.stem if parent in _TOP_PACKAGES else f"{path.parent.name}.{path.stem}"
+        patterns.append(rf"(?<![\w.-]){re.escape(dotted)}\.[A-Za-z_]")
+    elif path.suffix and path.name not in ("README.md", "__init__.py", "Dockerfile"):
+        patterns.append(rf"(?<![\w./-]){re.escape(path.name)}(?![\w-])")
+    return patterns
+
+
+def rules_naming(kind: str, name: str) -> list[tuple[str, str]]:
+    """The rules of CLAUDE.md that name it, as (section, rule)."""
+    patterns = [re.compile(p) for p in _rule_patterns(kind, name)]
+    return [(section, rule) for section, rule in rule_sections() if any(p.search(rule) for p in patterns)]
+
+
+def about(graph, what: str) -> dict:
+    """Everything the ontology says of a file or directory, a table or `table.column`,
+    a route, a setting or a concept's name (a label in either language, an older name).
+
+    Returns `kind`, `name`, `hits` (the concepts, relations and questions, each with why
+    it was found), `facts` (what the code fixes of it) and `rules` (CLAUDE.md's)."""
+    import rdflib
+    from rdflib import OWL, RDF, RDFS, SKOS
+
+    gw = rdflib.Namespace(NS)
+    hits: dict = {}
+    facts: list[str] = []
+
+    def hit(subject, why: str) -> None:
+        if not str(subject).startswith(NS):
+            return
+        if (subject, RDF.type, OWL.Class) in graph or (subject, RDF.type, OWL.ObjectProperty) in graph \
+                or (subject, gw.askedBy, None) in graph:
+            reasons = hits.setdefault(subject, [])
+            if why not in reasons:
+                reasons.append(why)
+            return
+        # An individual the code fixes (a check, a job, a route): what it is one of.
+        for cls in graph.objects(subject, RDF.type):
+            if cls != OWL.NamedIndividual:
+                hit(cls, f"{_label(graph, subject)} is one")
+
+    def literals(prop):
+        return [(s, str(o)) for s, o in graph.subject_objects(gw[prop])]
+
+    what = what.strip()
+    route = _as_route(what)
+    if route:
+        kind, (method, path) = "route", route
+        name = path
+
+        def same(literal: str) -> bool:
+            m, _, p = literal.partition(" ")
+            return p == path and method in ("", m)
+
+        for s, o in literals("route"):
+            if same(o):
+                hit(s, f"at {o}")
+        for s, o in literals("answeredAt"):
+            if same(o):
+                hit(s, f"answered at {o}")
+        for r in graph.subjects(RDF.type, gw.Route):
+            label = _label(graph, r)
+            if same(label):
+                modules = sorted(str(p) for m in graph.objects(r, gw.handledBy) for p in graph.objects(m, gw.path))
+                facts.append(f"{label} is handled by {', '.join(modules)}")
+                for surface in graph.objects(r, gw.onSurface):
+                    hit(surface, f"the surface of {label}")
+        if not facts:
+            facts.append("no such route is registered")
+    else:
+        name = _as_path(what)
+        tables = {_label(graph, t) for t in graph.subjects(RDF.type, gw.Table)}
+        if "/" in name or (ROOT / name).exists():
+            kind = "path"
+            for s, o in literals("code"):
+                if o == name:
+                    hit(s, "names it")
+                elif name.startswith(o + "/") and o != "app":
+                    hit(s, f"names {o}/")
+                elif o.startswith(name + "/"):
+                    hit(s, f"names {o}")
+            for s, o in literals("test"):
+                if o == name or o.startswith(name + "/"):
+                    hit(s, "its test" if o == name else f"its test {o}")
+            for s, o in literals("doc"):
+                if o == name or ("#" not in name and o.partition("#")[0] == name):
+                    hit(s, f"documented at {o}")
+            for s, o in literals("answeredBy"):
+                if o == name:
+                    hit(s, "answered there")
+            for module in graph.subjects(gw.path, rdflib.Literal(name)):
+                served = sorted(graph.subjects(gw.handledBy, module), key=lambda r: _label(graph, r))
+                if served:
+                    labels = [_label(graph, r) for r in served]
+                    facts.append(f"serves {len(labels)} route{'s' if len(labels) > 1 else ''}: "
+                                 + ", ".join(labels[:8]) + (" ..." if len(labels) > 8 else ""))
+                for r in served:
+                    for surface in graph.objects(r, gw.onSurface):
+                        hit(surface, "the surface of the routes it serves")
+                    for concept in graph.subjects(gw.atRoute, r):
+                        hit(concept, f"at {_label(graph, r)}, which it serves")
+            if not (ROOT / name).exists():
+                facts.append("no such file or directory in the repository")
+        else:
+            table, _, column = name.partition(".")
+            kind = "table" if table in tables else "name"
+            if table in tables:
+                for s, o in literals("storedIn"):
+                    if o == name or (not column and o.startswith(name + ".")):
+                        hit(s, f"stored in {o}")
+                    elif column and o == table:
+                        hit(s, f"stored in {table}, the table")
+            for s, o in literals("setting"):
+                if o.lower() == name.lower() or o.lower().endswith("." + name.lower()):
+                    kind = "setting" if kind == "name" else kind
+                    hit(s, f"changed by {o}")
+            if kind == "name":
+                wanted = name.lower()
+
+                def names(s) -> set[str]:
+                    said = {str(o).lower() for p in (RDFS.label, SKOS.altLabel) for o in graph.objects(s, p)}
+                    return said | {str(s).removeprefix(NS).lower()}
+
+                ours = sorted({s for s in graph.subjects(RDFS.label, None) if str(s).startswith(NS)})
+                for s in ours:
+                    if wanted in names(s):
+                        hit(s, "its name")
+                if not hits and len(wanted) >= 3:
+                    for s in ours:
+                        if any(wanted in n for n in names(s)):
+                            hit(s, "its name has it")
+
+    rules = rules_naming(kind, name) if kind != "name" else []
+    return {"what": what, "kind": kind, "name": name, "hits": hits, "facts": facts, "rules": rules}
+
+
+def _label(graph, node, lang: str = "en") -> str:
+    from rdflib import RDFS
+
+    labels = {o.language: str(o) for o in graph.objects(node, RDFS.label)}
+    return labels.get(lang) or labels.get("en") or next(iter(labels.values()), str(node).removeprefix(NS))
+
+
+def _said(graph, node, prop, lang: str) -> list[str]:
+    values = {}
+    for o in graph.objects(node, prop):
+        values.setdefault(getattr(o, "language", None), []).append(str(o))
+    return sorted(values.get(lang) or values.get("en") or values.get(None) or [])
+
+
+def _history_order(source: str):
+    """Pull requests by number, then commits."""
+    return (0, int(source[1:])) if source.startswith("#") else (1, source)
+
+
+def restrictions(graph, cls, lang: str = "en") -> list[str]:
+    """A class's rules, as `<relation> <only | some | exactly n | at most n | at least n> <class>`."""
+    from rdflib import OWL, RDF, RDFS
+
+    out = []
+    for r in graph.objects(cls, RDFS.subClassOf):
+        if (r, RDF.type, OWL.Restriction) not in graph:
+            continue
+        relation = _label(graph, graph.value(r, OWL.onProperty), lang)
+        for prop, word in ((OWL.allValuesFrom, "only"), (OWL.someValuesFrom, "some")):
+            if (target := graph.value(r, prop)) is not None:
+                out.append(f"{relation} {word} {_label(graph, target, lang)}")
+        for prop, word in ((OWL.qualifiedCardinality, "exactly"), (OWL.maxQualifiedCardinality, "at most"),
+                           (OWL.minQualifiedCardinality, "at least")):
+            if (n := graph.value(r, prop)) is not None:
+                out.append(f"{relation} {word} {n} {_label(graph, graph.value(r, OWL.onClass), lang)}")
+    return sorted(out)
+
+
+def tests_for(graph, results: list[dict]) -> list[str]:
+    """The test files to run after a change to what was asked about: the tests of everything
+    found, the test files the matching rules name, a test file that was itself asked about
+    and the one named after a module (tests/test_<module>.py)."""
+    import rdflib
+
+    gw = rdflib.Namespace(NS)
+    out = set()
+    for result in results:
+        for subject in result["hits"]:
+            out |= {str(o) for o in graph.objects(subject, gw.test)}
+        for _, rule in result["rules"]:
+            out |= {t for t in re.findall(r"tests/test_\w+\.py", rule) if (ROOT / t).exists()}
+        if result["kind"] == "path":
+            # A test file that was itself asked about, and the test file named after a module.
+            own = result["name"] if result["name"].startswith("tests/") else f"tests/test_{Path(result['name']).stem}.py"
+            if re.fullmatch(r"tests/test_\w+\.py", own) and (ROOT / own).is_file():
+                out.add(own)
+    return sorted(out)
+
+
+def render_about(graph, results: list[dict], lang: str = "en", full: bool = False, show_rules: bool = False) -> str:
+    """What `about` found, as text: per thing asked about what the code fixes of it, then each
+    concept once (what it is, why it was built this way and where that was said, what is easy
+    to get wrong, its tests and doc; with `full` also
+    where it lives and its relations), the questions answered there, CLAUDE.md's rules that
+    name it, and the tests to run."""
+    import textwrap
+
+    import rdflib
+    from rdflib import OWL, RDF, RDFS, SKOS
+
+    gw = rdflib.Namespace(NS)
+    lang = _LANGS.get(lang, "en")
+    lines: list[str] = []
+
+    def kind_of(s) -> str:
+        if (s, gw.askedBy, None) in graph:
+            return "question"
+        return "concept" if (s, RDF.type, OWL.Class) in graph else "relation"
+
+    def wrapped(text: str, first: str = "    ") -> list[str]:
+        return textwrap.wrap(text, width=100, initial_indent=first, subsequent_indent=" " * len(first)) or [first]
+
+    def row(title: str, values) -> None:
+        values = list(values)
+        if values:
+            lines.extend(wrapped(", ".join(values), first=f"    {title:<9}"))
+
+    why: dict = {}
+    for result in results:
+        things = [s for s in result["hits"] if kind_of(s) != "question"]
+        lines.append(f"== {result['what']} ==")
+        for fact in result["facts"]:
+            lines.extend(wrapped(fact, first="  "))
+        if things:
+            named = sorted(_label(graph, s, lang) for s in things)
+            lines.extend(wrapped(", ".join(named), first=f"  {len(named)} in the ontology: "))
+        elif result["kind"] == "path":
+            lines.append("  no concept of docs/ontology names it")
+        else:
+            lines.append("  nothing in docs/ontology is called that, stored there or changed by it")
+        if result["rules"]:
+            lines.append(f"  {len(result['rules'])} rules of CLAUDE.md name it" if len(result["rules"]) > 1
+                         else "  1 rule of CLAUDE.md names it")
+        lines.append("")
+        for subject, reasons in result["hits"].items():
+            seen = why.setdefault(subject, [])
+            for reason in reasons:
+                text = reason if len(results) == 1 else f"{result['what']}: {reason}"
+                if text not in seen:
+                    seen.append(text)
+
+    order = sorted(why, key=lambda s: (kind_of(s) != "concept", kind_of(s) == "question", _label(graph, s).lower()))
+    questions = [s for s in order if kind_of(s) == "question"]
+    for s in order:
+        if kind_of(s) == "question":
+            continue
+        en, zh = _label(graph, s, "en"), _label(graph, s, "zh-TW")
+        title = en if zh == en else f"{en} · {zh}"
+        where = "relations.ttl" if kind_of(s) == "relation" else f"{next(iter(graph.objects(s, gw.area)), 'core')}.ttl"
+        lines.append(f"{title}   [{kind_of(s)}, {where}]")
+        lines.extend(wrapped("; ".join(why[s]), first="    found:   "))
+        if kind_of(s) == "relation":
+            ends = [_label(graph, graph.value(s, p), lang) for p in (RDFS.domain, RDFS.range)]
+            lines.append(f"    {ends[0]} -> {ends[1]}")
+        for text in _said(graph, s, RDFS.comment, lang):
+            lines.extend(wrapped(text))
+        said_in = ", ".join(sorted((str(o) for o in graph.objects(s, gw.history)), key=_history_order))
+        for text in _said(graph, s, gw.rationale, lang):
+            lines.extend(wrapped(f"{text} ({said_in})", first="    WHY:     "))
+        for text in _said(graph, s, gw.caution, lang):
+            lines.extend(wrapped(text, first="    CAUTION: "))
+        row("not:", (_label(graph, o, lang) for o in sorted(graph.objects(s, gw.notToConfuseWith))))
+        if full:
+            row("also:", _said(graph, s, SKOS.altLabel, lang))
+            row("kind of:", (_label(graph, o, lang) for o in sorted(graph.objects(s, RDFS.subClassOf))
+                             if str(o).startswith(NS)))
+            row("kinds:", sorted(_label(graph, o, lang) for o in graph.subjects(RDFS.subClassOf, s)))
+            row("rules:", restrictions(graph, s, lang))
+            edges = []
+            for p in sorted(graph.subjects(RDF.type, OWL.ObjectProperty)):
+                domain, target = graph.value(p, RDFS.domain), graph.value(p, RDFS.range)
+                if s in (domain, target):
+                    edges.append(f"{_label(graph, domain, lang)} -{_label(graph, p, lang)}-> {_label(graph, target, lang)}")
+            row("edges:", edges)
+            row("stored:", sorted(str(o) for o in graph.objects(s, gw.storedIn)))
+            row("code:", sorted(str(o) for o in graph.objects(s, gw.code)))
+            row("routes:", sorted(str(o) for o in graph.objects(s, gw.route)))
+            row("settings:", sorted(str(o) for o in graph.objects(s, gw.setting)))
+            family = {s} | set(graph.transitive_subjects(RDFS.subClassOf, s))
+            row("asked by:", sorted({str(role).removeprefix(NS + "role.") for q in graph.subjects(gw.involves, None)
+                                     if set(graph.objects(q, gw.involves)) & family
+                                     for role in graph.objects(q, gw.askedBy)}))
+        row("tests:", sorted(str(o) for o in graph.objects(s, gw.test)))
+        row("doc:", sorted(str(o) for o in graph.objects(s, gw.doc)))
+        lines.append("")
+
+    if questions:
+        lines.append("Questions answered there")
+        for q in questions:
+            role = str(next(graph.objects(q, gw.askedBy))).removeprefix(NS + "role.")
+            lines.extend(wrapped(_label(graph, q, lang), first=f"    [{role}] "))
+        lines.append("")
+
+    rules: dict[str, list[str]] = {}
+    for result in results:
+        for section, rule in result["rules"]:
+            if rule not in rules.setdefault(section, []):
+                rules[section].append(rule)
+    if rules:
+        lines.append("Rules that name it (CLAUDE.md, under Rules)" + ("" if show_rules else "; --rules prints them"))
+        for section, found in rules.items():
+            lines.append(f"    {section}: {len(found)}")
+            if show_rules:
+                for rule in found:
+                    lines.extend(wrapped(rule, first="      - "))
+        lines.append("")
+
+    tests = tests_for(graph, results)
+    if tests:
+        lines.append("Tests to run")
+        lines.append("    " + " ".join(["uv run pytest", *tests, "-q"]))  # one line: it is pasted into a shell
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def changed_files(base: str = "") -> list[str]:
+    """The files this branch changed since `base` (default origin/main, else main), with what is
+    changed and not committed yet and the new files git does not ignore. Deleted files are left out."""
+    import subprocess
+
+    def git(*args: str) -> list[str]:
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+        return [line for line in done.stdout.splitlines() if line.strip()] if done.returncode == 0 else []
+
+    if not base:
+        base = next((b for b in ("origin/main", "main") if git("rev-parse", "--verify", "--quiet", b)), "HEAD")
+    names = git("diff", "--name-only", "--diff-filter=d", f"{base}...HEAD") + git("diff", "--name-only", "--diff-filter=d", "HEAD")
+    names += git("ls-files", "--others", "--exclude-standard")
+    return sorted({n for n in names if (ROOT / n).exists()})
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -557,7 +965,27 @@ def main() -> int:
     k.add_argument("--role", default="", help="only this role's questions")
     t = sub.add_parser("questions", help="write the list of competency questions into docs/ontology/README.md")
     t.add_argument("--check", action="store_true", help="only say whether README.md's list is current")
+    b = sub.add_parser("about", help="what the ontology and CLAUDE.md's rules say of a file, a table, a route, a setting or a name")
+    b.add_argument("what", nargs="*", help="a file or directory, a table or table.column, a route (\"GET /v1/usage\" or "
+                                           "/v1/usage), a setting, or a concept's name in either language")
+    b.add_argument("--changed", nargs="?", const="", metavar="BASE",
+                   help="the files this branch changed since BASE (default origin/main), committed or not")
+    b.add_argument("--full", action="store_true", help="also where each concept lives, its relations and who asks about it")
+    b.add_argument("--rules", action="store_true", help="print the rules of CLAUDE.md that name it, not only their sections")
+    b.add_argument("--lang", choices=sorted(_LANGS), default="en", help="the language of the explanations (default en)")
     args = parser.parse_args()
+
+    if args.command == "about":
+        targets = list(args.what) + (changed_files(args.changed) if args.changed is not None else [])
+        if not targets:
+            print("nothing to look up: name a file, a table, a route, a setting or a concept, or pass --changed",
+                  file=sys.stderr)
+            return 1
+        graph = merge()
+        results = [about(graph, what) for what in targets]
+        full = args.full or all(r["kind"] == "name" for r in results)
+        sys.stdout.write(render_about(graph, results, lang=args.lang, full=full, show_rules=args.rules))
+        return 0
 
     if args.command == "questions":
         current = README.read_text(encoding="utf-8")

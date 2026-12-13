@@ -301,6 +301,159 @@ def test_the_anchor_slug_is_githubs():
     assert _slug("Unified `/v1/*` dispatch") == "unified-v1-dispatch"
 
 
+# ── why: gw:rationale, gw:history ──
+
+def test_a_reason_is_in_both_languages_and_says_where_it_was_said(graph):
+    # A reason comes from the history: the pull request or commit that said it is named,
+    # so a reader can open it. A source without a reason, or a reason without one, is a slip.
+    with_reason = {s for s in graph.subjects(GW.rationale, None)}
+    with_history = {s for s in graph.subjects(GW.history, None)}
+    assert len(with_reason) >= 40, "the reasons taken from the history are gone"
+    assert with_reason == with_history, sorted(with_reason ^ with_history)
+    for s in with_reason:
+        assert (s, RDF.type, OWL.Class) in graph, f"{s}: a reason is a concept's"
+        assert _langs(graph, s, GW.rationale) == LANGS, s
+        for lang in LANGS:
+            assert len([o for o in graph.objects(s, GW.rationale) if o.language == lang]) == 1, (s, lang)
+    for s, source in _values(graph, "history"):
+        assert re.fullmatch(r"#[1-9]\d*|[0-9a-f]{7}", source), f"{s}: {source} is not #<pull request> or a commit"
+
+
+def test_a_reason_is_not_the_what_or_the_caution_again(graph):
+    for s in graph.subjects(GW.rationale, None):
+        said = {str(o) for p in (RDFS.comment, GW.caution) for o in graph.objects(s, p)}
+        for reason in graph.objects(s, GW.rationale):
+            assert str(reason) not in said, s
+
+
+def test_about_prints_the_reason_with_its_sources(graph):
+    script = _script()
+    text = script.render_about(graph, [script.about(graph, "app/services/overflow.py")])
+    assert "WHY:" in text and "#169" in text
+    assert "WHY:" in script.render_about(graph, [script.about(graph, "app/services/overflow.py")], lang="zh")
+
+
+# ── asked from the code: scripts/ontology.py about ──
+
+# Modules no concept names, each with why: what they hold is a rule, not a thing people talk
+# about. `about` still answers for them with CLAUDE.md's rules and their test file.
+PLUMBING = {
+    "app/core/logger.py": "where the log files go; what a line may hold is CLAUDE.md's Security and logs",
+    "app/services/redact.py": "what a log line and an error shown to a client may hold: rules, no concept of its own",
+}
+
+
+def _app_files() -> list[str]:
+    modules = [p for p in (ROOT / "app").rglob("*.py") if p.name != "__init__.py" and "__pycache__" not in p.parts]
+    templates = list((ROOT / "app" / "templates").glob("*.html"))
+    return sorted(p.relative_to(ROOT).as_posix() for p in modules + templates)
+
+
+def test_every_module_and_template_leads_to_a_concept(graph):
+    # A new module or template is named by the gw:code of the concept it implements, in the
+    # change that adds it: otherwise `scripts/ontology.py about <file>` answers nothing for it.
+    script = _script()
+    files = _app_files()
+    assert len(files) > 100
+    lost = [f for f in files if f not in PLUMBING and not script.about(graph, f)["hits"]]
+    assert lost == [], "no concept in docs/ontology names these (gw:code)"
+    for path in PLUMBING:  # an exemption that is no longer one is taken out
+        assert path in files and not script.about(graph, path)["hits"], path
+
+
+def test_a_file_leads_to_its_concepts_what_to_watch_and_the_tests_to_run(graph):
+    script = _script()
+    found = script.about(graph, "app/services/overflow.py")
+    assert found["kind"] == "path" and {GW.PeakOverflow, GW.OverflowBudget} <= set(found["hits"])
+    assert GW.ScheduledJob in found["hits"]  # through the job the code fixes there
+    assert "tests/test_overflow.py" in script.tests_for(graph, [found])
+    text = script.render_about(graph, [found])
+    assert "Peak overflow · 尖峰溢出" in text and "CAUTION: A stay is a lease" in text
+    assert "uv run pytest" in text and "tests/test_overflow.py" in text
+    assert "stored:" not in text and "stored:" in script.render_about(graph, [found], full=True)
+    assert "租約" in script.render_about(graph, [found], lang="zh")
+    # A router is found through the routes it serves as well.
+    served = script.about(graph, "app/routers/account_api.py")
+    assert GW.AccountEndpoints in served["hits"] and GW.ServiceAccount in served["hits"]
+    assert any("GET /v1/me" in fact for fact in served["facts"])
+    # A test file, a directory, and a file a question is answered by.
+    assert GW.PeakOverflow in script.about(graph, "tests/test_overflow.py")["hits"]
+    assert GW.Dashboard in script.about(graph, "app/routers/dashboard")["hits"]
+    assert GW["q.developer.jobs"] in script.about(graph, "app/services/scheduler.py")["hits"]
+
+
+def test_a_path_is_found_however_it_is_written(graph):
+    script = _script()
+    expected = set(script.about(graph, "app/core/deps.py")["hits"])
+    assert GW.ApiKey in expected
+    for spelling in ("./app/core/deps.py", str(ROOT / "app" / "core" / "deps.py")):
+        assert set(script.about(graph, spelling)["hits"]) == expected, spelling
+    assert set(script.about(graph, "app/routers/admin/")["hits"]) == set(script.about(graph, "app/routers/admin")["hits"])
+
+
+def test_a_table_a_route_a_setting_and_a_name_are_found_too(graph):
+    script = _script()
+
+    def hits(what):
+        return set(script.about(graph, what)["hits"])
+
+    assert {GW.Department, GW.inDepartment, GW.Account} <= hits("users.org_code")
+    assert GW.ServiceAccount not in hits("users.org_code") and GW.ServiceAccount in hits("users")
+    for route in ("GET /v1/usage", "/v1/usage", "get /v1/usage"):
+        found = script.about(graph, route)
+        assert found["kind"] == "route" and GW.AccountEndpoints in found["hits"], route
+        assert found["facts"] == ["GET /v1/usage is handled by app/routers/account_api.py"]
+    assert GW.AccountEndpoints not in hits("POST /v1/usage")
+    for setting in ("[app].overflow_mode", "overflow_mode", "SSO_PROVIDER"):
+        assert script.about(graph, setting)["kind"] == "setting", setting
+    assert GW.PeakOverflow in hits("overflow_mode") and GW.SsoSignIn in hits("sso_provider")
+    # A name: the label in either language, the class's own name, a name it had before, an individual.
+    for name in ("Service account", "service account", "服務帳號", "ServiceAccount", "app account"):
+        assert hits(name) == {GW.ServiceAccount}, name
+    assert GW.ClientCheck in hits("CC001")
+    assert "edges:" in script.render_about(graph, [script.about(graph, "Service account")], full=True)
+
+
+def test_what_is_not_there_is_said_not_guessed(graph):
+    script = _script()
+    for what, said in (("app/services/no_such_module.py", "no such file or directory"), ("/no/such/route", "no such route")):
+        found = script.about(graph, what)
+        assert not found["hits"] and any(said in fact for fact in found["facts"]), what
+    assert not script.about(graph, "no-such-thing-at-all")["hits"]
+    assert "nothing in docs/ontology" in script.render_about(graph, [script.about(graph, "no-such-thing-at-all")])
+
+
+def test_the_rules_of_claude_md_that_name_it_are_found():
+    script = _script()
+    rules = script.rule_sections()
+    sections = {section for section, _ in rules}
+    # The parser reads CLAUDE.md's layout (## Rules, a bold line per section, a bullet per rule).
+    assert len(rules) > 200 and {"Streams", "Peak overflow", "Audit log", "Lint and config"} <= sections
+    assert {s for s, _ in script.rules_naming("path", "app/services/overflow.py")} == {"Peak overflow"}
+    # A module in a package under the routers is named with its package: the users table is not it.
+    named = script.rules_naming("path", "app/routers/admin/users.py")
+    assert named and all("admin.users" in rule for _, rule in named)
+    assert any("users.org_code" in rule for _, rule in script.rules_naming("table", "users.org_code"))
+    assert any("_admin_user_table.html" in rule
+               for _, rule in script.rules_naming("path", "app/templates/_admin_user_table.html"))
+    assert script.rules_naming("route", "/v1/usage") and script.rules_naming("setting", "UNUSED_KEY_MODE")
+    # A module with no concept of its own still has its rules and its test file.
+    found = script.about(script.merge(), "app/services/redact.py")
+    assert {s for s, _ in found["rules"]} == {"Security and logs"}
+    assert "tests/test_redact.py" in script.tests_for(script.merge(), [found])
+
+
+def test_the_command_prints_it(monkeypatch, capsys):
+    script = _script()
+    monkeypatch.setattr("sys.argv", ["ontology.py", "about", "app/services/overflow.py", "users.org_code", "--rules"])
+    assert script.main() == 0
+    out = capsys.readouterr().out
+    assert "== app/services/overflow.py ==" in out and "== users.org_code ==" in out
+    assert "app/services/overflow.py: names it" in out and "overflow.target_for" in out
+    monkeypatch.setattr("sys.argv", ["ontology.py", "about"])
+    assert script.main() == 1 and "nothing to look up" in capsys.readouterr().err
+
+
 # ── the generated part ──
 
 def test_abox_is_what_the_code_says_now():

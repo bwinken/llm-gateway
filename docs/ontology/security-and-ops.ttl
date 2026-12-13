@@ -24,7 +24,10 @@ gw:IpAllowRule a owl:Class ;
     gw:doc "docs/architecture.md#api-ip-allowlist-appservicesip_allowlistpy" ;
     gw:test "tests/test_ip_allowlist.py" ;
     gw:caution "About keys: an SSO sign-in is not checked, and the web UI, admin and health paths never are."@en ,
-               "只管 API key：SSO 登入不檢查，網頁、後台和健康檢查也不檢查。"@zh-TW .
+               "只管 API key：SSO 登入不檢查，網頁、後台和健康檢查也不檢查。"@zh-TW ;
+    gw:rationale "The rules live in the gateway because nginx cannot do per-account rules: it never sees the API key's owner. A rule needs to know the account, so the check runs inside API-key auth right after the key is resolved, and the web UI is never checked so that an admin cannot lock themselves out of the page that edits the list. Rules store usernames and org codes, not user ids, so deleting an account never touches them, and unknown names are refused so a typo cannot create a rule that admits nobody."@en ,
+                 "規則放在 gateway 裡，是因為 nginx 做不到依帳號的規則：它看不到 API key 是誰的。規則需要知道帳號，所以檢查放在 API key 驗證裡、key 一解析出來之後；web UI 永遠不檢查，admin 才不會把自己鎖在編輯清單的頁面外面。規則存 username 與 org code 而不是 user id，刪除帳號就不會動到規則；不存在的名稱會被拒絕，打錯字才不會建立一條誰都不放行的規則。"@zh-TW ;
+    gw:history "#134" .
 
 gw:AuditRow a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:actor ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:Actor ] ;
@@ -37,7 +40,10 @@ gw:AuditRow a owl:Class ;
     gw:doc "docs/architecture.md#audit-log-appservicesauditpy" ;
     gw:test "tests/test_audit_log.py" ;
     gw:caution "Written by AuditMiddleware, never by handlers; stores usernames, never user ids."@en ,
-               "由 AuditMiddleware 寫，不由各個 handler 寫；存使用者名稱，不存 user id。"@zh-TW .
+               "由 AuditMiddleware 寫，不由各個 handler 寫；存使用者名稱，不存 user id。"@zh-TW ;
+    gw:rationale "The audit trail closes the audit-logging gap (A.8.15) found in an ISO 27001 review of the gateway. Rows are written by a pure ASGI middleware rather than by handlers so that new endpoints are covered automatically, and the table is append-only, with PostgreSQL triggers refusing UPDATE, DELETE and TRUNCATE."@en ,
+                 "稽核紀錄補上 gateway 在 ISO 27001 檢視中找到的稽核日誌缺口（A.8.15）。紀錄由純 ASGI 的 middleware 寫入而不是由 handler 寫，新的 endpoint 才會自動被涵蓋；資料表只能新增，PostgreSQL trigger 會拒絕 UPDATE、DELETE 與 TRUNCATE。"@zh-TW ;
+    gw:history "#135" , "f992669" .
 
 gw:Actor a owl:Class ;
     owl:equivalentClass [ a owl:Class ; owl:unionOf ( gw:Account gw:ScheduledJob ) ] ;
@@ -50,7 +56,10 @@ gw:Actor a owl:Class ;
     gw:doc "docs/architecture.md#audit-log-appservicesauditpy" ;
     gw:test "tests/test_audit_log.py" ;
     gw:caution "Kept as a name, never a user id: it may name an account deleted since, and a job is job:<name>, not an account."@en ,
-               "存的是名稱不是 user id：可能是之後被刪掉的帳號；背景工作記成 job:<name>，不是帳號。"@zh-TW .
+               "存的是名稱不是 user id：可能是之後被刪掉的帳號；背景工作記成 job:<name>，不是帳號。"@zh-TW ;
+    gw:rationale "The audit trail was added to close a gap found in an ISO 27001 review, and each row names who acted. Two later cases had no signed-in person behind the write, so the actor was extended: a job that changes accounts by itself (the leaver check in enforce) is recorded as job:<name>, and the one write an API key has on its account is recorded with the account its handler names, a refused key writing nothing."@en ,
+                 "稽核紀錄是為了補上 ISO 27001 檢視找到的缺口而加的，每一筆都記下是誰做的。之後有兩種寫入背後沒有登入的人，actor 因此擴充：自己異動帳號的背景工作（enforce 模式的離職檢查）記為 job:<name>；API key 對自己帳號唯一的一個寫入，由 handler 指名帳號後記錄，被拒絕的 key 不寫任何紀錄。"@zh-TW ;
+    gw:history "#135" , "#163" , "#181" .
 
 gw:GuardrailVerdict a owl:Class ;
     rdfs:label "Guardrail verdict"@en , "內容審查結果"@zh-TW ;
@@ -60,7 +69,10 @@ gw:GuardrailVerdict a owl:Class ;
     gw:code "app/services/guardrail.py" , "app/services/langfuse_reader.py" ;
     gw:doc "docs/architecture.md#guardrail-appservicesguardrailpy" ;
     gw:test "tests/test_guardrail.py" ;
-    gw:caution "Local traffic only, fails open, and never billed."@en , "只審地端流量；出錯時放行；不計費。"@zh-TW .
+    gw:caution "Local traffic only, fails open, and never billed."@en , "只審地端流量；出錯時放行；不計費。"@zh-TW ;
+    gw:rationale "Under monitor, the default, the verdict cannot change the outcome, so the guard runs alongside the vLLM call and adds no latency; the verdict goes to Langfuse so the scores can be reviewed there before an admin switches to block. Screening local traffic only and failing open were looked at again in the roadmap review of 2026-11-14, and the decision for both was to keep the rule."@en ,
+                 "預設的 monitor 模式下，審查結果改變不了請求的結果，所以 guard 和 vLLM 呼叫並行、不增加延遲；結果寫進 Langfuse，讓 admin 先在那裡看過分數，再決定要不要改成 block。只審查地端流量、以及失敗時放行（fail-open）這兩條，在 2026-11-14 的 roadmap 檢視中重新看過，兩項的決策都是維持現行規則。"@zh-TW ;
+    gw:history "#133" , "#154" , "4ab55bb" .
 
 gw:LangfuseGeneration a owl:Class ;
     rdfs:label "Langfuse generation"@en , "Langfuse 紀錄"@zh-TW ;
@@ -74,7 +86,10 @@ gw:LangfuseGeneration a owl:Class ;
     gw:test "tests/test_observability.py" ;
     gw:caution "Sampled and fire-and-forget: never the bill (that is the usage row). Named after the path the client called. Read back only by langfuse_reader, from jobs, the admin preview and scripts, never on the request path."@en ,
                "有抽樣、送出後不保證：不是帳單（帳單是用量紀錄）。以 client 呼叫的路徑命名。只由 langfuse_reader 讀回，用在背景工作、後台預覽和腳本，從不在請求路徑上讀。"@zh-TW ;
-    gw:notToConfuseWith gw:UsageRow .
+    gw:notToConfuseWith gw:UsageRow ;
+    gw:rationale "One generation per billable request is emitted from the single _log_usage seam to give cost and usage analytics per user, model and client, with the cost taken from the gateway's own calculation so Langfuse never re-prices; it replaced the admin-toggled JSONL monitoring (monitor.py). Since #203 the captured input and output are stored once, on the generation, with a short preview on the trace, because every prompt had been stored in Langfuse twice."@en ,
+                 "每個計費請求從唯一的 _log_usage 接縫送出一筆 generation，用來做依使用者、模型、client 的成本與用量分析，成本用 gateway 自己算的，Langfuse 不會重新計價；它取代了原本由 admin 開關的 JSONL 監控（monitor.py）。#203 之後，擷取的 input / output 只在 generation 上存一份，trace 只留短摘要，因為之前每個 prompt 在 Langfuse 存了兩次。"@zh-TW ;
+    gw:history "#203" , "d03930c" , "d915452" .
 
 gw:AnomalyFinding a owl:Class ;
     rdfs:subClassOf [ a owl:Restriction ; owl:onProperty gw:ofRule ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass gw:AnomalyRule ] ;
@@ -84,9 +99,12 @@ gw:AnomalyFinding a owl:Class ;
     gw:area "security-and-ops" ;
     gw:storedIn "anomaly_events" ;
     gw:setting "ANOMALY_SCAN_INTERVAL_S" ;
-    gw:code "app/services/anomaly_scan.py" ;
+    gw:code "app/services/anomaly_scan.py" , "scripts/scan_anomalies.py" ;
     gw:doc "docs/architecture.md#database" ;
-    gw:test "tests/test_anomaly_scan.py" .
+    gw:test "tests/test_anomaly_scan.py" ;
+    gw:rationale "The scan was built to detect the patterns that matter in this deployment (leaked API keys, repurposed keys, model or template regressions), and it only detects: it never blocks, throttles or disables anyone, and admins review the findings and act by hand. A finding is one row per scope, rule and local day, and open ones not seen for 7 days are closed, because one burst had produced a row per scan and nothing ever closed a finding nobody looked at."@en ,
+                 "這個掃描是為了偵測這個部署裡要緊的情況（外洩的 API key、被挪作他用的 key、模型或 template 退化）而做的，而且只偵測：不會擋、限速或停用任何人，由 admin 看過後手動處理。一筆異常紀錄是 scope × 規則 × 當地日一列，沒再出現滿 7 天的未結紀錄會被關閉，因為之前一次 burst 每掃一次就多一列，沒人看的紀錄也永遠不會結案。"@zh-TW ;
+    gw:history "#161" , "8fd1047" .
 
 gw:OffboardingMark a owl:Class ;
     rdfs:label "Offboarding mark"@en , "離職標記"@zh-TW ;
@@ -96,11 +114,14 @@ gw:OffboardingMark a owl:Class ;
     gw:area "security-and-ops" ;
     gw:storedIn "users.sso_disabled_at" ;
     gw:setting "OFFBOARDING_MODE" ;
-    gw:code "app/services/offboarding.py" ;
+    gw:code "app/services/offboarding.py" , "scripts/offboarding_check.py" ;
     gw:doc "docs/architecture.md#people-who-left-or-moved-appservicesoffboardingpy" ;
     gw:test "tests/test_offboarding.py" ;
     gw:caution "What the provider said, not a permission: whether an account works is users.is_disabled alone."@en ,
-               "只是記錄 Keycloak 說了什麼，不是權限：帳號能不能用只看 users.is_disabled。"@zh-TW .
+               "只是記錄 Keycloak 說了什麼，不是權限：帳號能不能用只看 users.is_disabled。"@zh-TW ;
+    gw:rationale "Disabling a person's sign-in at the identity system does not stop their API key, because the gateway only checks a key against its own accounts and never asks the identity system; a leaver's key stayed valid until an admin remembered to disable it by hand (roadmap CMP-7). Only an explicit \"disabled\" from Keycloak marks anyone: a failed read, an empty answer or an account Keycloak does not know marks and disables nobody, and a check that is broken is shown to the admin instead of silently reading as \"nobody left today\"."@en ,
+                 "在身分系統停用一個人的登入擋不住他的 API key，因為 gateway 只拿 key 比對自己的帳號，從不去問身分系統；離職者的 key 會一直有效，直到 admin 想起來手動停用（roadmap CMP-7）。只有 Keycloak 明確回報的「已停用」才會標記：讀取失敗、空的回應、Keycloak 不認識的帳號都不會讓任何人被標記或停用；檢查本身壞掉時會顯示給 admin，不會靜靜地變成「今天沒人離職」。"@zh-TW ;
+    gw:history "#181" .
 
 gw:UnusedKeyReplacement a owl:Class ;
     rdfs:label "Unused-key replacement"@en , "閒置 key 汰換"@zh-TW ;
@@ -115,7 +136,10 @@ gw:UnusedKeyReplacement a owl:Class ;
     gw:test "tests/test_unused_keys.py" ;
     gw:caution "The key is replaced, never the account disabled, and never a service account's key. The person gets the new key by signing in."@en ,
                "換的是 key，帳號不會被停用；service account 的 key 不會被換。本人登入就拿到新 key。"@zh-TW ;
-    gw:notToConfuseWith gw:OffboardingMark .
+    gw:notToConfuseWith gw:OffboardingMark ;
+    gw:rationale "A key has no expiry, so a copy left in an old settings file or script works for as long as the account does (roadmap CMP-3). The key is replaced and the account is not disabled, by the owner's decision: a person who comes back signs in and has a working key with no admin involved. Replacing and mailing about it are two switches, both off by default, also by the owner's decision."@en ,
+                 "key 沒有到期日，所以留在舊設定檔或 script 裡的一份副本，只要帳號還在就一直能用（roadmap CMP-3）。依 owner 的決定，做法是換掉 key 而不是停用帳號：回來的人登入後就有能用的 key，不需要 admin 介入。換 key 和寄信通知是兩個開關，預設都關，也是 owner 的決定。"@zh-TW ;
+    gw:history "#187" , "c760ac4" , "e7d3837" .
 
 gw:ScheduledJob a owl:Class ;
     rdfs:label "Scheduled job"@en , "背景工作"@zh-TW ;
@@ -127,7 +151,10 @@ gw:ScheduledJob a owl:Class ;
     gw:doc "docs/architecture.md#in-gateway-jobs-appservicesschedulerpy" ;
     gw:test "tests/test_scheduled_jobs.py" ;
     gw:caution "Never a systemd timer or cron entry. The usage rollup is the one loop of its own."@en ,
-               "不用 systemd timer 或 cron。用量彙總是唯一自己跑迴圈的例外。"@zh-TW .
+               "不用 systemd timer 或 cron。用量彙總是唯一自己跑迴圈的例外。"@zh-TW ;
+    gw:rationale "The anomaly scan first ran as a separate process from a systemd timer, chosen because an in-process loop on a multi-worker gateway would have needed leader election. PR #130 moved the periodic jobs inside the gateway so that no systemd timers are needed: a run is claimed with a conditional UPDATE on scheduled_jobs, so each job still runs once per interval across all workers and hosts, and its outcome is recorded."@en ,
+                 "異常掃描最早是由 systemd timer 啟動的獨立 process，當時的理由是多 worker 的 gateway 若用 process 內的迴圈就需要 leader election。PR #130 把週期性工作搬進 gateway，不再需要 systemd timer：每次執行用 scheduled_jobs 上的條件式 UPDATE 認領，所以每個工作在所有 worker 與主機之間每個間隔仍只跑一次，結果也有紀錄。"@zh-TW ;
+    gw:history "#130" , "8fd1047" .
 
 gw:StatusCheck a owl:Class ;
     rdfs:label "Status check"@en , "狀態檢查"@zh-TW ;
@@ -137,12 +164,15 @@ gw:StatusCheck a owl:Class ;
     gw:area "security-and-ops" ;
     gw:storedIn "status_probes" ;
     gw:setting "STATUS_PROBE_INTERVAL_S" ;
-    gw:code "app/services/status_probe.py" , "app/services/system_status.py" ;
+    gw:code "app/services/status_probe.py" , "app/services/system_status.py" , "app/templates/_admin_status.html" ;
     gw:doc "docs/architecture.md#the-background-status-check-appservicesstatus_probepy" ;
     gw:test "tests/test_status_probe.py" , "tests/test_system_status.py" ;
     gw:caution "Reads only: no model is called, nothing is written, nobody is signed in. Keycloak is asked for its public signing keys with no credential. Green means the service answered a read, not that everything behind it works; Bedrock and mail are not asked."@en ,
                "只讀不寫：不呼叫模型、不寫入任何東西、不登入。對 Keycloak 只讀公開的簽章金鑰，不帶任何憑證。綠燈代表服務回應了一次讀取，不代表它背後的一切都正常；Bedrock 和郵件不在檢查範圍內。"@zh-TW ;
-    gw:notToConfuseWith gw:ScheduledJob .
+    gw:notToConfuseWith gw:ScheduledJob ;
+    gw:rationale "The Status tab shows only what is already known, and opening it probes nothing, so whether an outside service is there is asked by a background job instead: one worker makes one read per configured service and keeps the answer in status_probes, so every worker shows the same. A light turns red only on a proven fault, after one retry."@en ,
+                 "Status 分頁只顯示已經知道的事，打開頁面不會去探測任何東西，所以外部服務在不在改由背景工作去問：一個 worker 對每個已設定的服務做一次讀取，答案存在 status_probes，每個 worker 顯示的才會一樣。燈號只有在確實證明有問題、而且重試一次之後才會變紅。"@zh-TW ;
+    gw:history "#204" , "43eef55" .
 
 gw:WeeklyReport a owl:Class ;
     rdfs:label "Weekly report"@en , "週報"@zh-TW ;
@@ -150,9 +180,12 @@ gw:WeeklyReport a owl:Class ;
                  "兩封週報之一（用量、內容審查），內容是上一個本地週：token 和費用來自用量紀錄，延遲、錯誤和審查結果來自 Langfuse。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "report_schedules" ;
-    gw:code "app/services/weekly_reports.py" , "app/services/report_content.py" , "app/services/report_charts.py" ;
+    gw:code "app/services/weekly_reports.py" , "app/services/report_content.py" , "app/services/report_charts.py" , "scripts/weekly_report.py" ;
     gw:doc "docs/architecture.md#weekly-reports-appservicesweekly_reportspy" ;
-    gw:test "tests/test_weekly_reports.py" .
+    gw:test "tests/test_weekly_reports.py" ;
+    gw:rationale "Tokens, requests and cost in a report come from the gateway's own usage record, while latency, failures and guardrail verdicts exist only in Langfuse, so those are read from its Public API. Because a report is built on what Langfuse records, it can only be turned on while Langfuse monitoring is on, and a failed read costs its section, never the mail."@en ,
+                 "報告裡的 token、請求數與成本來自 gateway 自己的用量紀錄；延遲、失敗與 guardrail 審查結果只存在 Langfuse，所以這些從它的 Public API 讀。報告是建立在 Langfuse 記錄的資料上，因此只有 Langfuse 監控開著時才能開啟；一次讀取失敗只少掉那一節，不會讓整封信寄不出去。"@zh-TW ;
+    gw:history "#153" , "5cfee17" .
 
 gw:AnomalyRule a owl:Class ;
     rdfs:label "Anomaly rule"@en , "異常規則"@zh-TW ;
@@ -163,4 +196,7 @@ gw:AnomalyRule a owl:Class ;
     gw:code "app/services/anomaly_scan.py" ;
     gw:test "tests/test_anomaly_scan.py" ;
     gw:caution "A rule about an account compares it with its own busy day, never with a median or a fixed count alone."@en ,
-               "針對帳號的規則是跟它自己的忙碌日比，不是跟中位數或固定數字比。"@zh-TW .
+               "針對帳號的規則是跟它自己的忙碌日比，不是跟中位數或固定數字比。"@zh-TW ;
+    gw:rationale "The first rules were statistics over usage_logs aimed at leaked keys (cost_spike, off_hours, burst_rate), repurposed keys (behavior_shift) and model regressions (empty_turn_rate). They were loose enough that the admin's list was mostly ordinary use: a long working day beat the 30-day median several times over, and no fixed count tells an agent left running overnight from a key used by someone else, so a rule about an account now compares it with its own busy day."@en ,
+                 "最早的規則是對 usage_logs 做統計，針對外洩的 key（cost_spike、off_hours、burst_rate）、被挪作他用的 key（behavior_shift）與模型退化（empty_turn_rate）。這些規則太鬆，admin 的清單大多是正常使用：一個長工作天就是 30 天中位數的好幾倍，而固定的次數分不出「整夜開著的 agent」和「被別人拿去用的 key」，所以帳號類的規則現在改和該帳號自己的忙碌日比較。"@zh-TW ;
+    gw:history "#161" , "8fd1047" , "c7a63ef" .

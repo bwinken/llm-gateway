@@ -32,4 +32,4 @@ gw:Table a owl:Class ;
     rdfs:label "Table"@en , "資料表"@zh-TW ;
     rdfs:comment "A database table, as app/models/schema.py declares it."@en , "資料庫的 table，以 app/models/schema.py 的宣告為準。"@zh-TW ;
     gw:area "code" ;
-    gw:code "app/models/schema.py" , "alembic/versions" .
+    gw:code "app/models/schema.py" , "app/core/database.py" , "alembic/versions" .
