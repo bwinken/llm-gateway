@@ -210,21 +210,30 @@ def _note(text_html: str) -> str:
     return f'<p style="font-size:12px;color:{_MUTED};margin:6px 0">{text_html}</p>'
 
 
-def _table(columns: list[tuple[str, str]], rows: list[list[str]]) -> str:
-    """``columns`` are ``(label, align)``; cells are HTML already."""
+def _table(columns: list[tuple[str, str]], rows: list[list[str]], details: list[str] | None = None) -> str:
+    """``columns`` are ``(label, align)``; cells are HTML already.
+    ``details``: per row, a line of HTML printed under it across the whole
+    table (empty: none). What is said about a row in words goes there: a
+    column of text makes a table wider than a mail window."""
     head = "".join(
         f'<th style="text-align:{align};padding:6px 8px;border-bottom:1px solid {_RULE_STRONG};'
         f'color:{_INK2};font-size:12px;font-weight:600;white-space:nowrap">{_esc(label)}</th>'
         for label, align in columns
     )
-    body = "".join(
-        "<tr>" + "".join(
-            f'<td style="text-align:{columns[i][1]};padding:6px 8px;border-bottom:1px solid {_RULE};'
+    body = ""
+    for n, row in enumerate(rows):
+        detail = details[n] if details and n < len(details) else ""
+        rule = "" if detail else f"border-bottom:1px solid {_RULE};"
+        body += "<tr>" + "".join(
+            f'<td style="text-align:{columns[i][1]};padding:6px 8px;{rule}'
             f'font-size:13px;color:{_INK};vertical-align:top{";white-space:nowrap" if i == 0 else ""}">{cell}</td>'
             for i, cell in enumerate(row)
         ) + "</tr>"
-        for row in rows
-    )
+        if detail:
+            body += (
+                f'<tr><td colspan="{len(columns)}" style="padding:0 8px 7px;border-bottom:1px solid {_RULE};'
+                f'font-size:12px;color:{_INK2};line-height:1.45">{detail}</td></tr>'
+            )
     return (
         '<table cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;margin:4px 0 10px">'
         f"<tr>{head}</tr>{body}</table>"
@@ -984,7 +993,7 @@ def render_guardrails(
         if not asked and not skipped and not then and mode == "off":
             continue
         rows.append([
-            f'{_esc(SCOPE_LABELS[scope])} <span style="color:{_MUTED}">({_esc(mode)})</span>', _int(asked),
+            f'{_esc(SCOPE_LABELS[scope])}<div style="font-size:12px;color:{_MUTED}">{_esc(mode)}</div>', _int(asked),
             (_swatch(report_charts.CRITICAL) if found else "") + f"<b>{_int(found)}</b>",
             _pct(_share(found, asked)), _int(unjudged), _int(skipped), _int(then), _delta(found, then, worse="up"),
         ])
@@ -1094,51 +1103,65 @@ def render_guardrails(
         def account_row(name: str, reasons: list[str] | None) -> list[str]:
             entry = accounts[name]
             asked = requests.get(name)
-            top = ", ".join(f"{_esc(c)} ({n})" for c, n in entry["categories"].most_common(3)) or "–"
             then = (accounts_before.get(name) or {}).get("violations", 0)
-            label = f"<b>⚠ {_esc(name)}</b>" if reasons else _esc(name)
-            if name in service:
-                label += f' <span style="color:{_MUTED}">(service account)</span>'
-            elif asked is None and name != "(unknown)":
-                label += f' <span style="color:{_MUTED}">(no longer an account)</span>'
-            if reasons:
-                # Why it is pointed out, under the name: a column of its own
-                # makes the table wider than a mail window.
-                label += f'<div style="font-size:12px;color:{_INK2};white-space:normal">{_esc("; ".join(reasons))}</div>'
             return [
-                label, f"<b>{_int(entry['violations'])}</b>", _int(entry["input"]), _int(entry["output"]),
-                _int(entry["cloud"]), _int(entry["blocked"]),
+                f"<b>⚠ {_esc(name)}</b>" if reasons else _esc(name),
+                f"<b>{_int(entry['violations'])}</b>", _int(entry["cloud"]), _int(entry["blocked"]),
                 *(_int((entry.get("groups") or {}).get(group, 0)) for group in config.GUARDRAILS_GROUPS),
                 _int(asked) if asked is not None else "–",
                 _pct(_violation_share(entry, asked)) if asked else "–",
-                _int(then) if then else f'<span style="color:{_MUTED}">–</span>', top,
+                _int(then) if then else f'<span style="color:{_MUTED}">–</span>',
             ]
 
+        def account_detail(name: str, reasons: list[str] | None) -> str:
+            """What is said of an account in words, under its row: a column
+            each made the table wider than a mail window."""
+            entry = accounts[name]
+            said = []
+            if name in service:
+                said.append("(service account)")
+            elif requests.get(name) is None and name != "(unknown)":
+                said.append("(no longer an account)")
+            if reasons:
+                said.append(f'<span style="color:{_INK}">{_esc("; ".join(reasons))}</span>')
+            where = [f"{_int(entry[key])} {label}" for key, label in (("input", "in what it sent"), ("output", "in an answer"))
+                     if entry.get(key)]
+            if where:
+                said.append(", ".join(where))
+            top = ", ".join(f"{_esc(c)} ({n})" for c, n in entry["categories"].most_common(3))
+            if top:
+                said.append(top)
+            return " &middot; ".join(said)
+
         columns = [
-            ("Account", "left"), ("Violations", "right"), ("Sent", "right"), ("Answer", "right"), ("Cloud", "right"),
-            ("Refused", "right"),
+            ("Account", "left"), ("Violations", "right"), ("Cloud", "right"), ("Refused", "right"),
             *((config.GUARDRAILS_GROUP_TITLES[group], "right") for group in config.GUARDRAILS_GROUPS),
             ("Requests", "right"), ("Share", "right"), ("Last week", "right"),
-            ("Top categories", "left"),
         ]
         ranked = sorted(accounts, key=lambda n: (-accounts[n]["violations"], -accounts[n]["blocked"], n))
         if pointed:
+            listed = [name for name in ranked if name in pointed]
             parts.append(f'<p style="font-size:14px;font-weight:600;margin:12px 0 2px">⚠ To look at ({len(pointed)})</p>')
-            parts.append(_table(columns, [account_row(name, pointed[name]) for name in ranked if name in pointed]))
+            parts.append(_table(
+                columns, [account_row(name, pointed[name]) for name in listed],
+                [account_detail(name, pointed[name]) for name in listed],
+            ))
         others = [name for name in ranked if name not in pointed][:OTHER_ACCOUNTS]
         if others:
             parts.append('<p style="font-size:14px;font-weight:600;margin:12px 0 2px">Other accounts with a violation</p>')
-            parts.append(_table(columns, [account_row(name, None) for name in others]))
+            parts.append(_table(
+                columns, [account_row(name, None) for name in others], [account_detail(name, None) for name in others],
+            ))
         quiet = len([n for n in accounts if n not in pointed]) - len(others)
         if quiet > 0:
             parts.append(_note(f"{quiet} more account{'s' if quiet != 1 else ''} had fewer."))
         parts.append(_note(
-            "<i>Violations</i> is the account's requests in which the judge found one: in what it <i>sent</i>, in "
-            "the <i>answer</i>, or both. <i>Cloud</i> is how many of them were going to or coming from Azure / AWS, "
-            "<i>Refused</i> how many were refused or cut, <i>DLP</i> and <i>Conduct</i> how many each group flagged "
-            "or blocked. <i>Requests</i> is everything the account was served this "
-            "week (a refused request is not among them), <i>Share</i> the violations against that, <i>Last week</i> "
-            "its violations the week before."
+            "<i>Violations</i> is the account's requests in which the judge found one. <i>Cloud</i> is how many of "
+            "them were going to or coming from Azure / AWS, <i>Refused</i> how many were refused or cut, <i>DLP</i> "
+            "and <i>Conduct</i> how many each group flagged or blocked. <i>Requests</i> is everything the account "
+            "was served this week (a refused request is not among them), <i>Share</i> the violations against that, "
+            "<i>Last week</i> its violations the week before. Under each account: why it is pointed out, whether the "
+            "violations were in what it sent or in an answer (a request can be both), and its most frequent categories."
         ))
         parts.append(_note(
             f"An account is pointed out for {USER_VIOLATION_MIN}+ requests with a violation, {USER_BLOCKED_MIN}+ "

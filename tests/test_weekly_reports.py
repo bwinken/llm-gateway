@@ -653,9 +653,9 @@ class TestGuardrailsReport:
         assert "<i>bob</i>" not in mail.html and "&lt;i&gt;bob&lt;/i&gt;" in mail.html
         assert "(no longer an account)" in mail.html
         # One row per scope that judged something or is on; a scope that is off and silent has none.
-        assert mail.html.count("(DLP block · Conduct monitor)</span>") == 1 and mail.html.count("(DLP monitor)</span>") == 1
-        assert "Sent to an on-prem model <span" in mail.html            # off now, but it skipped 7 this week
-        assert "Answer of a cloud model <span" not in mail.html
+        assert mail.html.count(">DLP block · Conduct monitor</div>") == 1 and mail.html.count(">DLP monitor</div>") == 1
+        assert "Sent to an on-prem model<div" in mail.html              # off now, but it skipped 7 this week
+        assert "Answer of a cloud model<div" not in mail.html
         assert "<b>28</b> block" in mail.html and "<b>12</b> flag" in mail.html
         assert set(mail.images) == {"violations_by_day"}
         # Each group on its own: the requests it looked at, those it flagged or blocked, last week's.
@@ -670,6 +670,11 @@ class TestGuardrailsReport:
         # Per account, how many of its requests each group flagged or blocked.
         accounts_part = mail.html[mail.html.index(">Accounts<"):]
         assert ">DLP</th>" in accounts_part and ">Conduct</th>" in accounts_part
+        # What is said of an account in words is a line under its row, never a column: the table must fit a mail window.
+        assert ">Top categories</th>" not in accounts_part and len(re.findall(r"<th", accounts_part.split("</tr>")[0])) == 9
+        alice = accounts_part[accounts_part.index("<b>⚠ alice</b>"):].split("</tr>")[1]
+        assert 'colspan="9"' in alice and "8 in what it sent, 1 in an answer" in alice
+        assert "credentials (6), personal_data (3)" in alice
 
     def test_a_quiet_week_says_so(self):
         with patch.object(report_content.config, "get_guardrails_settings", return_value=_guardrails_on()):
@@ -734,7 +739,8 @@ class TestGuardrailsReport:
         # ... and which group flagged or blocked them, from the trace's guardrails_group tags: DLP 6, Conduct 0.
         row = mail.html[mail.html.index(f"<b>⚠ {test_user.username}</b>"):]
         cells = [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row[:row.index("</tr>")], flags=re.S)]
-        assert cells[:6] == ["6", "6", "1", "6", "6", "6"] and cells[6] == "0", cells
+        assert cells[:4] == ["6", "6", "6", "6"] and cells[4] == "0", cells    # violations, cloud, refused, DLP; Conduct
+        assert "6 in what it sent, 1 in an answer" in row
         # Its requests this week are the gateway's own usage record, cloud and on-prem: 2.
         # ... and four of the six were refused before they were served, so the share is of the six.
         assert "a violation in 100% of its requests" in mail.html
