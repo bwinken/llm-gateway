@@ -369,9 +369,9 @@ All have a working default; set one only to change the behaviour.
 | `LOG_DIR`, `LOG_LEVEL`, `LOG_ROTATION`, `LOG_RETENTION` | `./logs`, `WARNING`, `100 MB`, `14 days` | Log files (one per worker) |
 | `LOG_REQUEST_BODIES` | `false` | Log raw request bodies on a downstream error. Debugging only: it writes prompts to disk |
 | `SLOW_REQUEST_WARN_S` | `120` | Warn in the log about requests slower than this (`0` = off) |
-| `CONFIG_DIR` | project root | Directory holding `config.toml`, `client_settings.json` and, where MCP servers are registered behind the MCP gateway, `mcp_servers.toml`; set by the container deployment |
+| `CONFIG_DIR` | project root | Directory holding `config.toml`, `guardrails.toml` (Guardrails' settings, once an admin has saved the card), `client_settings.json` and, where MCP servers are registered behind the MCP gateway, `mcp_servers.toml`; set by the container deployment |
 
-Not in this file: SSO itself (OIDC issuer, client secret) and the PostgreSQL container are configured in `deploy/.env` (see [deploy/README.md](deploy/README.md)); the container deployment has its own `gateway.env` (see [deploy/migration/README.md](deploy/migration/README.md)). Model servers, prices, limits and Guardrails live in `config.toml` or the admin panel, not in `.env`.
+Not in this file: SSO itself (OIDC issuer, client secret) and the PostgreSQL container are configured in `deploy/.env` (see [deploy/README.md](deploy/README.md)); the container deployment has its own `gateway.env` (see [deploy/migration/README.md](deploy/migration/README.md)). Model servers, prices and limits live in `config.toml` or the admin panel, and Guardrails in `guardrails.toml` beside it (written by the admin panel's *Guardrails* card; [`guardrails.toml.example`](guardrails.toml.example) explains every key), not in `.env`.
 
 ## Deploy it
 

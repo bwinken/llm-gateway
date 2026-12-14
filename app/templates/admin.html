@@ -1778,6 +1778,12 @@ function submitExportCsv() {
             <p class="text-xs mt-2 px-2.5 py-1.5 rounded" style="background:rgb(var(--gw-aa) / 0.10);color:rgb(var(--gw-aa))">
                 The judge sees what it judges. Point it at a model <b>inside the company</b>: a judge at an outside provider would itself be the leak.
             </p>
+            {% if d.file_problem %}
+            <p class="text-xs mt-2 px-2.5 py-1.5 rounded" style="background:rgb(var(--gw-ar) / 0.10);color:rgb(var(--gw-ar))" data-guardrails-file-problem>
+                <b>guardrails.toml cannot be read</b> ({{ d.file_problem }}). What is shown here is what the gateway read before it broke, or the defaults,
+                and Save is refused until the file is fixed or removed, so that it does not replace what someone was editing.
+            </p>
+            {% endif %}
         </div>
         <span id="guardrails-state" class="text-xs font-semibold px-2 py-1 rounded"
               style="{{ 'background:rgb(var(--gw-ag) / 0.12);color:rgb(var(--gw-ag))' if d.on else 'background:rgb(var(--gw-t1) / 0.05)' }}">

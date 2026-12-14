@@ -62,7 +62,7 @@ The script interactively guides you through all setup steps. It starts with **pr
 
 It ends with a **deployment summary**: service status and remaining tasks.
 
-> Existing `deploy/.env`, `config.toml`, `.env` and `keys/public.pem` are kept as they are, never overwritten, so re-running the script after stopping at a checkpoint is safe.
+> Existing `deploy/.env`, `config.toml`, `guardrails.toml`, `.env` and `keys/public.pem` are kept as they are, never overwritten, so re-running the script after stopping at a checkpoint is safe.
 
 If you need a proxy:
 
@@ -85,7 +85,7 @@ Quick update (when no new dependencies):
 ```bash
 git pull
 rsync -a --exclude='.git' --exclude='.venv' --exclude='__pycache__' \
-    --exclude='config.toml' --exclude='.env' --exclude='keys/' --exclude='.cache/' \
+    --exclude='config.toml' --exclude='guardrails.toml' --exclude='.env' --exclude='keys/' --exclude='.cache/' \
     ./ ~/opt/llm-gateway/
 (cd ~/opt/llm-gateway && uv run alembic upgrade head)   # always migrate before restarting
 systemctl --user restart llm-gateway
@@ -93,7 +93,7 @@ systemctl --user restart llm-gateway
 
 > Nothing to build: the pages' stylesheet, Chart.js and fonts are committed under `app/static/` and copied with the rest. Only someone who changed a template rebuilds the stylesheet, before committing ([docs/frontend-build.md](../docs/frontend-build.md)). `setup.sh` also asks in Step 1 whether to rebuild it (default no).
 >
-> `config.toml`, `.env`, `keys/`, and `deploy/.env` are never overwritten. If a systemd unit or timer under `deploy/` changed, run `setup.sh` instead, which reinstalls them.
+> `config.toml`, `guardrails.toml`, `.env`, `keys/`, and `deploy/.env` are never overwritten. If a systemd unit or timer under `deploy/` changed, run `setup.sh` instead, which reinstalls them.
 
 ## Service Management
 
@@ -536,6 +536,7 @@ docker compose -f deploy/docker-compose.yml up -d
 ├── scripts/                  # Anomaly scan, usage-log cleanup, one-off tools
 ├── .venv/                    # uv-managed virtual environment
 ├── config.toml               # Model routing config
+├── guardrails.toml           # Guardrails' settings (written by the admin panel; absent until then)
 ├── .env                      # Application env vars
 ├── keys/public.pem           # AuthCenter public key
 ├── logs/                     # App log files, one per worker (LOG_DIR)
@@ -561,6 +562,7 @@ docker compose -f deploy/docker-compose.yml up -d
 | `deploy/.env` | Docker services: PG credentials/port/`PGDATA_DIR`, OIDC issuer, oauth2-proxy client, redirect URL, cookie |
 | `.env` | Gateway app environment; see below |
 | `config.toml` | Model routing (vLLM, Azure, Bedrock), pricing, fallback, `[app]` runtime settings |
+| `guardrails.toml` | Guardrails' settings: the judge model, the policies of the two groups (DLP, Conduct), the categories. Written by the admin panel's *Guardrails* card, beside `config.toml`; without it Guardrails is off. Back it up with `config.toml`: it holds the judge's API key and the policies. [`guardrails.toml.example`](../guardrails.toml.example) explains every key |
 
 `.env` is read by the systemd unit (`EnvironmentFile`); restart the gateway after editing it. [`.env.example`](../.env.example) documents every variable, and the root [README](../README.md#env-environment) has a table with defaults. In short:
 

@@ -559,6 +559,15 @@ def _guardrails_row(probe: dict | None = None) -> dict[str, Any]:
     went."""
     row = _row("guardrails", "Guardrails (judge model)", "Security → Guardrails → Try a text")
     settings = config.get_guardrails_settings()
+    problem = config.guardrails_file_problem()
+    if problem:
+        # The settings in force are not the file's: say so before anything else.
+        return _set(
+            row, ATTENTION, "guardrails.toml cannot be read",
+            f"{config.GUARDRAILS_PATH.name} as it is on disk does not parse ({problem}). This worker keeps the settings "
+            "it read before, or the defaults (Guardrails off) if it started with the file like this; a worker that "
+            "restarts loses them. Fix the file or remove it.",
+        )
     if not settings.get("active"):
         return _set(row, OFF, "Off",
                     "Enabled without a base URL or a model: nothing is judged." if settings.get("enabled")

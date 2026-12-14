@@ -36,7 +36,9 @@ from app.core.config import (
     GUARDRAILS_TEXT_MAX,
     GUARDRAILS_TIMEOUT_RANGE_S,
     IP_ALLOWLIST_MODES,
+    GuardrailsFileError,
     get_guardrails_settings,
+    guardrails_file_problem,
     normalize_guardrails,
     set_guardrails_settings,
     set_ip_allowlist_settings,
@@ -331,6 +333,8 @@ def _guardrails_view() -> dict:
     extra = settings.get("request_extra") or {}
     view["request_extra_json"] = json.dumps(extra, ensure_ascii=False) if extra else ""
     view["instructions_text"] = "" if settings.get("instructions_default") else settings["instructions"]
+    # guardrails.toml as it is on disk cannot be read: what is shown is what was read before, or the defaults.
+    view["file_problem"] = guardrails_file_problem()
     view["on"] = [scope for scope in GUARDRAILS_SCOPES if settings["active"] and guardrails.judges(settings, scope)]
     view["blocking"] = [scope for scope in view["on"] if settings[scope]["mode"] == "block"]
     # Per group: the scopes it asks the judge in, and those where it can refuse.
@@ -542,12 +546,17 @@ async def update_guardrails(
     request: Request,
     admin_user: User = Security(get_web_user, scopes=["admin"]),
 ):
-    """Save the ``[guardrails]`` section (admin panel → Guardrails card). Takes effect on
-    the next request in every worker (config auto-reload)."""
+    """Save Guardrails' settings to guardrails.toml (admin panel → Guardrails
+    card). Takes effect on the next request in every worker: each reads the
+    file again when it sees it changed. config.toml is not touched."""
     before = get_guardrails_settings()
     values = _guardrails_from_form(await request.form())
     changes = _guardrails_changes(before, normalize_guardrails(values))
-    set_guardrails_settings(values)
+    try:
+        set_guardrails_settings(values)
+    except GuardrailsFileError as exc:
+        # A file someone edited by hand and broke: saving would replace it with what this page shows.
+        raise HTTPException(status_code=400, detail=str(exc))
     audit.note(guardrails_changes=changes)
     logger.info(
         "Guardrails settings saved | enabled={} model={} scopes={} changed={} admin={}",

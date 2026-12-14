@@ -16,7 +16,7 @@ The files an existing host (gateway under systemd) uses are unchanged:
 
 Two related changes live outside this folder; both keep their default behavior:
 
-- `CONFIG_DIR` (application): the directory holding `config.toml` (and `client_settings.json`, once an admin has saved the *Client setup* card; and `mcp_servers.toml`, where MCP servers are registered behind the MCP gateway). Unset, it is the project root as before.
+- `CONFIG_DIR` (application): the directory holding `config.toml` (and `guardrails.toml`, once an admin has saved the *Guardrails* card; `client_settings.json`, once an admin has saved the *Client setup* card; and `mcp_servers.toml`, where MCP servers are registered behind the MCP gateway). Unset, it is the project root as before.
 - `deploy/backup-db.sh`: encrypts backups only when a public key is set. Unset, it behaves as before (see [deploy/README](../README.md#encryption)).
 
 ## Files
@@ -112,7 +112,8 @@ Until the switch the new server's database is empty. **Do not load production da
 systemctl --user stop llm-gateway            # 1. requests fail from here; no new writes
 bash deploy/backup-db.sh                     # 2. final backup
 # copy the newest backup file and config.toml (admins may have edited it) to the new server,
-# and client_settings.json from the same directory if there is one (without it the shipped example is offered);
+# and guardrails.toml from the same directory if there is one (Guardrails' settings: without it Guardrails is off),
+# client_settings.json if there is one (without it the shipped example is offered);
 # mcp_servers.toml too, where the MCP gateway has servers behind it (without it there are none)
 
 # new server
@@ -184,7 +185,7 @@ The drill machine **must not be the production host**. Steps `2` to `7` refuse t
 
 | # | Where | Command | What it does | Passes when |
 |---|---|---|---|---|
-| 1 | production | `bash deploy/migration/1-bundle.sh` | Online database backup; packs `config.toml`, the public key and a cleaned `.env`; records a snapshot | an encrypted bundle exists |
+| 1 | production | `bash deploy/migration/1-bundle.sh` | Online database backup; packs `config.toml` (and `guardrails.toml`), the public key and a cleaned `.env`; records a snapshot | an encrypted bundle exists |
 | 2 | drill machine | `bash deploy/migration/2-restore-test.sh` | Checks the file hashes; restores the backup into a throwaway container and inspects it | the restore succeeds, with its rows and triggers |
 | 3 | drill machine | `bash deploy/migration/3-image.sh` | Builds the gateway image (or loads one built elsewhere) | the image loads the code and lists the migrations |
 | 4 | drill machine | `bash deploy/migration/4-up.sh` | **Containers first:** unpacks the settings → starts PostgreSQL → creates the schema in an empty database → starts the gateway container | the gateway is ready on an empty database |
@@ -207,7 +208,7 @@ It writes `~/backup/llm-gateway/migration-bundle-<time>/`:
 | File | Contents |
 |---|---|
 | `llm-gateway-<time>.dump.gpg` | The database backup (made by `deploy/backup-db.sh`, so it is also a normal daily backup) |
-| `state.tar.gz.gpg` | `config.toml`, `keys/public.pem`, the cleaned `.env` |
+| `state.tar.gz.gpg` | `config.toml`, `guardrails.toml` if there is one, `keys/public.pem`, the cleaned `.env` |
 | `snapshot.env` | The state at backup time: row counts, schema version, PostgreSQL version, the hash of `config.toml`. No secrets |
 | `SHA256SUMS` | Lets the drill machine confirm nothing was damaged in transit |
 
@@ -319,6 +320,7 @@ The database stays where it is; only the gateway moves from systemd to a contain
 cd ~/opt/llm-gateway
 bash deploy/backup-db.sh                                   # 1. back up
 mkdir -p config && mv config.toml config/                  # 2. config into its directory
+if [ -f guardrails.toml ]; then mv guardrails.toml config/; fi   # and Guardrails' settings with it, if there are any
 echo "CONFIG_DIR=$HOME/opt/llm-gateway/config" >> .env     #    the systemd unit reads it there too (rollback)
 cat deploy/migration/gateway.env.example >> deploy/.env    # 3. then set GATEWAY_UID / GATEWAY_GID to id -u / id -g
 bash deploy/migration/compose.sh build gateway             # 4. build (or docker load)

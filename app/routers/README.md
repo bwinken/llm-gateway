@@ -304,7 +304,7 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | `POST` | `/admin/ip-allowlist/rules` | Add a rule: address or CIDR, who (`usernames`, `org_codes`; both empty = everyone), optional start and end |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/who` | Change who a rule admits |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | End a rule now |
-| `POST` | `/admin/guardrails` | Save the `[guardrails]` section (the judge, what the four scopes share, the two groups DLP and Conduct, the categories) |
+| `POST` | `/admin/guardrails` | Save Guardrails' settings to `guardrails.toml` (the judge, what the four scopes share, the two groups DLP and Conduct, the categories); 400 while the file on disk cannot be read |
 | `POST` | `/admin/guardrails/test` | Have the Guardrails judge read a sample text, and an image beside it for a VLM, under one scope, with the form's values (not audited: a read-only probe) |
 | `POST` | `/admin/api/test-model` | Model Config's *Test connection*: `GET base_url/models` and check `real_model` is served (not audited) |
 

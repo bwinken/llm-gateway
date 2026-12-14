@@ -373,7 +373,7 @@ OVERFLOW_OFF: dict[str, Any] = {
 def guardrails_settings(**raw: Any) -> dict[str, Any]:
     """The ``[guardrails]`` settings as ``config.get_guardrails_settings`` builds them from
     a raw section (``guardrails_settings()`` is Guardrails off, whatever a local
-    config.toml says). For ``patch("app.services.guardrails.get_guardrails_settings")``.
+    guardrails.toml says). For ``patch("app.services.guardrails.get_guardrails_settings")``.
 
     A test about one group writes the section as the file has it
     (``dlp={"input_cloud": {"mode": "block"}}``). As a shorthand, ``mode`` and
@@ -515,8 +515,11 @@ _ALL_PATCHES = [
     lambda: patch("app.core.server_state.get_azure_client", return_value=_mock_httpx_client),
     lambda: patch("app.core.server_state.get_bedrock_client", return_value=_mock_httpx_client),
     lambda: patch("app.core.auth._decode_jwt", _test_decode_jwt),
-    # Guardrails stays off whatever a local config.toml says; its tests patch in
-    # their own settings (tests/test_guardrails.py).
+    # Guardrails' settings are a per-site file, guardrails.toml: none in the
+    # tests, so everything is off whatever a developer's own file says. Its
+    # tests patch in their own settings, or write a file and point this at it
+    # (tests/test_guardrails.py).
+    lambda: patch("app.core.config.GUARDRAILS_PATH", Path("/nonexistent/guardrails.toml")),
     lambda: patch("app.services.guardrails.get_guardrails_settings", side_effect=lambda: guardrails_settings()),
     lambda: patch("app.services.ip_allowlist.engine", _test_engine),
     lambda: patch("app.services.client_rules.engine", _test_engine),
@@ -565,6 +568,8 @@ def _patch_all():
     auth_throttle.reset()  # so are failed-auth counts and locks
     import app.services.guardrails as guardrails
     guardrails.reset()  # and which request fields each Guardrails judge's server took or refused
+    from app.core import config as app_config
+    app_config.reset_guardrails_file()  # and what a worker last read of guardrails.toml
     from app.core.deps import reset_key_use_cache
     reset_key_use_cache()  # and which users' key use was stamped recently
     from app.services.stats import reset_rank_cache

@@ -506,8 +506,6 @@ _raw = _load_toml()
     APP_CONFIG, MODEL_ROUTING, PRICING_MAP, FALLBACK_MAP,
     AZURE_MODELS, AZURE_FALLBACK_MAP, BEDROCK_MODELS, BEDROCK_FALLBACK_MAP,
 ) = _build_config(_raw)
-# [guardrails]: the raw section, normalized on read by get_guardrails_settings.
-GUARDRAILS_CONFIG: dict[str, Any] = dict(_raw.get("guardrails") or {})
 DISPLAY_ORDER: dict[str, list[str]] = _build_display_order(_raw)
 
 _config_lock = threading.Lock()
@@ -556,7 +554,6 @@ def reload_config() -> None:
         new_azure, new_azure_fallback, new_bedrock, new_bedrock_fallback,
     ) = _build_config(raw)
     new_display_order = _build_display_order(raw)
-    new_guardrails = dict(raw.get("guardrails") or {})
 
     # Pre-compute stale keys outside the lock
     stale_app = set(APP_CONFIG) - set(new_app_config)
@@ -579,8 +576,6 @@ def reload_config() -> None:
         BEDROCK_MODELS.update(new_bedrock)
         BEDROCK_FALLBACK_MAP.update(new_bedrock_fallback)
         DISPLAY_ORDER.update(new_display_order)
-        GUARDRAILS_CONFIG.clear()
-        GUARDRAILS_CONFIG.update(new_guardrails)
         for k in stale_app:
             APP_CONFIG.pop(k, None)
         for k in stale_routing:
@@ -1311,7 +1306,7 @@ def _str_list(val: Any) -> list[str]:
     return out
 
 
-# Guardrails ([guardrails] section; admin panel → "Guardrails" card; applied by app/services/guardrails.py):
+# Guardrails (guardrails.toml, its [guardrails] table; admin panel → "Guardrails" card; applied by app/services/guardrails.py):
 # a general LLM or VLM judges what is sent to a model and what the model
 # answers, against a policy the admin writes. Four scopes, each with its own
 # mode, policy and failure handling: a direction (input / output) and a
@@ -1545,8 +1540,85 @@ def _guardrails_scope(scope: str, val: Any, settings: dict[str, Any]) -> dict[st
     return out
 
 
+# Guardrails' settings have a file of their own, guardrails.toml, beside
+# config.toml (the owner's decision, 2026-12-14): the policies are long texts
+# written by other people than the models' settings, and a save of one must
+# not rewrite the other. The file holds one ``[guardrails]`` table. It has no
+# fallback: without it everything is its default (Guardrails off), and
+# guardrails.toml.example is a reference nobody reads.
+GUARDRAILS_PATH: Path = _config_dir() / "guardrails.toml"
+_GUARDRAILS_FILE_HEAD = (
+    "# Guardrails' settings, written by the admin panel's Guardrails card (Security tab).\n"
+    "# Every key is explained in guardrails.toml.example.\n\n"
+)
+_guardrails_lock = threading.Lock()
+# What was last read: the file as it then was (False: not read yet, None: no
+# file), its [guardrails] table, and why the file as it is now cannot be read.
+_guardrails_read: dict[str, Any] = {"stamp": False, "raw": {}, "problem": ""}
+
+
+class GuardrailsFileError(ValueError):
+    """guardrails.toml as it is on disk cannot be read, so it is not overwritten."""
+
+
+def _guardrails_stamp() -> tuple[str, int, int] | None:
+    try:
+        stat = GUARDRAILS_PATH.stat()
+    except OSError:
+        return None
+    return str(GUARDRAILS_PATH), stat.st_mtime_ns, stat.st_size
+
+
+def _guardrails_raw() -> dict[str, Any]:
+    """The ``[guardrails]`` table of guardrails.toml as it is on disk now,
+    read again when the file changes (so a save in one worker reaches the
+    others on their next request). No file: empty, which is every default. A
+    file that cannot be read keeps the settings in force (the defaults in a
+    worker that never read a good one), is logged once and never raises: a
+    slip of the hand in the file must neither stop Guardrails in a running
+    gateway nor fail a request."""
+    stamp = _guardrails_stamp()
+    with _guardrails_lock:
+        if stamp == _guardrails_read["stamp"]:
+            return _guardrails_read["raw"]
+        if stamp is None:
+            _guardrails_read.update(stamp=None, raw={}, problem="")
+            return {}
+        try:
+            with open(GUARDRAILS_PATH, "r", encoding="utf-8") as f:
+                table = toml.load(f).get("guardrails")
+            if table is not None and not isinstance(table, dict):
+                raise TypeError("guardrails is not a table")
+        except Exception as exc:
+            # The type and the line, never the text: the file holds the policies and a key.
+            line = getattr(exc, "lineno", None)
+            problem = type(exc).__name__ + (f", line {line}" if isinstance(line, int) else "")
+            _guardrails_read.update(stamp=stamp, problem=problem)
+            logger.error(
+                "{} cannot be read ({}): Guardrails keeps the settings it had. Fix the file or remove it.",
+                GUARDRAILS_PATH.name, problem,
+            )
+            return _guardrails_read["raw"]
+        _guardrails_read.update(stamp=stamp, raw=dict(table or {}), problem="")
+        return _guardrails_read["raw"]
+
+
+def reset_guardrails_file() -> None:
+    """Forget what was read of guardrails.toml (tests; a worker never needs it)."""
+    with _guardrails_lock:
+        _guardrails_read.update(stamp=False, raw={}, problem="")
+
+
+def guardrails_file_problem() -> str:
+    """Why guardrails.toml as it is on disk cannot be read ("TomlDecodeError,
+    line 12"), or empty. For the Status tab and the card's Save."""
+    _guardrails_raw()
+    return str(_guardrails_read["problem"])
+
+
 def get_guardrails_settings() -> dict[str, Any]:
-    """Normalized ``[guardrails]`` settings. Never raises: anything malformed falls
+    """Normalized Guardrails settings (the ``[guardrails]`` table of
+    guardrails.toml). Never raises: anything malformed falls
     back to its default, and the defaults are "off" and "open", so a typo can
     never start refusing requests.
 
@@ -1559,8 +1631,7 @@ def get_guardrails_settings() -> dict[str, Any]:
     follows from them: ``groups`` (the ones asking), ``mode`` and
     ``on_failure`` (the strictest of theirs).
     """
-    _check_auto_reload()
-    return normalize_guardrails(GUARDRAILS_CONFIG)
+    return normalize_guardrails(_guardrails_raw())
 
 
 def normalize_guardrails(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1612,9 +1683,12 @@ def normalize_guardrails(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def set_guardrails_settings(values: dict[str, Any]) -> None:
-    """Replace the ``[guardrails]`` section and reload. Callers validate first; what
-    is written is the normalized form of ``values``, so a bad value never
-    reaches the file."""
+    """Replace guardrails.toml (its one ``[guardrails]`` table). Callers
+    validate first; what is written is the normalized form of ``values``, so
+    a bad value never reaches the file. config.toml is not touched and
+    nothing else is reloaded: every worker reads the file again when it sees
+    it changed. A file on disk that cannot be read is not overwritten
+    (``GuardrailsFileError``): it may hold policies someone was editing."""
     for group in GUARDRAILS_GROUPS:
         for scope in GUARDRAILS_SCOPES:
             info = (values.get(group) or {}).get(scope) or {}
@@ -1670,10 +1744,30 @@ def set_guardrails_settings(values: dict[str, Any]) -> None:
             )
         section[scope] = entry
     section["categories"] = categories
-    raw = _load_toml()
-    raw["guardrails"] = section
-    _write_toml(raw)
-    reload_config()
+    problem = guardrails_file_problem()
+    if problem:
+        raise GuardrailsFileError(
+            f"{GUARDRAILS_PATH.name} as it is on disk cannot be read ({problem}), so it was not overwritten: "
+            "it may hold policies someone was editing. Fix the file or remove it, then save again."
+        )
+    _write_guardrails(section)
+
+
+def _write_guardrails(section: dict[str, Any]) -> None:
+    """Atomically replace guardrails.toml. The temporary file is created
+    readable by the gateway's account only (0600), and so is the file: it
+    holds the judge's API key and the policies."""
+    fd, tmp_path = tempfile.mkstemp(dir=str(GUARDRAILS_PATH.parent), suffix=".toml.tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(_GUARDRAILS_FILE_HEAD)
+            toml.dump({"guardrails": section}, f)
+        os.replace(tmp_path, GUARDRAILS_PATH)
+    except BaseException:
+        os.unlink(tmp_path)
+        raise
+    with _guardrails_lock:
+        _guardrails_read["stamp"] = False   # read it again, whatever the clock says
 
 
 def _save_app_keys(values: dict[str, Any]) -> None:

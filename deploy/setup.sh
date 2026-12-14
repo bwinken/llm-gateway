@@ -130,7 +130,7 @@ mkdir -p "$APP_DIR"
 rsync -a --exclude='.git' --exclude='.venv' --exclude='venv' --exclude='__pycache__' \
     --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
     --exclude='pgdata/' --exclude='.claude/' --exclude='.cache/' \
-    --exclude='config.toml' --exclude='keys/' --exclude='.env' \
+    --exclude='config.toml' --exclude='guardrails.toml' --exclude='keys/' --exclude='.env' \
     --exclude='deploy/.env' --exclude='deploy/pgdata/' \
     "$SCRIPT_DIR/" "$APP_DIR/"
 ok "程式碼已同步到 $APP_DIR"
@@ -286,6 +286,8 @@ else
 fi
 chmod 600 "$APP_DIR/.env"
 chmod 600 "$APP_DIR/config.toml"
+# Guardrails 的設定（admin 頁面存檔後才有）：裡面有 judge 的 API key 與政策內容
+if [ -f "$APP_DIR/guardrails.toml" ]; then chmod 600 "$APP_DIR/guardrails.toml"; fi
 
 # ╔══════════════════════════════════════════════════════════╗
 # ║           Step 6: AuthCenter 公鑰                        ║

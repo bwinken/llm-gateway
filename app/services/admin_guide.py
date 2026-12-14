@@ -26,7 +26,7 @@ class Entry:
     what: str
     why: str
     tradeoffs: tuple[str, ...] = ()
-    keys: tuple[str, ...] = ()  # where it is stored (config.toml key, column)
+    keys: tuple[str, ...] = ()  # where it is stored (config.toml key, column, file)
     default: str = ""
     decided: str = ""           # an owner's decision, in a line
 
@@ -783,6 +783,20 @@ SECTIONS: tuple[Section, ...] = (
                     "Try a text on the card takes an image too, to see what the judge makes of one before turning a scope on.",
                 ),
                 decided="The owner asked for images in the input to be judged (2026-12-14).",
+            ),
+            Entry(
+                id="guardrails-file",
+                name="Guardrails: a settings file of its own",
+                keys=("guardrails.toml", "guardrails.toml.example", "CONFIG_DIR (.env)"),
+                default="no file · everything off",
+                what="Everything on the Guardrails card is stored in guardrails.toml, beside config.toml, as one [guardrails] table. Save writes that file and nothing else; every worker reads it again when it changes, without a restart. Without the file everything is its default, which is off. guardrails.toml.example explains every key and is read by nobody.",
+                why="The policies are long texts, written by other people than the models and the prices are set by. In a file of their own they are saved, backed up, compared and handed over by themselves, and a save of one never rewrites the other.",
+                tradeoffs=(
+                    "It is one more file to take along: back it up and move it with config.toml. It holds the judge's API key and the policies, so it is readable by the gateway's account only.",
+                    "A [guardrails] section left in config.toml is not read. A site that had one moves it to guardrails.toml as it is.",
+                    "A file edited by hand into something that does not parse changes nothing in a running gateway: the settings read before stay in force, the Status tab and this card say so, and Save is refused until the file is fixed or removed, so that it does not replace what someone was editing. A worker that starts with such a file has the defaults.",
+                ),
+                decided="The owner chose a file of its own for Guardrails' settings, apart from config.toml (2026-12-14).",
             ),
         ),
     ),

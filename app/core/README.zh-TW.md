@@ -81,6 +81,7 @@ Alias 在 `[models.*]`、`[azure_models.*]`、`[bedrock_models.*]` 之間必須�
 | `get_concurrency_settings()` / `set_concurrency_settings(mode, limit)` | 從 `[app].concurrency_limit_mode` / `concurrency_limit` 讀出 `(mode, limit)`；無效值 fallback 為 `("off", 8)`。setter 遇到錯誤的 mode 或 `limit < 1` 會丟出 `ValueError` |
 | `get_ip_allowlist_settings()` / `set_ip_allowlist_settings(mode)` | 從 `[app].ip_allowlist_mode` 讀出 `{mode}`；無效值 fallback 為 `off`。setter 遇到錯誤的 mode 會丟出 `ValueError`。規則本身存在 `ip_allow_rules` 資料表，不在這裡 |
 | `get_site_links()` / `set_site_links(support_bot_url, install_guide_url)` | 存在 `[app]`、可由管理員編輯的 Web UI 連結；空字串表示隱藏該元素 |
+| `get_guardrails_settings()` / `set_guardrails_settings(values)` | Guardrails 的設定，來自它自己的檔案 `guardrails.toml`（和 `config.toml` 同一個目錄，`GUARDRAILS_PATH`；裡面是一個 `[guardrails]` table，由 `normalize_guardrails` 正規化）。沒有 fallback：沒有檔案就是全部預設值（關閉），`guardrails.toml.example` 不會被讀取。檔案的時間或大小變了就重新讀；檔案讀不懂時沿用先前讀到的設定，原因由 `guardrails_file_problem()` 回報。setter 只取代這個檔（`0600`、暫存檔 + `os.replace`），不碰 `config.toml`；磁碟上的檔案讀不懂時丟出 `GuardrailsFileError`，不覆寫它 |
 
 ---
 

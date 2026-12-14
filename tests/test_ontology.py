@@ -266,7 +266,8 @@ def test_every_route_is_registered(graph):
 
 def _setting_sources() -> str:
     files = list((ROOT / "app").rglob("*.py")) + [
-        ROOT / "config.toml.example", ROOT / ".env.example", ROOT / "deploy" / "docker-compose.yml",
+        ROOT / "config.toml.example", ROOT / "guardrails.toml.example", ROOT / ".env.example",
+        ROOT / "deploy" / "docker-compose.yml",
     ]
     return "\n".join(f.read_text(encoding="utf-8") for f in files if f.exists())
 

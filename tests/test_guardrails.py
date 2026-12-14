@@ -184,13 +184,17 @@ class TestSettings:
             "credentials": "dlp", "personal_data": "dlp", "confidential_business": "dlp", "data_exfiltration": "dlp",
             "dangerous_command": "conduct", "jailbreak": "conduct", "harmful_content": "conduct"}
 
-    def test_the_example_config_is_the_defaults(self):
+    def test_the_example_file_is_the_defaults(self):
         import toml
         from app.core import config
-        section = toml.load(config._EXAMPLE_CONFIG_PATH)["guardrails"]
-        assert config.normalize_guardrails(section) == guardrails_settings()
+        example = toml.load(config._EXAMPLE_CONFIG_PATH.with_name("guardrails.toml.example"))
+        assert list(example) == ["guardrails"]
+        assert config.normalize_guardrails(example["guardrails"]) == guardrails_settings()
+        # The settings left config.toml whole: a section there would be read by nothing.
+        assert "guardrails" not in toml.load(config._EXAMPLE_CONFIG_PATH)
 
-    def test_saving_writes_the_section_as_it_is_read(self):
+    def test_saving_writes_the_section_as_it_is_read(self, guardrails_file):
+        import toml
         from app.core import config
         values = _settings(
             dlp={"block_message": "Not that.",
@@ -198,13 +202,11 @@ class TestSettings:
             conduct={"input_cloud": {"mode": "monitor", "policy": "work only"}, "output_local": {"mode": "block"}},
             output_local={"stream": "hold"},
         )
-        written = {}
-        with patch.object(config, "_load_toml", return_value={"app": {}}), \
-             patch.object(config, "_write_toml", written.update), \
-             patch.object(config, "reload_config"):
-            # As the admin form sends it: empty instructions are the built-in ones.
-            config.set_guardrails_settings(dict(values, instructions=""))
-        assert config.normalize_guardrails(written["guardrails"]) == values and "app" in written
+        # As the admin form sends it: empty instructions are the built-in ones.
+        config.set_guardrails_settings(dict(values, instructions=""))
+        assert config.get_guardrails_settings() == values
+        written = toml.load(guardrails_file)
+        assert list(written) == ["guardrails"]
         section = written["guardrails"]
         assert section["dlp"]["input_cloud"] == {"mode": "block", "on_failure": "closed", "policy": "no contracts"}
         assert section["conduct"]["output_local"]["mode"] == "block" and section["dlp"]["block_message"] == "Not that."
@@ -225,7 +227,7 @@ class TestSettings:
         for key, value in over.items():
             # A group's bad value replaces that one scope's entry.
             values[key] = {**values[key], **value} if key in ("dlp", "conduct") else value
-        with patch.object(config, "_write_toml") as write, pytest.raises(ValueError):
+        with patch.object(config, "_write_guardrails") as write, pytest.raises(ValueError):
             config.set_guardrails_settings(values)
         write.assert_not_called()
 
@@ -244,6 +246,169 @@ def _two_groups(**over):
     }
     raw.update(over)
     return _settings(**raw)
+
+
+@pytest.fixture
+def guardrails_file(tmp_path):
+    """A guardrails.toml of the test's own (not written yet), in place of the one no test has."""
+    path = tmp_path / "guardrails.toml"
+    with patch("app.core.config.GUARDRAILS_PATH", path):
+        yield path
+
+
+_ON_DISK = """
+[guardrails]
+enabled = true
+base_url = "http://judge:8000/v1"
+model = "judge-llm"
+
+[guardrails.dlp.input_cloud]
+mode = "block"
+policy = "no contracts"
+"""
+
+
+def _rewrite(path, text):
+    """Write the file as an editor would, a moment later (a changed file is known by its time and size)."""
+    import os
+    path.write_text(text, encoding="utf-8")
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+
+
+class TestTheFile:
+    """Guardrails' settings are guardrails.toml, a file of their own beside
+    config.toml (the owner's decision, 2026-12-14)."""
+
+    def test_no_file_is_everything_off(self, guardrails_file):
+        from app.core import config
+        assert not guardrails_file.exists()
+        assert config.get_guardrails_settings() == guardrails_settings()
+        assert config.guardrails_file_problem() == ""
+
+    def test_it_is_beside_config_toml(self):
+        from app.core import config
+        # The conftest points the tests away from it; the gateway's own is in the config directory.
+        assert config._config_dir() / "guardrails.toml" == config._CONFIG_PATH.with_name("guardrails.toml")
+
+    def test_the_file_is_read_and_read_again_when_it_changes(self, guardrails_file):
+        from app.core import config
+        _rewrite(guardrails_file, _ON_DISK)
+        settings = config.get_guardrails_settings()
+        assert settings["active"] and settings["dlp"]["input_cloud"]["mode"] == "block"
+        assert settings["input_cloud"]["mode"] == "block" and settings["conduct"]["input_cloud"]["mode"] == "off"
+        # Another worker saved, or someone edited it: the next read has it, without a restart.
+        _rewrite(guardrails_file, _ON_DISK.replace('mode = "block"', 'mode = "monitor"'))
+        assert config.get_guardrails_settings()["input_cloud"]["mode"] == "monitor"
+        # Removed: back to the defaults.
+        guardrails_file.unlink()
+        assert config.get_guardrails_settings() == guardrails_settings()
+
+    def test_an_unchanged_file_is_not_read_again(self, guardrails_file):
+        from app.core import config
+        _rewrite(guardrails_file, _ON_DISK)
+        config.get_guardrails_settings()
+        with patch.object(config.toml, "load", side_effect=AssertionError("read again")):
+            assert config.get_guardrails_settings()["active"]
+
+    def test_a_section_left_in_config_toml_is_not_read(self, guardrails_file):
+        from app.core import config
+        left = {"guardrails": {"enabled": True, "base_url": "http://judge:8000/v1", "model": "judge-llm",
+                               "dlp": {"input_cloud": {"mode": "block"}}}}
+        with patch.object(config, "_load_toml", return_value=left):
+            assert config.get_guardrails_settings() == guardrails_settings()
+
+    def test_a_save_writes_that_file_alone(self, guardrails_file):
+        import stat
+        from app.core import config
+        with patch.object(config, "_write_toml") as config_toml, patch.object(config, "reload_config") as reload, \
+             patch.object(config, "_load_toml") as read_config:
+            config.set_guardrails_settings(_settings(input_cloud={"mode": "block"}))
+        for untouched in (config_toml, reload, read_config):
+            untouched.assert_not_called()
+        text = guardrails_file.read_text(encoding="utf-8")
+        assert text.startswith("# Guardrails' settings") and "guardrails.toml.example" in text.splitlines()[1]
+        # It holds the judge's key and the policies: the gateway's account only.
+        assert stat.S_IMODE(guardrails_file.stat().st_mode) == 0o600
+        # Nothing of the write is left beside it.
+        assert [p.name for p in guardrails_file.parent.iterdir()] == ["guardrails.toml"]
+        assert config.get_guardrails_settings()["input_cloud"]["mode"] == "block"
+
+    def test_a_save_is_read_at_once_even_within_the_same_instant(self, guardrails_file):
+        import os
+        from app.core import config
+        config.set_guardrails_settings(_settings(input_cloud={"mode": "block"}))
+        assert config.get_guardrails_settings()["input_cloud"]["mode"] == "block"
+        before = guardrails_file.stat()
+        config.set_guardrails_settings(_settings(input_cloud={"mode": "monitor"}))   # the same size
+        os.utime(guardrails_file, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert config.get_guardrails_settings()["input_cloud"]["mode"] == "monitor"
+
+    def test_a_file_that_cannot_be_read_keeps_the_settings_in_force(self, guardrails_file):
+        from loguru import logger
+        from app.core import config
+        _rewrite(guardrails_file, _ON_DISK)
+        good = config.get_guardrails_settings()
+        lines = []
+        sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+        try:
+            _rewrite(guardrails_file, _ON_DISK + 'api_key = "sk-not-closed\npolicy = TOP-SECRET-POLICY\n')
+            assert config.get_guardrails_settings() == good          # a slip of the hand stops nothing
+            assert config.get_guardrails_settings() == good
+        finally:
+            logger.remove(sink)
+        problem = config.guardrails_file_problem()
+        assert problem.startswith("TomlDecodeError, line ")
+        # Said once per broken file, by its kind and line: never the file's text.
+        logged = [line for line in lines if "guardrails.toml" in line]
+        assert len(logged) == 1 and problem in logged[0]
+        assert "TOP-SECRET" not in "".join(lines) and "sk-not-closed" not in "".join(lines)
+        # Fixed: read again, and the problem is gone.
+        _rewrite(guardrails_file, _ON_DISK.replace("no contracts", "no contracts at all"))
+        assert config.get_guardrails_settings()["dlp"]["input_cloud"]["policy"] == "no contracts at all"
+        assert config.guardrails_file_problem() == ""
+
+    def test_a_worker_that_starts_with_a_broken_file_has_the_defaults(self, guardrails_file):
+        from app.core import config
+        _rewrite(guardrails_file, "[guardrails\nenabled = true\n")
+        assert config.get_guardrails_settings() == guardrails_settings()
+        _rewrite(guardrails_file, 'guardrails = "on"\n')                # not a table
+        assert config.get_guardrails_settings() == guardrails_settings()
+        assert config.guardrails_file_problem() == "TypeError"
+
+    def test_a_file_that_cannot_be_read_is_not_overwritten(self, guardrails_file, client, admin_user):
+        from app.core import config
+        broken = _ON_DISK + "oops =\n"
+        _rewrite(guardrails_file, broken)
+        with pytest.raises(config.GuardrailsFileError):
+            config.set_guardrails_settings(_settings(input_cloud={"mode": "block"}))
+        # The card's Save says why, and the file is as someone left it.
+        resp = client.post("/admin/guardrails", data=_form(),
+                           headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+        assert resp.status_code == 400 and "guardrails.toml" in resp.json()["detail"]
+        assert "no contracts" not in resp.text
+        assert guardrails_file.read_text(encoding="utf-8") == broken
+        assert [p.name for p in guardrails_file.parent.iterdir()] == ["guardrails.toml"]
+
+    def test_the_card_and_the_status_tab_say_the_file_cannot_be_read(self, guardrails_file, client, admin_user):
+        from app.services import system_status
+        body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        assert "data-guardrails-file-problem" not in body
+        _rewrite(guardrails_file, _ON_DISK + "oops =\n")
+        body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        assert "data-guardrails-file-problem" in body and "TomlDecodeError, line " in body
+        row = system_status._guardrails_row()
+        assert row["state"] == "attention" and row["label"] == "guardrails.toml cannot be read"
+        assert "TomlDecodeError" in " ".join(row["lines"])
+
+    def test_the_card_saves_to_the_file(self, guardrails_file, client, admin_user):
+        from app.core import config
+        resp = client.post("/admin/guardrails", data=_form(),
+                           headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+        assert resp.status_code == 200, resp.text
+        assert guardrails_file.exists()
+        saved = config.get_guardrails_settings()
+        assert saved["active"] and saved["input_cloud"]["on_failure"] == "closed"
 
 
 class TestGroups:
@@ -1966,14 +2131,11 @@ class TestAdmin:
         assert v["categories"]["credentials"]["user_message"] == ""
         assert "old-key" not in resp.text
 
-    def test_what_is_saved_is_what_is_read(self, client, admin_user):
+    def test_what_is_saved_is_what_is_read(self, client, admin_user, guardrails_file):
         from app.core import config
         resp, save = self._post(client)
-        written = {}
-        with patch.object(config, "_load_toml", return_value={}), patch.object(config, "_write_toml", written.update), \
-             patch.object(config, "reload_config"):
-            config.set_guardrails_settings(save.call_args.args[0])
-        read = config.normalize_guardrails(written["guardrails"])
+        config.set_guardrails_settings(save.call_args.args[0])
+        read = config.get_guardrails_settings()
         assert read["active"] and read["input_cloud"]["on_failure"] == "closed" and read["output_local"]["stream"] == "hold"
         assert (read["output_local"]["stream_every"], read["max_images"]) == (25, 6)
         assert read["thinking"] is True and read["structured_output"] is False

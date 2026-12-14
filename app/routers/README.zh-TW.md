@@ -303,7 +303,7 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `POST` | `/admin/ip-allowlist/rules` | 新增規則：位址或 CIDR、對象（`usernames`、`org_codes`；都空 = 所有人）、可選的開始與結束時間 |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/who` | 修改規則適用的對象 |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | 立即結束規則 |
-| `POST` | `/admin/guardrails` | 儲存 `[guardrails]` 區段（裁判模型、四個範圍共用的設定、DLP 與 Conduct 兩組、類別） |
+| `POST` | `/admin/guardrails` | 把 Guardrails 的設定存到 `guardrails.toml`（裁判模型、四個範圍共用的設定、DLP 與 Conduct 兩組、類別）；磁碟上的檔案讀不懂時回 400 |
 | `POST` | `/admin/guardrails/test` | 用表單上的值，請 Guardrails 裁判模型在某個範圍下判斷一段文字（裁判是 VLM 時可以附一張圖）（唯讀探測，不記入 audit） |
 | `POST` | `/admin/api/test-model` | Model Config 的 *Test connection*：`GET base_url/models` 並確認有提供 `real_model`（不記入 audit） |
 
