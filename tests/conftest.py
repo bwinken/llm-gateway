@@ -369,16 +369,6 @@ OVERFLOW_OFF: dict[str, Any] = {
     "daily_budget_usd": 100.0,
 }
 
-GUARDRAIL_OFF: dict[str, Any] = {
-    "enabled": False, "active": False, "base_url": "", "api_key": "", "api_key_set": False,
-    "model": "Qwen/Qwen3Guard-Gen-4B", "timeout_s": 3.0, "action": "monitor",
-    "block_threshold": "unsafe", "category_rules": {},
-    "block_message": "This request was blocked by the gateway's content policy.",
-    "apply_to": "all", "exempt_users": [],
-    "endpoints": ["chat_completions", "responses", "messages"], "max_input_chars": 8000,
-}
-
-
 
 def dlp_settings(**raw: Any) -> dict[str, Any]:
     """The ``[dlp]`` settings as ``config.get_dlp_settings`` builds them from
@@ -503,10 +493,8 @@ _ALL_PATCHES = [
     lambda: patch("app.core.server_state.get_azure_client", return_value=_mock_httpx_client),
     lambda: patch("app.core.server_state.get_bedrock_client", return_value=_mock_httpx_client),
     lambda: patch("app.core.auth._decode_jwt", _test_decode_jwt),
-    # The guardrail stays off whatever a local config.toml says; its tests
-    # patch in their own settings (tests/test_guardrail.py).
-    lambda: patch("app.services.guardrail.get_guardrail_settings", return_value=dict(GUARDRAIL_OFF)),
-    # DLP too: its tests patch in their own settings (tests/test_dlp.py).
+    # DLP stays off whatever a local config.toml says; its tests patch in
+    # their own settings (tests/test_dlp.py).
     lambda: patch("app.services.dlp.get_dlp_settings", side_effect=lambda: dlp_settings()),
     lambda: patch("app.services.ip_allowlist.engine", _test_engine),
     lambda: patch("app.services.client_rules.engine", _test_engine),
@@ -533,7 +521,6 @@ def _patch_all():
     import app.services.concurrency  # noqa: F401 — same, for the lease-store engine patch
     import app.services.usage_rollup  # noqa: F401 — same, for the rollup engine patch
     import app.services.scheduler  # noqa: F401 — same, for the job-claim engine patch
-    import app.services.guardrail  # noqa: F401 — same, for the settings patch
     import app.services.dlp  # noqa: F401 — same, for the settings patch
     import app.services.client_rules as client_rules  # same, for the engine patch
     import app.services.client_mail  # noqa: F401 — same, for the mail job's engine patch

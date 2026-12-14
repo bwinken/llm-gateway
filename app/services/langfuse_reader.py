@@ -1,5 +1,5 @@
 """Reading back from Langfuse: the Public API, for the weekly reports and the
-anomaly scan's guardrail rule.
+anomaly scan's DLP rule.
 
 ``observability.py`` writes one generation per request; this module is the
 only place that reads. It is used by the report job, the admin's preview and
@@ -228,30 +228,49 @@ def scores(
     return items, True
 
 
-def flagged_accounts(
-    client: httpx.Client, start: datetime, end: datetime, statuses: tuple[str, ...], max_pages: int,
+_CLOUD_TAGS = frozenset({"backend:azure", "backend:bedrock"})
+
+
+def dlp_accounts(
+    client: httpx.Client, start: datetime, end: datetime, max_pages: int,
 ) -> tuple[dict[str, dict], bool]:
-    """Per account (the trace's user): how many of its requests in
-    ``[start, end)`` the guardrail judged each of ``statuses`` (``unsafe`` /
-    ``controversial``), how many were refused, and the categories named.
-    ``(accounts, truncated)``. Counts and category names only: whatever else
-    a Langfuse item holds, the screened text never leaves this function."""
+    """Per account (the trace's user): the requests in ``[start, end)`` in
+    which DLP's judge found a violation. ``violations`` counts the requests,
+    ``input`` and ``output`` those with one in what was sent and in the answer
+    (a request can be both), ``cloud`` those going to or coming from Azure /
+    AWS, ``blocked`` those refused or cut, and ``categories`` the names the
+    judge gave. ``(accounts, truncated)``. Counts and category names only:
+    whatever else a Langfuse item holds, the judged content never leaves this
+    function."""
     accounts: dict[str, dict] = {}
     truncated = False
-    for status in statuses:
+    seen: set[str] = set()
+    for direction in ("input", "output"):
         items, cut = scores(
-            client, name="guardrail_action", trace_tags=[f"guardrail:{status}"],
+            client, name="dlp_action", trace_tags=[f"dlp_{direction}:violation"],
             start=start, end=end, max_pages=max_pages,
         )
         truncated = truncated or cut
         for item in items:
             trace = item.get("trace") if isinstance(item.get("trace"), dict) else {}
             name = str(trace.get("userId") or "(unknown)")
-            entry = accounts.setdefault(name, {"unsafe": 0, "controversial": 0, "blocked": 0, "categories": Counter()})
-            entry[status] += 1
+            entry = accounts.setdefault(name, {
+                "violations": 0, "input": 0, "output": 0, "cloud": 0, "blocked": 0, "categories": Counter(),
+            })
+            entry[direction] += 1
+            # A request with a violation both ways is in both lists: once here.
+            trace_id = str(item.get("traceId") or "")
+            if trace_id:
+                if trace_id in seen:
+                    continue
+                seen.add(trace_id)
+            entry["violations"] += 1
+            tags = [tag for tag in trace.get("tags") or [] if isinstance(tag, str)]
+            if _CLOUD_TAGS.intersection(tags):
+                entry["cloud"] += 1
             if str(item.get("stringValue") or "") == "block":
                 entry["blocked"] += 1
-            for tag in trace.get("tags") or []:
-                if isinstance(tag, str) and tag.startswith("guardrail_category:"):
+            for tag in tags:
+                if tag.startswith("dlp_category:"):
                     entry["categories"][tag.partition(":")[2]] += 1
     return accounts, truncated

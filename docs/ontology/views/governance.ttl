@@ -35,10 +35,10 @@ gw:q.governance.screening a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.governance ;
     rdfs:label "What does the content screening refuse or flag, under which policy?"@en ,
         "內容審查會拒絕或標記什麼？依照什麼政策？"@zh-TW ;
-    gw:involves gw:GuardrailVerdict ;
-    gw:answeredAt "POST /admin/guardrail" , "POST /admin/guardrail/test" ;
-    gw:caution "On-prem traffic only; the default action is monitor, which never refuses."@en ,
-        "只審地端流量；預設動作是 monitor，不會拒絕任何請求。"@zh-TW .
+    gw:involves gw:DlpVerdict ;
+    gw:answeredAt "POST /admin/dlp" , "POST /admin/dlp/test" ;
+    gw:caution "The one content check is DLP: a judge model and the policy an admin wrote, for what a request sends and what a model answers. It ships off, and a scope in monitor never refuses. The Qwen3Guard guardrail that screened on-prem prompts was removed; its fixed safety categories are not among DLP's built-in ones."@en ,
+        "唯一的內容檢查是 DLP：一個裁判模型加上管理者寫的政策，判斷請求送出的內容與模型的回覆。預設關閉，設為 monitor 的範圍不會拒絕任何請求。原本審查地端 prompt 的 Qwen3Guard guardrail 已移除；它固定的安全類別不在 DLP 內建的類別裡。"@zh-TW .
 
 gw:q.governance.dlp a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.governance ;
@@ -53,7 +53,7 @@ gw:q.governance.recorded a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.governance ;
     rdfs:label "What of the prompts and answers is recorded, and where?"@en ,
         "prompt 和回覆有哪些被記錄？記在哪裡？"@zh-TW ;
-    gw:involves gw:UsageRow , gw:LangfuseGeneration , gw:GuardrailVerdict , gw:Application ;
+    gw:involves gw:UsageRow , gw:LangfuseGeneration , gw:DlpVerdict , gw:Application ;
     gw:answeredBy "docs/architecture.md" ;
     gw:caution "The usage record holds counts and costs, never text; Langfuse holds the input and output only with I/O capture on."@en ,
         "用量紀錄只有數量和費用，沒有文字；Langfuse 只有在打開 I/O capture 時才記錄輸入和輸出。"@zh-TW .
@@ -118,5 +118,5 @@ gw:q.governance.mcp-data a owl:NamedIndividual , gw:Concern ;
         "AI agent 可以透過 MCP gateway 替一個人讀到哪些應用程式的資料？由什麼決定？"@zh-TW ;
     gw:involves gw:McpGateway , gw:McpSource , gw:McpSourceTool , gw:TokenExchange ;
     gw:answeredBy "docs/mcp-gateway/design.md" , "docs/mcp-gateway/how-it-works.md" ;
-    gw:caution "The person's Keycloak client roles decide which data sources they can find and call; what they may read inside an application stays that application's decision, made on a token that names the person. The gateway keeps no permission table of its own. Which applications are behind it is the admin's registry (mcp_servers.toml), where an entry may also narrow the roles that count. A tool's result is not screened: the guardrail looks at local model traffic only."@en ,
-        "這個人在 Keycloak 的 client role 決定他找得到、叫得動哪些資料來源；在應用程式裡能讀什麼仍由那個應用程式決定，依據是一張寫著這個人是誰的 token。gateway 自己沒有權限表。後面接哪些應用程式是管理者的登記表（mcp_servers.toml）決定的，登記時也可以限定只有哪些角色算數。工具的結果不經過檢查：guardrail 只看地端模型的流量。"@zh-TW .
+    gw:caution "The person's Keycloak client roles decide which data sources they can find and call; what they may read inside an application stays that application's decision, made on a token that names the person. The gateway keeps no permission table of its own. Which applications are behind it is the admin's registry (mcp_servers.toml), where an entry may also narrow the roles that count. A tool's result is not screened: DLP judges the model API's requests and answers, not what an MCP tool returns."@en ,
+        "這個人在 Keycloak 的 client role 決定他找得到、叫得動哪些資料來源；在應用程式裡能讀什麼仍由那個應用程式決定，依據是一張寫著這個人是誰的 token。gateway 自己沒有權限表。後面接哪些應用程式是管理者的登記表（mcp_servers.toml）決定的，登記時也可以限定只有哪些角色算數。工具的結果不經過檢查：DLP 判斷的是模型 API 的請求與回覆，不是 MCP 工具回傳的內容。"@zh-TW .

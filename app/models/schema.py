@@ -525,8 +525,8 @@ class OverflowStay(SQLModel, table=True):
 
 class StatusProbe(SQLModel, table=True):
     """The background status check's latest look at one outside service
-    (app/services/status_probe.py): Keycloak's signing keys, Langfuse, the
-    guard model, an Azure endpoint. One row per thing checked, updated in
+    (app/services/status_probe.py): Keycloak's signing keys, Langfuse,
+    DLP's judge, an Azure endpoint. One row per thing checked, updated in
     place each round by whichever worker ran it, so the admin's *Status* tab
     shows the same on every worker. Never grows: a row whose service is no
     longer configured is deleted by the next round.
@@ -575,7 +575,7 @@ class AnomalyEvent(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     scope: str = Field()                    # "user:<id>" | "model:<alias>"
-    rule: str = Field()                     # cost_spike | off_hours | burst_rate | behavior_shift | empty_turn_rate | guardrail_unsafe
+    rule: str = Field()                     # cost_spike | off_hours | burst_rate | behavior_shift | empty_turn_rate | dlp_violations (guardrail_unsafe on older rows)
     severity: str = Field(default="warning")  # info | warning | critical
     user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     model: str | None = Field(default=None)
@@ -846,7 +846,7 @@ class ClientMailLog(SQLModel, table=True):
 class ReportSchedule(SQLModel, table=True):
     """When each weekly report mail goes out and to whom
     (app/services/weekly_reports.py): one row per report (``usage``,
-    ``guardrail``), written by the admin's *Weekly reports* card. A report
+    ``dlp``), written by the admin's *Weekly reports* card. A report
     without a row is off.
 
     ``weekday`` (0 = Monday) and ``send_time`` (``HH:MM``) are Asia/Taipei;

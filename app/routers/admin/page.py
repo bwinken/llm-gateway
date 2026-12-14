@@ -20,8 +20,6 @@ from app.core.config import (
     DLP_MAX_IMAGES_RANGE,
     DLP_SCOPES,
     DLP_STREAM_EVERY_RANGE,
-    GUARDRAIL_CATEGORY_RULES,
-    GUARDRAIL_ENDPOINTS,
     get_cloud_budget_fallback,
     get_cloud_daily_limit,
     get_concurrency_cloud_limit,
@@ -38,7 +36,7 @@ from app.core.timeutil import local_month_start
 from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
-from app.routers.admin.security import _audit_rows, _dlp_view, _guardrail_view, _ip_allowlist_view
+from app.routers.admin.security import _audit_rows, _dlp_view, _ip_allowlist_view
 from app.routers.admin.mcp_panel import mcp_attention
 from app.routers.admin.settings import _weekly_reports_view
 from app.routers.admin.users import (
@@ -54,7 +52,7 @@ from app.routers.admin.users import (
     _table_state,
     _user_table,
 )
-from app.services import client_rules, client_settings, concurrency, dlp, guardrail, offboarding, overflow, unused_keys
+from app.services import client_rules, client_settings, concurrency, dlp, offboarding, overflow, unused_keys
 from app.services import system_status as status_view
 from app.services.stats import (
     get_budget_pressure,
@@ -303,7 +301,6 @@ def admin_page(
             "concurrency_offpeak_now": concurrency.is_offpeak(),
             "site_links": get_site_links(),
             "audit_recent": _audit_rows(session, limit=20),
-            "guardrail": _guardrail_view(),
             "dlp": _dlp_view(),
             "dlp_default_instructions": DLP_DEFAULT_INSTRUCTIONS,
             "dlp_scopes": DLP_SCOPES,
@@ -318,10 +315,6 @@ def admin_page(
             "overflow": overflow_view,
             "overflow_local": _local_label,
             "special_access": _special_access_summary(session),
-            "guardrail_categories": guardrail.QWEN3GUARD_CATEGORIES,
-            "guardrail_model_family": guardrail.GUARD_MODEL_FAMILY,
-            "guardrail_endpoints": GUARDRAIL_ENDPOINTS,
-            "guardrail_rules": GUARDRAIL_CATEGORY_RULES,
             "user_total": users_table["total"],
             "app_total": apps_table["total"],
         },

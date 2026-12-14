@@ -144,12 +144,12 @@ async def azure_chat_completions(
       and the other sampling fields are not sent on, and an output limit under 16 tokens is raised to 16.
     - Holds one of the account's concurrent cloud-request slots until the response, a stream included,
       has been sent.
-    - Not screened by the guardrail, which is for on-prem prompts. What the request sends, and the
-      model's answer with its tool calls, are judged by the data protection check (DLP) when an admin
-      turned it on for cloud models: set to monitor it only records; set to block it answers 400, also
-      in place of an answer already generated (which is billed). A stream is then, as the admin chose,
-      judged as it comes and cut at the first violation (what was sent before stays sent, and the
-      stream ends with an error event), judged after it was sent, or held back whole until it is judged.
+    - What the request sends, and the model's answer with its tool calls, are judged by the data
+      protection check (DLP) when an admin turned it on for cloud models: set to monitor it only records;
+      set to block it answers 400, also in place of an answer already generated (which is billed). A
+      stream is then, as the admin chose, judged as it comes and cut at the first violation (what was sent
+      before stays sent, and the stream ends with an error event), judged after it was sent, or held back
+      whole until it is judged.
     - A non-streamed answer, or a stream's first event, has to arrive within 280 seconds.
 
     **Errors**
@@ -204,12 +204,12 @@ async def azure_responses(
       `/azure/v1/chat/completions`; for one that speaks Anthropic's Messages, `/azure/v1/messages`.
     - Holds one of the account's concurrent cloud-request slots until the response, a stream included,
       has been sent.
-    - Not screened by the guardrail, which is for on-prem prompts. What the request sends, and the
-      model's answer with its tool calls, are judged by the data protection check (DLP) when an admin
-      turned it on for cloud models: set to monitor it only records; set to block it answers 400, also
-      in place of an answer already generated (which is billed). A stream is then, as the admin chose,
-      judged as it comes and cut at the first violation (what was sent before stays sent, and the
-      stream ends with an error event), judged after it was sent, or held back whole until it is judged.
+    - What the request sends, and the model's answer with its tool calls, are judged by the data
+      protection check (DLP) when an admin turned it on for cloud models: set to monitor it only records;
+      set to block it answers 400, also in place of an answer already generated (which is billed). A
+      stream is then, as the admin chose, judged as it comes and cut at the first violation (what was sent
+      before stays sent, and the stream ends with an error event), judged after it was sent, or held back
+      whole until it is judged.
 
     **Errors**
 
@@ -262,12 +262,12 @@ async def azure_messages(
       has no counterpart for is dropped. `temperature` and the other sampling fields are not sent on.
     - Holds one of the account's concurrent cloud-request slots until the response, a stream included,
       has been sent.
-    - Not screened by the guardrail, which is for on-prem prompts. What the request sends, and the
-      model's answer with its tool calls, are judged by the data protection check (DLP) when an admin
-      turned it on for cloud models: set to monitor it only records; set to block it answers 400, also
-      in place of an answer already generated (which is billed). A stream is then, as the admin chose,
-      judged as it comes and cut at the first violation (what was sent before stays sent, and the
-      stream ends with an error event), judged after it was sent, or held back whole until it is judged.
+    - What the request sends, and the model's answer with its tool calls, are judged by the data
+      protection check (DLP) when an admin turned it on for cloud models: set to monitor it only records;
+      set to block it answers 400, also in place of an answer already generated (which is billed). A
+      stream is then, as the admin chose, judged as it comes and cut at the first violation (what was sent
+      before stays sent, and the stream ends with an error event), judged after it was sent, or held back
+      whole until it is judged.
     - While the model is silent the stream carries a `ping` event every 10 seconds. A stream that ends
       without a stop reason is closed with an `overloaded_error` event, which Claude Code retries.
     - Claude Code's version and setup are read from these requests for the account's notices.

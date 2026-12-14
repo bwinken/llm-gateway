@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import dataclasses
 import os
 import time
 from decimal import Decimal
@@ -247,21 +246,20 @@ def _emit_observation(
         request_tags=request_tags(user),
         input_payload=input_payload,
         output_payload=out_payload,
-        guardrail=meta.get("guardrail"),
         dlp=dict(meta.get("dlp") or {}) or None,
     )
     _emit_when_settled(rec)
 
 
 def _emit_when_settled(rec: GenerationRecord) -> None:
-    """Hand ``rec`` to Langfuse once its guardrail and DLP verdicts are in.
+    """Hand ``rec`` to Langfuse once its DLP verdicts are in.
 
     A verdict still being judged alongside the request (monitor mode), or an
     answer not judged yet, defers the emission with a callback (each is
     bounded by its judge's timeout). Never wait for one: a blocked executor
     thread would delay the usage-log writes too.
     """
-    waiting = unsettled_verdicts(rec.guardrail, rec.dlp)
+    waiting = unsettled_verdicts(rec.dlp)
     if waiting:
         def _again(_verdict: dict) -> None:
             try:
@@ -271,8 +269,6 @@ def _emit_when_settled(rec: GenerationRecord) -> None:
 
         waiting[0].add_done_callback(_again)
         return
-    if rec.guardrail is not None and not isinstance(rec.guardrail, dict):
-        rec = dataclasses.replace(rec, guardrail=rec.guardrail.resolve())
     _submit_background(record_generation, rec)
 
 
@@ -410,8 +406,7 @@ def _log_error(
             display_name=getattr(user, "display_name", None),
             service_account=getattr(via_service_account(user), "username", None),
             request_tags=request_tags(user),
-            guardrail=meta.get("guardrail"),
-            dlp=dict(meta.get("dlp") or {}) or None,
+                dlp=dict(meta.get("dlp") or {}) or None,
         )
         # Off the event loop, like a successful request's generation: with
         # the input attached the SDK JSON-encodes the whole prompt.

@@ -23,8 +23,8 @@ Clients ──▶ LLM Gateway ──────────┼──▶ Azure O
 - **OpenAI and Anthropic APIs.** Chat completions, Responses, Messages (works with Claude Code), embeddings and rerank, with streaming.
 - **Stays up.** Health checks, automatic failover to another server of the same type, and keepalive pings for long reasoning turns.
 - **Cost control.** Daily budget per user, a separate cap on cloud spend, concurrency limits, per-model pricing.
-- **Access and security.** Cloud access per user, an optional IP allowlist, prompt screening (guardrail), data loss prevention by a judge model on what goes to the cloud and on what a model answers (DLP), and an audit log of every admin action.
-- **Weekly reports by mail.** Tokens, estimated cost, latency and error rate per backend; guardrail verdicts and the accounts worth a look. Each report has its own day, time and recipients.
+- **Access and security.** Cloud access per user, an optional IP allowlist, data loss prevention by a judge model on what goes to the cloud and on what a model answers (DLP), and an audit log of every admin action.
+- **Weekly reports by mail.** Tokens, estimated cost, latency and error rate per backend; what DLP's judge found and the accounts worth a look. Each report has its own day, time and recipients.
 - **Helps users fix their setup.** Detects misconfigured Claude Code clients and gives each user one script that fixes their settings, on the dashboard and by mail.
 - **Web UI for everyone.** Users see their budget, usage and model status. Admins manage accounts, models and prices without editing files.
 
@@ -205,7 +205,7 @@ Open `https://your-gateway` and sign in through SSO. Accounts with the `admin` s
 | **Overview** | See spend per backend, requests and active users; review usage anomalies; export monthly cost reports |
 | **Users** | Set budgets and cloud caps, grant Azure or AWS access, disable accounts, create service accounts, view or regenerate keys; click a name for that account's usage, notices, key and change history |
 | **Clients** | Choose which client problems to detect, how users are told, and the settings patch they get; see who is affected and what mail went out; announce a model that is being replaced (old name, new name and tier per model; shown while you have it switched on, with a script that renames it in their Claude Code settings; preview the mail, send it to all or to named accounts); set what setup tools offer users; see what those tools installed, per account, machine and OS |
-| **Security** | IP allowlist, prompt guardrail, DLP, audit log |
+| **Security** | IP allowlist, DLP, audit log |
 | **Settings** | Default budgets, concurrency limit, what happens when the cloud cap is spent, weekly report mails, site links |
 | **Models** | Add and edit models, prices and fallbacks; test a connection |
 
@@ -255,8 +255,7 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 | Feature | Switched on by | `.env` |
 |---|---|---|
 | API IP allowlist (monitor or enforce) | **Admin → Security**; off by default | – |
-| Prompt guardrail (Qwen3Guard-Gen) on local traffic | **Admin → Security**; off by default; needs a guard model server | optional `GUARDRAIL_MAX_CONNECTIONS` |
-| DLP: a general LLM or VLM judges what a request sends (to the cloud, and on-prem by its own standard) and what the model answers (text and tool calls), by a policy written in the admin panel; monitor or block, fail open or fail closed, per scope. Images are judged when the judge is a VLM; a streamed answer is judged as it comes and cut at the first violation | **Admin → Security → DLP**; off by default; needs a judge model **inside the company** (it reads what it judges) | – |
+| DLP: a general LLM or VLM judges what a request sends (to the cloud, and on-prem by its own standard) and what the model answers (text and tool calls), by a policy written in the admin panel; monitor or block, fail open or fail closed, per scope. Images are judged when the judge is a VLM; a streamed answer is judged as it comes and cut at the first violation | **Admin → Security → DLP**; off by default; needs a judge model **inside the company** (it reads what it judges) | optional `DLP_MAX_CONNECTIONS` |
 | Lockout after many different invalid API keys from one address | On by default | optional `AUTH_FAIL_DISTINCT_KEYS`, `AUTH_FAIL_WINDOW_S`, `AUTH_LOCKOUT_S` |
 | Audit log of every admin and dashboard change | Always on | – |
 | Accounts of people who left: listed for the admin (`monitor`) or disabled (`enforce`), from Keycloak's disabled users | Off by default; needs a read-only Keycloak client | `OFFBOARDING_MODE`, `OFFBOARDING_KEYCLOAK_*` |
@@ -272,9 +271,9 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 
 | Feature | Switched on by | `.env` |
 |---|---|---|
-| Langfuse tracing: one generation per request with usage, cost, latency, client and guardrail verdict | The three settings | `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`; optional `LANGFUSE_SAMPLE_RATE`, `LANGFUSE_CAPTURE_IO` |
+| Langfuse tracing: one generation per request with usage, cost, latency, client and DLP verdict | The three settings | `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`; optional `LANGFUSE_SAMPLE_RATE`, `LANGFUSE_CAPTURE_IO` |
 | **Weekly usage report** by mail: tokens by backend, estimated cost per day and over 8 weeks (local, Azure, AWS, total), p50 / p95 latency per model, error rate | **Admin → Settings → Weekly reports**: day, time and recipients; off by default | needs Langfuse tracing **and** mail (both rows above); optional `WEEKLY_REPORT_TICK_S` |
-| **Weekly guardrail report** by mail: verdicts, categories, what stood out, accounts to look at | **Admin → Settings → Weekly reports**, its own day, time and recipients; off by default | the same |
+| **Weekly DLP report** by mail: checks, violations and refusals per scope, categories, what stood out, accounts to look at | **Admin → Settings → Weekly reports**, its own day, time and recipients; off by default | the same |
 | Prometheus metrics at `/metrics` | The setting | `METRICS_ENABLED=true`; optional `METRICS_DIR` |
 | Log files per worker, slow-request warnings | Always on | optional `LOG_*`, `SLOW_REQUEST_WARN_S` |
 
@@ -363,7 +362,7 @@ All have a working default; set one only to change the behaviour.
 | `AUTH_LOCKOUT_S` | `900` | How long the address is refused |
 | `DOWNSTREAM_MAX_CONNECTIONS`, `DOWNSTREAM_MAX_KEEPALIVE_CONNECTIONS` | `1000`, `100` | Connection pool to the vLLM servers |
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_MAX_KEEPALIVE_CONNECTIONS`, `CLOUD_KEEPALIVE_EXPIRY_S` | `200`, `100`, `30` | Connection pools to Azure and Bedrock |
-| `GUARDRAIL_MAX_CONNECTIONS` | `200` | Connection pool to the guard model server |
+| `DLP_MAX_CONNECTIONS` | `200` | Connection pool to the server of DLP's judge model (`GUARDRAIL_MAX_CONNECTIONS`, its earlier name, is still read) |
 | `USAGE_ROLLUP_INTERVAL_S` | `600` | Seconds between runs of the daily usage rollup (`0` = off; reports stay correct, slower) |
 | `ANOMALY_SCAN_INTERVAL_S` | `3600` | Seconds between usage-anomaly scans (`0` = off) |
 | `STATUS_PROBE_INTERVAL_S` | `300` | Seconds between status checks of the outside services (Keycloak's public keys, Langfuse, the guard server, each Azure endpoint; reads only) for the lights on **Admin → Status** (`0` = off) |
@@ -372,7 +371,7 @@ All have a working default; set one only to change the behaviour.
 | `SLOW_REQUEST_WARN_S` | `120` | Warn in the log about requests slower than this (`0` = off) |
 | `CONFIG_DIR` | project root | Directory holding `config.toml`, `client_settings.json` and, where MCP servers are registered behind the MCP gateway, `mcp_servers.toml`; set by the container deployment |
 
-Not in this file: SSO itself (OIDC issuer, client secret) and the PostgreSQL container are configured in `deploy/.env` (see [deploy/README.md](deploy/README.md)); the container deployment has its own `gateway.env` (see [deploy/migration/README.md](deploy/migration/README.md)). Model servers, prices, limits and the guardrail live in `config.toml` or the admin panel, not in `.env`.
+Not in this file: SSO itself (OIDC issuer, client secret) and the PostgreSQL container are configured in `deploy/.env` (see [deploy/README.md](deploy/README.md)); the container deployment has its own `gateway.env` (see [deploy/migration/README.md](deploy/migration/README.md)). Model servers, prices, limits and DLP live in `config.toml` or the admin panel, not in `.env`.
 
 ## Deploy it
 

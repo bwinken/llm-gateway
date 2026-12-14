@@ -1,5 +1,5 @@
 """
-Admin *Security* tab: the API IP allowlist, the guardrail, DLP and the audit log.
+Admin *Security* tab: the API IP allowlist, DLP and the audit log.
 """
 
 from __future__ import annotations
@@ -33,20 +33,10 @@ from app.core.config import (
     DLP_STREAM_MODES,
     DLP_TEXT_MAX,
     DLP_TIMEOUT_RANGE_S,
-    GUARDRAIL_ACTIONS,
-    GUARDRAIL_BLOCK_MESSAGE_MAX,
-    GUARDRAIL_CATEGORY_RULES,
-    GUARDRAIL_ENDPOINTS,
-    GUARDRAIL_MAX_CHARS_RANGE,
-    GUARDRAIL_SCOPES,
-    GUARDRAIL_THRESHOLDS,
-    GUARDRAIL_TIMEOUT_RANGE_S,
     IP_ALLOWLIST_MODES,
     get_dlp_settings,
-    get_guardrail_settings,
     normalize_dlp,
     set_dlp_settings,
-    set_guardrail_settings,
     set_ip_allowlist_settings,
 )
 from app.core.database import get_session
@@ -54,7 +44,7 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import IpAllowRule, User
 from app.routers.admin.common import _local_label, _wants_json, router
-from app.services import audit, dlp, guardrail, ip_allowlist
+from app.services import audit, dlp, ip_allowlist
 
 
 # ── API IP allowlist ──
@@ -228,127 +218,6 @@ def end_ip_allow_rule(
     if _wants_json(request):
         return JSONResponse({"ok": True, "ended": rule_id})
     return RedirectResponse(url="/admin", status_code=303)
-
-
-# ── Guardrail ──
-
-def _guardrail_view() -> dict:
-    """Guardrail settings for the template: never the API key itself."""
-    settings = get_guardrail_settings()
-    view = {k: v for k, v in settings.items() if k != "api_key"}
-    view["rules"] = {
-        cat: guardrail.category_rule(settings, cat) for cat in guardrail.QWEN3GUARD_CATEGORIES
-    }
-    return view
-
-
-def _guardrail_from_form(form) -> dict:
-    """Validated ``[guardrail]`` values from the admin card's form. A blank
-    API key keeps the stored one (the page never sees it); ``clear_api_key``
-    removes it. Raises 400 on anything invalid."""
-    current = get_guardrail_settings()
-
-    def choice(field: str, allowed: tuple[str, ...]) -> str:
-        value = str(form.get(field) or "").strip().lower()
-        if value not in allowed:
-            raise HTTPException(status_code=400, detail=f"{field} must be one of: {', '.join(allowed)}.")
-        return value
-
-    base_url = str(form.get("base_url") or "").strip().rstrip("/")
-    if base_url and not base_url.lower().startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="base_url must start with http:// or https://.")
-
-    api_key = str(form.get("api_key") or "").strip()
-    if str(form.get("clear_api_key") or "").lower() in ("on", "true", "1"):
-        api_key = ""
-    elif not api_key:
-        api_key = current["api_key"]
-
-    lo, hi = GUARDRAIL_TIMEOUT_RANGE_S
-    try:
-        timeout_s = float(str(form.get("timeout_s") or "").strip())
-    except ValueError:
-        raise HTTPException(status_code=400, detail="timeout_s must be a number of seconds.")
-    if not math.isfinite(timeout_s) or not lo <= timeout_s <= hi:
-        raise HTTPException(status_code=400, detail=f"timeout_s must be between {lo:g} and {hi:g} seconds.")
-
-    lo_c, hi_c = GUARDRAIL_MAX_CHARS_RANGE
-    try:
-        max_chars = int(str(form.get("max_input_chars") or "").strip())
-    except ValueError:
-        raise HTTPException(status_code=400, detail="max_input_chars must be a whole number.")
-    if not lo_c <= max_chars <= hi_c:
-        raise HTTPException(status_code=400, detail=f"max_input_chars must be between {lo_c} and {hi_c}.")
-
-    rules: dict[str, str] = {}
-    for cat in guardrail.QWEN3GUARD_CATEGORIES:
-        rule = str(form.get(f"rule:{cat}") or guardrail.DEFAULT_CATEGORY_RULE).strip().lower()
-        if rule not in GUARDRAIL_CATEGORY_RULES:
-            raise HTTPException(status_code=400, detail=f"rule for {cat} must be one of: {', '.join(GUARDRAIL_CATEGORY_RULES)}.")
-        if rule != guardrail.DEFAULT_CATEGORY_RULE:
-            rules[cat] = rule
-
-    endpoints = [e for e in form.getlist("endpoints") if e in GUARDRAIL_ENDPOINTS]
-    exempt = []
-    for part in str(form.get("exempt_users") or "").replace("\n", ",").split(","):
-        name = part.strip()
-        if name and name not in exempt:
-            exempt.append(name)
-    block_message = str(form.get("block_message") or "").strip()
-    if len(block_message) > GUARDRAIL_BLOCK_MESSAGE_MAX:
-        raise HTTPException(status_code=400, detail=f"block_message is limited to {GUARDRAIL_BLOCK_MESSAGE_MAX} characters.")
-
-    return {
-        # The card sends a hidden "off" plus the checkbox's "on" when ticked.
-        "enabled": any(str(v).lower() in ("on", "true", "1", "yes") for v in form.getlist("enabled")),
-        "base_url": base_url,
-        "api_key": api_key,
-        "model": str(form.get("model") or "").strip() or current["model"],
-        "timeout_s": timeout_s,
-        "action": choice("action", GUARDRAIL_ACTIONS),
-        "block_threshold": choice("block_threshold", GUARDRAIL_THRESHOLDS),
-        "category_rules": rules,
-        "block_message": block_message,
-        "apply_to": choice("apply_to", GUARDRAIL_SCOPES),
-        "exempt_users": exempt,
-        "endpoints": endpoints,
-        "max_input_chars": max_chars,
-    }
-
-
-@router.post("/guardrail")
-async def update_guardrail(
-    request: Request,
-    admin_user: User = Security(get_web_user, scopes=["admin"]),
-):
-    """Save the ``[guardrail]`` section (admin panel → Guardrail card). Takes
-    effect on the next request in every worker (config auto-reload)."""
-    values = _guardrail_from_form(await request.form())
-    set_guardrail_settings(values)
-    logger.info(
-        "Guardrail settings saved | enabled={} action={} threshold={} base_url={} admin={}",
-        values["enabled"], values["action"], values["block_threshold"],
-        values["base_url"] or "(none)", admin_user.username,
-    )
-    if _wants_json(request):
-        return JSONResponse({"ok": True, "guardrail": _guardrail_view()})
-    return RedirectResponse(url="/admin", status_code=303)
-
-
-_GUARDRAIL_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
-
-
-@router.post("/guardrail/test")
-async def test_guardrail(request: Request):
-    """Admin "Test connection": judge a sample text with the values currently
-    in the form (saved or not; enabled or not) and return the verdict, so a
-    base URL / key / model name can be checked before turning it on."""
-    form = await request.form()
-    values = _guardrail_from_form(form)
-    if not values["base_url"]:
-        raise HTTPException(status_code=400, detail="Set a base URL first.")
-    text = str(form.get("text") or "").strip() or _GUARDRAIL_TEST_TEXT
-    return JSONResponse(await guardrail.test_guard(values, text))
 
 
 # ── Audit log ──

@@ -35,7 +35,7 @@
 |---|---|---|
 | 1. Constrain model behavior | 🏢 | system prompt 由 client 決定，gateway 不注入。gateway 只保證中途的 system 訊息不會被提升到最前面 |
 | 2. Define and validate expected output formats | 🏢 | client 端 |
-| 3. Implement input and output filtering | 🟡 | **輸入**：Qwen3Guard 篩檢地端流量中使用者最新一輪的文字（含 Jailbreak 類別），monitor 模式（`guardrail.py`）。雲端流量不篩檢；tool result 不篩檢。**輸出**：沒有 |
+| 3. Implement input and output filtering | 🟡 | DLP（`dlp.py`，預設關閉）：裁判模型依 admin 的政策判斷**輸入**（最新一輪的文字、tool result、圖片；雲端與地端各一個範圍）與**輸出**（回覆文字與 tool call）。內建類別針對資料外洩與危險指令，沒有 jailbreak / 注入類別（Qwen3Guard guardrail 已移除），要由 admin 自行加 |
 | 4. Enforce privilege control and least privilege access | 🏢 | 工具權限在 client 端。gateway 這邊：每個帳號只能用被授權的模型與後端 |
 | 5. Require human approval for high-risk actions | 🏢 | Claude Code 的權限模式。client rules 的 CC001 會提醒 auto mode 的安全檢查要在 client 端設定 |
 | 6. Segregate and identify external content | 🏢 | client 端組訊息時的責任 |
@@ -159,13 +159,13 @@
 
 > It's important to understand that the system prompt should not be considered a secret, nor should it be used as a security control. Accordingly, sensitive data such as credentials, connection strings, etc. should not be contained within the system prompt language.
 
-**對 gateway 的意思**：gateway 不注入 system prompt，所以沒有東西可洩漏。它會回給使用者的固定文字（client rules 的提醒、guardrail 的拒絕訊息）是 admin 寫的公開訊息。
+**對 gateway 的意思**：gateway 不注入 system prompt，所以沒有東西可洩漏。它會回給使用者的固定文字（client rules 的提醒、DLP 的拒絕訊息）是 admin 寫的公開訊息。
 
 | OWASP 緩解措施 | 狀態 | Gateway 現況 |
 |---|---|---|
 | 1. Separate Sensitive Data from System Prompts | 🏢 | client 端。GRD-2 上線後能偵測到 system prompt 裡的金鑰 |
-| 2. Avoid Reliance on System Prompts for Strict Behavior Control | ✅ | gateway 的所有管控（預算、權限、guardrail）都在模型之外執行 |
-| 3. Implement Guardrails | 🟡 | 獨立於模型的 guardrail 有（地端、輸入）；輸出沒有 |
+| 2. Avoid Reliance on System Prompts for Strict Behavior Control | ✅ | gateway 的所有管控（預算、權限、DLP）都在模型之外執行 |
+| 3. Implement Guardrails | 🟡 | 獨立於模型的檢查有：DLP 的輸入與輸出範圍（另一個裁判模型，預設關閉） |
 | 4. Ensure that security controls are enforced independently from the LLM | ✅ | 認證、授權、額度都是程式判斷，不經過模型 |
 
 **缺口**：無。

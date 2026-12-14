@@ -18,7 +18,7 @@
 |---|---|
 | GOVERN | 幾乎都是組織層級。gateway 把一部分政策變成強制，並留下紀錄 |
 | MAP | 最弱的一塊：系統的用途、分類、風險、影響都沒有寫下來 → AUD-3、AUD-4 |
-| MEASURE | 指標很齊（延遲、錯誤率、guardrail 判定、用量），但沒有目標值，也沒有驗證量測準不準 → REL-2、GRD-7 |
+| MEASURE | 指標很齊（延遲、錯誤率、DLP 判定、用量），但沒有目標值，也沒有驗證量測準不準 → REL-2、GRD-7 |
 | MANAGE | 處置的手段都有，沒有寫成流程 → CMP-5 |
 
 ---
@@ -38,7 +38,7 @@
 > Accountability structures are in place so that the appropriate teams and individuals are empowered, responsible, and trained for mapping, measuring, and managing AI risks.
 
 - **意思**：權責分明，負責的人有權限、有責任、受過訓練。
-- **現況**：系統內的權責很單純：admin 由 AuthCenter 授予，所有管理操作可追溯到個人。誰負責決定模型上架、guardrail 政策、風險接受，沒有寫下來。
+- **現況**：系統內的權責很單純：admin 由 AuthCenter 授予，所有管理操作可追溯到個人。誰負責決定模型上架、DLP 政策、風險接受，沒有寫下來。
 - **缺口**：AUD-3（每項風險的負責人）、AUD-5（上架的核准人）。
 
 ### GOVERN 3　🏢
@@ -128,7 +128,7 @@
 > Appropriate methods and metrics are identified and applied.
 
 - **意思**：選定並採用合適的量測方法與指標。
-- **現況**：指標已經在收集：每個模型的延遲（p50、p95、首字時間）、錯誤率、guardrail 判定與類別、用量與費用、用量異常。都沒有目標值，所以數字出來後沒有「合格或不合格」可言。
+- **現況**：指標已經在收集：每個模型的延遲（p50、p95、首字時間）、錯誤率、DLP 判定與類別（DLP 開啟時）、用量與費用、用量異常。都沒有目標值，所以數字出來後沒有「合格或不合格」可言。
 - **證據**：`observability.py`；`report_content.py`；`anomaly_scan.py`。
 - **缺口**：REL-2。
 
@@ -138,11 +138,11 @@
 
 - **意思**：針對各項可信賴特性評估系統：安全、可靠、隱私、公平、可解釋等。
 - **現況**：
-  - 安全：地端流量的 prompt 有 Qwen3Guard 判定（只記錄）。雲端流量沒有；模型輸出沒有。
+  - 安全：內容檢查是 DLP（一般的 LLM / VLM 依 admin 的政策判斷輸入與輸出，雲端與地端各自的範圍），預設關閉，開啟前沒有任何內容判定。原本的 Qwen3Guard guardrail 已移除（2026-12-14），它的安全類別（暴力、jailbreak 等）不在 DLP 內建類別裡。
   - 可靠：模型主機有健康檢查與自動 failover。
   - 隱私：log 與觀測工具預設不存 prompt。送出的內容沒有個資檢查。
   - 模型品質、公平性：沒有評估。
-- **證據**：`guardrail.py`；`health.py`；`redact.py`。
+- **證據**：`dlp.py`；`health.py`；`redact.py`。
 - **缺口**：GRD-3（雲端）、GRD-5（輸出）、GRD-1（個資）、AUD-5（上線前評估）。
 
 ### MEASURE 3　🟡
@@ -150,7 +150,7 @@
 > Mechanisms for tracking identified AI risks over time are in place.
 
 - **意思**：有機制持續追蹤已識別的風險。
-- **現況**：每週的 guardrail 報告和前一週比較，並指出新出現的類別與要注意的帳號；每小時掃描用量異常。但這些只在有人看報告時才有用，沒有即時通知，也沒有對應到一張風險清單。
+- **現況**：每週的 DLP 報告和前一週比較，並指出新出現的類別與要注意的帳號；每小時掃描用量異常。但這些只在有人看報告時才有用，沒有即時通知，也沒有對應到一張風險清單。
 - **證據**：`weekly_reports.py`；`anomaly_scan.py`。
 - **缺口**：AUD-3（讓每項風險有檢視日期）、REL-1（告警）。
 
@@ -159,7 +159,7 @@
 > Feedback about efficacy of measurement is gathered and assessed.
 
 - **意思**：蒐集並評估「量測本身準不準」的回饋。
-- **現況**：沒有。guardrail 的判定沒有人工抽樣核對，使用者也無法回報誤判，所以不知道誤判率。
+- **現況**：沒有。DLP 裁判模型的判定沒有人工抽樣核對，使用者也無法回報誤判，所以不知道誤判率。
 - **缺口**：GRD-7（切到 block 之前要先知道誤判率）、CMP-11。
 
 ---
@@ -171,7 +171,7 @@
 > AI risks based on assessments and other analytical output from the MAP and MEASURE functions are prioritized, responded to, and managed.
 
 - **意思**：依評估結果排定風險的優先順序並處理。
-- **現況**：roadmap 有排序與決策紀錄。已決定接受的風險有三項：API key 明文儲存、guardrail 失敗時放行、間接 prompt injection 不在 gateway 偵測。這些還沒寫進正式的風險登錄表。
+- **現況**：roadmap 有排序與決策紀錄。已決定接受的風險有三項：API key 明文儲存、內容檢查失敗時放行（現在是 DLP 各範圍的 `on_failure`，預設 open）、間接 prompt injection 不在 gateway 偵測。這些還沒寫進正式的風險登錄表。
 - **證據**：`docs/roadmap.md` 的「已定的決策」。
 - **缺口**：AUD-3。
 
@@ -180,8 +180,8 @@
 > Strategies to maximize AI benefits and minimize negative impacts are planned, prepared, implemented, documented, and informed by input from relevant AI actors.
 
 - **意思**：有規劃好、寫下來的策略，來擴大效益、降低負面影響，包括必要時停用系統的機制。
-- **現況**：手段都有：停用帳號、下架模型、把 guardrail 從記錄改成阻擋、調整預算與上限、限制來源 IP。都是 admin 在頁面上就能做的。沒有寫成「什麼情況用哪一個」。
-- **證據**：admin 頁面；`guardrail.py` 的 `block` 模式。
+- **現況**：手段都有：停用帳號、下架模型、把 DLP 的範圍從 monitor 改成 block、調整預算與上限、限制來源 IP。都是 admin 在頁面上就能做的。沒有寫成「什麼情況用哪一個」。
+- **證據**：admin 頁面；`dlp.py` 的 `block` 模式。
 - **缺口**：GRD-7、CMP-5。
 
 ### MANAGE 3　🟡
@@ -212,11 +212,11 @@ NIST 另有一份生成式 AI 的補充文件，列出 12 類風險。和這個 
 |---|---|---|
 | Data Privacy | prompt 可能含個資並送往雲端 | GRD-1、CMP-6 |
 | Information Security | 間接 prompt injection 沒有偵測；機密可能隨 prompt 送出 | GRD-2、GRD-4 |
-| Dangerous, Violent, or Hateful Content | 地端有 guardrail（只記錄）；雲端靠供應商 | GRD-3、GRD-5 |
+| Dangerous, Violent, or Hateful Content | gateway 沒有內建的判定（Qwen3Guard guardrail 已移除）；DLP 可以由 admin 加類別與政策來判斷；雲端另靠供應商 | GRD-3、GRD-5 |
 | Confabulation | gateway 無法判斷輸出正確性 | 使用政策；dashboard 提醒（AUD-4） |
 | Intellectual Property | 輸出是否侵權、輸入是否含他人著作，gateway 不判斷 | 使用政策；AUD-4 記錄模型授權 |
 | Value Chain and Component Integration | Azure、AWS、開源模型 | AUD-4、AUD-5 |
 | Human-AI Configuration | 過度信任輸出，是 client 端與使用者的問題 | 使用政策 |
-| Harmful Bias and Homogenization、Information Integrity、Environmental Impacts、CBRN Information or Capabilities、Obscene, Degrading, and/or Abusive Content | 內部寫程式與文件的用途下風險低；guardrail 的類別涵蓋其中一部分 | 在 AUD-4 寫明這個判斷 |
+| Harmful Bias and Homogenization、Information Integrity、Environmental Impacts、CBRN Information or Capabilities、Obscene, Degrading, and/or Abusive Content | 內部寫程式與文件的用途下風險低；gateway 沒有內建的類別，需要時在 DLP 加類別 | 在 AUD-4 寫明這個判斷 |
 
 風險名稱也是憑記憶寫的，請一併核對。

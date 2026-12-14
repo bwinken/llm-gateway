@@ -317,14 +317,6 @@ SECTIONS: tuple[Section, ...] = (
                 decided="Default on, switchable at any time; service accounts untouched. Both the owner's.",
             ),
             Entry(
-                id="overflow-guardrail",
-                name="Guardrail",
-                what="An overflowed request is not screened by the gateway's guardrail.",
-                why="The guardrail screens local traffic; the cloud providers apply their own filters.",
-                tradeoffs=("Their verdicts are not recorded here: overflowed requests are absent from the weekly guardrail report and from the repeated-unsafe finding.",),
-                decided="The owner's decision.",
-            ),
-            Entry(
                 id="overflow-failsafe",
                 name="When something breaks",
                 what="A stay is a lease the job renews every round. If the job stops, or a server's queue cannot be read, the stays lapse within 10 minutes. If the cloud refuses a moved request before answering, it is served on-prem.",
@@ -664,9 +656,9 @@ SECTIONS: tuple[Section, ...] = (
     Section(
         id="security",
         title="Security switches",
-        where="Security → IP Allowlist, Guardrail, DLP",
+        where="Security → IP Allowlist, DLP",
         href="/admin#security",
-        intro="Each can be watched before it refuses anything. The allowlist and the guardrail fail in the direction that keeps the service up; DLP lets the admin choose, scope by scope.",
+        intro="Each can be watched before it refuses anything. The allowlist fails in the direction that keeps the service up; DLP lets the admin choose, scope by scope.",
         entries=(
             Entry(
                 id="ip-allowlist-mode",
@@ -679,19 +671,6 @@ SECTIONS: tuple[Section, ...] = (
                     "Only API requests are checked. The admin pages stay reachable from any address, or a wrong rule could lock out the person who has to fix it.",
                     "Only admins add or end rules; accounts cannot open access for themselves and are not shown their address.",
                     "Rules name usernames and org codes, not account ids, so deleting an account never changes a rule.",
-                ),
-            ),
-            Entry(
-                id="guardrail-action",
-                name="Guardrail action",
-                keys=("[guardrail].enabled", "[guardrail].action"),
-                default="off · monitor",
-                what="Screens the newest user turn of local requests with a guard model. Monitor records the verdict; Block refuses an unsafe request with a 400.",
-                why="Monitor adds no latency (the guard runs beside the request) and shows what Block would refuse before it refuses anything.",
-                tradeoffs=(
-                    "It fails open even in Block: a guard that times out or errors lets the request through. The guard misjudges and goes down; the service should not go down with it.",
-                    "Block waits for the verdict, so every screened request is slower by the guard's answer time.",
-                    "Local traffic only, and never requests moved to the cloud by overflow. The guard's own tokens are not billed.",
                 ),
             ),
             Entry(
@@ -708,7 +687,7 @@ SECTIONS: tuple[Section, ...] = (
                     "Peak overflow asks the cloud scope before it moves a request: one that scope refuses is served on-prem instead of being refused.",
                     "Only the newest turn is judged. A conversation that began on an on-prem model and moves to a cloud one takes its earlier turns with it, unjudged by the cloud scope.",
                 ),
-                decided="The owner chose a general LLM / VLM as the judge, rather than patterns or a fixed guard model, for input and output and for cloud as well as on-prem traffic, with the policy and the rules edited here (2026-12-14).",
+                decided="The owner chose a general LLM / VLM as the judge, rather than patterns or a fixed guard model, for input and output and for cloud as well as on-prem traffic, with the policy and the rules edited here (2026-12-14). It is the only content check: the Qwen3Guard guardrail that screened on-prem prompts before it was removed the same day, and a [guardrail] section left in config.toml is not read.",
             ),
             Entry(
                 id="dlp-judge-request",
@@ -731,14 +710,29 @@ SECTIONS: tuple[Section, ...] = (
                 name="DLP: when the judge gives no verdict",
                 keys=("[dlp].<scope>.on_failure",),
                 default="open",
-                what="Per scope, what Block does when the judge times out, errors or answers something the gateway cannot read. Fail open serves the request unjudged and records the failure; fail closed refuses it with a 503.",
+                what="Per scope, what Block does when the judge times out, errors or answers something the gateway cannot read. Fail open serves the request unjudged and records the failure; fail closed refuses it with a 503. A reply counts only when it is the verdict asked for: the gateway never takes a yes or a no from prose, and it does not ask the judge again.",
                 why="For data that must not leave, an unjudged request is the leak the scope exists to stop; for everything else, a judge that is down should not take the service down with it. Which one a scope is, is the site's call.",
                 tradeoffs=(
                     "Fail closed makes the judge a dependency of that traffic: while it is down or slow, every request of the scope is refused. Status → Outside services shows it.",
                     "Monitor never refuses, so it has nothing to fail closed.",
-                    "The guardrail is not changed by this: it still fails open.",
+                    "A reply that cannot be read is recorded with its cause (cut at Judge max tokens, empty, not the JSON asked for), never with its text, which may repeat what was judged. Try a text on the card shows how such a reply began. Asking again would give the same reply at temperature 0 and double the wait; structured output and thinking off are what keep replies readable.",
                 ),
-                decided="The owner asked for the choice per scope (2026-12-14); the guardrail's fail-open decision of 2026-11-14 stands for the guardrail.",
+                decided="The owner asked for the choice per scope (2026-12-14).",
+            ),
+            Entry(
+                id="dlp-context",
+                name="DLP: how much the judge reads (Max chars, Judge max tokens)",
+                keys=("[dlp].max_chars", "[dlp].max_tokens"),
+                default="12000 characters · 512 tokens",
+                what="One check is one request to the judge: its system prompt (the instructions, the scope's policy, the categories and the reply format), one message holding what is judged, and the images. Max chars (500 to 200,000) is the most text that message carries: longer content keeps its first half and its last half, with a line of dots between, and the middle is not judged. Judge max tokens (64 to 8,192) is the most the judge may answer.",
+                why="A check has to fit the judge model's context and come back in time, whatever a request holds: a pasted file, a tool result of a megabyte, an answer of many pages. What matters is most often at the start (what the turn asks, the top of a file) or at the end (the newest tool result, the command an answer ends with), so those are what is kept.",
+                tradeoffs=(
+                    "The limit is in characters, not tokens: the gateway does not know the judge's tokenizer or its context length. As a rule of thumb a character is a third of a token for mixed text and up to one for Chinese, and an image is a thousand tokens or more. Content the judge's server refuses as too long is no verdict, which the scope's failure handling decides.",
+                    "What is cut from the middle is not judged and the verdict does not say so: a secret in the middle of a long paste passes. Raise Max chars if the judge has the context for it; every check then takes longer.",
+                    "Only the newest turn is sent, never the system prompt or earlier turns, so a long conversation costs no more than a short one.",
+                    "A stream judged as it comes sends everything so far at every check: its checks grow until they reach Max chars and stay there, keeping the answer's start and its newest part.",
+                    "A reply cut at Judge max tokens is read only when its verdict was already written (the reason is what gets cut); cut earlier, for instance inside the thinking of a judge that thinks, it is no verdict. Raise it with thinking on.",
+                ),
             ),
             Entry(
                 id="dlp-streams",
@@ -812,7 +806,7 @@ SECTIONS: tuple[Section, ...] = (
                     "5 minutes behind, and the tab says when the last check was.",
                     "What is asked is a read, nothing more. Keycloak: the realm's public signing keys, the same "
                     "read the token check makes, with no client, no secret, no sign-in and nothing about a user. "
-                    "Langfuse: the project its key pair belongs to. The guard model: the list of models its "
+                    "Langfuse: the project its key pair belongs to. DLP's judge: the list of models its "
                     "server serves. Azure: each endpoint's list of models, with its key. No model is called, so "
                     "nothing is billed, and nothing is written anywhere.",
                     "Not asked: AWS Bedrock (it has no read that costs nothing and needs no further permission) "
@@ -827,7 +821,7 @@ SECTIONS: tuple[Section, ...] = (
                     "prove a deployment or its quota. The scripts and buttons each row names prove those.",
                     "The on-prem servers' lights are this worker's own health check (every 30 seconds), and a "
                     "few rows still show what the worker that drew the page saw itself (its last request to a "
-                    "backend, its last guard call): reload to ask another worker.",
+                    "backend, its last call to DLP's judge): reload to ask another worker.",
                     "Needs attention gets only what is the same on every worker: a service the status check "
                     "found not answering, a job that failed or stopped running, a rollup days behind, a schema "
                     "that does not match the code, mail failing several times in a row, a setting that cannot work.",
@@ -1035,7 +1029,7 @@ SECTIONS: tuple[Section, ...] = (
                 name="Weekly reports",
                 keys=("report_schedules",),
                 default="off",
-                what="Two mails about last week: usage, and the guardrail. Each has its own day, time and recipients.",
+                what="Two mails about last week: usage, and DLP (what the judge found). Each has its own day, time and recipients.",
                 why="Tokens and cost come from the usage record (the bill); latency, errors and verdicts exist only in Langfuse.",
                 tradeoffs=(
                     "A report can only be turned on while Langfuse monitoring is on; a due report waits and goes out once it is back.",

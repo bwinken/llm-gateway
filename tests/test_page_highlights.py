@@ -228,7 +228,7 @@ class TestTabs:
             assert card not in body, card
         for card in ('id="client-rules"', 'id="model-changes"', 'id="client-setup"', 'id="client-installs"'):
             assert panel_of(card) == "clients", card
-        for card in ('id="ip-allowlist"', ">Guardrail</h2>", ">Audit Log</h2>"):
+        for card in ('id="ip-allowlist"', 'id="dlp"', ">Audit Log</h2>"):
             assert panel_of(card) == "security", card
         for card in (
             ">Concurrency Limit</h2>", ">Off-peak hours", ">Default Daily Limit</h2>", ">Cloud Daily Limit</h2>",

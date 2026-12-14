@@ -26,7 +26,7 @@ flowchart TB
     end
     subgraph gws["gateway"]
         direction LR
-        l5("⑤ 認人<br/>個人 key、IP 白名單、上限") --> l6("⑥ 認 project<br/>在核准名單上，而且是成員") --> l7("⑦ 只走地端模型<br/>不送雲端、不溢流") --> l8("⑧ guardrail<br/>審查送給模型的內容")
+        l5("⑤ 認人<br/>個人 key、IP 白名單、上限") --> l6("⑥ 認 project<br/>在核准名單上，而且是成員") --> l7("⑦ 只走地端模型<br/>不送雲端、不溢流") --> l8("⑧ 內容檢查（DLP）<br/>審查送給模型的內容與回覆")
     end
     m("地端模型")
     gl("GitLab<br/>⑨ 經過 review 才進 main")
@@ -61,9 +61,9 @@ flowchart TB
 | 5 | **gateway 認人**：個人 API key、IP 白名單、每日上限、併發上限（[10.1](#101-今天就有的不用改-gateway)） | 沒有帳號、已停用、不在允許位址的請求；一個人的用量失控 | 人 | 今天就有 |
 | 6 | **gateway 認 project**：`X-Project` 必須在核准名單上，而且這個人是那個 project 的成員（[8.2](#82-這個值可以信到什麼程度)） | 從這台 server 來、卻沒帶 project、帶了未核准的 project，或帶了自己不屬於的 project 的請求 | 繞過 wrapper 的人 | **沒做**，已定要做（gateway 階段 3） |
 | 7 | **只走地端模型**：從這台 server 來的請求不送 Azure / AWS，也不溢流到雲端（[8.4](#84-從這台-server-來的請求只走地端模型)） | project 的內容送到公司外面的模型 | 內容的去向 | **沒做**，已定要做。在那之前只能逐一關掉帳號的雲端權限 |
-| 8 | **guardrail**：gateway 用 Qwen3Guard 審查送給模型的內容 | 不當的**指令**（每個請求最新的那一則使用者訊息） | 人打的字 | 今天就有，但**目前只記錄、不擋**；已定之後改成擋 |
+| 8 | **內容檢查（DLP）**：gateway 請一個公司內的裁判模型，依 admin 寫的政策審查送給模型的內容與模型的回覆（2026-12-14 起取代原本的 Qwen3Guard guardrail，後者已移除） | 政策列出的內容：每個請求最新一輪的文字、tool result、圖片，以及回覆的文字與 tool call（例如危險指令、把資料往外傳） | 人打的字、工具讀進來的內容、模型要 client 執行的 tool call | 程式今天就有，但**預設關閉**：要 admin 設定裁判模型並開啟地端的範圍（`input_local` / `output_local`），先 `monitor`（只記錄）；已定之後改成擋 |
 | 9 | **Git 的 review**（[第 11 節](#11-協作用-git-管理專案)） | Claude 改的程式要經過人看過的 MR 才進 main；會影響所有人的檔案要 lead approve | 產出 | 在 GitLab 設定；沒做 |
-| 10 | **紀錄**：gateway 的 `usage_logs`、Langfuse、異常掃描（[第 9 節](#9-多人同時使用對話的可見性與分享)） | 不擋，但事後查得到：誰、何時、哪個模型、多少 token、guardrail 的判定 | 人 | 今天就有，只到人；到 project 要階段 1 |
+| 10 | **紀錄**：gateway 的 `usage_logs`、Langfuse、異常掃描（[第 9 節](#9-多人同時使用對話的可見性與分享)） | 不擋，但事後查得到：誰、何時、哪個模型、多少 token、DLP 的判定 | 人 | 今天就有，只到人；到 project 要階段 1 |
 | 11 | **資源上限與閒置回收**（[第 12 節](#12-資源配置與-session-管理)） | 一個人把整台機器拖垮 | 人 | 設計完成，沒在實機套用過 |
 
 **擔心的事，對到哪幾層：**
@@ -82,7 +82,7 @@ flowchart TB
 
 **還沒蓋到的、要知道的**（第 14 節有對應的未決問題）：
 
-- **guardrail 管的是指令，不是操作。** 它看的是送給模型的文字，不看 Claude 接下來用工具做了什麼；「擋不當操作」靠的是第 4 層。它今天的動作是 `monitor`（記錄判定，不拒絕），已定之後改成 `block`；那是整個 gateway 的設定，改了會影響所有地端流量。改成 `block` 之後，審查逾時或出錯時仍然放行（刻意的：guardrail 壞掉不能讓所有人停工）。它只審查由地端模型處理的請求，所以第 7 層做好之後，這台 server 的請求才全部在它的範圍內。
+- **內容檢查（DLP）看的是文字，不是操作的結果。** 它看的是送給模型的內容，以及模型的回覆與它要 client 執行的 tool call（開啟輸出範圍時）；它看不到 Claude 用工具實際做了什麼，所以「擋不當操作」主要還是靠第 4 層。它預設關閉；開啟後建議先 `monitor`（記錄判定，不拒絕），已定之後改成 `block`：那是整個 gateway 的設定，改了會影響所有落在那個範圍的流量。改成 `block` 之後，裁判逾時、出錯或回覆讀不懂時怎麼辦由各範圍的 `on_failure` 決定，預設仍然放行（刻意的：裁判模型壞掉不能讓所有人停工）。地端與雲端是分開的範圍，所以第 7 層做好之後，這台 server 的請求才全部落在地端範圍（`input_local` / `output_local`）的政策下。原本這一層是 Qwen3Guard guardrail（固定的安全政策、只看使用者最新一則訊息、只看地端），已於 2026-12-14 移除。
 - **第 6、7 層都還沒做。** 在那之前：`X-Project` 送了沒有作用；有雲端權限的人從這台 server 選雲端模型、或帳號在尖峰時被溢流，內容還是會送出去。上線前若 gateway 還沒跟上，要先逐一關掉這些帳號的 Azure、AWS 與 Overflow（那會連他們在別處的使用一起關）。
 - **成員名單會有兩份**：server 上的 Unix group（決定讀不讀得到檔案）與 gateway 上 project 的成員（決定請求放不放行）。要定哪一邊是來源、另一邊怎麼跟上（8.2）。
 - **個人加的 plugin、MCP、hook 是在自己帳號底下執行的程式。** 開放個人自己加（5.5）的同時，來源要不要限制還沒定。
@@ -199,7 +199,7 @@ flowchart LR
 1. Claude Code 的狀態（對話紀錄、`.claude.json`、記憶、plans、shell snapshot、暫存檔）存在 project 目錄底下，不在 `$HOME`。
 2. 多人同時在同一個 project 工作不互相干擾，也看不到彼此的對話，除非明確分享。
 3. 一個人參與多個 project 時，任何時候都清楚自己在哪一個。
-4. gateway 看得出每個請求屬於哪個 project，用來看費用與 guardrail 判定落在哪裡。
+4. gateway 看得出每個請求屬於哪個 project，用來看費用與 DLP 判定落在哪裡。
 5. Claude Code 不去碰所屬 project 以外的內容。
 
 **非目標**
@@ -232,7 +232,7 @@ flowchart LR
 | D15 | project 這一層的 `.claude/` 只有 root 與 lead 能寫；底下每個人的子目錄歸本人，可以自己加 skill、plugin | 已定（2026-12-07） | `.claude/` 裡的指示會進到全 project 每個人的 session（[4.4](#44-project-這一層的-claude誰能寫)）；個人的目錄只影響自己 |
 | D16 | Claude 在 project 以外：可讀、不可寫；放金鑰的路徑連讀都不行 | 已定（2026-12-07） | 讀不到系統的標頭檔、工具、`reference/` 就沒辦法工作；寫到 project 以外沒有正當需要（[7.2](#72-project-以外可讀不可寫)） |
 | D17 | 內容全走地端：從這台 server 來的請求只由地端模型處理，不送 Azure / AWS，不溢流到雲端 | 已定（2026-12-07） | 這台 server 連不到外面，但 gateway 連得到；要由 gateway 依來源位址擋（[8.4](#84-從這台-server-來的請求只走地端模型)） |
-| D18 | guardrail 之後改成擋（`block`） | 已定方向（2026-12-07）；時間未定 | 今天是 `monitor`，只記錄。它是整個 gateway 的設定，不是這台 server 專屬的 |
+| D18 | 內容檢查之後改成擋（`block`） | 已定方向（2026-12-07）；時間未定 | 當時指 Qwen3Guard guardrail（`monitor`，只記錄）；它已於 2026-12-14 移除，現在指 DLP 的地端範圍，預設關閉，要先開啟並以 `monitor` 累積判定。它是整個 gateway 的設定，不是這台 server 專屬的 |
 
 ## 4. 目錄階層：什麼東西放在哪裡
 
@@ -773,7 +773,7 @@ gateway 已經有現成的機制可以零改動地做到 project 歸戶：每個
 
 隨之而來的：
 
-- 這台 server 的每個請求都在 guardrail 的審查範圍內（guardrail 只看地端流量）。
+- 這台 server 的每個請求都落在 DLP 地端範圍（`input_local` / `output_local`）的政策下，不會有一部分走雲端範圍。
 - 能用的就是地端有的模型，Claude Code 在這台 server 上的表現取決於它們。managed settings 的預設模型要填地端的 alias（5.3）。
 - 尖峰時沒有雲端可以分流：這台 server 的人和其他人一起排地端的隊。
 - 併發上限算在 local 那一池。
@@ -822,7 +822,7 @@ sequenceDiagram
     rect rgba(128, 128, 128, 0.12)
     Note over S,G: 查看與稽核
     Le->>S: 唯讀 .claude/users/alice/projects/…<br/>（看得到，但這份檔案 alice 可以刪改）
-    Le->>G: 以 gateway 的紀錄為準：<br/>誰、何時、哪個模型、多少 token、guardrail 判定<br/>（之後：哪個 project）
+    Le->>G: 以 gateway 的紀錄為準：<br/>誰、何時、哪個模型、多少 token、DLP 判定<br/>（之後：哪個 project）
     Note over S,G: 兩邊用 session id 對起來
     end
 ```
@@ -840,7 +840,7 @@ sequenceDiagram
 | API key → 帳號；每日上限、雲端上限、併發上限 | 認人與限額照常，按人算、跨 project 合計 |
 | IP 白名單（位址 × 帳號或部門 × 期間） | 可以規定這台 server 的位址放行哪些人 |
 | client rules（`CC001` ~ `CC005`）與每個帳號的 Claude Code 版本 | 照常偵測；但修正方式不同，見 10.3 |
-| 每個請求一筆 Langfuse 紀錄：帳號、client、guardrail 判定 | guardrail 判定看得到是誰，看不到是哪個 project |
+| 每個請求一筆 Langfuse 紀錄：帳號、client、DLP 判定（DLP 開啟時） | DLP 判定看得到是誰，看不到是哪個 project |
 | `GET /v1/models` | Claude Code 的 `/model` 清單 |
 | `GET /v1/settings` | managed settings 裡模型相關的值可以從這裡取 |
 | `GET /v1/me` | 可以做成 `cc status` 顯示今天花了多少 |
@@ -883,14 +883,14 @@ apiKeyHelper 要回答三件事，目前都還沒定：
 | 階段 | gateway 做什麼 | 得到什麼 | 規模 |
 |---|---|---|---|
 | 0 | 不改 | server 端可以先上線；歸戶仍然只到人 | – |
-| 1 | 讀 `X-Project`（限制成短代號），送到 Langfuse 當 tag（`project:<code>`）；同時把 `x-claude-code-session-id` 當成 session id | 在 Langfuse 依 project 篩選請求與 guardrail 判定；session 對得起來 | 小，只動觀測，不碰計費 |
+| 1 | 讀 `X-Project`（限制成短代號），送到 Langfuse 當 tag（`project:<code>`）；同時把 `x-claude-code-session-id` 當成 session id | 在 Langfuse 依 project 篩選請求與 DLP 判定；session 對得起來 | 小，只動觀測，不碰計費 |
 | 2 | `usage_logs` 與 `usage_daily` 加 project 維度；admin 報表與匯出依 project | 每個 project 的 token 與費用，數字和帳一致 | 中：migration、rollup 的鍵、報表 |
 | 3 | 登記這台 server 的位址、核准的 project 與各自的成員。從那裡來的請求：必須帶 `X-Project`、值在核准名單上、帳號是成員，否則 403（D14）；只走地端模型（D17） | 繞過 wrapper 沒有意義；標籤不會是亂填的，也填不了別人的；內容不送到雲端 | 中：project 與成員的登記、管理頁、分派與模型清單 |
 | 4 | project 的預算、綁定 project 的憑證 | project 預算；project 不再是 client 說的 | 大；牽涉「模型 API 只收 key」 |
 
 階段 3 不依賴階段 2：它只需要讀 header（階段 1）和一份登記，可以排在用量報表之前。其中「只走地端」連 header 都不需要，只要登記位址，可以最先做，而且應該在 server 正式開放之前做好（8.4）。核准名單上線的那一刻，這台 server 上所有不經 wrapper 的用法都會被拒絕，所以要在 server 端的 wrapper 穩定之後才開。
 
-階段 1 之所以要先做：guardrail 的判定只存在 Langfuse，而 Langfuse 是抽樣的、不是帳。「違規落在哪個 project」屬於階段 1；「費用歸到 project」一定要到階段 2，不能用 Langfuse 的數字代替。
+階段 1 之所以要先做：DLP 的判定只存在 Langfuse，而 Langfuse 是抽樣的、不是帳。「違規落在哪個 project」屬於階段 1；「費用歸到 project」一定要到階段 2，不能用 Langfuse 的數字代替。
 
 client rule 的違規（`CC001` 等）是按帳號記錄、每小時至多一次，沒有 project；要依 project 看它需要另外設計，不在上面的階段裡。
 
@@ -1282,7 +1282,7 @@ flowchart TD
 階段 3 的通過條件：
 
 - **核准名單與成員**：8.2 那張表的四種情況各如所列，三種 403 的訊息分得出來；從其他位址來的請求，帶不帶 header 都和今天一樣；把人加進、移出 project 之後各 worker 多久跟上；帳號端點不受影響。
-- **只走地端**：8.4 那張表的四種請求各如所列；有雲端權限的帳號從別的位址來仍然用得到雲端；被溢流的帳號從這台 server 來的請求留在地端，而且算在 local 的併發池；這些請求都經過 guardrail。
+- **只走地端**：8.4 那張表的四種請求各如所列；有雲端權限的帳號從別的位址來仍然用得到雲端；被溢流的帳號從這台 server 來的請求留在地端，而且算在 local 的併發池；這些請求都經過 DLP 的地端範圍（開啟時）。
 
 ## 14. ⚠ 牽動規則與未決問題
 
@@ -1305,7 +1305,7 @@ flowchart TD
 1. project 的成員誰是來源：gateway 的名單、server 上的 Unix group，還是 Keycloak 的 group（8.2）？由誰維護：gateway 管理者、lead，還是 server 管理者？
 2. 核准名單讀不到時，從這台 server 來的請求放行還是拒絕？
 3. project 在 gateway 除了核准名單與成員之外還要做到哪裡：報表（階段 2）、預算（階段 4）？
-4. guardrail 什麼時候改成 `block`（D18）？它是整個 gateway 的設定，改之前要看過 `monitor` 累積的判定有多少誤判。
+4. 內容檢查（DLP 的地端範圍）什麼時候開啟、什麼時候改成 `block`（D18）？它是整個 gateway 的設定，改之前要看過 `monitor` 累積的判定有多少誤判。
 5. 從這台 server 指定雲端模型時，是照現有做法改由地端處理（8.4 的寫法），還是直接拒絕讓使用者知道？
 6. 同時屬於多個 project 的人要不要硬隔離（bubblewrap）？取決於 project 之間有沒有保密需求。
 7. 個人自己加的 plugin、MCP、hook 鎖到什麼程度（5.3、5.5）：只限內部的 marketplace？MCP 只能用核准的？

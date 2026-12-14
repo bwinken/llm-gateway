@@ -23,7 +23,6 @@ from app.core.config import (
     get_default_daily_limit,
     DLP_SCOPES,
     get_dlp_settings,
-    get_guardrail_settings,
     get_ip_allowlist_settings,
 )
 from app.core.logger import logger
@@ -94,14 +93,13 @@ def _overflow() -> dict[str, str]:
 
 
 def _other() -> dict[str, str]:
-    guard = get_guardrail_settings()
     judge = get_dlp_settings()
     return {
         "ip-allowlist-mode": get_ip_allowlist_settings()["mode"],
-        "guardrail-action": f"{'on' if guard.get('enabled') else 'off'} · {guard.get('action', 'monitor')}",
         "dlp": ("off" if not judge.get("active") else " · ".join(
             f"{scope} {judge[scope]['mode']}" for scope in DLP_SCOPES)),
         "dlp-on-failure": " · ".join(f"{scope} {judge[scope]['on_failure']}" for scope in DLP_SCOPES),
+        "dlp-context": f"{judge['max_chars']} characters · {judge['max_tokens']} tokens",
         "dlp-streams": " · ".join(
             f"{scope} {judge[scope]['stream']}" + (
                 f" every {judge[scope]['stream_every']}" if judge[scope]["stream"] == "live" else "")

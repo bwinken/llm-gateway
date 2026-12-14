@@ -1,6 +1,6 @@
 # 功能盤點清單
 
-範圍：計費與 chargeback、guardrails、prompt injection 防護、內容過濾、PII 偵測遮罩、稽核與風險文件。每一列是一項能力，標出現在有沒有。標記說明見 [README](README.md)。
+範圍：計費與 chargeback、內容檢查（DLP）、prompt injection 防護、內容過濾、PII 偵測遮罩、稽核與風險文件。每一列是一項能力，標出現在有沒有。標記說明見 [README](README.md)。
 
 ## 1. 用量計費與 chargeback
 
@@ -31,39 +31,40 @@
 | 整體月預算的追蹤（本部門的總預算用了多少） | ⬜ | 看得到本月總額，沒有預算線與告警 | 併入 BIL-6；預算在本部門，這一項現在就有用 |
 | 新台幣換算 | ⬜ | 全部 USD | BIL-7 |
 
-## 2. Guardrails 與內容過濾
+## 2. 內容檢查（DLP）與內容過濾
 
-現況：地端 Qwen3Guard 已開啟，monitor 模式。
+現況：內容檢查只有 DLP 一套：由一般的 LLM / VLM 當裁判，依 admin 寫的政策判斷請求送出的內容與模型的回覆。程式已完成，預設關閉，要由 admin 設定裁判模型並開啟各範圍。原本篩檢地端 prompt 的 Qwen3Guard guardrail 已於 2026-12-14 移除（owner 決定）；它固定的安全類別（暴力、Jailbreak 等）不在 DLP 內建的五個類別裡，需要的話由 admin 在卡片上加類別與政策。
 
 | 能力 | 狀態 | 現況 / 證據 | 待辦 |
 |---|---|---|---|
-| 地端流量的 prompt 安全篩檢 | ✅ | Qwen3Guard-Gen，使用者最新一輪的文字 | |
-| monitor 模式（不增加延遲） | ✅ | 背景執行 | |
-| block 模式 | ✅ | 功能有（回 400），目前沒開 | GRD-7 |
-| 依類別設定 block / flag / ignore | ✅ | `category_rules` | |
+| 地端流量的 prompt 檢查 | 🟡 | DLP 的 `input_local` 範圍：使用者最新一輪的文字、tool result、圖片（裁判是 VLM 時）。政策是 admin 寫的，預設關閉。Qwen3Guard 固定的安全類別已隨它移除 | 開啟 DLP；需要安全類別（暴力、jailbreak）時自行加類別 |
+| 雲端流量的內容過濾 | 🟡 | DLP 的 `input_cloud` / `output_cloud` 範圍（預設關閉） | 開啟 DLP；GRD-3（供應商原生過濾並記錄結果） |
+| monitor 模式（不增加延遲） | ✅ | 各範圍的 `monitor`：裁判在背景執行，只記錄 | |
+| block 模式 | ✅ | 各範圍的 `block`（輸入回 400；回覆以 400 取代，串流則截斷） | GRD-7 |
+| 依類別設定 block / flag / ignore | ✅ | `[dlp.categories.<name>]`，各範圍各一個規則，最多 24 個類別 | |
 | 依帳號、endpoint 設定範圍與豁免 | ✅ | `apply_to`、`exempt_users`、`endpoints` | |
-| 判定紀錄與每週報告 | ✅ | Langfuse 分數；guardrail 週報（類別、每日數量、要注意的帳號） | |
-| Admin 測試連線 | ✅ | *Guardrail* 卡片 | |
-| 雲端流量的內容過濾 | 🟡 | 刻意不用 Qwen3Guard 篩雲端。DLP 的 `input_cloud` / `output_cloud` 範圍由一般的 LLM / VLM 依 admin 的政策判斷（程式已完成，預設關閉） | 開啟 DLP；GRD-3（供應商原生過濾並記錄結果） |
-| 圖片、檔案內容的篩檢 | 🟡 | Guardrail 只看文字。DLP 的裁判是 VLM 時會看最新一輪的圖片（使用者貼的與 tool result 裡的，最多 `max_images` 張，預設 4；沒給裁判看的張數記在判定上）與 tool result；檔案附件（PDF 等）不看 | 開啟 DLP |
-| 歷史訊息、system prompt 的篩檢 | ➖ | 刻意只看最新一輪（舊的當時已經看過） | |
-| 輸出內容檢查 | 🟡 | DLP 的 `output_cloud` / `output_local` 範圍：回覆文字與 tool call（資料外傳、危險指令）；streaming 預設邊送邊判定（每 N 個 chunk 把累積的內容送給裁判，違規就截斷），也可選結束後判定或整段扣住（程式已完成，預設關閉） | 開啟 DLP（GRD-5） |
-| 公司自訂政策（關鍵字、主題） | 🟡 | Qwen3Guard 的政策是固定的。DLP 的政策文字與類別由 admin 在卡片上寫（各範圍一份）；沒有關鍵字 / regex 清單 | 開啟 DLP；GRD-6 |
+| 判定紀錄與每週報告 | ✅ | Langfuse 分數（`dlp_input` / `dlp_output` / `dlp_verdict` / `dlp_action` / `dlp_category`）；被拒絕的輸入與被截斷的串流各留一筆零費用的 generation；DLP 週報（各範圍的檢查數與違規數、類別、每日數量、要注意的帳號）；每小時異常掃描的 `dlp_violations` | |
+| Admin 試跑 | ✅ | *DLP* 卡片的 *Try a text*（文字，裁判是 VLM 時可附一張圖）；裁判的回覆讀不懂時會顯示原因與回覆的開頭 | |
+| 圖片、檔案內容的檢查 | 🟡 | 裁判是 VLM 時會看最新一輪的圖片（使用者貼的與 tool result 裡的，最多 `max_images` 張，預設 4；沒給裁判看的張數記在判定上）與 tool result；檔案附件（PDF 等）不看 | 開啟 DLP |
+| 歷史訊息、system prompt 的檢查 | ➖ | 刻意只看最新一輪（舊的當時已經看過） | |
+| 很長的內容 | 🟡 | 一次檢查最多送 `max_chars` 個字元（預設 12000，可調 500 – 200,000）：超過時留前半與後半，中間不判斷，判定上不會註明 | 視裁判模型的 context 調整 |
+| 輸出內容檢查 | 🟡 | DLP 的 `output_cloud` / `output_local` 範圍：回覆文字與 tool call（資料外傳、危險指令）；streaming 預設邊送邊判定（每 N 個 chunk 把累積的內容送給裁判，違規就截斷），也可選結束後判定或整段扣住（預設關閉） | 開啟 DLP（GRD-5） |
+| 公司自訂政策（關鍵字、主題） | 🟡 | 政策文字與類別由 admin 在卡片上寫（各範圍一份）；沒有關鍵字 / regex 清單 | 開啟 DLP；GRD-6 |
 | 誤判申訴 | ⬜ | | GRD-7、CMP-11 |
-| Guard 模型不可用時的處置 | ✅ | fail-open（已決定維持，風險接受） | AUD-3 |
-| Guard 模型的備援 | ⬜ | 單一位址 | HA-11 階段 |
-| 換用其他 guard 模型 | 🟡 | 要改寫 `build_guard_request` / `parse_qwen3guard` | 未排 |
+| 裁判模型不可用或回覆讀不懂時的處置 | ✅ | 各範圍自己選：`on_failure = open`（預設，照常放行並記錄）或 `closed`（回 503）。回覆讀不懂（`parse_error`）視同沒有判定，不從文字猜結果，也不重問；紀錄的是原因，不是回覆內容 | AUD-3（寫明各範圍的選擇） |
+| 裁判模型的備援 | ⬜ | 單一位址 | HA-11 階段 |
+| 換用其他裁判模型 | ✅ | 任何 OpenAI 相容的 chat 模型：在卡片上改 base URL 與模型名稱即可；不認得 `response_format` / `enable_thinking` 的伺服器會自動改用不帶這兩個欄位的請求 | |
 
 ## 3. Prompt injection 防護
 
 | 能力 | 狀態 | 現況 / 證據 | 待辦 |
 |---|---|---|---|
-| 直接攻擊（jailbreak）偵測 | 🟡 | Qwen3Guard 的 Jailbreak 類別；地端、monitor | GRD-3、GRD-7 |
-| 間接注入偵測（tool result、網頁、檔案） | ⬜ | tool result 一律略過 | GRD-4（已決定：先靠 client 端） |
+| 直接攻擊（jailbreak）偵測 | ⬜ | 原本靠 Qwen3Guard 的 Jailbreak 類別，已隨 guardrail 移除。DLP 沒有內建這個類別；admin 可以在 DLP 卡片加一個類別與政策，由裁判模型判斷 | GRD-3、GRD-7；決定要不要加類別 |
+| 間接注入偵測（tool result、網頁、檔案） | ⬜ | DLP 的輸入範圍會讀 tool result，但內建類別看的是資料外洩，不是注入；可以自行加類別 | GRD-4（已決定：先靠 client 端） |
 | 專用的注入分類模型 | ⬜ | | GRD-4 |
 | system 訊息的完整性 | ✅ | 中途的 system 訊息不會被提升 | |
 | Client 端安全設定的檢查與提醒 | 🟡 | client rules：CC001（auto mode）、CC003（版本過舊）等，含修正用的設定 patch | 視需要加新的 check |
-| 重複攻擊的帳號識別 | ✅ | guardrail 週報：≥ 2 次 jailbreak 會列出 | CMP-5（接到事件流程） |
+| 重複違規的帳號識別 | ✅ | DLP 週報列出要注意的帳號（一週 ≥ 5 個違規請求、≥ 3 個被拒絕或截斷、≥ 3 個與雲端有關，或違規占其請求 ≥ 20 %）；每小時異常掃描的 `dlp_violations`（一天 ≥ 3 個違規請求或 ≥ 2 個被拒絕）。只在 DLP 開啟時有資料 | CMP-5（接到事件流程） |
 
 ## 4. PII 與機密的偵測、遮罩
 
@@ -75,7 +76,6 @@
 | Langfuse 預設不存 prompt | ✅ | `LANGFUSE_CAPTURE_IO` 預設關 | |
 | Admin 頁面遮罩 API key | ✅ | `mask_api_key` | |
 | 稽核紀錄遮蔽機密欄位 | ✅ | `audit.redact` | |
-| PII 類別的判定（粗略） | 🟡 | Qwen3Guard 會回報 PII 類別；地端、最新一輪、只判定 | GRD-1 |
 | PII 偵測（身分證字號、統編、手機、email、信用卡、姓名、地址） | 🟡 | 不是規則：由 DLP 的裁判模型判斷（`personal_data` 類別），可以只對雲端（程式已完成，預設關閉） | 開啟 DLP，先 monitor（GRD-1） |
 | 送出前遮罩（mask） | ⬜ | DLP 只有 `flag` / `block` | GRD-1 |
 | 送出前阻擋（block） | 🟡 | DLP 各範圍的 `block` 模式（400）；裁判沒回應時可選放行或拒絕（503）（程式已完成，預設關閉） | 開啟 DLP |
@@ -83,7 +83,7 @@
 | 機密偵測（API key、密碼、私鑰、連線字串） | 🟡 | DLP 的 `credentials` 類別，由裁判模型判斷（程式已完成，預設關閉） | 開啟 DLP，先 monitor（GRD-2） |
 | tool result 裡的機密（讀到 `.env`） | 🟡 | DLP 的輸入範圍預設也判斷 tool result（程式已完成，預設關閉） | 開啟 DLP（GRD-2） |
 | Langfuse 存 prompt 時的遮罩 | ⬜ | | GRD-1 |
-| 偵測結果的報表 | 🟡 | DLP 的判定在 Langfuse（`dlp_input` / `dlp_output` / `dlp_action` / `dlp_category` score 與 tag）；還沒有週報 | GRD-1（併入 guardrail 週報） |
+| 偵測結果的報表 | ✅ | DLP 的判定在 Langfuse（`dlp_input` / `dlp_output` / `dlp_verdict` / `dlp_action` / `dlp_category` score 與 tag）；每週的 DLP 報表依範圍、類別、帳號統計 | |
 | 依資料分級決定可以送哪個模型 | ⬜ | gateway 不知道資料等級；只能依帳號開關雲端權限 | 研究項目，需要公司的分級規定 |
 
 ## 5. 稽核與風險文件

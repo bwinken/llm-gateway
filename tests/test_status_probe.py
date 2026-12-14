@@ -19,8 +19,10 @@ import pytest
 from app.core import keycloak
 from app.models.schema import ScheduledJob, StatusProbe
 from app.services import langfuse_reader, scheduler, status_probe
+from tests.conftest import dlp_settings
 
-_GUARD = {"enabled": True, "active": True, "base_url": "http://guard:8000/v1", "model": "guard-4b", "api_key": "gk-secret"}
+_JUDGE = dlp_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-4b", api_key="jk-secret",
+                      input_cloud={"mode": "monitor", "policy": "No customer data."})
 _AZURE = {
     "gpt": {"type": "llm", "endpoint": "https://a.openai.azure.com", "api_key": "azure-key-1"},
     "gpt-mini": {"type": "llm", "endpoint": "https://a.openai.azure.com/openai", "api_key": "azure-key-1"},
@@ -39,7 +41,7 @@ def _nothing_configured(monkeypatch):
     monkeypatch.setattr(status_probe, "RETRY_AFTER_S", 0.0)
     with (
         patch.object(status_probe.config, "get_azure_models_snapshot", return_value={}),
-        patch.object(status_probe.config, "get_guardrail_settings", return_value={"active": False}),
+        patch.object(status_probe.config, "get_dlp_settings", return_value=dlp_settings()),
     ):
         yield
 
@@ -84,9 +86,13 @@ class TestTargets:
         _langfuse(monkeypatch)
         assert list(status_probe.targets()) == ["langfuse"]
 
-    def test_the_guard_model_when_the_guardrail_is_active(self):
-        with patch.object(status_probe.config, "get_guardrail_settings", return_value=_GUARD):
-            assert list(status_probe.targets()) == ["guardrail"]
+    def test_the_judge_model_while_dlp_judges_something(self):
+        with patch.object(status_probe.config, "get_dlp_settings", return_value=_JUDGE):
+            assert list(status_probe.targets()) == ["dlp"]
+        # Switched on with every scope Off, it judges nothing: its server is not asked.
+        idle = dlp_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-4b")
+        with patch.object(status_probe.config, "get_dlp_settings", return_value=idle):
+            assert status_probe.targets() == {}
 
     def test_an_azure_endpoint_once_however_many_models_share_it(self):
         with patch.object(status_probe.config, "get_azure_models_snapshot", return_value=_AZURE):
@@ -107,7 +113,7 @@ class TestTargets:
 
     def test_a_setting_that_cannot_be_read_costs_its_check_only(self, monkeypatch):
         _langfuse(monkeypatch)
-        with patch.object(status_probe.config, "get_guardrail_settings", side_effect=RuntimeError("boom")):
+        with patch.object(status_probe.config, "get_dlp_settings", side_effect=RuntimeError("boom")):
             assert list(status_probe.targets()) == ["langfuse"]
 
 
@@ -231,28 +237,28 @@ class TestAnswer:
             ok, line = status_probe._keycloak()
         assert ok is False and "HTTP 503" in line and "internal.example" not in line
 
-    def test_the_guard_server_is_asked_for_its_models(self):
+    def test_the_judge_server_is_asked_for_its_models(self):
         calls = []
 
         def handler(request):
             calls.append(request)
-            return httpx.Response(200, json={"data": [{"id": "guard-4b"}, {"id": "other"}]})
+            return httpx.Response(200, json={"data": [{"id": "judge-4b"}, {"id": "other"}]})
 
         with patch.object(status_probe, "_http", _answers(handler)):
-            assert status_probe._guardrail(_GUARD) == (True, "answered, and serves the guard model")
-        assert len(calls) == 1 and calls[0].method == "GET" and str(calls[0].url) == "http://guard:8000/v1/models"
-        assert calls[0].headers["authorization"] == "Bearer gk-secret"
+            assert status_probe._dlp_judge(_JUDGE) == (True, "answered, and serves the judge model")
+        assert len(calls) == 1 and calls[0].method == "GET" and str(calls[0].url) == "http://judge:8000/v1/models"
+        assert calls[0].headers["authorization"] == "Bearer jk-secret"
 
-    def test_a_guard_server_without_the_model_is_not_working(self):
+    def test_a_judge_server_without_the_model_is_not_working(self):
         with patch.object(status_probe, "_http", _answers(lambda r: httpx.Response(200, json={"data": [{"id": "something-else"}]}))):
-            ok, line = status_probe._guardrail(_GUARD)
+            ok, line = status_probe._dlp_judge(_JUDGE)
         assert ok is False and "not among the models it serves" in line
 
-    def test_a_guard_answer_that_lists_nothing_is_still_an_answer(self):
+    def test_a_judge_answer_that_lists_nothing_is_still_an_answer(self):
         with patch.object(status_probe, "_http", _answers(lambda r: httpx.Response(200, text="ok"))):
-            assert status_probe._guardrail(_GUARD) == (True, "answered")
+            assert status_probe._dlp_judge(_JUDGE) == (True, "answered")
         with patch.object(status_probe, "_http", _answers(lambda r: httpx.Response(401, json={}))):
-            assert status_probe._guardrail(_GUARD)[0] is False
+            assert status_probe._dlp_judge(_JUDGE)[0] is False
 
     def test_azure_is_asked_for_its_model_list_through_azures_own_proxy(self, monkeypatch):
         monkeypatch.setenv("AZURE_HTTP_PROXY", "http://proxy.example.com:3128")
@@ -335,7 +341,7 @@ class TestRun:
         assert rows["keycloak"].since == first["keycloak"][2] and rows["langfuse"].since > first["langfuse"][2]
 
     def test_a_service_no_longer_configured_has_no_row(self, db_session):
-        with _targets(keycloak=lambda: (True, "ok"), guardrail=lambda: (False, "HTTP 500")):
+        with _targets(keycloak=lambda: (True, "ok"), dlp=lambda: (False, "HTTP 500")):
             status_probe.run(db_session)
         with _targets(keycloak=lambda: (True, "ok")):
             status_probe.run(db_session)
@@ -382,13 +388,13 @@ class TestRun:
 
         with (
             patch.object(status_probe.config, "get_azure_models_snapshot", return_value=_AZURE),
-            patch.object(status_probe.config, "get_guardrail_settings", return_value=_GUARD),
+            patch.object(status_probe.config, "get_dlp_settings", return_value=_JUDGE),
             patch.object(status_probe, "_http", _answers(refuse)),
             patch.object(langfuse_reader, "reachable", return_value=(False, "the key pair was refused (HTTP 401)")),
         ):
             summary = status_probe.run(db_session)
         kept = json.dumps([[row.name, row.detail] for row in db_session.exec(_all()).all()]) + summary
-        for secret in ("azure-key-1", "azure-key-2", "gk-secret", "sk-lf-very-secret", "invalid key"):
+        for secret in ("azure-key-1", "azure-key-2", "jk-secret", "sk-lf-very-secret", "invalid key"):
             assert secret not in kept
         assert all(not row.ok for row in db_session.exec(_all()).all())
 

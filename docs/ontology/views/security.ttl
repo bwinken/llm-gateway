@@ -87,14 +87,14 @@ gw:q.security.anomalies a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:AnomalyFinding , gw:AnomalyRule ;
     gw:answeredAt "GET /admin/api/anomalies" , "POST /admin/api/anomalies/{event_id}/ack" .
 
-gw:q.security.guardrail a owl:NamedIndividual , gw:Concern ;
+gw:q.security.screening a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "What does the content screening catch, and who is repeatedly flagged?"@en ,
         "內容審查抓到什麼？誰一再被標記？"@zh-TW ;
-    gw:involves gw:GuardrailVerdict , gw:AnomalyFinding ;
-    gw:answeredAt "POST /admin/guardrail" , "GET /admin/reports/{name}/preview" ;
-    gw:caution "On-prem traffic only, and it lets a request through when it fails."@en ,
-        "只審地端流量；審查本身出錯時會放行。"@zh-TW .
+    gw:involves gw:DlpVerdict , gw:AnomalyFinding , gw:WeeklyReport ;
+    gw:answeredAt "GET /admin/reports/{name}/preview" , "GET /admin/api/anomalies" ;
+    gw:caution "The verdicts are DLP's and are kept in Langfuse only: the weekly DLP report counts them per scope, category and account, and the hourly scan's dlp_violations rule names an account with repeated violations in a day. Counts only, never the judged text; nothing is counted while DLP is off."@en ,
+        "判定是 DLP 的，只存在 Langfuse：每週的 DLP 報告依範圍、類別、帳號統計，每小時掃描的 dlp_violations 規則會點出一天內多次違規的帳號。只有數量，沒有被判斷的文字；DLP 關閉時沒有任何統計。"@zh-TW .
 
 gw:q.security.dlp a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;

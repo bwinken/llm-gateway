@@ -1,10 +1,11 @@
 """DLP (data loss prevention): a general LLM or VLM judges what is sent to a
 model and what the model answers, against a policy the admin writes.
 
-Beside the guardrail (``guardrail.py``: Qwen3Guard-Gen's fixed safety policy,
-local prompts only), not in its place. The judge here is any model behind an
-OpenAI chat endpoint: it is given the admin's instructions, the policy of the
-scope and the content, and answers one JSON object that ``parse_reply`` reads::
+The judge is any model behind an OpenAI chat endpoint, never a fixed guard
+model with a policy of its own (the Qwen3Guard-Gen guardrail this replaced
+was one, and is gone): it is given the admin's instructions, the policy of
+the scope and the content, and answers one JSON object that ``parse_reply``
+reads::
 
     {"violation": true, "categories": ["credentials"], "reason": "..."}
 
@@ -74,7 +75,7 @@ from starlette.responses import StreamingResponse
 
 from app.core.config import DLP_DEFAULT_MAX_IMAGES, DLP_DEFAULT_STREAM_EVERY, DLP_SCOPES, get_dlp_settings
 from app.core.logger import logger
-from app.core.server_state import get_guardrail_client
+from app.core.server_state import get_judge_client
 from app.models.schema import User
 from app.services.observability import (
     GenerationRecord,
@@ -170,6 +171,9 @@ class Verdict:
     images: int | None = None           # images the judge was shown
     images_unjudged: int | None = None  # images of the turn it was not shown
     checks: int | None = None           # judge calls, for a stream judged as it came
+    # The start of a reply that could not be read, for the admin's own *Try a
+    # text* only: it may repeat what was judged, so it is never in ``as_meta``.
+    reply: str | None = None
 
     def as_meta(self, settings: dict[str, Any]) -> dict[str, Any]:
         """The verdict as it goes to Langfuse. The judge's reason may repeat
@@ -370,6 +374,11 @@ def build_request(
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+# The start of the reply the judge is asked for, up to the end of its
+# categories: enough of a verdict when the rest (the reason) was cut off.
+_VERDICT_START_RE = re.compile(
+    r'\{\s*"violation"\s*:\s*(true|false)\s*,\s*"categories"\s*:\s*(\[[^\[\]{}]*\])', re.IGNORECASE,
+)
 _TRUE = frozenset({"true", "yes", "1"})
 _FALSE = frozenset({"false", "no", "0"})
 
@@ -388,17 +397,40 @@ def _first_object(text: str) -> dict[str, Any]:
     raise JudgeParseError("no JSON object with 'violation'")
 
 
+def _verdict_start(text: str) -> dict[str, Any] | None:
+    """The verdict of a reply whose object never closes (cut at
+    ``max_tokens``, or a reason that broke the JSON): read only when the
+    reply starts the object as asked, with ``violation`` and then a whole
+    ``categories`` list. Nothing is read out of prose: anything else is None."""
+    match = _VERDICT_START_RE.search(text)
+    if match is None or text[:match.start()].strip().strip("`").strip().lower() not in ("", "json"):
+        return None
+    try:
+        categories = json.loads(match.group(2))
+    except ValueError:
+        return None
+    return {"violation": match.group(1).lower() == "true", "categories": categories}
+
+
 def parse_reply(content: Any) -> tuple[bool, list[str], str]:
     """``(violation, categories, reason)`` from the judge's reply. Tolerates
-    a thinking block, a code fence and words around the object; raises
-    ``JudgeParseError`` when there is no object that says ``violation``."""
+    a thinking block, a code fence and words around the object, and an object
+    cut off after its categories (``_verdict_start``); raises
+    ``JudgeParseError`` when there is no object that says ``violation``. A
+    verdict is never guessed from prose."""
     if isinstance(content, list):  # content parts
         content = "".join(
             str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") in ("text", "output_text")
         )
     if not isinstance(content, str):
         raise JudgeParseError("reply content is not text")
-    data = _first_object(_THINK_RE.sub("", content))
+    text = _THINK_RE.sub("", content)
+    try:
+        data = _first_object(text)
+    except JudgeParseError:
+        data = _verdict_start(text)
+        if data is None:
+            raise
     raw = data.get("violation")
     if isinstance(raw, bool):
         violation = raw
@@ -756,8 +788,7 @@ async def evaluate(settings: dict[str, Any], scope: str, content: Content) -> Ve
         verdict = Verdict(scope, STATUS_ERROR, detail=type(exc).__name__)
     verdict = on_no_verdict(settings, verdict)
     try:
-        # A parse error's detail is a piece of the judge's own reply: not kept.
-        detail = verdict.detail if verdict.status in (STATUS_TIMEOUT, STATUS_ERROR) else ""
+        detail = verdict.detail if verdict.status in NOT_JUDGED else ""
         _last_call = (time.monotonic(), verdict.status, str(detail or "")[:80])
     except Exception:
         pass
@@ -809,7 +840,7 @@ async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s
     judge = (settings["base_url"], settings["model"])
 
     async def post(without: frozenset[str]) -> httpx.Response:
-        return await get_guardrail_client().post(
+        return await get_judge_client().post(
             f"{settings['base_url']}/chat/completions",
             json=build_request(settings, scope, content, without),
             headers=headers,
@@ -859,18 +890,21 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
         return Verdict(scope, STATUS_ERROR, latency_ms=latency, detail=f"HTTP {resp.status_code}")
     reply: Any = None
     tokens = None
+    cut_short = False
     try:
         data = resp.json()
         usage = data.get("usage") or {}
         if isinstance(usage.get("total_tokens"), int):
             tokens = usage["total_tokens"]
-        reply = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        cut_short = choice.get("finish_reason") == "length"
+        reply = choice["message"]["content"]
         violation, categories, reason = parse_reply(reply)
     except Exception as exc:
-        snippet = reply if isinstance(reply, str) else type(exc).__name__
         return Verdict(
             scope, STATUS_PARSE_ERROR, latency_ms=latency, tokens=tokens,
-            detail=str(snippet)[:_DETAIL_SNIPPET],
+            detail=_unread_because(settings, reply, cut_short, exc),
+            reply=reply[:_DETAIL_SNIPPET] if isinstance(reply, str) and reply.strip() else None,
         )
     known = settings.get("categories") or {}
     categories = [c for c in categories if c in known]
@@ -879,7 +913,20 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
         categories=categories if violation else [],
         action=decide(settings, scope, violation, categories),
         latency_ms=latency, tokens=tokens, reason=reason or None,
+        detail="the reply was cut at max_tokens, after its verdict" if cut_short else None,
     )
+
+
+def _unread_because(settings: dict[str, Any], reply: Any, cut_short: bool, exc: Exception) -> str:
+    """Why a reply gave no verdict, in words that are safe anywhere: the cause,
+    never a piece of the reply (which may repeat what was judged)."""
+    if cut_short:
+        return f"the reply was cut at max_tokens ({settings.get('max_tokens')}) before its verdict"
+    if not isinstance(exc, JudgeParseError):
+        return f"not a chat completion ({type(exc).__name__})"
+    if reply is None or (isinstance(reply, str) and not reply.strip()):
+        return "the reply was empty"
+    return str(exc)
 
 
 # ---------------------------------------------------------------------------
@@ -947,7 +994,7 @@ def _log_verdict(verdict: Verdict, call: _Call) -> None:
             "status={} detail={} latency_ms={}",
             "refused (fails closed)" if verdict.failed_closed else "allowed",
             call.user.username, call.model, call.endpoint, verdict.scope, verdict.status,
-            verdict.detail if verdict.status != STATUS_PARSE_ERROR else "unparsable reply",
+            verdict.detail,
             verdict.latency_ms,
         )
     elif verdict.action in ("flag", "block"):
@@ -1041,16 +1088,45 @@ def _refusal_event(call: _Call, verdict: Verdict) -> bytes:
     return f"data: {json.dumps(body)}\n\ndata: [DONE]\n\n".encode()
 
 
-def _record_refusal(call: _Call, direction: str, verdict_meta: dict, reason: str) -> None:
+def _request_input(body: Any, kind: str) -> Any:
+    """What a request sends, in the shape the proxies capture it in
+    (``set_io_input``), for a request no proxy ever saw. Never raises."""
+    try:
+        if not isinstance(body, dict):
+            return None
+        if kind == "messages":
+            from app.services.anthropic_adapter import anthropic_request_io
+            return anthropic_request_io(body)
+        if kind == "responses":
+            return body.get("input") or body.get("messages")
+        return body.get("messages")
+    except Exception:
+        return None
+
+
+def _record_refusal(
+    call: _Call, direction: str, verdict_meta: dict, reason: str, *,
+    request_input: Any = None, answered: str = "",
+) -> None:
     """A Langfuse generation for a request that never reaches ``_log_usage``:
     an input refused before any model saw it, or a stream cut while the model
     was still answering (its pump is closed like one the client abandoned).
-    Zero usage and cost."""
+    Zero usage and cost: nothing was billed. With I/O capture on it carries
+    what was asked (the input the proxy captured, else ``request_input``) and
+    ``answered``, the answer as far as the gateway had read it when it was cut
+    (the text and tool calls the judge was shown; the client received no more
+    than that), like any other generation; with capture off, neither."""
     if get_langfuse() is None:
         return
     meta = get_request_meta()
     verdicts = {d: v for d, v in (meta.get("dlp") or {}).items() if isinstance(v, dict)}
     verdicts[direction] = verdict_meta
+    input_payload = output_payload = None
+    if capture_io_enabled():
+        input_payload = meta.get("input_payload")
+        if input_payload is None:
+            input_payload = request_input
+        output_payload = answered or None
     record_generation(GenerationRecord(
         username=call.user.username,
         user_id=str(call.user.id),
@@ -1071,7 +1147,8 @@ def _record_refusal(call: _Call, direction: str, verdict_meta: dict, reason: str
         x_title=meta.get("x_title"),
         session_id=meta.get("session_id"),
         display_name=getattr(call.user, "display_name", None),
-        guardrail=meta.get("guardrail"),
+        input_payload=input_payload,
+        output_payload=output_payload,
         dlp=verdicts,
     ))
 
@@ -1127,7 +1204,7 @@ async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> J
         reason = f"dlp blocked input: {verdict.status}" + (
             f" ({', '.join(verdict.categories)})" if verdict.categories else ""
         )
-        _record_refusal(call, "input", meta, reason)
+        _record_refusal(call, "input", meta, reason, request_input=_request_input(body, call.kind))
     except Exception as exc:
         logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
     return _refusal_response(call, verdict)
@@ -1393,7 +1470,7 @@ async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
                 reason = f"dlp cut the stream: {cut.status}" + (
                     f" ({', '.join(cut.categories)})" if cut.categories else ""
                 )
-                _record_refusal(call, "output", meta, reason)
+                _record_refusal(call, "output", meta, reason, answered=reader.text())
             except Exception as exc:
                 logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
         yield _refusal_event(call, cut)
@@ -1498,6 +1575,8 @@ async def test_judge(
         "reason": verdict.reason or "",
         "latency_ms": verdict.latency_ms,
         "detail": verdict.detail,
+        # How a reply that could not be read began: the admin typed the text.
+        "reply": verdict.reply or "",
         "tokens": verdict.tokens,
         "images": len(content.images),
         # Fields of the gateway's own this judge's server refused (asked without them).

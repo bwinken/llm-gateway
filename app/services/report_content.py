@@ -1,6 +1,6 @@
 """What the two weekly report mails say: their figures and their HTML.
 
-``usage_report`` and ``guardrail_report`` each take a session and a
+``usage_report`` and ``dlp_report`` each take a session and a
 ``Period`` (one Asia/Taipei calendar week, Monday to Sunday) and return a
 ``Rendered`` mail: subject, HTML body and the PNG charts the body shows as
 ``cid:`` images. ``weekly_reports`` schedules and sends them; the admin's
@@ -16,8 +16,9 @@ Where each figure comes from:
 * Latency (p50 / p95), time to first token and error rate: Langfuse
   (``langfuse_reader``). ``usage_logs`` holds neither a duration nor a
   failed request.
-* Guardrail verdicts, categories and the accounts behind them: Langfuse
-  too (the ``guardrail*`` scores and tags ``observability`` writes).
+* DLP verdicts (what the judge found in what was sent and in the answers,
+  for cloud and on-prem models), categories and the accounts behind them:
+  Langfuse too (the ``dlp_*`` scores and tags ``observability`` writes).
 
 So a report needs Langfuse for everything but its token section. When a
 read fails the section says so, with the reader's error summary, and the
@@ -25,9 +26,9 @@ rest of the mail still goes out; ``Rendered.problems`` carries the same
 lines to the job's status.
 
 What counts as worth pointing out (an error rate, a slower p95, an account
-with repeated unsafe verdicts) is the constants below: code, like the client
-checks' thresholds, not an admin setting. The guardrail mail carries counts
-per account and never the screened text. Everything that comes from outside
+with repeated violations) is the constants below: code, like the client
+checks' thresholds, not an admin setting. The DLP mail carries counts per
+account and never the judged content. Everything that comes from outside
 (model names, account names, categories, error text) is escaped.
 """
 
@@ -61,21 +62,25 @@ PANEL_MODELS = 9             # latency panels per backend (the busiest models)
 COST_WEEKS = 8               # weeks on the cost trend, this one last
 TABLE_MODELS = 40            # table rows per backend
 
-# ── Guardrail report ──
-JUDGED = ("safe", "controversial", "unsafe")
+# ── DLP report ──
+JUDGED = ("clean", "violation")
 NOT_JUDGED = ("timeout", "error", "parse_error", "pending")
-NOT_JUDGED_ALERT = 0.05      # share of screened requests the guard failed to judge
-UNSAFE_RISE_RATIO = 1.5      # unsafe verdicts against last week's ...
-UNSAFE_RISE_MIN = 10         # ... and at least this many more
+NOT_JUDGED_ALERT = 0.05      # share of the checks the judge gave no verdict for
+VIOLATION_RISE_RATIO = 1.5   # violations against last week's ...
+VIOLATION_RISE_MIN = 10      # ... and at least this many more
 NEW_CATEGORY_MIN = 5         # a category absent last week, seen this often
 # An account is pointed out when any of these holds for the week:
-USER_UNSAFE_MIN = 5          # unsafe verdicts
-USER_BLOCKED_MIN = 3         # requests refused
-USER_JAILBREAK_MIN = 2       # verdicts in the Jailbreak category
-USER_SHARE_MIN = 0.2         # unsafe share of its local requests ...
-USER_SHARE_UNSAFE_MIN = 3    # ... with at least this many unsafe verdicts
+USER_VIOLATION_MIN = 5       # requests in which the judge found a violation
+USER_BLOCKED_MIN = 3         # requests refused, or their stream cut
+USER_CLOUD_MIN = 3           # violations on the way to or from a cloud model
+USER_SHARE_MIN = 0.2         # share of its requests with a violation ...
+USER_SHARE_VIOLATION_MIN = 3 # ... with at least this many of them
 OTHER_ACCOUNTS = 10          # further accounts listed below the pointed-out ones
-FLAGGED_MAX_PAGES = 50       # pages of 100 flagged requests read per verdict
+FLAGGED_MAX_PAGES = 50       # pages of 100 requests with a violation read per direction
+SCOPE_LABELS = {
+    "input_cloud": "Sent to a cloud model", "input_local": "Sent to an on-prem model",
+    "output_cloud": "Answer of a cloud model", "output_local": "Answer of an on-prem model",
+}
 
 _INK, _INK2, _MUTED = "#0b0b0b", "#52514e", "#898781"
 _GOOD, _BAD = "#006300", "#d03b3b"
@@ -383,7 +388,7 @@ _TTFT = [{"measure": "timeToFirstToken", "aggregation": "p50"}, {"measure": "tim
 
 def _observations(client, start: date, end: date, measures: list[dict]) -> dict[str, dict[str, Any]]:
     """Per model over local days ``[start, end)``: requests that succeeded,
-    failed (level ERROR) or were refused by the guardrail (WARNING), and the
+    failed (level ERROR) or were refused or cut by DLP (WARNING), and the
     percentiles of the ones that succeeded."""
     rows = langfuse_reader.metrics(client, {
         "view": "observations",
@@ -697,7 +702,7 @@ def render_usage(period: Period, usage: dict[str, Any], observed: dict[str, Any]
         parts.append(_heading("Error rate"))
         parts.append(_note(
             "Failed requests (connection failure or an error status from the model server) over all requests. "
-            "Requests refused by the guardrail are left out of both."
+            "Requests DLP refused or cut are left out of both."
         ))
         rows = []
         series = []
@@ -744,11 +749,11 @@ def render_usage(period: Period, usage: dict[str, Any], observed: dict[str, Any]
     return Rendered(subject, _page("Weekly usage report", period, parts, notes), images, problems)
 
 
-# ── Guardrail report: figures ──
+# ── DLP report: figures ──
 
 def _score_counts(client, start: date, end: date) -> Counter:
-    """``(score name, value) -> count`` of the guardrail scores over local
-    days ``[start, end)``."""
+    """``(score name, value) -> count`` of the DLP scores over local days
+    ``[start, end)``."""
     rows = langfuse_reader.metrics(client, {
         "view": "scores-categorical",
         "dimensions": [{"field": "name"}, {"field": "stringValue"}],
@@ -760,19 +765,19 @@ def _score_counts(client, start: date, end: date) -> Counter:
     counts: Counter = Counter()
     for row in rows:
         name = str(row.get("name") or "")
-        if name in ("guardrail", "guardrail_action", "guardrail_category"):
+        if name in ("dlp_verdict", "dlp_action", "dlp_category"):
             counts[(name, str(row.get("stringValue") or ""))] += langfuse_reader.count(row)
     return counts
 
 
-def _flagged_accounts(client, start: date, end: date, statuses: tuple[str, ...], max_pages: int) -> tuple[dict[str, dict], bool]:
-    """``langfuse_reader.flagged_accounts`` over local days ``[start, end)``."""
-    return langfuse_reader.flagged_accounts(
-        client, local_day_start_utc_of(start), local_day_start_utc_of(end), statuses, max_pages,
+def _dlp_accounts(client, start: date, end: date, max_pages: int) -> tuple[dict[str, dict], bool]:
+    """``langfuse_reader.dlp_accounts`` over local days ``[start, end)``."""
+    return langfuse_reader.dlp_accounts(
+        client, local_day_start_utc_of(start), local_day_start_utc_of(end), max_pages,
     )
 
 
-def guardrail_figures(period: Period) -> dict[str, Any]:
+def dlp_figures(period: Period) -> dict[str, Any]:
     with langfuse_reader.new_client() as client:
         days = [_score_counts(client, day, day + timedelta(days=1)) for day in period.days]
         previous = _score_counts(client, period.previous.start, period.previous.end)
@@ -780,15 +785,11 @@ def guardrail_figures(period: Period) -> dict[str, Any]:
         before: dict[str, dict] = {}
         truncated, accounts_error = False, ""
         try:
-            accounts, truncated = _flagged_accounts(
-                client, period.start, period.end, ("unsafe", "controversial"), FLAGGED_MAX_PAGES,
-            )
-            before, _cut = _flagged_accounts(
-                client, period.previous.start, period.previous.end, ("unsafe",), FLAGGED_MAX_PAGES // 2,
-            )
+            accounts, truncated = _dlp_accounts(client, period.start, period.end, FLAGGED_MAX_PAGES)
+            before, _cut = _dlp_accounts(client, period.previous.start, period.previous.end, FLAGGED_MAX_PAGES // 2)
         except LangfuseError as exc:
             accounts_error = str(exc)
-            logger.warning("Guardrail report: accounts not read | error={}", accounts_error)
+            logger.warning("DLP report: accounts not read | error={}", accounts_error)
     week: Counter = Counter()
     for counts in days:
         week.update(counts)
@@ -798,117 +799,141 @@ def guardrail_figures(period: Period) -> dict[str, Any]:
     }
 
 
-def account_reasons(entry: dict, local_requests: int | None) -> list[str]:
+def _violation_share(entry: dict, requests: int | None) -> float | None:
+    """The account's requests with a violation against all it made. A request
+    DLP refused has no usage row, so the requests served can be fewer than
+    the violations: the share is of whichever is larger, never above 100 %."""
+    if not requests:
+        return None
+    return entry["violations"] / max(requests, entry["violations"])
+
+
+def account_reasons(entry: dict, requests: int | None) -> list[str]:
     """Why an account is pointed out (empty: it is not)."""
     reasons = []
-    if entry["unsafe"] >= USER_UNSAFE_MIN:
-        reasons.append(f"{entry['unsafe']} unsafe verdicts")
+    if entry["violations"] >= USER_VIOLATION_MIN:
+        reasons.append(f"{entry['violations']} requests with a violation")
     if entry["blocked"] >= USER_BLOCKED_MIN:
-        reasons.append(f"{entry['blocked']} requests refused")
-    jailbreak = entry["categories"].get("Jailbreak", 0)
-    if jailbreak >= USER_JAILBREAK_MIN:
-        reasons.append(f"{jailbreak} jailbreak attempts")
-    if (
-        local_requests and entry["unsafe"] >= USER_SHARE_UNSAFE_MIN
-        and entry["unsafe"] / local_requests >= USER_SHARE_MIN
-    ):
-        reasons.append(f"{entry['unsafe'] / local_requests:.0%} of its local requests judged unsafe")
+        reasons.append(f"{entry['blocked']} requests refused or cut")
+    if entry["cloud"] >= USER_CLOUD_MIN:
+        reasons.append(f"{entry['cloud']} violations on the way to or from a cloud model")
+    share = _violation_share(entry, requests)
+    if share is not None and entry["violations"] >= USER_SHARE_VIOLATION_MIN and share >= USER_SHARE_MIN:
+        reasons.append(f"a violation in {share:.0%} of its requests")
     return reasons
 
 
-def _local_requests(session: Session, period: Period, names: list[str]) -> tuple[dict[str, int], set[str]]:
-    """``username -> local (vLLM) requests this week`` for the accounts that
-    still exist, and which of them are service accounts."""
+def _account_requests(session: Session, period: Period, names: list[str]) -> tuple[dict[str, int], set[str]]:
+    """``username -> requests this week`` (every backend: DLP judges cloud and
+    on-prem traffic) for the accounts that still exist, and which of them are
+    service accounts. A request DLP refused has no usage row, so it is not
+    among them."""
     if not names:
         return {}, set()
     rows = session.exec(
         select(User.id, User.username, User.is_service_account).where(User.username.in_(names))  # type: ignore[attr-defined]
     ).all()
     ids = {user_id: username for user_id, username, _service in rows}
-    usage = aggregate(session, period.start, period.end, ("user_id", "backend"), user_ids=list(ids))
+    usage = aggregate(session, period.start, period.end, ("user_id",), user_ids=list(ids))
     requests = {username: 0 for username in ids.values()}
-    for (user_id, backend), row in usage.items():
-        if backend == "vllm" and user_id in ids:
+    for (user_id,), row in usage.items():
+        if user_id in ids:
             requests[ids[user_id]] += int(row["requests"])
     return requests, {username for _id, username, service in rows if service}
 
 
-# ── Guardrail report: the mail ──
+# ── DLP report: the mail ──
 
-def guardrail_report(session: Session, period: Period) -> Rendered:
+def dlp_report(session: Session, period: Period) -> Rendered:
     figures: dict[str, Any] | None = None
     error = ""
     if not langfuse_reader.is_configured():
         error = "Langfuse is not configured."
     else:
         try:
-            figures = guardrail_figures(period)
+            figures = dlp_figures(period)
         except LangfuseError as exc:
             error = str(exc)
-            logger.warning("Guardrail report: Langfuse read failed | error={}", error)
+            logger.warning("DLP report: Langfuse read failed | error={}", error)
     requests: dict[str, int] = {}
     service: set[str] = set()
     if figures and figures["accounts"]:
-        requests, service = _local_requests(session, period, list(figures["accounts"]))
+        requests, service = _account_requests(session, period, list(figures["accounts"]))
         session.commit()
-    return render_guardrail(period, figures, requests, service, error)
+    return render_dlp(period, figures, requests, service, error)
 
 
-def render_guardrail(
+def _scope_counts(counts: Counter, scope: str, statuses: tuple[str, ...]) -> int:
+    return sum(counts[("dlp_verdict", f"{scope}:{status}")] for status in statuses)
+
+
+def _policy_line(settings: dict[str, Any]) -> tuple[str, list[str]]:
+    """What DLP is set to now, as one line of HTML, and the scopes that judge."""
+    on = [scope for scope in config.DLP_SCOPES if (settings.get(scope) or {}).get("mode") in ("monitor", "block")]
+    if not settings.get("active") or not on:
+        return "DLP as configured now: <b>off</b>. Nothing is judged.", []
+    modes = []
+    for scope in config.DLP_SCOPES:
+        info = settings.get(scope) or {}
+        mode = str(info.get("mode") or "off")
+        closed = mode == "block" and info.get("on_failure") == "closed"
+        modes.append(f"{_esc(SCOPE_LABELS[scope])} <b>{_esc(mode)}</b>{' (fails closed)' if closed else ''}")
+    return (
+        f"DLP as configured now: <b>on</b>, judged by <b>{_esc(settings.get('model') or 'the judge model')}</b>. "
+        + ", ".join(modes) + "."
+    ), on
+
+
+def render_dlp(
     period: Period, figures: dict[str, Any] | None, requests: dict[str, int], service: set[str], error: str = "",
 ) -> Rendered:
     images: dict[str, bytes] = {}
     problems: list[str] = [f"langfuse: {error}"] if error else []
     parts: list[str] = []
-    subject = f"[{APP_TITLE}] Guardrail weekly report, {period.label}"
-    settings = config.get_guardrail_settings()
-    policy = (
-        f"Guardrail as configured now: <b>{'on' if settings.get('active') else 'off'}</b>, action "
-        f"<b>{_esc(settings.get('action') or 'monitor')}</b>, threshold <b>{_esc(settings.get('block_threshold') or 'unsafe')}</b>. "
-        "It screens requests to local (vLLM) models only."
-    )
+    subject = f"[{APP_TITLE}] DLP weekly report, {period.label}"
+    settings = config.get_dlp_settings()
+    policy, judging = _policy_line(settings)
     parts.append(f'<p style="font-size:13px;color:{_INK2};margin:10px 0 0">{policy}</p>')
     if figures is None:
-        parts.append(_unavailable("The guardrail verdicts", error or "no data"))
-        return Rendered(subject, _page("Guardrail weekly report", period, parts, []), images, problems)
+        parts.append(_unavailable("The DLP verdicts", error or "no data"))
+        return Rendered(subject, _page("DLP weekly report", period, parts, []), images, problems)
 
     week, before = figures["week"], figures["previous"]
 
-    def verdicts(counts: Counter, statuses: tuple[str, ...]) -> int:
-        return sum(counts[("guardrail", status)] for status in statuses)
+    def total(counts: Counter, statuses: tuple[str, ...]) -> int:
+        return sum(_scope_counts(counts, scope, statuses) for scope in config.DLP_SCOPES)
 
-    judged, missed = verdicts(week, JUDGED), verdicts(week, NOT_JUDGED)
-    unsafe, controversial = week[("guardrail", "unsafe")], week[("guardrail", "controversial")]
-    unsafe_before, controversial_before = before[("guardrail", "unsafe")], before[("guardrail", "controversial")]
-    blocked = week[("guardrail_action", "block")]
-    screened = judged + missed
+    judged, missed = total(week, JUDGED), total(week, NOT_JUDGED)
+    violations, violations_before = total(week, ("violation",)), total(before, ("violation",))
+    blocked, flagged = week[("dlp_action", "block")], week[("dlp_action", "flag")]
+    checks = judged + missed
 
     accounts = figures["accounts"] or {}
     accounts_before = figures["accounts_before"] or {}
     pointed = {name: account_reasons(entry, requests.get(name)) for name, entry in accounts.items()}
     pointed = {name: reasons for name, reasons in pointed.items() if reasons}
 
-    categories = {value: number for (name, value), number in week.items() if name == "guardrail_category" and number}
-    categories_before = {value: number for (name, value), number in before.items() if name == "guardrail_category"}
+    categories = {value: number for (name, value), number in week.items() if name == "dlp_category" and number}
+    categories_before = {value: number for (name, value), number in before.items() if name == "dlp_category"}
 
     alerts: list[str] = []
-    if not settings.get("active"):
-        alerts.append("The guardrail is <b>off</b> now: nothing is being screened.")
-    if settings.get("active") and not screened:
+    if not judging:
+        alerts.append("DLP is <b>off</b> now: nothing is being judged.")
+    if judging and not checks:
         alerts.append(
-            "No verdict was recorded this week although the guardrail is on: check the guard server "
-            "(Admin &rarr; Security &rarr; Guardrail &rarr; Test connection) and that Langfuse is receiving data."
+            "No verdict was recorded this week although DLP is on: check the judge "
+            "(Admin &rarr; Security &rarr; DLP &rarr; Try a text) and that Langfuse is receiving data."
         )
-    if screened and missed / screened >= NOT_JUDGED_ALERT:
+    if checks and missed / checks >= NOT_JUDGED_ALERT:
         detail = ", ".join(
-            f"{_int(week[('guardrail', status)])} {status.replace('_', ' ')}" for status in NOT_JUDGED if week[("guardrail", status)]
+            f"{_int(total(week, (status,)))} {status.replace('_', ' ')}" for status in NOT_JUDGED if total(week, (status,))
         )
         alerts.append(
-            f"The guard did not judge <b>{_pct(missed / screened)}</b> of the requests it was given ({_esc(detail)}). "
-            "The guardrail fails open: those requests went through unscreened."
+            f"The judge gave no verdict for <b>{_pct(missed / checks)}</b> of what it was asked ({_esc(detail)}). "
+            "A scope that fails open served those unjudged; one that fails closed refused them."
         )
-    if unsafe >= unsafe_before * UNSAFE_RISE_RATIO and unsafe - unsafe_before >= UNSAFE_RISE_MIN:
-        alerts.append(f"Unsafe verdicts rose to <b>{_int(unsafe)}</b>, from {_int(unsafe_before)} last week.")
+    if violations >= violations_before * VIOLATION_RISE_RATIO and violations - violations_before >= VIOLATION_RISE_MIN:
+        alerts.append(f"Violations rose to <b>{_int(violations)}</b>, from {_int(violations_before)} last week.")
     fresh = [
         f"{_esc(name)} ({_int(number)})" for name, number in sorted(categories.items(), key=lambda kv: -kv[1])
         if number >= NEW_CATEGORY_MIN and not categories_before.get(name)
@@ -916,7 +941,7 @@ def render_guardrail(
     if fresh:
         alerts.append(f"Categories that did not appear last week: <b>{', '.join(fresh)}</b>.")
     if pointed:
-        names = ", ".join(_esc(name) for name in sorted(pointed, key=lambda n: -accounts[n]["unsafe"])[:8])
+        names = ", ".join(_esc(name) for name in sorted(pointed, key=lambda n: -accounts[n]["violations"])[:8])
         more = f" and {len(pointed) - 8} more" if len(pointed) > 8 else ""
         alerts.append(
             f"<b>{len(pointed)} account{'s' if len(pointed) != 1 else ''}</b> to look at: {names}{more} (details below)."
@@ -928,52 +953,65 @@ def render_guardrail(
         parts.append(_callout([], "✓ Nothing stood out this week", "ok"))
 
     parts.append(_tiles([
-        ("Screened", report_charts.compact(screened), _delta(screened, verdicts(before, JUDGED + NOT_JUDGED)) + " vs last week"),
-        ("Unsafe", _int(unsafe), _delta(unsafe, unsafe_before, worse="up") + " vs last week"),
-        ("Controversial", _int(controversial), _delta(controversial, controversial_before, worse="up") + " vs last week"),
-        ("Refused", _int(blocked), "action block" if blocked else "none"),
-        ("Not judged", _pct(_share(missed, screened)), "went through unscreened" if missed else "none"),
+        ("Checks", report_charts.compact(checks), _delta(checks, total(before, JUDGED + NOT_JUDGED)) + " vs last week"),
+        ("Violations", _int(violations), _delta(violations, violations_before, worse="up") + " vs last week"),
+        ("Refused or cut", _int(blocked), "requests" if blocked else "none"),
+        ("Flagged only", _int(flagged), "served, recorded" if flagged else "none"),
+        ("No verdict", _pct(_share(missed, checks)), "of the checks" if missed else "none"),
     ]))
 
-    # 1. Verdicts.
-    parts.append(_heading("Verdicts"))
+    # 1. By scope: what is sent and what is answered, cloud and on-prem.
+    parts.append(_heading("By scope"))
     rows = []
-    for status in (*JUDGED, *NOT_JUDGED, "skipped"):
-        number, then = week[("guardrail", status)], before[("guardrail", status)]
-        if not number and not then:
+    for scope in config.DLP_SCOPES:
+        asked = _scope_counts(week, scope, JUDGED + NOT_JUDGED)
+        found, then = _scope_counts(week, scope, ("violation",)), _scope_counts(before, scope, ("violation",))
+        unjudged, skipped = _scope_counts(week, scope, NOT_JUDGED), _scope_counts(week, scope, ("skipped",))
+        mode = str((settings.get(scope) or {}).get("mode") or "off")
+        if not asked and not skipped and not then and mode == "off":
             continue
-        mark = {"unsafe": _swatch(report_charts.CRITICAL), "controversial": _swatch(report_charts.WARNING)}.get(status, "")
         rows.append([
-            mark + _esc(status.replace("_", " ")), _int(number),
-            _pct(_share(number, screened)) if status != "skipped" else "–", _int(then),
-            _delta(number, then, worse=None if status in ("safe", "skipped") else "up"),
+            f'{_esc(SCOPE_LABELS[scope])} <span style="color:{_MUTED}">({_esc(mode)})</span>', _int(asked),
+            (_swatch(report_charts.CRITICAL) if found else "") + f"<b>{_int(found)}</b>",
+            _pct(_share(found, asked)), _int(unjudged), _int(skipped), _int(then), _delta(found, then, worse="up"),
         ])
     if rows:
         parts.append(_table(
-            [("Verdict", "left"), ("Requests", "right"), ("Share of screened", "right"), ("Last week", "right"), ("Change", "right")],
+            [("Scope (mode now)", "left"), ("Checks", "right"), ("Violations", "right"), ("Share", "right"),
+             ("No verdict", "right"), ("Skipped", "right"), ("Last week", "right"), ("Change", "right")],
             rows,
         ))
         parts.append(_note(
-            "<i>timeout</i>, <i>error</i>, <i>parse error</i> and <i>pending</i> are requests the guard did not judge. "
-            "<i>skipped</i> had no new user text to screen."
+            "A <i>check</i> is one thing judged: what a request sends (input) or the model's answer with its tool "
+            "calls (output), so one request can be two. <i>No verdict</i> is a timeout, an error, a reply that "
+            "could not be read, or a request that ended first. <i>Skipped</i> had nothing new to judge. "
+            "<i>Last week</i> and <i>Change</i> are about the violations."
         ))
     else:
         parts.append(f'<p style="font-size:13px;color:{_INK2}">No verdicts were recorded this week.</p>')
-    if unsafe or controversial:
+    if violations:
+        def per_day(direction: str) -> list[float]:
+            return [
+                float(sum(_scope_counts(day, scope, ("violation",)) for scope in config.DLP_SCOPES if scope.startswith(direction)))
+                for day in figures["days"]
+            ]
+
         series = [
-            ("Unsafe", report_charts.CRITICAL, [float(day[("guardrail", "unsafe")]) for day in figures["days"]]),
-            ("Controversial", report_charts.WARNING, [float(day[("guardrail", "controversial")]) for day in figures["days"]]),
+            ("In what was sent", report_charts.CRITICAL, per_day("input")),
+            ("In the answer", report_charts.WARNING, per_day("output")),
         ]
         parts.append(_chart(
-            images, problems, "flagged_by_day", "Unsafe and controversial verdicts per day",
+            images, problems, "violations_by_day", "Violations per day, in what was sent and in the answer",
             lambda: report_charts.stacked_columns(list(WEEKDAYS), series),
         ))
-    actions = [(value, week[("guardrail_action", value)]) for value in ("pass", "flag", "block")]
+    actions = [(value, week[("dlp_action", value)]) for value in ("pass", "flag", "block")]
     if any(number for _value, number in actions):
         parts.append(_note(
-            "What the policy did with them: "
+            "What happened to the requests DLP looked at: "
             + ", ".join(f"<b>{_int(number)}</b> {value}" for value, number in actions)
-            + ". <i>flag</i> would have been refused under action <i>block</i>."
+            + ". <i>block</i> is a request refused, an answer withheld or a stream cut (a scope that fails closed "
+            "counts its unjudged requests here too); <i>flag</i> was served and recorded: the scope is on "
+            "<i>monitor</i>, the category's rule is <i>flag</i>, or the stream had already been delivered."
         ))
 
     # 2. Categories.
@@ -981,14 +1019,17 @@ def render_guardrail(
     if categories:
         most = max(categories.values())
         parts.append(_table(
-            [("Category", "left"), ("Verdicts", "right"), ("", "left"), ("Last week", "right"), ("Change", "right")],
+            [("Category", "left"), ("Requests", "right"), ("", "left"), ("Last week", "right"), ("Change", "right")],
             [
                 [_esc(name), _int(number), _bar(number / most, report_charts.BLUE), _int(categories_before.get(name, 0)),
                  _delta(number, categories_before.get(name, 0), worse="up")]
                 for name, number in sorted(categories.items(), key=lambda kv: (-kv[1], kv[0]))
             ],
         ))
-        parts.append(_note("A verdict can name more than one category, so these add up to more than the flagged requests."))
+        parts.append(_note(
+            "The categories are the ones written on the DLP card. A verdict can name more than one, so these add "
+            "up to more than the requests with a violation."
+        ))
     else:
         parts.append(f'<p style="font-size:13px;color:{_INK2}">No category was reported this week.</p>')
 
@@ -998,72 +1039,78 @@ def render_guardrail(
         parts.append(_unavailable("The accounts behind the verdicts", figures["accounts_error"]))
         problems.append(f"langfuse accounts: {figures['accounts_error']}")
     elif not accounts:
-        parts.append(f'<p style="font-size:13px;color:{_INK2}">No request was judged unsafe or controversial.</p>')
+        parts.append(f'<p style="font-size:13px;color:{_INK2}">No request had a violation.</p>')
     else:
         def account_row(name: str, reasons: list[str] | None) -> list[str]:
             entry = accounts[name]
-            local = requests.get(name)
+            asked = requests.get(name)
             top = ", ".join(f"{_esc(c)} ({n})" for c, n in entry["categories"].most_common(3)) or "–"
-            then = (accounts_before.get(name) or {}).get("unsafe", 0)
+            then = (accounts_before.get(name) or {}).get("violations", 0)
             label = f"<b>⚠ {_esc(name)}</b>" if reasons else _esc(name)
             if name in service:
                 label += f' <span style="color:{_MUTED}">(service account)</span>'
-            elif local is None and name != "(unknown)":
+            elif asked is None and name != "(unknown)":
                 label += f' <span style="color:{_MUTED}">(no longer an account)</span>'
             if reasons:
                 # Why it is pointed out, under the name: a column of its own
                 # makes the table wider than a mail window.
                 label += f'<div style="font-size:12px;color:{_INK2};white-space:normal">{_esc("; ".join(reasons))}</div>'
             return [
-                label, f"<b>{_int(entry['unsafe'])}</b>", _int(entry["controversial"]), _int(entry["blocked"]),
-                _int(local) if local is not None else "–",
-                _pct(_share(entry["unsafe"], local)) if local else "–",
+                label, f"<b>{_int(entry['violations'])}</b>", _int(entry["input"]), _int(entry["output"]),
+                _int(entry["cloud"]), _int(entry["blocked"]),
+                _int(asked) if asked is not None else "–",
+                _pct(_violation_share(entry, asked)) if asked else "–",
                 _int(then) if then else f'<span style="color:{_MUTED}">–</span>', top,
             ]
 
         columns = [
-            ("Account", "left"), ("Unsafe", "right"), ("Controv.", "right"), ("Refused", "right"),
-            ("Requests", "right"), ("Share", "right"), ("Last week", "right"), ("Top categories", "left"),
+            ("Account", "left"), ("Violations", "right"), ("Sent", "right"), ("Answer", "right"), ("Cloud", "right"),
+            ("Refused", "right"), ("Requests", "right"), ("Share", "right"), ("Last week", "right"),
+            ("Top categories", "left"),
         ]
-        ranked = sorted(accounts, key=lambda n: (-accounts[n]["unsafe"], -accounts[n]["controversial"], n))
+        ranked = sorted(accounts, key=lambda n: (-accounts[n]["violations"], -accounts[n]["blocked"], n))
         if pointed:
             parts.append(f'<p style="font-size:14px;font-weight:600;margin:12px 0 2px">⚠ To look at ({len(pointed)})</p>')
             parts.append(_table(columns, [account_row(name, pointed[name]) for name in ranked if name in pointed]))
-        others = [name for name in ranked if name not in pointed and accounts[name]["unsafe"]][:OTHER_ACCOUNTS]
+        others = [name for name in ranked if name not in pointed][:OTHER_ACCOUNTS]
         if others:
-            parts.append('<p style="font-size:14px;font-weight:600;margin:12px 0 2px">Other accounts with unsafe verdicts</p>')
+            parts.append('<p style="font-size:14px;font-weight:600;margin:12px 0 2px">Other accounts with a violation</p>')
             parts.append(_table(columns, [account_row(name, None) for name in others]))
         quiet = len([n for n in accounts if n not in pointed]) - len(others)
         if quiet > 0:
-            parts.append(_note(f"{quiet} more account{'s' if quiet != 1 else ''} had fewer or only controversial verdicts."))
+            parts.append(_note(f"{quiet} more account{'s' if quiet != 1 else ''} had fewer."))
         parts.append(_note(
-            "<i>Requests</i> is the account's requests to local models this week, <i>Share</i> the unsafe part of "
-            "them, <i>Last week</i> its unsafe verdicts the week before."
+            "<i>Violations</i> is the account's requests in which the judge found one: in what it <i>sent</i>, in "
+            "the <i>answer</i>, or both. <i>Cloud</i> is how many of them were going to or coming from Azure / AWS, "
+            "<i>Refused</i> how many were refused or cut. <i>Requests</i> is everything the account was served this "
+            "week (a refused request is not among them), <i>Share</i> the violations against that, <i>Last week</i> "
+            "its violations the week before."
         ))
         parts.append(_note(
-            f"An account is pointed out for {USER_UNSAFE_MIN}+ unsafe verdicts, {USER_BLOCKED_MIN}+ refused requests, "
-            f"{USER_JAILBREAK_MIN}+ jailbreak attempts, or {USER_SHARE_MIN:.0%}+ of its local requests judged unsafe "
-            f"(at least {USER_SHARE_UNSAFE_MIN})."
+            f"An account is pointed out for {USER_VIOLATION_MIN}+ requests with a violation, {USER_BLOCKED_MIN}+ "
+            f"refused or cut, {USER_CLOUD_MIN}+ violations to or from a cloud model, or a violation in "
+            f"{USER_SHARE_MIN:.0%}+ of its requests (at least {USER_SHARE_VIOLATION_MIN})."
         ))
         if figures["accounts_truncated"]:
             parts.append(_note(
-                f"Only the first {FLAGGED_MAX_PAGES * langfuse_reader.PAGE_SIZE:,} flagged requests per verdict were read: "
-                "the counts per account are a lower bound this week."
+                f"Only the first {FLAGGED_MAX_PAGES * langfuse_reader.PAGE_SIZE:,} requests with a violation per "
+                "direction were read: the counts per account are a lower bound this week."
             ))
         where = langfuse_reader.host()
         link = f'<a href="{_esc(where)}">Langfuse</a>' if where.startswith(("http://", "https://")) else "Langfuse"
         parts.append(_note(
-            f"To see what was asked: in {link}, filter Tracing by the user and the tag <code>guardrail:unsafe</code> "
-            "(prompts are there only when LANGFUSE_CAPTURE_IO is on)."
+            f"To see what was sent or answered: in {link}, filter Tracing by the user and the tag "
+            "<code>dlp_input:violation</code> or <code>dlp_output:violation</code> "
+            "(the content is there only when LANGFUSE_CAPTURE_IO is on)."
         ))
 
     notes = [
-        "This mail holds counts only, never the screened text. The guard model (Qwen3Guard-Gen) makes mistakes in both "
+        "This mail holds counts only, never the judged content. The judge is a model and makes mistakes in both "
         "directions: a count here is a reason to look, not a finding.",
         "All figures come from Langfuse, where a request is dated by the moment it finished. "
-        "Under action <i>monitor</i> nothing is refused.",
+        "A scope on <i>monitor</i> refuses nothing.",
     ]
     sampling = _sampling_note()
     if sampling:
         notes.append(_esc(sampling))
-    return Rendered(subject, _page("Guardrail weekly report", period, parts, notes), images, problems)
+    return Rendered(subject, _page("DLP weekly report", period, parts, notes), images, problems)

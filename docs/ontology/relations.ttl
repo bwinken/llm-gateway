@@ -184,8 +184,8 @@ gw:admitsDepartment a owl:ObjectProperty ;
     gw:storedIn "ip_allow_rules.org_codes" .
 
 gw:raises a owl:ObjectProperty ;
-    rdfs:domain gw:GuardrailVerdict ; rdfs:range gw:AnomalyFinding ;
-    rdfs:label "raises (repeated unsafe)"@en , "觸發（多次 unsafe）"@zh-TW .
+    rdfs:domain gw:DlpVerdict ; rdfs:range gw:AnomalyFinding ;
+    rdfs:label "raises (repeated violations)"@en , "觸發（多次違規）"@zh-TW .
 
 gw:about a owl:ObjectProperty ;
     rdfs:domain gw:AnomalyFinding ; rdfs:range gw:Account ;
@@ -221,7 +221,7 @@ gw:actor a owl:ObjectProperty ;
 gw:readsMetricsFrom a owl:ObjectProperty ;
     rdfs:domain gw:WeeklyReport ; rdfs:range gw:LangfuseGeneration ;
     rdfs:label "reads latency and verdicts from"@en , "延遲和審查結果取自"@zh-TW ;
-    rdfs:comment "Latency, error rate and guardrail verdicts, which exist only in Langfuse (langfuse_reader)."@en ,
+    rdfs:comment "Latency, error rate and DLP's verdicts, which exist only in Langfuse (langfuse_reader)."@en ,
                  "延遲、錯誤率和內容審查結果，這些只存在 Langfuse（langfuse_reader）。"@zh-TW .
 
 gw:sameRequestAs a owl:ObjectProperty ;
@@ -235,12 +235,6 @@ gw:recordsClient a owl:ObjectProperty ;
     rdfs:label "records the application"@en , "記錄應用"@zh-TW ;
     rdfs:comment "observability.classify_client's label, as the generation's version, the client score and the client: tag."@en ,
                  "observability.classify_client 的標籤，記在 generation 的 version、client score 和 client: tag。"@zh-TW .
-
-gw:carriesVerdict a owl:ObjectProperty ;
-    rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:GuardrailVerdict ;
-    rdfs:label "carries the verdict"@en , "帶有審查結果"@zh-TW ;
-    rdfs:comment "As the guardrail scores and guardrail_* metadata; never the screened text."@en ,
-                 "記成 guardrail score 和 guardrail_* metadata；從不記錄被審查的文字。"@zh-TW .
 
 gw:carriesDlpVerdict a owl:ObjectProperty ;
     rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:DlpVerdict ;

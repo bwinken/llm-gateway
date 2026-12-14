@@ -69,7 +69,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("status", "status-cloud", "Cloud backends", "azure openai aws bedrock last request failed 雲端 後端"),
     NavSection("status", "status-database", "Database", "postgresql pool connections migration alembic schema 資料庫"),
     NavSection("status", "status-jobs", "Background jobs", "scheduled job rollup anomaly scan retention mail weekly reports last run failed 排程 背景工作"),
-    NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrail config.toml client_settings prometheus metrics 外部服務"),
+    NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange dlp judge config.toml client_settings prometheus metrics 外部服務"),
     NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup api tokens 連線 登入"),
     # Users
     NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),
@@ -82,8 +82,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("clients", "client-installs", "Client installs", "events installed tools machines os versions /v1/events 安裝"),
     # Security
     NavSection("security", "ip-allowlist", "IP allowlist", "address cidr rule monitor enforce 白名單"),
-    NavSection("security", "guardrail", "Guardrail", "qwen3guard screening unsafe block monitor categories 防護"),
-    NavSection("security", "dlp", "DLP", "data loss prevention leak judge llm vlm policy cloud on-prem input output tool call fail open closed 資料外洩 防護 機密 個資"),
+    NavSection("security", "dlp", "DLP", "guardrail data loss prevention leak judge llm vlm policy cloud on-prem input output tool call fail open closed 資料外洩 防護 機密 個資"),
     NavSection("security", "auditLogCard", "Audit log", "trail changes who csv 稽核"),
     # Limits
     NavSection("limits", "limits-summary", "In force now", "current limits summary 目前生效", fold=False),
@@ -93,7 +92,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("limits", "cloud-budget-fallback", "Cloud budget fallback", "429 on-prem instead 雲端 回退"),
     NavSection("limits", "cloud-overflow", "Cloud overflow", "peak congested queue waiting budget thresholds 尖峰 溢流"),
     # Settings
-    NavSection("settings", "weekly-reports", "Weekly reports", "mail usage guardrail schedule recipients langfuse 週報"),
+    NavSection("settings", "weekly-reports", "Weekly reports", "mail usage dlp guardrail schedule recipients langfuse 週報"),
     NavSection("settings", "site-links", "Site links", "support bot install guide url 連結"),
 )
 

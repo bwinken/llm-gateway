@@ -515,13 +515,6 @@ class TestDispatch:
         [row] = _rows(plain_user.id)
         assert (row.backend, row.overflow) == ("azure", True)
 
-    def test_the_guardrail_screens_local_traffic_only(self, client, db_session, plain_user):
-        mock, _ = _downstream(client)
-        with _settings(), _overflows_to(), mock, patch("app.routers.v1_api.guardrail.screen") as screen:
-            _on_the_cloud(db_session, plain_user)
-            client.post("/v1/chat/completions", json=_CHAT, headers=auth_header("sk-plain"))
-        screen.assert_not_called()
-
     def test_an_account_with_its_own_cloud_cap_spent_stays_on_prem(self, client, db_session, test_user):
         test_user.cloud_daily_limit_usd = 1.0
         db_session.add(test_user)

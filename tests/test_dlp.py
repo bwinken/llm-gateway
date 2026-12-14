@@ -65,7 +65,7 @@ def _on(settings, judge):
     from contextlib import ExitStack
     stack = ExitStack()
     stack.enter_context(patch("app.services.dlp.get_dlp_settings", return_value=settings))
-    stack.enter_context(patch("app.services.dlp.get_guardrail_client", return_value=judge))
+    stack.enter_context(patch("app.services.dlp.get_judge_client", return_value=judge))
     return stack
 
 
@@ -300,6 +300,29 @@ class TestParse:
     def test_content_parts(self):
         from app.services.dlp import parse_reply
         assert parse_reply([{"type": "text", "text": '{"violation": true}'}])[0] is True
+
+    @pytest.mark.parametrize("reply, expected", [
+        # Cut at max_tokens inside the reason: the verdict before it is whole.
+        ('{"violation": true, "categories": ["credentials"], "reason": "The text holds an API k', (True, ["credentials"], "")),
+        ('```json\n{"violation": false, "categories": [], "reason": "nothing in', (False, [], "")),
+        # A reason that broke the JSON (a quote inside it) costs the reason only.
+        ('{"violation": true, "categories": ["source_code"], "reason": "it says "secret" twice"}', (True, ["source_code"], "")),
+    ])
+    def test_a_reply_cut_after_its_verdict_is_still_read(self, reply, expected):
+        from app.services.dlp import parse_reply
+        assert parse_reply(reply) == expected
+
+    @pytest.mark.parametrize("reply", [
+        '{"violation": true, "categories": ["credentials", "pers',     # cut inside the categories: which ones is unknown
+        '{"violation": tr',                                             # cut before the verdict
+        'The answer is {"violation": true, "categories": [], "reason": "cut',   # not the object as asked: prose around it
+        'I would say "violation": true, "categories": []',
+        '<think>is this a violation? {"violation": true, "categories": [],',    # an unfinished thought is no verdict
+    ])
+    def test_a_verdict_is_never_guessed_from_a_broken_reply(self, reply):
+        from app.services.dlp import JudgeParseError, parse_reply
+        with pytest.raises(JudgeParseError):
+            parse_reply(reply)
 
     @pytest.mark.parametrize("reply", ["", "I cannot judge this.", '{"violation": "maybe"}', "{violation: true}", None, 7])
     def test_replies_it_cannot_read(self, reply):
@@ -589,7 +612,7 @@ class TestEvaluate:
 
     def _run(self, settings, judge, scope="input_cloud"):
         from app.services.dlp import Content, evaluate
-        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+        with patch("app.services.dlp.get_judge_client", return_value=judge):
             return asyncio.run(evaluate(settings, scope, Content("[user]\nsk-your-api-key")))
 
     def test_a_verdict(self):
@@ -610,7 +633,12 @@ class TestEvaluate:
         (httpx.ReadTimeout("slow"), "timeout", "no verdict within 10s"),
         (httpx.ConnectError("refused"), "error", "ConnectError"),
         (make_httpx_response(500, text="boom http://internal-host/"), "error", "HTTP 500"),
-        (make_httpx_response(200, {"choices": [{"message": {"content": "I think it is fine."}}]}), "parse_error", "I think it is fine."),
+        (make_httpx_response(200, {"choices": [{"message": {"content": "I think it is fine."}}]}),
+         "parse_error", "no JSON object with 'violation'"),
+        (make_httpx_response(200, {"choices": [{"message": {"content": ""}}]}), "parse_error", "the reply was empty"),
+        (make_httpx_response(200, {"choices": [{"finish_reason": "length", "message": {"content": "<think>Let me see, the user"}}]}),
+         "parse_error", "the reply was cut at max_tokens (512) before its verdict"),
+        (make_httpx_response(200, {"object": "error", "message": "boom"}), "parse_error", "not a chat completion (KeyError)"),
     ])
     def test_no_verdict_follows_the_scopes_failure_handling(self, failure, status, detail):
         judge = lambda: _judge(side_effect=failure) if isinstance(failure, Exception) else _judge(failure)  # noqa: E731
@@ -621,6 +649,23 @@ class TestEvaluate:
         # Monitor never refuses, so it has nothing to fail closed.
         watched = self._run(_settings(input_cloud={"mode": "monitor", "on_failure": "closed"}), judge())
         assert (watched.action, watched.failed_closed) == ("pass", False)
+
+    def test_an_unreadable_reply_is_named_by_its_cause_never_by_its_text(self):
+        """The reply may repeat what was judged: the verdict that goes to
+        Langfuse and the log says why it could not be read, and only the
+        admin's own Try gets to see how it began."""
+        s = _settings(input_cloud={"mode": "block"})
+        said = "The password hunter2 is in the text, so I would flag it."
+        v = self._run(s, _judge(make_httpx_response(200, {"choices": [{"message": {"content": said}}]})))
+        assert v.status == "parse_error" and v.reply == said
+        assert "hunter2" not in json.dumps(v.as_meta(s)) and "reply" not in v.as_meta(s)
+
+    def test_a_reply_cut_at_max_tokens_after_its_verdict_counts(self):
+        cut = make_httpx_response(200, {"choices": [{"finish_reason": "length", "message": {
+            "content": '{"violation": true, "categories": ["credentials"], "reason": "The text holds an API k'}}]})
+        v = self._run(_settings(input_cloud={"mode": "block", "on_failure": "closed"}), _judge(cut))
+        assert (v.status, v.action, v.categories, v.failed_closed) == ("violation", "block", ["credentials"], False)
+        assert v.detail == "the reply was cut at max_tokens, after its verdict" and v.reason is None
 
     def test_a_server_that_refuses_a_field_of_the_gateways_own_is_asked_without_it(self):
         from app.services.dlp import refused_fields
@@ -668,7 +713,9 @@ class TestEvaluate:
         self._run(_settings(input_cloud={"mode": "block"}),
                   _judge(make_httpx_response(200, {"choices": [{"message": {"content": "password is hunter2"}}]})))
         last = dlp.last_call()
-        assert last["status"] == "parse_error" and last["detail"] == "" and not last["judged"]
+        # The cause, in the gateway's own words: nothing of what the judge wrote.
+        assert last["status"] == "parse_error" and not last["judged"]
+        assert last["detail"] == "no JSON object with 'violation'" and "hunter2" not in json.dumps(last)
         self._run(_settings(input_cloud={"mode": "block"}), _judge(_CLEAN))
         assert dlp.last_call()["judged"]
 
@@ -689,7 +736,7 @@ class TestInputScopes:
 
     def test_off_never_calls_the_judge(self, client):
         judge = _judge(_LEAK)
-        with patch("app.services.dlp.get_guardrail_client", return_value=judge), _downstream(client):
+        with patch("app.services.dlp.get_judge_client", return_value=judge), _downstream(client):
             assert _chat(client).status_code == 200
             assert _chat(client, model="azure-gpt-4").status_code == 200
         judge.post.assert_not_called()
@@ -1142,7 +1189,7 @@ def _live(model, judge, user, every=2, kind="chat_completions", **scope):
     async def run():
         return [event async for event in _relay_live(call, "output_local", model.stream(), pending)]
 
-    with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+    with patch("app.services.dlp.get_judge_client", return_value=judge):
         out = asyncio.run(run())
     assert pending.done()
     return b"".join(out).decode(), pending.resolve()
@@ -1244,6 +1291,7 @@ class TestLiveStreams:
         assert model.closed and len(recs) == 1
         assert recs[0].blocked and recs[0].error == "dlp cut the stream: violation (data_exfiltration)"
         assert recs[0].dlp["output"]["action"] == "block" and recs[0].usage["total"] == 0
+        assert recs[0].output_payload is None                 # I/O capture is off: no content
         # Cut at its end and read out, the pump records it: no second generation.
         recs.clear()
         ended = _Model([_delta(w) for w in _WORDS] + _END)
@@ -1251,6 +1299,18 @@ class TestLiveStreams:
              patch("app.services.dlp.record_generation", recs.append):
             _live(ended, _judge(_EXFIL), test_user, every=40)
         assert ended.finished and recs == []
+
+    def test_with_capture_on_a_cut_stream_keeps_what_the_model_had_answered(self, test_user, monkeypatch):
+        monkeypatch.setenv("LANGFUSE_CAPTURE_IO", "true")
+        recs = []
+        model = _Model([_delta(w) for w in _WORDS] + _END)
+        with patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.dlp.record_generation", recs.append):
+            text, _ = _live(model, _judge(_EXFIL), test_user, every=2)
+        assert len(recs) == 1 and recs[0].usage["total"] == 0
+        # The answer as far as the gateway had read it, as the judge was shown
+        # it: the client got no more than this (here it never got "three").
+        assert recs[0].output_payload == "[assistant]\none two three" and _delta("three ") not in text
 
     def test_no_verdict_follows_the_scopes_failure_handling(self, test_user):
         dead = _judge(side_effect=httpx.ConnectError("refused"))
@@ -1284,7 +1344,7 @@ class TestLiveStreams:
                 await asyncio.sleep(0)
             return out
 
-        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+        with patch("app.services.dlp.get_judge_client", return_value=judge):
             out = asyncio.run(run())
         assert b"".join(out) == (_delta("one ") + "data: {").encode()
         verdict = pending.resolve()
@@ -1422,17 +1482,6 @@ class TestEveryRoute:
         assert judge.post.call_count == 1
         assert "company's OWN servers" in _asked(judge)["messages"][0]["content"]
 
-    def test_the_guardrail_is_untouched(self, client):
-        # DLP on the cloud path does not put the guard model there.
-        guard = AsyncMock(spec=httpx.AsyncClient)
-        from tests.conftest import GUARDRAIL_OFF
-        on = dict(GUARDRAIL_OFF, enabled=True, active=True, base_url="http://guard:8000/v1", action="block")
-        with patch("app.services.guardrail.get_guardrail_settings", return_value=on), \
-             patch("app.services.guardrail.get_guardrail_client", return_value=guard), \
-             _on(_settings(input_cloud={"mode": "block"}), _judge(_CLEAN)), _downstream(client):
-            assert _chat(client, model="azure-gpt-4").status_code == 200
-        guard.post.assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # Langfuse
@@ -1466,6 +1515,8 @@ class TestLangfuse:
         scores = {(s["name"], s["value"]) for s in build_dlp_scores(dlp)}
         assert scores == {
             ("dlp_input", "violation"), ("dlp_output", "violation"), ("dlp_action", "block"),
+            # One per direction, naming its scope: what the weekly report counts the four scopes by.
+            ("dlp_verdict", "input_cloud:violation"), ("dlp_verdict", "output_cloud:violation"),
             ("dlp_category", "credentials"), ("dlp_category", "dangerous_command")}
         assert dlp_categories(dlp) == ["credentials", "dangerous_command"]
         meta = dlp_metadata(dlp)
@@ -1498,6 +1549,19 @@ class TestLangfuse:
         assert rec.blocked and rec.backend == "azure" and rec.endpoint == "/azure/v1/chat/completions"
         assert rec.error == "dlp blocked input: violation (credentials)"
         assert rec.dlp["input"]["action"] == "block" and rec.usage["total"] == 0
+        assert rec.input_payload is None and rec.output_payload is None      # I/O capture is off
+
+    def test_with_capture_on_a_refused_request_keeps_what_was_asked(self, client, monkeypatch):
+        """No proxy ever saw the request, so the record takes its input from
+        the request itself, in the shape a proxy would have captured."""
+        monkeypatch.setenv("LANGFUSE_CAPTURE_IO", "true")
+        recs = []
+        with _on(_settings(input_cloud={"mode": "block"}), _judge(_LEAK)), _downstream(client), \
+             patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.dlp.record_generation", recs.append):
+            assert _chat(client, text="my key is sk-test-1234", model="azure-gpt-4").status_code == 400
+        assert recs[0].input_payload == [{"role": "user", "content": "my key is sk-test-1234"}]
+        assert recs[0].output_payload is None and recs[0].usage["total"] == 0
 
     def test_the_generation_waits_for_the_answers_verdict(self, client):
         release = threading.Event()
@@ -1586,7 +1650,7 @@ class TestAdmin:
         body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
         at = body.index('id="dlp" data-section')
         assert body.index('data-panel="security"') < at < body.index('data-panel="limits"')
-        assert body.index('id="guardrail"') < at
+        assert 'id="guardrail"' not in body and ">Guardrail</h2>" not in body   # the Qwen3Guard-Gen card is gone
         for needle in ('name="input_cloud:mode"', 'name="output_local:stream"', 'name="input_local:on_failure"',
                        'value="dangerous_command"', "/admin/guide#dlp", "Fail closed — refuse (503)",
                        "Hold until judged", 'id="dlp-category-template"', "Judge as it comes",
@@ -1684,7 +1748,7 @@ class TestAdmin:
 
     def test_try_a_text_uses_the_forms_values_unsaved(self, client, admin_user):
         judge = _judge(_verdict(True, ["project_falcon"], "it names the project"))
-        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+        with patch("app.services.dlp.get_judge_client", return_value=judge):
             resp, save = self._post(client, "/admin/dlp/test", test_scope="input_cloud", test_text="Falcon wing drawings")
         assert resp.status_code == 200, resp.text
         out = resp.json()
@@ -1699,7 +1763,7 @@ class TestAdmin:
 
     def test_try_a_text_says_what_a_dead_judge_would_do(self, client, admin_user):
         dead = _judge(side_effect=httpx.ConnectError("refused"))
-        with patch("app.services.dlp.get_guardrail_client", return_value=dead):
+        with patch("app.services.dlp.get_judge_client", return_value=dead):
             closed, _ = self._post(client, "/admin/dlp/test", test_scope="input_cloud")
             opened, _ = self._post(client, "/admin/dlp/test", test_scope="output_local")
         assert (closed.json()["ok"], closed.json()["failed_closed"], closed.json()["detail"]) == (False, True, "ConnectError")
@@ -1713,7 +1777,7 @@ class TestAdmin:
         def post(image=("slide.png", png, "image/png"), **over):
             with patch("app.routers.admin.security.get_dlp_settings", return_value=dlp_settings()), \
                  patch("app.routers.admin.security.set_dlp_settings") as save, \
-                 patch("app.services.dlp.get_guardrail_client", return_value=judge):
+                 patch("app.services.dlp.get_judge_client", return_value=judge):
                 resp = client.post(
                     "/admin/dlp/test", data=_form(test_scope="input_cloud", **over), files={"test_image": image},
                     headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
@@ -1739,7 +1803,7 @@ class TestAdmin:
     def test_try_a_text_says_which_field_the_judges_server_refused(self, client, admin_user):
         unknown = make_httpx_response(400, {"error": "Unrecognized request argument"})
         judge = _judge(side_effect=lambda *a, **k: unknown if "response_format" in k["json"] else _CLEAN)
-        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+        with patch("app.services.dlp.get_judge_client", return_value=judge):
             resp, _ = self._post(client, "/admin/dlp/test", test_scope="input_cloud", structured_output=["off", "on"])
         assert resp.status_code == 200 and resp.json()["ok"] and resp.json()["refused_fields"] == ["response_format"]
 
@@ -1770,11 +1834,31 @@ class TestAdmin:
 
 class TestStatusRow:
 
-    def _row(self, settings, last=None):
+    def _row(self, settings, last=None, probe=None):
         from app.services import dlp, system_status
         with patch("app.services.system_status.config.get_dlp_settings", return_value=settings), \
              patch.object(dlp, "_last_call", last):
-            return system_status._dlp_row()
+            return system_status._dlp_row(probe)
+
+    @staticmethod
+    def _probe(ok, detail):
+        """A result of the background status check, as ``status_probe.fresh_results`` gives it."""
+        return {"ok": ok, "detail": detail, "checked": "2026-12-14 14:30",
+                "since": "2026-12-14 09:00" if ok else "2026-12-14 14:05", "s_ago": 120.0}
+
+    def test_the_judges_server_by_the_status_check(self):
+        on = _settings(input_cloud={"mode": "block", "on_failure": "closed"})
+        # This worker has judged nothing yet, and the judge's server is known to be there.
+        row = self._row(on, probe=self._probe(True, "answered, and serves the judge model"))
+        assert row["state"] == "ok" and row["label"] == "Answering"
+        # Not answering is every worker's news, and says what it does to the traffic.
+        row = self._row(on, probe=self._probe(False, "not reached (ConnectError)"))
+        assert row["state"] == "attention" and len(row["problems"]) == 1
+        assert "input_cloud refuses its traffic (fails closed)" in " ".join(row["lines"])
+        # This worker's own call that got no verdict stays its own news.
+        row = self._row(on, (time.monotonic() - 5, "timeout", "no verdict within 10s"),
+                        self._probe(True, "answered, and serves the judge model"))
+        assert row["state"] == "attention" and row["label"] == "Judge not judging" and row["problems"] == []
 
     def test_off(self):
         assert self._row(dlp_settings())["state"] == "off"

@@ -56,10 +56,6 @@ MODEL_API_ERRORS: dict[int | str, dict] = {
 BUSY_429 = {429: {"description": MODEL_API_ERRORS[429]["description"] + " Also: the account already has as many "
                                  "requests in flight as it may (`Retry-After: 5`)."}}
 
-# A prompt the guardrail refuses (on-prem chat completions, responses, messages).
-GUARDRAIL_400 = {400: {"description": MODEL_API_ERRORS[400]["description"] + " Also: the guardrail refused the "
-                                      "prompt (header `X-Guardrail: blocked`), when an admin set it to block."}}
-
 # DLP (chat completions, responses and messages, on-prem and cloud), when an
 # admin turned a scope on: it can refuse the request, or the model's answer.
 _DLP_400 = (" Also: the data protection check (DLP) refused what the request sends, or the model's answer "

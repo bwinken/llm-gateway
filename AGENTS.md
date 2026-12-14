@@ -55,7 +55,7 @@ Client (API key) → deps.py: auth, [IP allowlist], [X-On-Behalf-Of → the name
                              alias in AZURE_MODELS + can_use_azure     → azure_proxy   (→ Responses API)
                              alias in BEDROCK_MODELS + can_use_bedrock → bedrock_proxy (→ Converse API)
                              otherwise, account moved by peak overflow → azure_proxy / bedrock_proxy (the model's overflow_to)
-                             otherwise                                 → [guardrail] → vllm_proxy
+                             otherwise                                 → vllm_proxy
    /azure/v1/*  → azure_api.py  → azure_proxy   (require_azure_access)
    /aws/v1/*    → aws_api.py    → bedrock_proxy (require_bedrock_access)
    every chat / responses / messages forwarder above runs inside dlp.guard: [DLP judges the input for the backend it goes to] → the forwarder → [DLP judges the answer]
@@ -92,7 +92,6 @@ Every route also exists without the `/v1` prefix, except the account endpoints o
 | [`unused-keys.md`](.claude/rules/unused-keys.md) | *Unused API keys* | `app/services/unused_keys.py` |
 | [`keycloak-preflight.md`](.claude/rules/keycloak-preflight.md) | *Keycloak preflight* | `app/services/sso_preflight.py`, `scripts/keycloak_preflight.py`, `docs/keycloak-setup.md` |
 | [`status-tab.md`](.claude/rules/status-tab.md) | *Admin Status tab and the MCP panel's status* | `app/services/system_status.py`, `app/services/status_probe.py`, `app/routers/admin/overview.py`, `app/routers/admin/mcp_panel.py` |
-| [`guardrail.md`](.claude/rules/guardrail.md) | *Guardrail* | `app/services/guardrail.py` |
 | [`dlp.md`](.claude/rules/dlp.md) | *DLP* | `app/services/dlp.py` |
 | [`peak-overflow.md`](.claude/rules/peak-overflow.md) | *Peak overflow* | `app/services/overflow.py` |
 | [`client-rules.md`](.claude/rules/client-rules.md) | *Client rules and mail* | `app/services/client_*.py`, `app/services/mailer.py`, `app/routers/admin/clients.py`, `app/templates/_client_notices.html` |

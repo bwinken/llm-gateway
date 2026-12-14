@@ -176,7 +176,7 @@ classDiagram
 | `can_use_azure` | `BOOLEAN` | — | `False` | 控制 `/azure/v1/*`（由 `deps.require_azure_access` 檢查）及統一 `/v1/*` 對 Azure 別名的分派。透過 `POST /admin/users/{id}/toggle-azure` 切換 |
 | `can_use_bedrock` | `BOOLEAN` | — | `False` | 控制 `/aws/v1/*`（由 `deps.require_bedrock_access` 檢查）及統一 `/v1/*` 對 Bedrock 別名的分派。透過 `POST /admin/users/{id}/toggle-bedrock` 切換 |
 | `concurrency_waived` | `BOOLEAN` | — | `False` | 免除並行上限（`[app].concurrency_limit_*`）。這是唯一的免除方式。服務帳號建立時即為免除。透過 `POST /admin/users/{id}/toggle-concurrency-waive` 切換 |
-| `is_service_account` | `BOOLEAN` | — | `False` | 給程式用而不是給人用的帳號（原本叫 app 帳號，當時靠 `app_` 開頭的名稱辨識）。所有區分兩者的地方都看它：admin 的兩張表、以人計算的數字、寄信、guardrail 範圍，以及沒有人能用它的名稱登入 |
+| `is_service_account` | `BOOLEAN` | — | `False` | 給程式用而不是給人用的帳號（原本叫 app 帳號，當時靠 `app_` 開頭的名稱辨識）。所有區分兩者的地方都看它：admin 的兩張表、以人計算的數字、寄信，以及沒有人能用它的名稱登入 |
 | `owner_id` | `INTEGER` | FK → `users.id`, INDEX, NULLABLE | `None` | **舊版**單一擁有者欄位，已由 `app_owners` 取代。Migration `d5a2c3e67f04` 複製資料時未清空，舊服務帳號可能仍指向原擁有者 |
 | `display_name` | `VARCHAR` | — | `""` | 使用者顯示名稱，來自 IdP JWT 的 `display_name` 欄位。每次 Web 登入時自動同步更新 |
 | `org_code` | `VARCHAR` | — | `""` | 組織代碼，來自 IdP JWT 的 `org_code` 欄位。每次 Web 登入時自動同步更新。顯示於 Admin 使用者表格 |
@@ -280,7 +280,7 @@ cost_usd = (uncached_input_tokens × input_price_per_1m
 |---|---|---|---|---|
 | `id` | `INTEGER` | PK, auto-increment | — | 主鍵 |
 | `scope` | `VARCHAR` | UNIQUE（與 `rule`、`window_start`） | — | 帳號層級規則為 `user:<id>`，模型層級規則為 `model:<alias>` |
-| `rule` | `VARCHAR` | UNIQUE（與 `scope`、`window_start`） | — | `cost_spike`、`off_hours`、`burst_rate`、`behavior_shift`、`empty_turn_rate`、`guardrail_unsafe` |
+| `rule` | `VARCHAR` | UNIQUE（與 `scope`、`window_start`） | — | `cost_spike`、`off_hours`、`burst_rate`、`behavior_shift`、`empty_turn_rate`、`dlp_violations`（Qwen3Guard guardrail 移除前寫入的紀錄仍是 `guardrail_unsafe`） |
 | `severity` | `VARCHAR` | — | `"warning"` | `info`、`warning`、`critical` |
 | `user_id` | `INTEGER` | FK → `users.id`, INDEX, NULLABLE | `None` | `scope` 中使用者的反正規化副本，供 join 與顯示 |
 | `model` | `VARCHAR` | NULLABLE | `None` | 反正規化的模型別名 |
@@ -376,7 +376,7 @@ cost_usd = (uncached_input_tokens × input_price_per_1m
 
 ## ReportSchedule 模型
 
-對應 `report_schedules` 資料表：每份週報信什麼時候寄、寄給誰（`app/services/weekly_reports.py`）。每份報表一列（`name` = `usage` 或 `guardrail`，主鍵），由管理面板的 *Weekly reports* 卡片寫入；沒有列的報表就是關閉的。欄位：`enabled`、`weekday`（0 = 星期一）與 `send_time`（`HH:MM`），兩者都是 Asia/Taipei；`recipients`（以逗號分隔的公司網域信箱）；`last_period`（上一份報表所屬那一週的星期一：job 用條件式 UPDATE 把它往前推來認領一週）；`last_attempt_at`、`last_status`、`last_detail`、`updated_by`（username）、`updated_at`（naive UTC）。這張表只存「什麼時候、寄給誰」，不存報表要點出什麼。
+對應 `report_schedules` 資料表：每份週報信什麼時候寄、寄給誰（`app/services/weekly_reports.py`）。每份報表一列（`name` = `usage` 或 `dlp`，主鍵；migration `c5e8a2d47f19` 把原本的 `guardrail` 那一列改名），由管理面板的 *Weekly reports* 卡片寫入；沒有列的報表就是關閉的。欄位：`enabled`、`weekday`（0 = 星期一）與 `send_time`（`HH:MM`），兩者都是 Asia/Taipei；`recipients`（以逗號分隔的公司網域信箱）；`last_period`（上一份報表所屬那一週的星期一：job 用條件式 UPDATE 把它往前推來認領一週）；`last_attempt_at`、`last_status`、`last_detail`、`updated_by`（username）、`updated_at`（naive UTC）。這張表只存「什麼時候、寄給誰」，不存報表要點出什麼。
 
 ## AuditLog 模型
 

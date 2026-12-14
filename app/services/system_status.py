@@ -20,11 +20,11 @@ is put together from what is already known:
 - what the settings ask for (``.env``, ``config.toml``),
 - what is recorded in the database (``scheduled_jobs``, the rollup's
   watermark, today's ``usage_logs``, the mail log, and ``status_probes``:
-  what the background status check last heard from Keycloak, Langfuse, the
-  guard model and each Azure endpoint), which is the same on every worker,
+  what the background status check last heard from Keycloak, Langfuse, DLP's
+  judge and each Azure endpoint), which is the same on every worker,
   and
 - what the worker that renders the page has seen itself (its health check,
-  its last request to each backend, its last guard call, its signing keys):
+  its last request to each backend, its last call to DLP's judge, its signing keys):
   another worker may have seen something else.
 
 The asking is ``status_probe``'s, a job one worker runs every few minutes:
@@ -60,7 +60,6 @@ from app.services import (
     billing,
     client_settings,
     dlp,
-    guardrail,
     langfuse_reader,
     mailer,
     mcp_downstream,
@@ -553,37 +552,11 @@ def _mail_row(session: Session) -> dict[str, Any]:
     return row
 
 
-def _guardrail_row(probe: dict | None = None) -> dict[str, Any]:
-    row = _row("guardrail", "Guardrail (guard model)", "Security → Guardrail → Test connection")
-    settings = config.get_guardrail_settings()
-    if not settings.get("active"):
-        return _set(row, OFF, "Off",
-                    "Enabled without a base URL: nothing is screened." if settings.get("enabled")
-                    else "Not enabled: nothing is screened.")
-    last = guardrail.last_call()
-    mode = f"Screening local requests ({settings.get('action')}) with {settings.get('model') or 'the guard model'}."
-    if probe and not probe["ok"]:
-        return _not_answering(row, "The guard model", probe, mode,
-                              "Requests are served all the same, unscreened: the guardrail fails open.")
-    checked = _answering(probe) if probe else ""
-    if last["s_ago"] is None:
-        if probe:
-            return _set(row, OK, "Answering", mode, checked, "This worker has screened no request yet.")
-        return _set(row, IDLE, "On, not used yet", mode, "This worker has screened no request yet.")
-    if last["judged"]:
-        return _set(row, OK, "OK", mode, f"The guard judged this worker's last request {ago(last['s_ago'])}.", checked)
-    return _set(
-        row, ATTENTION, "Guard not judging", mode,
-        f"This worker's last call to the guard gave no verdict {ago(last['s_ago'])} "
-        f"({last['status']}{': ' + last['detail'] if last['detail'] else ''}). "
-        "Requests are served all the same, unscreened: the guardrail fails open.", checked,
-    )
-
-
-def _dlp_row() -> dict[str, Any]:
-    """DLP's judge model: its settings and how this worker's last call to it
-    went. The status check does not ask it: a read of its model list would
-    say nothing of whether it judges."""
+def _dlp_row(probe: dict | None = None) -> dict[str, Any]:
+    """DLP's judge model: its settings, whether the status check found its
+    server answering (a read of its model list: that it is there and serves
+    the model, not that it judges) and how this worker's last call to it
+    went."""
     row = _row("dlp", "DLP (judge model)", "Security → DLP → Try a text")
     settings = config.get_dlp_settings()
     if not settings.get("active"):
@@ -601,15 +574,20 @@ def _dlp_row() -> dict[str, Any]:
         f"{'refuses' if len(closed) == 1 else 'refuse'} its traffic (fails closed); the other scopes serve theirs unjudged."
         if closed else "Requests are served all the same, unjudged: every scope that is on fails open."
     )
+    if probe and not probe["ok"]:
+        return _not_answering(row, "The DLP judge", probe, mode, unjudged)
+    checked = _answering(probe) if probe else ""
     last = dlp.last_call()
     if last["s_ago"] is None:
+        if probe:
+            return _set(row, OK, "Answering", mode, checked, "This worker has judged nothing yet.")
         return _set(row, IDLE, "On, not used yet", mode, "This worker has judged nothing yet.")
     if last["judged"]:
-        return _set(row, OK, "OK", mode, f"The judge answered this worker's last call {ago(last['s_ago'])}.")
+        return _set(row, OK, "OK", mode, f"The judge answered this worker's last call {ago(last['s_ago'])}.", checked)
     return _set(
         row, ATTENTION, "Judge not judging", mode,
         f"This worker's last call to the judge gave no verdict {ago(last['s_ago'])} "
-        f"({last['status']}{': ' + last['detail'] if last['detail'] else ''}). " + unjudged,
+        f"({last['status']}{': ' + last['detail'] if last['detail'] else ''}). " + unjudged, checked,
     )
 
 
@@ -651,8 +629,7 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
         "rows": _rows((
             ("langfuse", "Langfuse (traces)", lambda: _langfuse_row(probes.get(status_probe.LANGFUSE))),
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
-            ("guardrail", "Guardrail (guard model)", lambda: _guardrail_row(probes.get(status_probe.GUARDRAIL))),
-            ("dlp", "DLP (judge model)", _dlp_row),
+            ("dlp", "DLP (judge model)", lambda: _dlp_row(probes.get(status_probe.DLP_JUDGE))),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),

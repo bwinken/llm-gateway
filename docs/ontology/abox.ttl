@@ -526,18 +526,6 @@
     gw:path "/admin/dlp" ;
     rdfs:label "POST /admin/dlp" .
 
-<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrail/test> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.security ;
-    gw:onSurface gw:AdminPanel ;
-    gw:path "/admin/guardrail/test" ;
-    rdfs:label "POST /admin/guardrail/test" .
-
-<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrail> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.security ;
-    gw:onSurface gw:AdminPanel ;
-    gw:path "/admin/guardrail" ;
-    rdfs:label "POST /admin/guardrail" .
-
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/ip-allowlist/rules/%7Brule_id%7D/end> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.security ;
     gw:onSurface gw:AdminPanel ;
@@ -1126,7 +1114,7 @@ gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.u
     gw:inTable gw:table.users .
 
 gw:DlpVerdict gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/dlp/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/dlp> ;
-    gw:implementedIn gw:mod.app.services.dlp .
+    gw:implementedIn gw:mod.app.services.dlp , gw:mod.app.services.langfuse_reader .
 
 gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/models> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
     gw:implementedIn gw:mod.app.services.model_catalog , gw:mod.app.services.reasoning_effort .
@@ -1134,8 +1122,6 @@ gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/doc
 gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azure_api , gw:mod.app.routers.v1_api .
 
 gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
-
-gw:GuardrailVerdict gw:implementedIn gw:mod.app.services.guardrail , gw:mod.app.services.langfuse_reader .
 
 gw:HealthAndVersion gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/healthz> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/readyz> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/version> ;
     gw:implementedIn gw:mod.app.core.api_versions , gw:mod.app.routers.health_api , gw:mod.app.services.metrics .
@@ -1771,11 +1757,6 @@ gw:mod.app.services.downstream a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/downstream.py" ;
     rdfs:label "app/services/downstream.py" .
 
-gw:mod.app.services.guardrail a gw:Module , owl:NamedIndividual ;
-    gw:inPackage gw:pkg.app.services ;
-    gw:path "app/services/guardrail.py" ;
-    rdfs:label "app/services/guardrail.py" .
-
 gw:mod.app.services.health a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/health.py" ;
@@ -2025,13 +2006,13 @@ gw:rule.cost_spike a gw:AnomalyRule , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
     rdfs:label "cost_spike" .
 
+gw:rule.dlp_violations a gw:AnomalyRule , owl:NamedIndividual ;
+    gw:code "app/services/anomaly_scan.py" ;
+    rdfs:label "dlp_violations" .
+
 gw:rule.empty_turn_rate a gw:AnomalyRule , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
     rdfs:label "empty_turn_rate" .
-
-gw:rule.guardrail_unsafe a gw:AnomalyRule , owl:NamedIndividual ;
-    gw:code "app/services/anomaly_scan.py" ;
-    rdfs:label "guardrail_unsafe" .
 
 gw:rule.off_hours a gw:AnomalyRule , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
