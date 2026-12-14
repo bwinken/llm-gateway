@@ -1676,6 +1676,56 @@ class _FakeMeta:
         cls.meta.setdefault("guardrails", {})[direction] = value
 
 
+class TestWhatTheJudgeCosts:
+    """The judge's own time (``latency_ms``) and how long the request or its
+    answer was held for the verdict (``waited_ms``): the same under block,
+    nothing held under monitor."""
+
+    @staticmethod
+    def _slow(reply, seconds=0.05):
+        async def judge_call(*a, **k):
+            await asyncio.sleep(seconds)
+            return reply
+        return _judge(side_effect=judge_call)
+
+    def test_block_holds_the_request_for_the_judges_time(self, client):
+        seen = _Seen()
+        with _on(_settings(input_local={"mode": "block"}, output_local={"mode": "block"}), self._slow(_CLEAN)), \
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client):
+            assert _chat(client).status_code == 200
+        for direction in ("input", "output"):
+            verdict = seen.settled(direction)
+            assert verdict["latency_ms"] >= 40 and verdict["waited_ms"] >= verdict["latency_ms"]
+
+    def test_monitor_holds_nothing(self, client):
+        seen = _Seen()
+        with _on(_settings(input_local={"mode": "monitor"}), self._slow(_LEAK)), \
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client):
+            assert _chat(client).status_code == 200
+            verdict = seen.settled("input")
+        assert verdict["latency_ms"] >= 40 and "waited_ms" not in verdict
+
+    def test_a_stream_judged_as_it_comes_counts_every_call_and_only_the_time_it_held(self, test_user):
+        # Five words, a call every two: the first two run beside the stream, the end waits for the third.
+        text, verdict = _live(_Model([_delta(w) for w in _WORDS] + _END), self._slow(_CLEAN, 0.03), test_user, every=2)
+        assert _FINISH in text and verdict["checks"] >= 2
+        assert verdict["latency_ms"] >= 25 * verdict["checks"]             # all its calls together
+        assert 25 <= verdict["waited_ms"] <= verdict["latency_ms"] + 500   # held at the end only, never longer than the calls
+
+    def test_the_two_are_scores_and_metadata(self):
+        from app.services.observability import build_guardrails_scores, guardrails_metadata
+        held = {"input": dict(TestLangfuse._IN, mode="block", waited_ms=312.0),
+                "output": dict(TestLangfuse._OUT, waited_ms=501.5)}
+        scores = {s["name"]: s for s in build_guardrails_scores(held)}
+        assert (scores["guardrails_judge_ms"]["value"], scores["guardrails_wait_ms"]["value"]) == (810.5, 813.5)
+        assert scores["guardrails_judge_ms"]["data_type"] == scores["guardrails_wait_ms"]["data_type"] == "NUMERIC"
+        meta = guardrails_metadata(held)
+        assert (meta["guardrails_input_waited_ms"], meta["guardrails_output_waited_ms"]) == (312.0, 501.5)
+        # A verdict the judge was never asked for has no time to report.
+        skipped = {"input": {"scope": "input_local", "status": "skipped", "action": "pass", "latency_ms": None}}
+        assert not {"guardrails_judge_ms", "guardrails_wait_ms"} & {s["name"] for s in build_guardrails_scores(skipped)}
+
+
 class TestLangfuse:
 
     _IN = {"scope": "input_cloud", "status": "violation", "action": "flag", "categories": ["credentials"],
@@ -1692,7 +1742,9 @@ class TestLangfuse:
             ("guardrails_input", "violation"), ("guardrails_output", "violation"), ("guardrails_action", "block"),
             # One per direction, naming its scope: what the weekly report counts the four scopes by.
             ("guardrails_verdict", "input_cloud:violation"), ("guardrails_verdict", "output_cloud:violation"),
-            ("guardrails_category", "credentials"), ("guardrails_category", "dangerous_command")}
+            ("guardrails_category", "credentials"), ("guardrails_category", "dangerous_command"),
+            # Chartable: the judge's time, and what of it the request was held for (nothing here).
+            ("guardrails_judge_ms", 810.5), ("guardrails_wait_ms", 0.0)}
         assert guardrails_categories(guardrails) == ["credentials", "dangerous_command"]
         meta = guardrails_metadata(guardrails)
         assert meta["guardrails_input_scope"] == "input_cloud" and meta["guardrails_output_on_failure"] == "closed"

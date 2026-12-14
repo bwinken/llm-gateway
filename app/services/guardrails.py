@@ -188,7 +188,10 @@ class Verdict:
     # What each group that asked decides: {"dlp": "block", "conduct": "pass"}.
     groups: dict[str, str] = field(default_factory=dict)
     failed_closed: bool = False     # blocked because the judge gave no verdict
-    latency_ms: float | None = None
+    latency_ms: float | None = None  # the judge's own time (a stream judged as it came: all its calls)
+    # How long the request, or its answer, was held for this verdict: the
+    # judge's time under "block", nothing under "monitor" (it runs alongside).
+    waited_ms: float | None = None
     detail: str | None = None       # error type, skip reason, why a block became a flag
     reason: str | None = None       # the judge's own sentence
     tokens: int | None = None       # judge tokens (informational, never billed)
@@ -220,6 +223,8 @@ class Verdict:
         for key in ("images", "images_unjudged", "checks"):
             if getattr(self, key):
                 meta[key] = getattr(self, key)
+        if self.waited_ms is not None:
+            meta["waited_ms"] = self.waited_ms
         if self.reason and capture_io_enabled():
             meta["reason"] = self.reason
         return meta
@@ -1085,6 +1090,15 @@ async def _judge(call: _Call, scope: str, content: Content) -> Verdict:
     return verdict
 
 
+async def _judge_held(call: _Call, scope: str, content: Content) -> Verdict:
+    """``_judge`` for a caller that holds the request, or its answer, until
+    the verdict is in: the verdict says how long that was (``waited_ms``)."""
+    t0 = time.monotonic()
+    verdict = await _judge(call, scope, content)
+    verdict.waited_ms = round((time.monotonic() - t0) * 1000.0, 1)
+    return verdict
+
+
 async def _judge_into(call: _Call, scope: str, content: Content, pending: Pending, flag_note: str = "") -> None:
     """Background judgement. Always settles ``pending``. ``flag_note`` says
     why a verdict that would block cannot (the answer was already delivered)."""
@@ -1262,7 +1276,7 @@ async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> J
             set_guardrails_result("input", pending)
             _in_background(call, scope, content, pending)
             return None
-        verdict = await _judge(call, scope, content)
+        verdict = await _judge_held(call, scope, content)
     except Exception as exc:
         # A fault of the gateway's own is a missing verdict like any other.
         logger.warning(
@@ -1304,7 +1318,7 @@ async def _screen_answer(call: _Call, scope: str, response: Response, pending: P
     if call.settings[scope]["mode"] != "block":
         _in_background(call, scope, content, pending)
         return response
-    verdict = await _judge(call, scope, content)
+    verdict = await _judge_held(call, scope, content)
     pending.set(verdict.as_meta(call.settings))
     if verdict.action != "block":
         return response
@@ -1349,7 +1363,7 @@ def _screen_stream(call: _Call, scope: str, response: Response, pending: Pending
                 if content.empty():
                     pending.skip("no text or tool call in the answer")
                 elif hold:
-                    verdict = await _judge(call, scope, content)
+                    verdict = await _judge_held(call, scope, content)
                     pending.set(verdict.as_meta(call.settings))
                 else:
                     note = "the stream was delivered before the verdict" if info["mode"] == "block" else ""
@@ -1456,6 +1470,8 @@ async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
     task: asyncio.Task | None = None   # the judge call in flight
     asked = 0                          # reader.marks when the newest call started
     checks = tokens = 0
+    judged_ms = 0.0                    # the judge's time, all calls together
+    waited = 0.0                       # seconds an event was held for a verdict
     last: Verdict | None = None
     cut: Verdict | None = None
     cut_at_gate = False                # the cut fell on a tool call's last event or the answer's end
@@ -1471,16 +1487,19 @@ async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
         return started
 
     async def answer(running: asyncio.Task) -> Verdict:
-        nonlocal last, tokens
+        nonlocal last, tokens, judged_ms, waited
+        t0 = time.monotonic()
         try:
             verdict = await running
         except Exception as exc:
             verdict = on_no_verdict(settings, Verdict(scope, STATUS_ERROR, detail=type(exc).__name__))
-        last, tokens = verdict, tokens + (verdict.tokens or 0)
+        waited += time.monotonic() - t0
+        last, tokens, judged_ms = verdict, tokens + (verdict.tokens or 0), judged_ms + (verdict.latency_ms or 0.0)
         return verdict
 
     def meta_of(verdict: Verdict) -> dict[str, Any]:
         verdict.checks, verdict.tokens = checks, tokens or None
+        verdict.latency_ms, verdict.waited_ms = round(judged_ms, 1), round(waited * 1000.0, 1)
         return verdict.as_meta(settings)
 
     try:

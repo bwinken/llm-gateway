@@ -185,7 +185,9 @@ def request_timing(output_tokens: int = 0) -> dict[str, Any]:
     phases that were observed are included (a non-stream call has no TTFT).
 
       gateway_overhead_ms  request entry → first downstream send (auth, DB,
-                           concurrency lease, body parse and translation)
+                           concurrency lease, body parse and translation,
+                           and the wait for Guardrails' judge where an input
+                           scope is in block)
       upstream_attempts    downstream calls made (> 1: failover or fallback)
       retry_ms             first → last send, time lost to earlier attempts
       upstream_ttfb_ms     last send → its response headers
@@ -524,6 +526,17 @@ def build_guardrails_scores(guardrails: dict[str, dict] | None) -> list[dict]:
                               policy groups decided, the stricter of the two
                               directions
       guardrails_category            one score per category the judge reported
+
+    and, when the judge was called, two NUMERIC ones (chartable; the
+    per-direction figures are metadata, which only filters):
+
+      guardrails_judge_ms            the judge's own time, both directions
+                              together (a stream judged as it came: all its
+                              calls)
+      guardrails_wait_ms             how long the request and its answer were
+                              held for a verdict: what Guardrails added to the
+                              request's latency. 0 under monitor, where the
+                              judge runs alongside
     """
     if not guardrails:
         return []
@@ -542,7 +555,19 @@ def build_guardrails_scores(guardrails: dict[str, dict] | None) -> list[dict]:
         for group, decided in guardrails_groups(guardrails).items()
     ]
     scores += [{"name": "guardrails_category", "value": c, "data_type": "CATEGORICAL"} for c in guardrails_categories(guardrails)]
+    judged = _guardrails_ms(guardrails, "latency_ms")
+    if judged is not None:
+        scores.append({"name": "guardrails_judge_ms", "value": judged, "data_type": "NUMERIC"})
+        scores.append({"name": "guardrails_wait_ms", "value": _guardrails_ms(guardrails, "waited_ms") or 0.0, "data_type": "NUMERIC"})
     return scores
+
+
+def _guardrails_ms(guardrails: dict[str, dict], key: str) -> float | None:
+    """A duration of the verdicts, both directions together; None when
+    neither has it (the judge was not called)."""
+    found = [v.get(key) for v in guardrails.values()]
+    found = [v for v in found if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return round(float(sum(found)), 1) if found else None
 
 
 def guardrails_groups(guardrails: dict[str, dict] | None) -> dict[str, str]:
@@ -572,7 +597,7 @@ def guardrails_metadata(guardrails: dict[str, dict] | None) -> dict[str, Any]:
     """The verdicts as flat ``guardrails_<direction>_*`` metadata keys (filterable)."""
     out: dict[str, Any] = {}
     for direction, verdict in (guardrails or {}).items():
-        for key in ("scope", "status", "action", "categories", "latency_ms", "detail", "reason",
+        for key in ("scope", "status", "action", "categories", "latency_ms", "waited_ms", "detail", "reason",
                     "mode", "on_failure", "tokens", "images", "images_unjudged", "checks"):
             value = verdict.get(key)
             if value is not None and value != []:
