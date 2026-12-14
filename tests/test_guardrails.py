@@ -312,10 +312,14 @@ class TestGroups:
         assert resp.status_code == 400 and judge.post.call_count == 1 and not down.urls
         assert resp.json()["error"]["message"] == "Not what this service is for. (jailbreak)"
         assert seen.by["input"]["groups"] == {"dlp": "pass", "conduct": "block"}
-        # Both block: DLP speaks, and names its own categories only.
+        # Both block: the client is told both, each in its own words with its own categories, DLP first.
         with _on(s, _judge(_verdict(True, ["jailbreak", "credentials"]))), _downstream(client):
             both = _chat(client, model="azure-gpt-4")
-        assert both.json()["error"]["message"] == "Data may not leave. (credentials)"
+        assert both.json()["error"]["message"] == "Data may not leave. (credentials) Not what this service is for. (jailbreak)"
+        # A violation the judge filed under nothing blocks for both and says which policy for neither: one message.
+        with _on(s, _judge(_verdict(True, []))), _downstream(client):
+            unnamed = _chat(client, model="azure-gpt-4")
+        assert unnamed.status_code == 400 and unnamed.json()["error"]["message"] == "Data may not leave."
 
     def test_one_group_blocks_while_the_other_only_records(self, client):
         s = _two_groups(categories={"credentials": {"group": "dlp", "input_cloud": "block"},

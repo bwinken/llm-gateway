@@ -701,7 +701,7 @@ SECTIONS: tuple[Section, ...] = (
                     "The judge reads both policies at once. A long policy in one group makes every check longer for the other, and a category that could belong to either should be given to one.",
                     "A violation the judge files under no listed category cannot be told apart: it counts in full for every group that is on in that scope.",
                     "Conduct judges what the user asks for: text a tool returned is material, not the user's request, unless the Conduct policy says otherwise. Whether tool results are read at all is the scope's own setting, shared by both groups.",
-                    "When both groups block, the client gets DLP's message. The weekly report, the Langfuse score guardrails_group and the daily finding count each group on its own.",
+                    "When both groups block, the client gets both messages, DLP's first. The weekly report, the Langfuse score guardrails_group and the daily finding count each group on its own.",
                 ),
                 decided="The owner asked for Guardrails to cover user behaviour beside data loss, in one judge request and set separately, and named the second group Conduct (2026-12-14).",
             ),

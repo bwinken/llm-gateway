@@ -2004,7 +2004,7 @@ function submitExportCsv() {
             <button type="button" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5 mt-1" data-guardrails-add>Add a {{ guardrails_group_titles[group] }} category</button>
             <div class="mt-3">
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                       data-tip="Error message returned to the client (HTTP 400) when this group blocks a request or an answer. The names of this group's categories found are added to it. When both groups block, DLP's message is the one sent.">{{ guardrails_group_titles[group] }} block message</label>
+                       data-tip="Error message returned to the client (HTTP 400) when this group blocks a request or an answer. The names of this group's categories found are added to it. When both groups block, both messages are sent, DLP's first.">{{ guardrails_group_titles[group] }} block message</label>
                 <input type="text" name="{{ group }}:block_message" value="{{ g.block_message }}" maxlength="500"
                        class="gw-input w-full text-sm py-1.5 px-2">
             </div>

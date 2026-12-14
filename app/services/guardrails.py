@@ -1134,15 +1134,21 @@ def _refusal(call: _Call, verdict: Verdict) -> tuple[int, str, str, str]:
     """``(status, message, error type for Anthropic, code for OpenAI)``."""
     if verdict.failed_closed:
         return 503, call.settings["unavailable_message"], "api_error", "guardrails_unavailable"
-    # The group that blocks says so in its own words, with its own categories;
-    # when both do, the first of GUARDRAILS_GROUPS speaks.
+    # The client is told every policy it broke (the owner's decision,
+    # 2026-12-14): each group that blocks says so in its own words, followed
+    # by its own categories, in the order of GUARDRAILS_GROUPS. A group that
+    # only flagged refused nothing and says nothing. A violation under no
+    # listed category blocks for every group asking without saying which
+    # policy it broke: one message then, the first group's, never a claim
+    # that both were broken.
     blocking = [g for g in GUARDRAILS_GROUPS if verdict.groups.get(g) == "block"] or list(GUARDRAILS_GROUPS[:1])
-    message = call.settings[blocking[0]]["block_message"]
     known = call.settings.get("categories") or {}
-    named = [c for c in verdict.categories if (known.get(c) or {}).get("group") == blocking[0]]
-    if named:
-        message += f" ({', '.join(named)})"
-    return 400, message, "invalid_request_error", "content_policy_violation"
+    named = {g: [c for c in verdict.categories if (known.get(c) or {}).get("group") == g] for g in blocking}
+    said = [
+        call.settings[g]["block_message"] + (f" ({', '.join(named[g])})" if named[g] else "")
+        for g in ([g for g in blocking if named[g]] or blocking[:1])
+    ]
+    return 400, " ".join(said), "invalid_request_error", "content_policy_violation"
 
 
 def _refusal_body(call: _Call, verdict: Verdict) -> tuple[int, dict[str, Any]]:

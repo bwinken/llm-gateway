@@ -160,8 +160,8 @@ stream_every = 40
 stream = "live"
 stream_every = 40
 
-# The two groups. Each has its refusal message (HTTP 400; when both block,
-# dlp's is sent) and, per scope:
+# The two groups. Each has its refusal message (HTTP 400, followed by the
+# names of its categories found; when both block, both are sent) and, per scope:
 #   mode        "off" | "monitor" (record only, never waits) | "block" (waits; refuses with 400)
 #   on_failure  when the judge gives no verdict under "block":
 #               "open" (serve the request unjudged) | "closed" (refuse it, 503).
