@@ -378,6 +378,17 @@ GUARDRAIL_OFF: dict[str, Any] = {
     "endpoints": ["chat_completions", "responses", "messages"], "max_input_chars": 8000,
 }
 
+
+
+def dlp_settings(**raw: Any) -> dict[str, Any]:
+    """The ``[dlp]`` settings as ``config.get_dlp_settings`` builds them from
+    a raw section (``dlp_settings()`` is DLP off, whatever a local
+    config.toml says). For ``patch("app.services.dlp.get_dlp_settings")``."""
+    from app.core import config
+
+    return config.normalize_dlp(raw)
+
+
 _mock_httpx_client = AsyncMock(spec=httpx.AsyncClient)
 def _inline_background(fn, *args):
     """Run the usage-log DB write (and the Langfuse generation) inline instead
@@ -495,6 +506,8 @@ _ALL_PATCHES = [
     # The guardrail stays off whatever a local config.toml says; its tests
     # patch in their own settings (tests/test_guardrail.py).
     lambda: patch("app.services.guardrail.get_guardrail_settings", return_value=dict(GUARDRAIL_OFF)),
+    # DLP too: its tests patch in their own settings (tests/test_dlp.py).
+    lambda: patch("app.services.dlp.get_dlp_settings", side_effect=lambda: dlp_settings()),
     lambda: patch("app.services.ip_allowlist.engine", _test_engine),
     lambda: patch("app.services.client_rules.engine", _test_engine),
     lambda: patch("app.services.client_mail.engine", _test_engine),
@@ -521,6 +534,7 @@ def _patch_all():
     import app.services.usage_rollup  # noqa: F401 — same, for the rollup engine patch
     import app.services.scheduler  # noqa: F401 — same, for the job-claim engine patch
     import app.services.guardrail  # noqa: F401 — same, for the settings patch
+    import app.services.dlp  # noqa: F401 — same, for the settings patch
     import app.services.client_rules as client_rules  # same, for the engine patch
     import app.services.client_mail  # noqa: F401 — same, for the mail job's engine patch
     import app.services.ip_allowlist as ip_allowlist  # same, for the engine / settings patches

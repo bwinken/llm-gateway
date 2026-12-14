@@ -15,6 +15,9 @@ from app.core.auth import get_web_user
 from app.core.config import (
     APP_TITLE,
     CONCURRENCY_MODES,
+    DLP_DEFAULT_INSTRUCTIONS,
+    DLP_ENDPOINTS,
+    DLP_SCOPES,
     GUARDRAIL_CATEGORY_RULES,
     GUARDRAIL_ENDPOINTS,
     get_cloud_budget_fallback,
@@ -33,7 +36,7 @@ from app.core.timeutil import local_month_start
 from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
-from app.routers.admin.security import _audit_rows, _guardrail_view, _ip_allowlist_view
+from app.routers.admin.security import _audit_rows, _dlp_view, _guardrail_view, _ip_allowlist_view
 from app.routers.admin.mcp_panel import mcp_attention
 from app.routers.admin.settings import _weekly_reports_view
 from app.routers.admin.users import (
@@ -49,7 +52,7 @@ from app.routers.admin.users import (
     _table_state,
     _user_table,
 )
-from app.services import client_rules, client_settings, concurrency, guardrail, offboarding, overflow, unused_keys
+from app.services import client_rules, client_settings, concurrency, dlp, guardrail, offboarding, overflow, unused_keys
 from app.services import system_status as status_view
 from app.services.stats import (
     get_budget_pressure,
@@ -299,6 +302,11 @@ def admin_page(
             "site_links": get_site_links(),
             "audit_recent": _audit_rows(session, limit=20),
             "guardrail": _guardrail_view(),
+            "dlp": _dlp_view(),
+            "dlp_default_instructions": DLP_DEFAULT_INSTRUCTIONS,
+            "dlp_scopes": DLP_SCOPES,
+            "dlp_endpoints": DLP_ENDPOINTS,
+            "dlp_reply_format": dlp.REPLY_FORMAT,
             "health": health,
             "ip_allowlist": ip_allowlist_view,
             "weekly_reports": weekly_reports_view,

@@ -1,0 +1,1315 @@
+"""DLP (app/services/dlp.py): a general LLM / VLM judges what is sent to a
+model and what it answers. The four scopes and their policy, what the judge
+is shown and asked, failure handling (open / closed), streamed answers
+(judged at the end, or held), peak overflow, the Langfuse fields, the admin
+card and its routes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+
+from tests.conftest import (
+    FakeStreamResponse,
+    auth_header,
+    dlp_settings,
+    make_httpx_response,
+    web_auth_header,
+)
+
+_ADMIN = {"sub": "admin", "scopes": ["admin"]}
+
+
+def _settings(**scopes):
+    """DLP on with a judge, the built-in categories, and the scopes given as
+    ``input_cloud={"mode": "block"}`` (the others stay off)."""
+    raw = {"enabled": True, "base_url": "http://judge:8000/v1", "model": "judge-llm"}
+    raw.update(scopes)
+    return dlp_settings(**raw)
+
+
+def _verdict(violation=False, categories=(), reason="") -> httpx.Response:
+    return make_httpx_response(200, {
+        "choices": [{"message": {"role": "assistant", "content": json.dumps(
+            {"violation": violation, "categories": list(categories), "reason": reason})}}],
+        "usage": {"prompt_tokens": 300, "completion_tokens": 20, "total_tokens": 320},
+    })
+
+
+_LEAK = _verdict(True, ["credentials"], "the text holds an API key")
+_CLEAN = _verdict(False)
+
+
+def _judge(reply=None, side_effect=None) -> AsyncMock:
+    judge = AsyncMock(spec=httpx.AsyncClient)
+    judge.post = AsyncMock(side_effect=side_effect) if side_effect is not None else AsyncMock(return_value=reply)
+    return judge
+
+
+def _asked(judge, call=0) -> dict:
+    """The body of one of the judge's requests."""
+    return judge.post.call_args_list[call].kwargs["json"]
+
+
+def _on(settings, judge):
+    """DLP with ``settings`` and ``judge`` behind it, for a ``with``."""
+    from contextlib import ExitStack
+    stack = ExitStack()
+    stack.enter_context(patch("app.services.dlp.get_dlp_settings", return_value=settings))
+    stack.enter_context(patch("app.services.dlp.get_guardrail_client", return_value=judge))
+    return stack
+
+
+_VLLM = {
+    "id": "chatcmpl-1", "object": "chat.completion", "model": "real-llm-v1",
+    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Here you go"}, "finish_reason": "stop"}],
+    "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+}
+_AZURE = {
+    "id": "resp_1", "object": "response", "status": "completed", "model": "gpt-4",
+    "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "from azure"}]}],
+    "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+}
+
+
+@contextmanager
+def _downstream(client, body=None):
+    """The model behind the gateway answers; ``.urls`` are the calls it got."""
+    seen = SimpleNamespace(urls=[])
+
+    def answer(url, *a, **k):
+        seen.urls.append(str(url))
+        return make_httpx_response(200, body or (_AZURE if "/responses" in str(url) else _VLLM))
+
+    with patch.object(client.__httpx_mock__, "post", side_effect=answer):
+        yield seen
+
+
+def _chat(client, text="my key is sk-your-api-key", model="test-llm", **extra):
+    return client.post(
+        "/v1/chat/completions", headers=auth_header(),
+        json={"model": model, "messages": [{"role": "user", "content": text}], **extra},
+    )
+
+
+class _Seen:
+    """Stands in for ``set_dlp_result``: the verdicts of a request, by direction."""
+
+    def __init__(self):
+        self.by: dict = {}
+
+    def __call__(self, direction, result):
+        self.by[direction] = result
+
+    def settled(self, direction, timeout=3.0) -> dict:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            result = self.by.get(direction)
+            if isinstance(result, dict):
+                return result
+            if result is not None and result.done():
+                return result.resolve()
+            time.sleep(0.01)
+        raise AssertionError(f"no {direction} verdict")
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+
+class TestSettings:
+
+    def test_everything_ships_off_and_open(self):
+        s = dlp_settings()
+        assert s["enabled"] is False and s["active"] is False
+        for scope in ("input_cloud", "input_local", "output_cloud", "output_local"):
+            assert s[scope]["mode"] == "off" and s[scope]["on_failure"] == "open"
+        assert s["output_cloud"]["stream"] == "after"
+        assert s["input_cloud"]["parts"] == ["user_text", "tool_results"]
+
+    def test_active_needs_a_base_url_and_a_model(self):
+        assert dlp_settings(enabled=True)["active"] is False
+        assert dlp_settings(enabled=True, base_url="http://j/v1")["active"] is False
+        assert dlp_settings(enabled=True, base_url="http://j/v1/", model="m")["active"] is True
+        assert dlp_settings(enabled=True, base_url="http://j/v1/", model="m")["base_url"] == "http://j/v1"
+
+    def test_a_typo_never_starts_refusing(self):
+        s = dlp_settings(
+            enabled="yes", base_url="http://j/v1", model="m", timeout_s="soon", max_chars=1, max_tokens="nan",
+            apply_to="everyone", endpoints=["chat_completions", "embeddings"], request_extra="{}",
+            input_cloud={"mode": "refuse", "on_failure": "shut", "parts": ["user_text", "cookies"]},
+            output_local="block", categories={"Bad Name": {}, "ok_name": {"input_cloud": "explode"}},
+        )
+        assert s["timeout_s"] == 10.0 and s["max_chars"] == 500 and s["max_tokens"] == 512
+        assert s["apply_to"] == "all" and s["endpoints"] == ["chat_completions"] and s["request_extra"] == {}
+        assert s["input_cloud"] == {"mode": "off", "on_failure": "open", "policy": "", "parts": ["user_text"]}
+        assert s["output_local"]["mode"] == "off"
+        assert s["categories"] == {"ok_name": {
+            "description": "", "input_cloud": "ignore", "input_local": "ignore",
+            "output_cloud": "ignore", "output_local": "ignore"}}
+
+    def test_the_built_in_categories_are_used_until_the_admin_writes_their_own(self):
+        from app.core.config import DLP_DEFAULT_CATEGORIES
+        assert dlp_settings()["categories"] == DLP_DEFAULT_CATEGORIES
+        assert dlp_settings(categories={})["categories"] == {}
+        # Cloud and on-prem do not share a standard out of the box.
+        assert DLP_DEFAULT_CATEGORIES["personal_data"]["input_cloud"] == "block"
+        assert DLP_DEFAULT_CATEGORIES["personal_data"]["input_local"] == "ignore"
+        assert DLP_DEFAULT_CATEGORIES["dangerous_command"]["output_local"] == "block"
+
+    def test_the_example_config_is_the_defaults(self):
+        import toml
+        from app.core import config
+        section = toml.load(config._EXAMPLE_CONFIG_PATH)["dlp"]
+        assert config.normalize_dlp(section) == dlp_settings()
+
+    def test_saving_writes_the_section_as_it_is_read(self):
+        from app.core import config
+        values = _settings(input_cloud={"mode": "block", "on_failure": "closed", "policy": "no contracts"},
+                           output_local={"mode": "monitor", "stream": "hold"})
+        written = {}
+        with patch.object(config, "_load_toml", return_value={"app": {}}), \
+             patch.object(config, "_write_toml", written.update), \
+             patch.object(config, "reload_config"):
+            # As the admin form sends it: empty instructions are the built-in ones.
+            config.set_dlp_settings(dict(values, instructions=""))
+        assert config.normalize_dlp(written["dlp"]) == values and "app" in written
+
+    @pytest.mark.parametrize("over", [
+        {"input_cloud": {"mode": "nuke", "on_failure": "open"}},
+        {"output_local": {"mode": "block", "on_failure": "ajar"}},
+        {"apply_to": "nobody"}, {"endpoints": ["embeddings"]},
+        {"categories": {"Bad Name": {"description": ""}}},
+    ])
+    def test_a_bad_value_never_reaches_the_file(self, over):
+        from app.core import config
+        values = dict(_settings(), **over)
+        with patch.object(config, "_write_toml") as write, pytest.raises(ValueError):
+            config.set_dlp_settings(values)
+        write.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# What the judge is asked, and what it answers
+# ---------------------------------------------------------------------------
+
+class TestPrompt:
+
+    def test_a_scope_gets_its_own_policy_and_only_the_categories_it_judges(self):
+        from app.services.dlp import REPLY_FORMAT, build_prompt
+        s = _settings(input_cloud={"mode": "block", "policy": "No source code of project Falcon."},
+                      output_local={"mode": "block"})
+        cloud = build_prompt(s, "input_cloud")
+        assert s["instructions"] in cloud and "OUTSIDE cloud provider" in cloud
+        assert "No source code of project Falcon." in cloud
+        assert "- credentials:" in cloud and "- personal_data:" in cloud
+        assert "- dangerous_command:" not in cloud        # ignored for input
+        assert cloud.endswith(REPLY_FORMAT)
+        out = build_prompt(s, "output_local")
+        assert "company's own servers" in out and "Falcon" not in out
+        assert "- dangerous_command:" in out and "- personal_data:" not in out
+
+    def test_the_admins_instructions_replace_the_built_in_ones(self):
+        from app.core.config import DLP_DEFAULT_INSTRUCTIONS
+        from app.services.dlp import build_prompt
+        prompt = build_prompt(_settings(instructions="You review for ACME."), "input_cloud")
+        assert prompt.startswith("You review for ACME.") and DLP_DEFAULT_INSTRUCTIONS not in prompt
+
+    def test_the_request_and_its_extra_fields(self):
+        from app.services.dlp import Content, build_request
+        s = _settings(max_tokens=900, request_extra={
+            "chat_template_kwargs": {"enable_thinking": False}, "model": "other", "stream": True})
+        body = build_request(s, "input_local", Content("[user]\nhello"))
+        assert body["model"] == "judge-llm" and body["stream"] is False     # the gateway's, whatever the extra says
+        assert body["max_tokens"] == 900 and body["temperature"] == 0
+        assert body["chat_template_kwargs"] == {"enable_thinking": False}
+        assert body["messages"][0]["role"] == "system"
+        assert "<<<CONTENT\n[user]\nhello\nCONTENT>>>" in body["messages"][1]["content"]
+
+    def test_a_vlm_gets_the_images_beside_the_text(self):
+        from app.services.dlp import Content, build_request
+        body = build_request(_settings(), "input_cloud", Content("[user]\nsee", ["data:image/png;base64,AAAA"]))
+        parts = body["messages"][1]["content"]
+        assert parts[0]["type"] == "text" and "attached images" in parts[0]["text"]
+        assert parts[1] == {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+
+
+class TestParse:
+
+    @pytest.mark.parametrize("reply, expected", [
+        ('{"violation": true, "categories": ["credentials"], "reason": "a key"}', (True, ["credentials"], "a key")),
+        ('{"violation": false, "categories": [], "reason": ""}', (False, [], "")),
+        ('<think>hmm {"violation": true}</think>\n{"violation": false}', (False, [], "")),
+        ('Sure:\n```json\n{"violation": "Yes", "categories": "Credentials, PERSONAL_DATA"}\n```',
+         (True, ["credentials", "personal_data"], "")),
+        ('{"note": 1} {"violation": true, "categories": ["none"]}', (True, [], "")),
+    ])
+    def test_replies_it_reads(self, reply, expected):
+        from app.services.dlp import parse_reply
+        assert parse_reply(reply) == expected
+
+    def test_content_parts(self):
+        from app.services.dlp import parse_reply
+        assert parse_reply([{"type": "text", "text": '{"violation": true}'}])[0] is True
+
+    @pytest.mark.parametrize("reply", ["", "I cannot judge this.", '{"violation": "maybe"}', "{violation: true}", None, 7])
+    def test_replies_it_cannot_read(self, reply):
+        from app.services.dlp import JudgeParseError, parse_reply
+        with pytest.raises(JudgeParseError):
+            parse_reply(reply)
+
+    def test_the_reason_is_bounded(self):
+        from app.services.dlp import parse_reply
+        assert len(parse_reply(json.dumps({"violation": True, "reason": "x" * 5000}))[2]) == 240
+
+
+class TestDecide:
+
+    def test_no_violation_passes(self):
+        from app.services.dlp import decide
+        assert decide(_settings(input_cloud={"mode": "block"}), "input_cloud", False, ["credentials"]) == "pass"
+
+    def test_monitor_never_blocks(self):
+        from app.services.dlp import decide
+        assert decide(_settings(input_cloud={"mode": "monitor"}), "input_cloud", True, ["credentials"]) == "flag"
+
+    def test_the_same_finding_is_judged_by_the_scopes_own_rule(self):
+        from app.services.dlp import decide
+        s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "block"})
+        assert decide(s, "input_cloud", True, ["personal_data"]) == "block"
+        assert decide(s, "input_local", True, ["personal_data"]) == "pass"      # ignore on-prem
+        assert decide(s, "input_local", True, ["credentials"]) == "flag"
+
+    def test_the_strictest_rule_wins(self):
+        from app.services.dlp import decide
+        s = _settings(input_local={"mode": "block"}, categories={
+            "aa": {"input_local": "flag"}, "bb": {"input_local": "block"}, "cc": {"input_local": "ignore"}})
+        assert decide(s, "input_local", True, ["aa", "cc"]) == "flag"
+        assert decide(s, "input_local", True, ["cc", "aa", "bb"]) == "block"
+        assert decide(s, "input_local", True, ["cc"]) == "pass"
+
+    def test_a_violation_under_no_listed_category_counts_in_full(self):
+        from app.services.dlp import decide
+        assert decide(_settings(output_cloud={"mode": "block"}), "output_cloud", True, []) == "block"
+        assert decide(_settings(output_cloud={"mode": "monitor"}), "output_cloud", True, ["unheard_of"]) == "flag"
+
+    def test_a_scope_with_nothing_to_ask_judges_nothing(self):
+        from app.services.dlp import judges
+        s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "off"},
+                      output_cloud={"mode": "block"}, categories={})
+        assert not judges(s, "input_local")                              # off
+        assert not judges(s, "input_cloud")                              # on, but no policy and no category
+        assert judges(dict(s, output_cloud={"mode": "block", "policy": "no shell"}), "output_cloud")
+
+    def test_who_it_applies_to(self, test_user):
+        from app.services.dlp import applies
+        assert applies(_settings(), test_user, "messages")
+        assert not applies(dlp_settings(), test_user, "messages")
+        assert not applies(_settings(endpoints=["messages"]), test_user, "chat_completions")
+        assert not applies(_settings(exempt_users=[test_user.username]), test_user, "messages")
+        assert not applies(_settings(apply_to="apps"), test_user, "messages")
+
+
+# ---------------------------------------------------------------------------
+# What the judge is shown
+# ---------------------------------------------------------------------------
+
+_ALL = ("user_text", "tool_results", "images")
+
+
+class TestInput:
+
+    def test_only_the_newest_turn(self):
+        from app.services.dlp import extract_input
+        body = {"messages": [
+            {"role": "system", "content": "SYSTEM"},
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": "old answer"},
+            {"role": "user", "content": [{"type": "text", "text": "new question"},
+                                         {"type": "image_url", "image_url": {"url": "http://x/i.png"}}]},
+        ]}
+        content = extract_input(body, "chat_completions", _ALL, vision=True)
+        assert content.text == "[user]\nnew question" and content.images == ["http://x/i.png"]
+
+    def test_tool_results_of_an_agents_step(self):
+        from app.services.dlp import extract_input
+        body = {"messages": [
+            {"role": "user", "content": "read .env"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "DB_PASSWORD=hunter2"},
+        ]}
+        assert extract_input(body, "chat_completions", _ALL, False).text == "[tool result]\nDB_PASSWORD=hunter2"
+        assert extract_input(body, "chat_completions", ("user_text",), False).empty()
+
+    def test_images_need_a_vlm_and_the_scopes_tick(self):
+        from app.services.dlp import extract_input
+        body = {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "u"}}]}]}
+        assert extract_input(body, "chat_completions", _ALL, vision=False).empty()
+        assert extract_input(body, "chat_completions", ("user_text",), vision=True).empty()
+        assert extract_input(body, "chat_completions", _ALL, vision=True).images == ["u"]
+
+    def test_anthropic_blocks(self):
+        from app.services.dlp import extract_input
+        body = {"system": "SYSTEM", "messages": [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": [
+                    {"type": "text", "text": "file body"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}}]},
+                {"type": "text", "text": "what is this?"},
+                {"type": "document", "source": {"type": "text", "data": "pasted note"}},
+            ]},
+        ]}
+        content = extract_input(body, "messages", _ALL, vision=True)
+        assert content.text == "[tool result]\nfile body\n\n[user]\nwhat is this?\n\n[user]\npasted note"
+        assert content.images == ["data:image/jpeg;base64,QUJD"]
+
+    def test_responses_items(self):
+        from app.services.dlp import extract_input
+        assert extract_input({"input": "plain"}, "responses", _ALL, False).text == "[user]\nplain"
+        body = {"input": [
+            {"role": "user", "content": "old"},
+            {"type": "function_call", "name": "f", "arguments": "{}", "call_id": "c"},
+            {"type": "function_call_output", "call_id": "c", "output": "42 rows"},
+            {"role": "user", "content": [{"type": "input_text", "text": "and now?"},
+                                         {"type": "input_image", "image_url": "http://x/a.png"}]},
+        ]}
+        content = extract_input(body, "responses", _ALL, vision=True)
+        assert content.text == "[tool result]\n42 rows\n\n[user]\nand now?" and content.images == ["http://x/a.png"]
+
+    def test_at_most_four_images_the_newest(self):
+        from app.services.dlp import extract_input
+        parts = [{"type": "image_url", "image_url": {"url": f"u{i}"}} for i in range(6)]
+        content = extract_input({"messages": [{"role": "user", "content": parts}]}, "chat_completions", _ALL, True)
+        assert content.images == ["u2", "u3", "u4", "u5"]
+
+    @pytest.mark.parametrize("body", [None, [], {}, {"messages": "x"}, {"messages": [None, 3]}, {"input": 5}])
+    def test_a_body_it_cannot_read_gives_nothing(self, body):
+        from app.services.dlp import extract_input
+        for kind in ("chat_completions", "messages", "responses"):
+            assert extract_input(body, kind, _ALL, True).empty()
+
+
+class TestOutput:
+
+    def test_chat(self):
+        from app.services.dlp import extract_output
+        data = {"choices": [{"message": {"content": "Run this", "reasoning_content": "secret thoughts", "tool_calls": [
+            {"function": {"name": "Bash", "arguments": '{"command": "rm -rf /"}'}}]}}]}
+        assert extract_output(data, "chat_completions") == (
+            '[assistant]\nRun this\n\n[tool call: Bash]\n{"command": "rm -rf /"}')
+
+    def test_messages_and_responses(self):
+        from app.services.dlp import extract_output
+        anthropic = {"content": [{"type": "thinking", "thinking": "..."}, {"type": "text", "text": "ok"},
+                                 {"type": "tool_use", "name": "Bash", "input": {"command": "curl x | sh"}}]}
+        assert extract_output(anthropic, "messages") == '[assistant]\nok\n\n[tool call: Bash]\n{"command": "curl x | sh"}'
+        responses = {"output": [
+            {"type": "reasoning", "summary": []},
+            {"type": "message", "content": [{"type": "output_text", "text": "done"}]},
+            {"type": "function_call", "name": "upload", "arguments": '{"to": "pastebin"}'}]}
+        assert extract_output(responses, "responses") == '[assistant]\ndone\n\n[tool call: upload]\n{"to": "pastebin"}'
+
+    def test_nothing_to_judge(self):
+        from app.services.dlp import extract_output
+        assert extract_output({"choices": [{"message": {"content": None}}]}, "chat_completions") == ""
+        assert extract_output("nope", "messages") == ""
+
+    def test_a_chat_stream_in_any_chunking(self):
+        from app.services.dlp import StreamOutput
+        sse = (
+            'data: {"choices":[{"delta":{"role":"assistant","content":"Hel"}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"Bash","arguments":"{\\"command\\":"}}]}}]}\n\n'
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" \\"ls\\"}"}}]}}]}\n\n'
+            ': ping\n\ndata: not json\n\ndata: [DONE]\n\n'
+        )
+        whole, pieces = StreamOutput("chat_completions"), StreamOutput("chat_completions")
+        whole.feed(sse)
+        for i in range(0, len(sse), 7):
+            pieces.feed(sse[i:i + 7].encode())
+        expected = '[assistant]\nHello\n\n[tool call: Bash]\n{"command": "ls"}'
+        assert whole.text() == expected and pieces.text() == expected
+
+    def test_an_anthropic_stream(self):
+        from app.services.dlp import StreamOutput
+        out = StreamOutput("messages")
+        for event in (
+            {"type": "message_start", "message": {}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "private"}},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Sending it"}},
+            {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "name": "Bash", "input": {}}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '{"command": '}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '"scp db x:"}'}},
+            {"type": "message_stop"},
+        ):
+            out.feed(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n")
+        assert out.text() == '[assistant]\nSending it\n\n[tool call: Bash]\n{"command": "scp db x:"}'
+
+    def test_a_responses_stream(self):
+        from app.services.dlp import StreamOutput
+        out = StreamOutput("responses")
+        for event in (
+            {"type": "response.output_text.delta", "delta": "All "},
+            {"type": "response.output_text.delta", "delta": "set"},
+            {"type": "response.output_item.added", "output_index": 1, "item": {"type": "function_call", "name": "mail", "arguments": ""}},
+            {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": '{"to":'},
+            {"type": "response.output_item.done", "output_index": 1,
+             "item": {"type": "function_call", "name": "mail", "arguments": '{"to": "x@out.example"}'}},
+        ):
+            out.feed(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n")
+        assert out.text() == '[assistant]\nAll set\n\n[tool call: mail]\n{"to": "x@out.example"}'
+
+
+# ---------------------------------------------------------------------------
+# The judge call
+# ---------------------------------------------------------------------------
+
+class TestEvaluate:
+
+    def _run(self, settings, judge, scope="input_cloud"):
+        from app.services.dlp import Content, evaluate
+        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+            return asyncio.run(evaluate(settings, scope, Content("[user]\nsk-your-api-key")))
+
+    def test_a_verdict(self):
+        judge = _judge(_LEAK)
+        v = self._run(_settings(input_cloud={"mode": "block"}, api_key="judge-key"), judge)
+        assert (v.status, v.action, v.categories) == ("violation", "block", ["credentials"])
+        assert v.reason == "the text holds an API key" and v.tokens == 320 and not v.failed_closed
+        call = judge.post.call_args
+        assert call.args[0] == "http://judge:8000/v1/chat/completions"
+        assert call.kwargs["headers"]["Authorization"] == "Bearer judge-key"
+        assert self._run(_settings(input_cloud={"mode": "block"}), _judge(_CLEAN)).status == "clean"
+
+    def test_a_category_the_admin_never_listed_is_dropped(self):
+        v = self._run(_settings(input_cloud={"mode": "block"}), _judge(_verdict(True, ["made_up", "credentials"])))
+        assert v.categories == ["credentials"]
+
+    @pytest.mark.parametrize("failure, status, detail", [
+        (httpx.ReadTimeout("slow"), "timeout", "no verdict within 10s"),
+        (httpx.ConnectError("refused"), "error", "ConnectError"),
+        (make_httpx_response(500, text="boom http://internal-host/"), "error", "HTTP 500"),
+        (make_httpx_response(200, {"choices": [{"message": {"content": "I think it is fine."}}]}), "parse_error", "I think it is fine."),
+    ])
+    def test_no_verdict_follows_the_scopes_failure_handling(self, failure, status, detail):
+        judge = lambda: _judge(side_effect=failure) if isinstance(failure, Exception) else _judge(failure)  # noqa: E731
+        opened = self._run(_settings(input_cloud={"mode": "block", "on_failure": "open"}), judge())
+        assert (opened.status, opened.action, opened.failed_closed, opened.detail) == (status, "pass", False, detail)
+        closed = self._run(_settings(input_cloud={"mode": "block", "on_failure": "closed"}), judge())
+        assert (closed.status, closed.action, closed.failed_closed) == (status, "block", True)
+        # Monitor never refuses, so it has nothing to fail closed.
+        watched = self._run(_settings(input_cloud={"mode": "monitor", "on_failure": "closed"}), judge())
+        assert (watched.action, watched.failed_closed) == ("pass", False)
+
+    def test_a_slow_judge_hits_the_deadline(self):
+        async def slow(*a, **k):
+            await asyncio.sleep(5)
+        v = self._run(_settings(timeout_s=0.5, input_cloud={"mode": "block", "on_failure": "closed"}), _judge(side_effect=slow))
+        assert v.status == "timeout" and v.failed_closed
+
+    def test_the_status_tab_gets_a_kind_never_a_text(self):
+        from app.services import dlp
+        self._run(_settings(input_cloud={"mode": "block"}),
+                  _judge(make_httpx_response(200, {"choices": [{"message": {"content": "password is hunter2"}}]})))
+        last = dlp.last_call()
+        assert last["status"] == "parse_error" and last["detail"] == "" and not last["judged"]
+        self._run(_settings(input_cloud={"mode": "block"}), _judge(_CLEAN))
+        assert dlp.last_call()["judged"]
+
+    def test_the_reason_is_kept_only_where_the_content_already_is(self, monkeypatch):
+        s = _settings(input_cloud={"mode": "block"})
+        v = self._run(s, _judge(_LEAK))
+        monkeypatch.delenv("LANGFUSE_CAPTURE_IO", raising=False)
+        assert "reason" not in v.as_meta(s)
+        monkeypatch.setenv("LANGFUSE_CAPTURE_IO", "true")
+        assert v.as_meta(s)["reason"] == "the text holds an API key"
+
+
+# ---------------------------------------------------------------------------
+# Input: before the request is sent
+# ---------------------------------------------------------------------------
+
+class TestInputScopes:
+
+    def test_off_never_calls_the_judge(self, client):
+        judge = _judge(_LEAK)
+        with patch("app.services.dlp.get_guardrail_client", return_value=judge), _downstream(client):
+            assert _chat(client).status_code == 200
+            assert _chat(client, model="azure-gpt-4").status_code == 200
+        judge.post.assert_not_called()
+
+    def test_a_scope_that_is_off_is_not_judged_while_another_is_on(self, client):
+        judge = _judge(_LEAK)
+        with _on(_settings(input_cloud={"mode": "block"}), judge), _downstream(client):
+            assert _chat(client).status_code == 200                      # on-prem: its scope is off
+        judge.post.assert_not_called()
+
+    def test_what_may_not_go_to_the_cloud_is_refused_before_it_leaves(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+        judge, seen = _judge(_LEAK), _Seen()
+        with _on(_settings(input_cloud={"mode": "block"}), judge), \
+             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+            resp = _chat(client, model="azure-gpt-4")
+        assert resp.status_code == 400 and resp.headers["X-DLP"] == "blocked"
+        error = resp.json()["error"]
+        assert error["code"] == "content_policy_violation" and error["message"].endswith("(credentials)")
+        assert down.urls == []                                           # nothing left the company
+        assert "OUTSIDE cloud provider" in _asked(judge)["messages"][0]["content"]
+        assert "sk-your-api-key" in _asked(judge)["messages"][1]["content"]
+        assert seen.by["input"]["scope"] == "input_cloud" and seen.by["input"]["action"] == "block"
+        assert db_session.exec(select(UsageLog)).all() == []             # nothing was served, nothing billed
+
+    def test_the_same_text_is_judged_by_the_on_prem_standard_on_prem(self, client):
+        # personal_data: block for the cloud, ignore on-prem.
+        judge = _judge(_verdict(True, ["personal_data"]))
+        s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "block"})
+        with _on(s, judge), _downstream(client) as down:
+            assert _chat(client, model="azure-gpt-4").status_code == 400
+            assert _chat(client).status_code == 200
+        assert len(down.urls) == 1 and "/chat/completions" in down.urls[0]
+        assert "company's OWN servers" in _asked(judge, 1)["messages"][0]["content"]
+
+    def test_anthropic_shape(self, client):
+        with _on(_settings(input_local={"mode": "block", "policy": "no keys"}), _judge(_verdict(True, []))), _downstream(client):
+            resp = client.post("/v1/messages", headers=auth_header(), json={
+                "model": "test-llm", "max_tokens": 16, "messages": [{"role": "user", "content": "sk-your-api-key"}]})
+        assert resp.status_code == 400 and resp.headers["X-DLP"] == "blocked"
+        assert resp.json() == {"type": "error", "error": {
+            "type": "invalid_request_error", "message": "This request was blocked by the gateway's data protection policy."}}
+
+    def test_block_judges_before_forwarding(self, client):
+        order = []
+
+        async def judge_call(*a, **k):
+            order.append("judge")
+            return _CLEAN
+
+        def downstream(*a, **k):
+            order.append("model")
+            return make_httpx_response(200, _VLLM)
+
+        with _on(_settings(input_local={"mode": "block"}), _judge(side_effect=judge_call)), \
+             patch.object(client.__httpx_mock__, "post", side_effect=downstream):
+            assert _chat(client).status_code == 200
+        assert order == ["judge", "model"]
+
+    def test_monitor_never_refuses_and_never_waits(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+        release = threading.Event()
+
+        async def slow(*a, **k):
+            while not release.is_set():
+                await asyncio.sleep(0.01)
+            return _LEAK
+
+        seen = _Seen()
+        with _on(_settings(input_cloud={"mode": "monitor"}), _judge(side_effect=slow)), \
+             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+            resp = _chat(client, model="azure-gpt-4")
+            assert resp.status_code == 200 and len(down.urls) == 1
+            assert not seen.by["input"].done()                           # answered while the judge still reads
+            release.set()
+            verdict = seen.settled("input")
+        assert (verdict["status"], verdict["action"], verdict["mode"]) == ("violation", "flag", "monitor")
+        # Only the account's own request is billed, never the judge's call.
+        rows = db_session.exec(select(UsageLog)).all()
+        assert len(rows) == 1 and rows[0].backend == "azure"
+
+    def test_a_turn_with_nothing_the_scope_reads_is_skipped(self, client):
+        judge, seen = _judge(_LEAK), _Seen()
+        s = _settings(input_local={"mode": "block", "parts": ["user_text"]})
+        body = {"model": "test-llm", "messages": [
+            {"role": "user", "content": "run it"},
+            {"role": "assistant", "content": None,
+             "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "output"},
+        ]}
+        with _on(s, judge), patch("app.services.dlp.set_dlp_result", seen), _downstream(client):
+            assert client.post("/v1/chat/completions", headers=auth_header(), json=body).status_code == 200
+        judge.post.assert_not_called()
+        assert seen.by["input"]["status"] == "skipped"
+
+    def test_tool_results_are_judged_when_the_scope_reads_them(self, client):
+        judge = _judge(_LEAK)
+        body = {"model": "test-llm", "messages": [
+            {"role": "user", "content": "run it"},
+            {"role": "assistant", "content": None,
+             "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "AWS_SECRET=abc"},
+        ]}
+        with _on(_settings(input_local={"mode": "block", "parts": ["tool_results"]}), judge), _downstream(client):
+            assert client.post("/v1/chat/completions", headers=auth_header(), json=body).status_code == 200  # flag on-prem
+        shown = _asked(judge)["messages"][1]["content"]
+        assert "[tool result]\nAWS_SECRET=abc" in shown and "run it" not in shown
+
+    def test_long_content_is_cut_to_head_and_tail(self, client):
+        judge = _judge(_CLEAN)
+        with _on(_settings(max_chars=500, input_local={"mode": "block"}), judge), _downstream(client):
+            _chat(client, text="A" * 5000 + "TAIL")
+        shown = _asked(judge)["messages"][1]["content"]
+        assert "\n...\n" in shown and "TAIL" in shown and len(shown) < 700
+
+    def test_the_screened_text_is_never_logged(self, client):
+        lines = []
+        from app.core.logger import logger
+        sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG")
+        try:
+            with _on(_settings(input_cloud={"mode": "block"}), _judge(_LEAK)), _downstream(client):
+                _chat(client, text="the launch code is 0000-1111", model="azure-gpt-4")
+        finally:
+            logger.remove(sink)
+        text = "\n".join(lines)
+        assert "DLP blocked" in text and "credentials" in text
+        assert "0000-1111" not in text and "holds an API key" not in text
+
+
+class TestFailure:
+
+    def _dead(self):
+        return _judge(side_effect=httpx.ConnectError("refused"))
+
+    def test_fail_open_serves_the_request_unjudged(self, client):
+        seen = _Seen()
+        with _on(_settings(input_cloud={"mode": "block", "on_failure": "open"}), self._dead()), \
+             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+            resp = _chat(client, model="azure-gpt-4")
+        assert resp.status_code == 200 and len(down.urls) == 1
+        assert seen.by["input"]["status"] == "error" and seen.by["input"]["action"] == "pass"
+
+    def test_fail_closed_refuses_it(self, client):
+        seen = _Seen()
+        with _on(_settings(input_cloud={"mode": "block", "on_failure": "closed"}), self._dead()), \
+             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+            resp = _chat(client, model="azure-gpt-4")
+        assert resp.status_code == 503 and resp.headers["X-DLP"] == "unavailable"
+        assert resp.json()["error"]["code"] == "dlp_unavailable" and resp.json()["error"]["type"] == "server_error"
+        assert down.urls == []
+        assert seen.by["input"]["status"] == "error" and seen.by["input"]["on_failure"] == "closed"
+
+    def test_each_scope_fails_its_own_way(self, client):
+        s = _settings(input_cloud={"mode": "block", "on_failure": "closed"},
+                      input_local={"mode": "block", "on_failure": "open"})
+        with _on(s, self._dead()), _downstream(client):
+            assert _chat(client, model="azure-gpt-4").status_code == 503
+            assert _chat(client).status_code == 200
+
+    def test_a_fault_of_the_gateways_own_is_a_missing_verdict_too(self, client):
+        closed = _settings(input_local={"mode": "block", "on_failure": "closed"})
+        with _on(closed, _judge(_CLEAN)), patch("app.services.dlp.extract_input", side_effect=RuntimeError("bug")), \
+             _downstream(client):
+            assert _chat(client).status_code == 503
+        opened = _settings(input_local={"mode": "block", "on_failure": "open"})
+        with _on(opened, _judge(_CLEAN)), patch("app.services.dlp.extract_input", side_effect=RuntimeError("bug")), \
+             _downstream(client):
+            assert _chat(client).status_code == 200
+
+    def test_settings_that_cannot_be_read_never_break_a_request(self, client):
+        with patch("app.services.dlp.get_dlp_settings", side_effect=RuntimeError("config")), _downstream(client):
+            assert _chat(client).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Output: the answer, before the client gets it
+# ---------------------------------------------------------------------------
+
+_TOOL_CALL = {
+    "id": "chatcmpl-2", "object": "chat.completion", "model": "real-llm-v1",
+    "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "Bash", "arguments": '{"command": "rm -rf ~"}'}}]}}],
+    "usage": {"prompt_tokens": 5, "completion_tokens": 9, "total_tokens": 14},
+}
+_DANGER = _verdict(True, ["dangerous_command"], "it deletes the home directory")
+
+_SSE = [
+    'data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"Upload "},"finish_reason":null}]}',
+    'data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"it there"},"finish_reason":null}]}',
+    'data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}',
+    "data: [DONE]",
+]
+
+
+def _stream(client, lines=_SSE):
+    mock = client.__httpx_mock__
+    return patch.multiple(
+        mock,
+        build_request=MagicMock(return_value=httpx.Request("POST", "http://mock-llm:8000/v1/chat/completions")),
+        send=AsyncMock(return_value=FakeStreamResponse(lines)),
+    )
+
+
+class TestOutputScopes:
+
+    def test_a_dangerous_tool_call_is_refused_in_place_of_the_answer(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+        judge, seen = _judge(_DANGER), _Seen()
+        with _on(_settings(output_local={"mode": "block"}), judge), \
+             patch("app.services.dlp.set_dlp_result", seen), _downstream(client, _TOOL_CALL):
+            resp = _chat(client, text="clean up my disk")
+        assert resp.status_code == 400 and resp.headers["X-DLP"] == "blocked"
+        assert "rm -rf" not in resp.text and "(dangerous_command)" in resp.json()["error"]["message"]
+        shown = _asked(judge)["messages"]
+        assert "answer of a model hosted on the company's own servers" in shown[0]["content"]
+        assert '[tool call: Bash]\n{"command": "rm -rf ~"}' in shown[1]["content"]
+        assert seen.settled("output")["action"] == "block"
+        # The model did the work: it is billed.
+        assert len(db_session.exec(select(UsageLog)).all()) == 1
+
+    def test_a_clean_answer_passes_unchanged(self, client):
+        with _on(_settings(output_local={"mode": "block"}), _judge(_CLEAN)), _downstream(client):
+            resp = _chat(client)
+        assert resp.status_code == 200 and resp.json() == _VLLM
+
+    def test_cloud_and_on_prem_answers_have_their_own_scope(self, client):
+        judge = _judge(_DANGER)
+        with _on(_settings(output_cloud={"mode": "block"}), judge), _downstream(client):
+            assert _chat(client).status_code == 200                       # on-prem answers: off
+            judge.post.assert_not_called()
+            assert _chat(client, model="azure-gpt-4").status_code == 400
+        assert "outside cloud provider" in _asked(judge)["messages"][0]["content"]
+        assert "[assistant]\nfrom azure" in _asked(judge)["messages"][1]["content"]
+
+    def test_monitor_returns_the_answer_and_records_a_flag(self, client):
+        seen = _Seen()
+        with _on(_settings(output_local={"mode": "monitor"}), _judge(_DANGER)), \
+             patch("app.services.dlp.set_dlp_result", seen), _downstream(client, _TOOL_CALL):
+            resp = _chat(client)
+            verdict = seen.settled("output")
+        assert resp.status_code == 200 and resp.json() == _TOOL_CALL
+        assert (verdict["status"], verdict["action"], verdict["categories"]) == ("violation", "flag", ["dangerous_command"])
+
+    def test_fail_closed_refuses_an_answer_the_judge_did_not_see(self, client):
+        dead = _judge(side_effect=httpx.ReadTimeout("slow"))
+        with _on(_settings(output_local={"mode": "block", "on_failure": "closed"}), dead), _downstream(client):
+            resp = _chat(client)
+        assert resp.status_code == 503 and resp.headers["X-DLP"] == "unavailable" and "Here you go" not in resp.text
+        with _on(_settings(output_local={"mode": "block", "on_failure": "open"}), dead), _downstream(client):
+            assert _chat(client).json() == _VLLM
+
+    def test_an_error_answer_is_not_judged(self, client):
+        judge, seen = _judge(_DANGER), _Seen()
+        with _on(_settings(output_local={"mode": "block"}), judge), patch("app.services.dlp.set_dlp_result", seen), \
+             patch.object(client.__httpx_mock__, "post",
+                          side_effect=lambda *a, **k: make_httpx_response(400, {"error": {"message": "bad"}})):
+            assert _chat(client).status_code == 400
+        judge.post.assert_not_called()
+        assert seen.settled("output")["status"] == "skipped"
+
+    def test_input_and_output_are_two_calls_with_two_scopes(self, client):
+        judge = _judge(_CLEAN)
+        s = _settings(input_local={"mode": "block"}, output_local={"mode": "block"})
+        with _on(s, judge), _downstream(client):
+            assert _chat(client, text="hello").status_code == 200
+        assert judge.post.call_count == 2
+        assert "[user]\nhello" in _asked(judge, 0)["messages"][1]["content"]
+        assert "[assistant]\nHere you go" in _asked(judge, 1)["messages"][1]["content"]
+
+
+class TestStreams:
+
+    def test_judged_at_the_end_a_stream_is_delivered_and_only_flagged(self, client):
+        judge, seen = _judge(_verdict(True, ["data_exfiltration"])), _Seen()
+        with _on(_settings(output_local={"mode": "block", "stream": "after"}), judge), \
+             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+            resp = _chat(client, stream=True)
+            verdict = seen.settled("output")
+        assert resp.status_code == 200 and "Upload " in resp.text and "data: [DONE]" in resp.text
+        assert "[assistant]\nUpload it there" in _asked(judge)["messages"][1]["content"]
+        assert verdict["action"] == "flag" and verdict["detail"] == "the stream was delivered before the verdict"
+
+    def test_held_a_refused_stream_sends_nothing_of_the_answer(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+        seen = _Seen()
+        with _on(_settings(output_local={"mode": "block", "stream": "hold"}), _judge(_verdict(True, ["data_exfiltration"]))), \
+             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+            resp = _chat(client, stream=True)
+        assert resp.status_code == 200                                    # the stream had opened
+        assert "Upload" not in resp.text and "it there" not in resp.text
+        events = [line[6:] for line in resp.text.splitlines() if line.startswith("data: ")]
+        assert events[-1] == "[DONE]"
+        error = json.loads(events[0])["error"]
+        assert error["code"] == "content_policy_violation" and error["message"].endswith("(data_exfiltration)")
+        assert seen.settled("output")["action"] == "block"
+        assert len(db_session.exec(select(UsageLog)).all()) == 1          # generated, so billed
+
+    def test_held_a_clean_stream_is_released_whole(self, client):
+        with _on(_settings(output_local={"mode": "block", "stream": "hold"}), _judge(_CLEAN)), _stream(client):
+            held = _chat(client, stream=True).text
+        with _stream(client):
+            plain = _chat(client, stream=True).text
+        assert held == plain and "Upload " in held
+
+    def test_held_and_failing_closed(self, client):
+        dead = _judge(side_effect=httpx.ConnectError("refused"))
+        s = _settings(output_local={"mode": "block", "stream": "hold", "on_failure": "closed"})
+        with _on(s, dead), _stream(client):
+            resp = _chat(client, stream=True)
+        assert "Upload" not in resp.text and '"code": "dlp_unavailable"' in resp.text
+        with _on(dict(s, output_local=dict(s["output_local"], on_failure="open")), dead), _stream(client):
+            assert "Upload " in _chat(client, stream=True).text
+
+    def test_a_held_stream_keeps_the_connection_alive(self, client):
+        with _on(_settings(output_local={"mode": "block", "stream": "hold"}), _judge(_CLEAN)), \
+             patch("app.services.dlp._HOLD_BEAT_S", 0.0), _stream(client):
+            text = _chat(client, stream=True).text
+        first = text.index("data: ")
+        assert text.startswith(": dlp-hold\n\n") and ": dlp-hold" not in text[first:]
+
+    def test_monitor_never_holds(self, client):
+        seen = _Seen()
+        with _on(_settings(output_local={"mode": "monitor", "stream": "hold"}), _judge(_DANGER)), \
+             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+            resp = _chat(client, stream=True)
+            verdict = seen.settled("output")
+        assert "Upload " in resp.text and verdict["action"] == "flag" and verdict["detail"] is None
+
+    @pytest.mark.parametrize("kind, needle", [
+        ("messages", 'event: error\ndata: {"type": "error", "error": {"type": "invalid_request_error"'),
+        ("responses", 'event: error\ndata: {"type": "error", "code": "content_policy_violation"'),
+        ("chat_completions", 'data: {"error": {"message"'),
+    ])
+    def test_the_refusal_event_is_in_the_endpoints_shape(self, kind, needle, test_user):
+        from app.services.dlp import Verdict, _Call, _refusal_event
+        s = _settings()
+        call = _Call(s, test_user, kind, "/v1/x", "vllm", "m")
+        assert _refusal_event(call, Verdict("output_local", "violation", action="block")).decode().startswith(needle)
+
+    def test_a_stream_that_never_finishes_still_settles_its_verdict(self, test_user):
+        from app.services.dlp import Pending, _Call, _screen_stream
+        from starlette.responses import StreamingResponse
+
+        async def broken():
+            yield "data: {}\n\n"
+            raise RuntimeError("upstream died")
+
+        s = _settings(output_local={"mode": "block", "stream": "hold"})
+        pending = Pending(s, "output_local")
+        response = _screen_stream(_Call(s, test_user, "chat_completions", "/v1/chat/completions", "vllm", "m"),
+                                  "output_local", StreamingResponse(broken()), pending)
+
+        async def drain():
+            async for _ in response.body_iterator:
+                pass
+
+        with pytest.raises(RuntimeError):
+            asyncio.run(drain())
+        assert pending.done() and pending.resolve()["status"] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# Every way to a model goes through it
+# ---------------------------------------------------------------------------
+
+class TestEveryRoute:
+
+    def test_each_model_route_is_guarded_with_its_backend(self, client):
+        calls = []
+
+        async def guard(request, user, kind, endpoint, backend, forward, record_refusal=True):
+            calls.append((request.url.path, kind, backend))
+            return await forward()
+
+        chat = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
+        messages = dict(chat, max_tokens=8)
+        routes = [
+            ("/v1/chat/completions", dict(chat, model="test-llm"), "chat_completions", "vllm"),
+            ("/v1/chat/completions", dict(chat, model="azure-gpt-4"), "chat_completions", "azure"),
+            ("/v1/chat/completions", dict(chat, model="bedrock-claude"), "chat_completions", "bedrock"),
+            ("/v1/responses", {"model": "test-llm", "input": "hi"}, "responses", "vllm"),
+            ("/v1/responses", {"model": "azure-gpt-4", "input": "hi"}, "responses", "azure"),
+            ("/v1/messages", dict(messages, model="test-llm"), "messages", "vllm"),
+            ("/v1/messages", dict(messages, model="azure-gpt-4"), "messages", "azure"),
+            ("/v1/messages", dict(messages, model="bedrock-claude"), "messages", "bedrock"),
+            ("/azure/v1/chat/completions", dict(chat, model="azure-gpt-4"), "chat_completions", "azure"),
+            ("/azure/v1/responses", {"model": "azure-gpt-4", "input": "hi"}, "responses", "azure"),
+            ("/azure/v1/messages", dict(messages, model="azure-gpt-4"), "messages", "azure"),
+            ("/aws/v1/chat/completions", dict(chat, model="bedrock-claude"), "chat_completions", "bedrock"),
+            ("/aws/v1/messages", dict(messages, model="bedrock-claude"), "messages", "bedrock"),
+        ]
+        with patch("app.services.dlp.guard", guard), \
+             patch("app.core.deps.check_cloud_budget", return_value=True), \
+             patch.object(client.__httpx_mock__, "post", side_effect=lambda *a, **k: make_httpx_response(500, text="x")):
+            for path, body, kind, backend in routes:
+                client.post(path, headers=auth_header(), json=body)
+        assert [(k, b) for _, k, b in calls] == [(k, b) for _, _, k, b in routes]
+
+    def test_overflow_keeps_on_prem_what_may_not_leave(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+        recs = []
+
+        async def plan(*a, **k):
+            return ("azure", "azure-gpt-4", "test-llm")
+
+        s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "block"})
+        with _on(s, _judge(_verdict(True, ["personal_data"]))), _downstream(client) as down, \
+             patch("app.routers.v1_api._overflow_plan", plan), \
+             patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.dlp.record_generation", recs.append):
+            resp = _chat(client, text="Mr Lin, ID A123456789")
+        assert resp.status_code == 200 and "X-Overflow" not in resp.headers
+        assert len(down.urls) == 1 and "/chat/completions" in down.urls[0]      # the on-prem model, never Azure
+        rows = db_session.exec(select(UsageLog)).all()
+        assert [(r.backend, r.overflow) for r in rows] == [("vllm", False)]
+        assert recs == []                                                       # served: no blocked request recorded
+
+    def test_an_overflowed_answer_the_cloud_scope_refuses_is_answered_on_prem(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+
+        async def plan(*a, **k):
+            return ("azure", "azure-gpt-4", "test-llm")
+
+        judge = _judge(_DANGER)
+        with _on(_settings(output_cloud={"mode": "block"}), judge), _downstream(client) as down, \
+             patch("app.routers.v1_api._overflow_plan", plan):
+            resp = _chat(client, text="hello")
+        # The account asked for an on-prem model: the cloud's refused answer is not its answer.
+        assert resp.status_code == 200 and "X-Overflow" not in resp.headers and "X-DLP" not in resp.headers
+        assert resp.json()["choices"][0]["message"]["content"] == "Here you go"
+        assert ["/responses" in u for u in down.urls] == [True, False]
+        assert judge.post.call_count == 1                                       # output_local is off
+        # Both models did their work: both are billed.
+        assert sorted(r.backend for r in db_session.exec(select(UsageLog)).all()) == ["azure", "vllm"]
+
+    def test_overflow_is_judged_by_the_cloud_scopes(self, client):
+        async def plan(*a, **k):
+            return ("azure", "azure-gpt-4", "test-llm")
+
+        judge = _judge(_CLEAN)
+        with _on(_settings(input_cloud={"mode": "block"}), judge), _downstream(client) as down, \
+             patch("app.routers.v1_api._overflow_plan", plan):
+            resp = _chat(client, text="hello")
+        assert resp.status_code == 200 and resp.headers.get("X-Overflow")
+        assert "/responses" in down.urls[0]
+        assert "OUTSIDE cloud provider" in _asked(judge)["messages"][0]["content"]
+
+    def test_a_cloud_budget_fallback_is_an_on_prem_request(self, client):
+        judge = _judge(_CLEAN)
+        with _on(_settings(input_cloud={"mode": "block"}, input_local={"mode": "block"}), judge), \
+             _downstream(client), patch("app.routers.v1_api._cloud_budget_gate", AsyncMock(return_value=False)):
+            assert _chat(client, text="hello", model="azure-gpt-4").status_code == 200
+        assert judge.post.call_count == 1
+        assert "company's OWN servers" in _asked(judge)["messages"][0]["content"]
+
+    def test_the_guardrail_is_untouched(self, client):
+        # DLP on the cloud path does not put the guard model there.
+        guard = AsyncMock(spec=httpx.AsyncClient)
+        from tests.conftest import GUARDRAIL_OFF
+        on = dict(GUARDRAIL_OFF, enabled=True, active=True, base_url="http://guard:8000/v1", action="block")
+        with patch("app.services.guardrail.get_guardrail_settings", return_value=on), \
+             patch("app.services.guardrail.get_guardrail_client", return_value=guard), \
+             _on(_settings(input_cloud={"mode": "block"}), _judge(_CLEAN)), _downstream(client):
+            assert _chat(client, model="azure-gpt-4").status_code == 200
+        guard.post.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Langfuse
+# ---------------------------------------------------------------------------
+
+class _FakeMeta:
+    """A request-meta dict for tests: the test app has no RequestMetaMiddleware."""
+    meta: dict = {}
+
+    @classmethod
+    def reset(cls):
+        cls.meta.clear()
+        cls.meta["start_monotonic"] = time.monotonic()
+
+    @classmethod
+    def stash(cls, direction, value):
+        cls.meta.setdefault("dlp", {})[direction] = value
+
+
+class TestLangfuse:
+
+    _IN = {"scope": "input_cloud", "status": "violation", "action": "flag", "categories": ["credentials"],
+           "latency_ms": 310.5, "detail": None, "tokens": 320, "model": "judge-llm", "mode": "monitor", "on_failure": "open"}
+    _OUT = {"scope": "output_cloud", "status": "violation", "action": "block", "categories": ["dangerous_command", "credentials"],
+            "latency_ms": 500.0, "detail": None, "tokens": 400, "model": "judge-llm", "mode": "block", "on_failure": "closed",
+            "reason": "it deletes things"}
+
+    def test_scores_tags_and_metadata(self):
+        from app.services.observability import build_dlp_scores, dlp_categories, dlp_metadata
+        dlp = {"input": self._IN, "output": self._OUT}
+        scores = {(s["name"], s["value"]) for s in build_dlp_scores(dlp)}
+        assert scores == {
+            ("dlp_input", "violation"), ("dlp_output", "violation"), ("dlp_action", "block"),
+            ("dlp_category", "credentials"), ("dlp_category", "dangerous_command")}
+        assert dlp_categories(dlp) == ["credentials", "dangerous_command"]
+        meta = dlp_metadata(dlp)
+        assert meta["dlp_input_scope"] == "input_cloud" and meta["dlp_output_on_failure"] == "closed"
+        assert meta["dlp_output_reason"] == "it deletes things" and meta["dlp_model"] == "judge-llm"
+        assert "dlp_input_detail" not in meta and "dlp_input_reason" not in meta
+        assert build_dlp_scores(None) == [] and dlp_metadata(None) == {}
+
+    def test_a_verdict_not_in_yet_reads_pending(self):
+        from app.services.dlp import Pending
+        from app.services.observability import resolve_dlp
+        pending = Pending(_settings(), "output_local")
+        assert resolve_dlp({"input": self._IN, "output": pending})["output"]["status"] == "pending"
+        pending.skip("the request failed")
+        assert resolve_dlp({"output": pending})["output"] == pending.resolve()
+        assert pending.resolve()["status"] == "skipped" and pending.resolve()["detail"] == "the request failed"
+        assert resolve_dlp({}) is None and resolve_dlp(None) is None
+
+    def test_a_blocked_input_gets_a_generation_of_its_own(self, client):
+        recs = []
+        with _on(_settings(input_cloud={"mode": "block"}), _judge(_LEAK)), _downstream(client), \
+             patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.dlp.record_generation", recs.append):
+            assert _chat(client, model="azure-gpt-4").status_code == 400
+        assert len(recs) == 1
+        rec = recs[0]
+        assert rec.blocked and rec.backend == "azure" and rec.endpoint == "/azure/v1/chat/completions"
+        assert rec.error == "dlp blocked input: violation (credentials)"
+        assert rec.dlp["input"]["action"] == "block" and rec.usage["total"] == 0
+
+    def test_the_generation_waits_for_the_answers_verdict(self, client):
+        release = threading.Event()
+
+        async def slow(*a, **k):
+            while not release.is_set():
+                await asyncio.sleep(0.01)
+            return _DANGER
+
+        recs = []
+        with _on(_settings(output_local={"mode": "monitor"}), _judge(side_effect=slow)), _downstream(client, _TOOL_CALL), \
+             patch("app.services.billing.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.billing.get_request_meta", return_value=_FakeMeta.meta), \
+             patch("app.services.dlp.set_dlp_result", _FakeMeta.stash), \
+             patch("app.services.billing.record_generation", recs.append):
+            _FakeMeta.reset()
+            assert _chat(client).status_code == 200
+            assert recs == []                                             # deferred: the answer is not judged yet
+            release.set()
+            deadline = time.monotonic() + 3
+            while not recs and time.monotonic() < deadline:
+                time.sleep(0.01)
+        assert len(recs) == 1
+        from app.services.observability import resolve_dlp
+        assert resolve_dlp(recs[0].dlp)["output"]["action"] == "flag"
+
+    def test_the_generation_carries_both_verdicts(self):
+        from app.services.observability import GenerationRecord, record_generation
+        lf = MagicMock()
+        gen = lf.start_observation.return_value
+        rec = GenerationRecord(
+            username="alice", user_id="1", endpoint="/v1/chat/completions", backend="vllm",
+            model_alias="test-llm", real_model="real", model_type="llm",
+            usage={"input": 1, "output": 1, "total": 2}, cost={"total": 0.0}, output_tokens=1,
+            dlp={"input": self._IN, "output": self._OUT},
+        )
+        with patch("app.services.observability.get_langfuse", return_value=lf), \
+             patch("langfuse.propagate_attributes", create=True) as attrs:
+            record_generation(rec)
+        tags = attrs.call_args.kwargs["tags"]
+        assert "dlp_input:violation" in tags and "dlp_output:violation" in tags
+        assert "dlp_category:credentials" in tags and "dlp_category:dangerous_command" in tags
+        names = {c.kwargs["name"] for c in gen.score.call_args_list}
+        assert {"dlp_input", "dlp_output", "dlp_action", "dlp_category"} <= names
+        metadata = lf.start_observation.call_args.kwargs["metadata"]
+        assert metadata["dlp_input_action"] == "flag" and metadata["dlp_output_categories"] == ["dangerous_command", "credentials"]
+
+
+# ---------------------------------------------------------------------------
+# Admin: the card and its routes
+# ---------------------------------------------------------------------------
+
+def _form(**over) -> dict:
+    form = {
+        "enabled": ["off", "on"], "base_url": "http://judge:8000/v1/", "api_key": "", "model": "judge-llm",
+        "vision": ["off"], "timeout_s": "8", "max_chars": "6000", "max_tokens": "1024",
+        "request_extra": '{"chat_template_kwargs": {"enable_thinking": false}}',
+        "instructions": "", "block_message": "Blocked.", "unavailable_message": "",
+        "apply_to": "users", "endpoints": ["chat_completions", "messages"], "exempt_users": "app_a, bob\napp_a",
+        "input_cloud:mode": "block", "input_cloud:on_failure": "closed", "input_cloud:policy": "No contracts.\r\nNo designs.",
+        "input_cloud:parts": ["user_text", "tool_results", "images"],
+        "input_local:mode": "off", "input_local:on_failure": "open", "input_local:policy": "",
+        "output_cloud:mode": "monitor", "output_cloud:on_failure": "open", "output_cloud:policy": "", "output_cloud:stream": "after",
+        "output_local:mode": "block", "output_local:on_failure": "open", "output_local:policy": "No rm -rf.", "output_local:stream": "hold",
+        "cat_name": ["credentials", "", "project_falcon"],
+        "cat_description": ["Keys and passwords.", "an empty row", "Anything naming project Falcon."],
+        "cat_rule:input_cloud": ["block", "block", "block"], "cat_rule:input_local": ["flag", "block", "ignore"],
+        "cat_rule:output_cloud": ["flag", "block", "flag"], "cat_rule:output_local": ["ignore", "block", "ignore"],
+    }
+    form.update(over)
+    return form
+
+
+class TestAdmin:
+
+    def _post(self, client, path="/admin/dlp", stored=None, **over):
+        stored = stored or dlp_settings()
+        with patch("app.routers.admin.security.get_dlp_settings", return_value=stored), \
+             patch("app.routers.admin.security.set_dlp_settings") as save:
+            resp = client.post(path, data=_form(**over), headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+        return resp, save
+
+    def test_the_card_is_on_the_security_tab(self, client, admin_user):
+        body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        at = body.index('id="dlp" data-section')
+        assert body.index('data-panel="security"') < at < body.index('data-panel="limits"')
+        assert body.index('id="guardrail"') < at
+        for needle in ('name="input_cloud:mode"', 'name="output_local:stream"', 'name="input_local:on_failure"',
+                       'value="dangerous_command"', "/admin/guide#dlp", "Fail closed — refuse (503)",
+                       "Hold until judged", 'id="dlp-category-template"'):
+            assert needle in body, needle
+
+    def test_the_card_never_shows_the_judges_key(self, client, admin_user):
+        stored = _settings(api_key="judge-secret-key")
+        with patch("app.routers.admin.security.get_dlp_settings", return_value=stored):
+            body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        assert "judge-secret-key" not in body and "•••••••• (set)" in body
+
+    def test_save(self, client, admin_user):
+        resp, save = self._post(client, stored=_settings(api_key="old-key"))
+        assert resp.status_code == 200, resp.text
+        v = save.call_args.args[0]
+        assert v["enabled"] is True and v["vision"] is False and v["api_key"] == "old-key"   # blank keeps the stored key
+        assert v["base_url"] == "http://judge:8000/v1" and v["model"] == "judge-llm"
+        assert (v["timeout_s"], v["max_chars"], v["max_tokens"]) == (8.0, 6000, 1024)
+        assert v["request_extra"] == {"chat_template_kwargs": {"enable_thinking": False}}
+        assert v["apply_to"] == "users" and v["exempt_users"] == ["app_a", "bob"]
+        assert v["endpoints"] == ["chat_completions", "messages"]
+        assert v["input_cloud"] == {"mode": "block", "on_failure": "closed", "policy": "No contracts.\nNo designs.",
+                                    "parts": ["user_text", "tool_results", "images"]}
+        assert v["input_local"] == {"mode": "off", "on_failure": "open", "policy": "", "parts": []}
+        assert v["output_local"] == {"mode": "block", "on_failure": "open", "policy": "No rm -rf.", "stream": "hold"}
+        assert list(v["categories"]) == ["credentials", "project_falcon"]                   # the empty row is dropped
+        assert v["categories"]["project_falcon"] == {
+            "description": "Anything naming project Falcon.", "input_cloud": "block", "input_local": "ignore",
+            "output_cloud": "flag", "output_local": "ignore"}
+        assert "old-key" not in resp.text
+
+    def test_what_is_saved_is_what_is_read(self, client, admin_user):
+        from app.core import config
+        resp, save = self._post(client)
+        written = {}
+        with patch.object(config, "_load_toml", return_value={}), patch.object(config, "_write_toml", written.update), \
+             patch.object(config, "reload_config"):
+            config.set_dlp_settings(save.call_args.args[0])
+        read = config.normalize_dlp(written["dlp"])
+        assert read["active"] and read["input_cloud"]["on_failure"] == "closed" and read["output_local"]["stream"] == "hold"
+        assert read["block_message"] == "Blocked." and read["instructions_default"]
+
+    def test_unticked_and_a_cleared_key(self, client, admin_user):
+        resp, save = self._post(client, stored=_settings(api_key="old-key"), enabled=["off"], clear_api_key="on")
+        v = save.call_args.args[0]
+        assert v["enabled"] is False and v["api_key"] == ""
+
+    @pytest.mark.parametrize("over", [
+        {"base_url": "javascript:alert(1)"}, {"timeout_s": "0"}, {"timeout_s": "nan"}, {"max_chars": "5"},
+        {"max_tokens": "many"}, {"apply_to": "nobody"}, {"input_cloud:mode": "nuke"},
+        {"output_local:on_failure": "ajar"}, {"output_cloud:stream": "sometimes"},
+        {"request_extra": "[1]"}, {"request_extra": "{oops"}, {"request_extra": '{"model": "other"}'},
+        {"cat_name": ["Bad Name", "", "x"]}, {"cat_name": ["dup", "", "dup"]},
+        {"cat_rule:input_cloud": ["explode", "block", "block"]},
+        {"input_cloud:policy": "p" * 8001}, {"block_message": "m" * 501},
+        {"base_url": ""}, {"model": ""},                 # a scope is on: the judge must be set
+    ])
+    def test_a_bad_value_is_refused_and_nothing_is_written(self, client, admin_user, over):
+        resp, save = self._post(client, **over)
+        assert resp.status_code == 400, over
+        save.assert_not_called()
+
+    def test_the_audit_row_names_what_changed_and_never_a_policys_text(self, client, admin_user):
+        notes = {}
+        with patch("app.routers.admin.security.audit.note", lambda **fields: notes.update(fields)):
+            self._post(client)
+        changes = notes["dlp_changes"]
+        assert "input_cloud.mode: 'off' → 'block'" in changes and "input_cloud.on_failure: 'open' → 'closed'" in changes
+        assert "input_cloud.policy" in changes and "output_local.stream: 'after' → 'hold'" in changes
+        assert "category project_falcon: added" in changes and "category personal_data: removed" in changes
+        assert any(c.startswith("category credentials: ") for c in changes)
+        assert "api_key" not in changes
+        assert not any("contracts" in c or "Falcon." in c for c in changes)
+
+    def test_try_a_text_uses_the_forms_values_unsaved(self, client, admin_user):
+        judge = _judge(_verdict(True, ["project_falcon"], "it names the project"))
+        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+            resp, save = self._post(client, "/admin/dlp/test", test_scope="input_cloud", test_text="Falcon wing drawings")
+        assert resp.status_code == 200, resp.text
+        out = resp.json()
+        assert (out["ok"], out["status"], out["action"], out["mode"]) == (True, "violation", "block", "block")
+        assert out["categories"] == ["project_falcon"] and out["reason"] == "it names the project"
+        save.assert_not_called()
+        asked = _asked(judge)
+        assert asked["model"] == "judge-llm" and asked["chat_template_kwargs"] == {"enable_thinking": False}
+        assert "No contracts.\nNo designs." in asked["messages"][0]["content"]
+        assert "- project_falcon: Anything naming project Falcon." in asked["messages"][0]["content"]
+        assert "Falcon wing drawings" in asked["messages"][1]["content"]
+
+    def test_try_a_text_says_what_a_dead_judge_would_do(self, client, admin_user):
+        dead = _judge(side_effect=httpx.ConnectError("refused"))
+        with patch("app.services.dlp.get_guardrail_client", return_value=dead):
+            closed, _ = self._post(client, "/admin/dlp/test", test_scope="input_cloud")
+            opened, _ = self._post(client, "/admin/dlp/test", test_scope="output_local")
+        assert (closed.json()["ok"], closed.json()["failed_closed"], closed.json()["detail"]) == (False, True, "ConnectError")
+        assert (opened.json()["ok"], opened.json()["failed_closed"], opened.json()["action"]) == (False, False, "pass")
+
+    def test_try_a_text_needs_a_scope(self, client, admin_user):
+        resp, _ = self._post(client, "/admin/dlp/test", test_scope="everything")
+        assert resp.status_code == 400
+
+    def test_trying_is_not_audited_and_saving_is(self):
+        from app.services import audit
+        assert ("POST", "/admin/dlp/test") in audit._NOT_AUDITED
+        assert ("POST", "/admin/dlp") not in audit._NOT_AUDITED
+
+    def test_requires_admin(self, client):
+        for path in ("/admin/dlp", "/admin/dlp/test"):
+            resp = client.post(path, data=_form(), headers=web_auth_header(sub="testuser", scopes=["read"]))
+            assert resp.status_code in (401, 403), path
+
+    def test_the_guide_says_what_is_in_force(self, client, admin_user):
+        with patch("app.routers.admin.guide.get_dlp_settings",
+                   return_value=_settings(input_cloud={"mode": "block", "on_failure": "closed"})):
+            body = client.get("/admin/guide", headers=web_auth_header(**_ADMIN)).text
+        assert 'id="dlp"' in body and 'id="dlp-on-failure"' in body and 'id="dlp-streams"' in body
+        assert "input_cloud block" in body and "input_cloud closed" in body
+
+
+class TestStatusRow:
+
+    def _row(self, settings, last=None):
+        from app.services import dlp, system_status
+        with patch("app.services.system_status.config.get_dlp_settings", return_value=settings), \
+             patch.object(dlp, "_last_call", last):
+            return system_status._dlp_row()
+
+    def test_off(self):
+        assert self._row(dlp_settings())["state"] == "off"
+        assert self._row(_settings())["state"] == "off"                   # enabled, every scope off
+
+    def test_on_and_not_used_yet_is_idle_never_ok(self):
+        assert self._row(_settings(input_cloud={"mode": "monitor"}))["state"] == "idle"
+
+    def test_judging(self):
+        row = self._row(_settings(input_cloud={"mode": "block"}), (time.monotonic() - 5, "clean", ""))
+        assert row["state"] == "ok" and "input_cloud (block)" in " ".join(row["lines"])
+
+    def test_a_judge_that_gives_no_verdict_says_what_that_does_to_traffic(self):
+        last = (time.monotonic() - 5, "error", "ConnectError")
+        opened = self._row(_settings(input_cloud={"mode": "block"}), last)
+        assert opened["state"] == "attention" and "served all the same, unjudged" in " ".join(opened["lines"])
+        closed = self._row(_settings(input_cloud={"mode": "block", "on_failure": "closed"},
+                                     output_local={"mode": "monitor"}), last)
+        text = " ".join(closed["lines"])
+        assert "ConnectError" in text and "input_cloud refuses its traffic (fails closed)" in text

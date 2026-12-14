@@ -96,6 +96,15 @@ gw:q.security.guardrail a owl:NamedIndividual , gw:Concern ;
     gw:caution "On-prem traffic only, and it lets a request through when it fails."@en ,
         "只審地端流量；審查本身出錯時會放行。"@zh-TW .
 
+gw:q.security.dlp a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.security ;
+    rdfs:label "What may be sent to a cloud model, what may an answer or a tool call do, and what happens when the DLP judge does not answer?"@en ,
+        "什麼可以送到雲端模型？回覆或 tool call 可以做什麼？DLP 裁判模型沒有回應時會怎樣？"@zh-TW ;
+    gw:involves gw:DlpVerdict ;
+    gw:answeredAt "POST /admin/dlp" , "POST /admin/dlp/test" ;
+    gw:caution "Four scopes (input or output, cloud or on-prem), each with its own policy, mode and fail-open or fail-closed. It ships off, and only a scope set to block refuses. Only the newest turn is judged; a stream judged at its end was already delivered."@en ,
+        "四個範圍（輸入或輸出、雲端或地端），各有自己的政策、模式與 fail-open / fail-closed。預設關閉，只有設為 block 的範圍會拒絕。只判斷最新一輪；在結尾才判斷的串流已經送出。"@zh-TW .
+
 gw:q.security.acts-for a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "What can an application that acts for its users do, and not do?"@en ,

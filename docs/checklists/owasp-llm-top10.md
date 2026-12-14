@@ -11,10 +11,10 @@
 | 項目 | 狀態 | 結論 | 待辦 |
 |---|---|---|---|
 | [LLM01 Prompt Injection](#llm012025-prompt-injection) | 🟡 | 直接攻擊在地端有偵測；間接注入沒有 | GRD-4、GRD-3 |
-| [LLM02 Sensitive Information Disclosure](#llm022025-sensitive-information-disclosure) | 🟡 | gateway 自己不洩漏；使用者送出的內容沒有檢查 | GRD-1、GRD-2 |
+| [LLM02 Sensitive Information Disclosure](#llm022025-sensitive-information-disclosure) | 🟡 | gateway 自己不洩漏；使用者送出的內容由 DLP 判斷（程式已完成，預設關閉） | GRD-1、GRD-2 |
 | [LLM03 Supply Chain](#llm032025-supply-chain) | 🟡 | Python 套件有掃描；模型來源、授權、映像沒有 | AUD-4、AUD-5、CMP-9 |
 | [LLM04 Data and Model Poisoning](#llm042025-data-and-model-poisoning) | ➖ | 不訓練、不微調 | AUD-5 |
-| [LLM05 Improper Output Handling](#llm052025-improper-output-handling) | 🟡 | gateway 不執行輸出；輸出沒有檢查 | GRD-5 |
+| [LLM05 Improper Output Handling](#llm052025-improper-output-handling) | 🟡 | gateway 不執行輸出；輸出由 DLP 檢查（程式已完成，預設關閉） | GRD-5 |
 | [LLM06 Excessive Agency](#llm062025-excessive-agency) | 🏢 | 工具都在 client 端 | client rules |
 | [LLM07 System Prompt Leakage](#llm072025-system-prompt-leakage) | ➖ | gateway 不注入 system prompt | |
 | [LLM08 Vector and Embedding Weaknesses](#llm082025-vector-and-embedding-weaknesses) | ➖ | 沒有向量資料庫 | |
@@ -51,12 +51,12 @@
 >
 > Consumers should be aware of how to interact safely with LLMs. They need to understand the risks of unintentionally providing sensitive data, which may later be disclosed in the model's output.
 
-**對 gateway 的意思**：兩個方向。一是 gateway 自己會不會洩漏（log、錯誤訊息、API key）：這部分做得完整。二是使用者把敏感資料送進模型，尤其是送往雲端：這部分沒有任何檢查，是最大的缺口。
+**對 gateway 的意思**：兩個方向。一是 gateway 自己會不會洩漏（log、錯誤訊息、API key）：這部分做得完整。二是使用者把敏感資料送進模型，尤其是送往雲端：DLP（2026-12-14）可以判斷，但預設關閉，正式環境開啟之前仍是最大的缺口。
 
 | OWASP 緩解措施 | 狀態 | Gateway 現況 |
 |---|---|---|
 | Sanitization：Integrate Data Sanitization Techniques | ➖ | 指的是訓練資料；gateway 不訓練模型。供應商會不會拿去訓練 → AUD-4 |
-| Sanitization：Robust Input Validation | ⬜ | 沒有偵測或過濾敏感內容 |
+| Sanitization：Robust Input Validation | 🟡 | DLP 的輸入範圍：裁判模型依 admin 的政策判斷最新一輪，可只記錄或拒絕；預設關閉，待正式環境開啟 |
 | Access Controls：Enforce Strict Access Controls | ✅ | 每人一把 key、雲端權限逐帳號開啟、帳號端點只回自己的資料、service account 的 key 只有擁有者看得到 |
 | Access Controls：Restrict Data Sources | ➖ | gateway 不替模型取資料 |
 | Federated Learning、Differential Privacy | ➖ | 訓練技術 |
@@ -129,9 +129,9 @@
 | 4. Context-aware output encoding | 🏢 | client 端 |
 | 5. Parameterized queries for all database operations involving LLM output | ✅ | 模型輸出不會進任何 SQL；資料庫只存 token 數、費用等數值 |
 | 6. Strict Content Security Policies | 🟡 | nginx 範例有 `X-Frame-Options`、`X-Content-Type-Options`；沒有 CSP。因為頁面不顯示模型輸出，影響低 |
-| 7. Robust logging and monitoring to detect unusual patterns in LLM outputs | ⬜ | 輸出內容沒有檢查 |
+| 7. Robust logging and monitoring to detect unusual patterns in LLM outputs | 🟡 | DLP 的輸出範圍檢查回覆文字與 tool call（資料外傳、危險指令），判定進 Langfuse；預設關閉，待正式環境開啟 |
 
-**缺口**：輸出內容檢查 → GRD-5。提醒使用者輸出要當成不可信資料處理 → `docs/client-guide.md`。
+**缺口**：在正式環境開啟 DLP 的輸出範圍 → GRD-5。提醒使用者輸出要當成不可信資料處理 → `docs/client-guide.md`。
 
 ---
 

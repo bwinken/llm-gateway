@@ -23,7 +23,7 @@ Clients ──▶ LLM Gateway ──────────┼──▶ Azure O
 - **OpenAI and Anthropic APIs.** Chat completions, Responses, Messages (works with Claude Code), embeddings and rerank, with streaming.
 - **Stays up.** Health checks, automatic failover to another server of the same type, and keepalive pings for long reasoning turns.
 - **Cost control.** Daily budget per user, a separate cap on cloud spend, concurrency limits, per-model pricing.
-- **Access and security.** Cloud access per user, an optional IP allowlist, prompt screening (guardrail), and an audit log of every admin action.
+- **Access and security.** Cloud access per user, an optional IP allowlist, prompt screening (guardrail), data loss prevention by a judge model on what goes to the cloud and on what a model answers (DLP), and an audit log of every admin action.
 - **Weekly reports by mail.** Tokens, estimated cost, latency and error rate per backend; guardrail verdicts and the accounts worth a look. Each report has its own day, time and recipients.
 - **Helps users fix their setup.** Detects misconfigured Claude Code clients and gives each user one script that fixes their settings, on the dashboard and by mail.
 - **Web UI for everyone.** Users see their budget, usage and model status. Admins manage accounts, models and prices without editing files.
@@ -205,7 +205,7 @@ Open `https://your-gateway` and sign in through SSO. Accounts with the `admin` s
 | **Overview** | See spend per backend, requests and active users; review usage anomalies; export monthly cost reports |
 | **Users** | Set budgets and cloud caps, grant Azure or AWS access, disable accounts, create service accounts, view or regenerate keys; click a name for that account's usage, notices, key and change history |
 | **Clients** | Choose which client problems to detect, how users are told, and the settings patch they get; see who is affected and what mail went out; announce a model that is being replaced (old name, new name and tier per model; shown while you have it switched on, with a script that renames it in their Claude Code settings; preview the mail, send it to all or to named accounts); set what setup tools offer users; see what those tools installed, per account, machine and OS |
-| **Security** | IP allowlist, prompt guardrail, audit log |
+| **Security** | IP allowlist, prompt guardrail, DLP, audit log |
 | **Settings** | Default budgets, concurrency limit, what happens when the cloud cap is spent, weekly report mails, site links |
 | **Models** | Add and edit models, prices and fallbacks; test a connection |
 
@@ -256,6 +256,7 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 |---|---|---|
 | API IP allowlist (monitor or enforce) | **Admin → Security**; off by default | – |
 | Prompt guardrail (Qwen3Guard-Gen) on local traffic | **Admin → Security**; off by default; needs a guard model server | optional `GUARDRAIL_MAX_CONNECTIONS` |
+| DLP: a general LLM or VLM judges what a request sends (to the cloud, and on-prem by its own standard) and what the model answers (text and tool calls), by a policy written in the admin panel; monitor or block, fail open or fail closed, per scope | **Admin → Security → DLP**; off by default; needs a judge model **inside the company** (it reads what it judges) | – |
 | Lockout after many different invalid API keys from one address | On by default | optional `AUTH_FAIL_DISTINCT_KEYS`, `AUTH_FAIL_WINDOW_S`, `AUTH_LOCKOUT_S` |
 | Audit log of every admin and dashboard change | Always on | – |
 | Accounts of people who left: listed for the admin (`monitor`) or disabled (`enforce`), from Keycloak's disabled users | Off by default; needs a read-only Keycloak client | `OFFBOARDING_MODE`, `OFFBOARDING_KEYCLOAK_*` |

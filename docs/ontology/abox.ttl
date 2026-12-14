@@ -514,6 +514,18 @@
     gw:path "/admin/default-limit" ;
     rdfs:label "POST /admin/default-limit" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/dlp/test> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.security ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/dlp/test" ;
+    rdfs:label "POST /admin/dlp/test" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/dlp> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.security ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/dlp" ;
+    rdfs:label "POST /admin/dlp" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrail/test> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.security ;
     gw:onSurface gw:AdminPanel ;
@@ -1112,6 +1124,9 @@ gw:Dashboard gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/o
 
 gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.users , gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
+
+gw:DlpVerdict gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/dlp/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/dlp> ;
+    gw:implementedIn gw:mod.app.services.dlp .
 
 gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/models> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
     gw:implementedIn gw:mod.app.services.model_catalog , gw:mod.app.services.reasoning_effort .
@@ -1745,6 +1760,11 @@ gw:mod.app.services.dashboard_view a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/dashboard_view.py" ;
     rdfs:label "app/services/dashboard_view.py" .
+
+gw:mod.app.services.dlp a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/dlp.py" ;
+    rdfs:label "app/services/dlp.py" .
 
 gw:mod.app.services.downstream a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

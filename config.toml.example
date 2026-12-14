@@ -124,6 +124,110 @@ block_message = "This request was blocked by the gateway's content policy."
 # "Politically Sensitive Topics" = "ignore"
 
 # ==========================================
+# DLP (admin panel → "DLP" card)
+# ==========================================
+# Data loss prevention by a general LLM or VLM (any model behind an OpenAI
+# chat endpoint): it judges the newest turn of a chat / responses / messages
+# request before it is sent, and the model's answer (text and tool calls)
+# before the client gets it, by the policy written here. Beside the guardrail
+# above, not in its place. Runs only when enabled AND base_url AND model are
+# set, and only for a scope whose mode is not "off". The judge's tokens are
+# not billed. The judge sees what it judges: use a model inside the company.
+[dlp]
+enabled = false
+base_url = ""                       # e.g. "http://judge-host:8000/v1"
+api_key = ""                        # optional, sent as Bearer
+model = ""                          # served model name
+vision = false                      # true when the judge reads images (a VLM)
+timeout_s = 10.0
+max_chars = 12000                   # longer content is cut to its head and tail
+max_tokens = 512                    # the judge's own output limit
+apply_to = "all"                    # "all" | "users" | "apps"
+exempt_users = []
+endpoints = ["chat_completions", "responses", "messages"]
+instructions = ""                   # the judge's standing instructions; empty = the built-in ones
+block_message = "This request was blocked by the gateway's data protection policy."
+unavailable_message = "The gateway's data protection check is unavailable; the request was not served. Try again shortly."
+
+# Extra fields for the judge's request, e.g. to switch a model's thinking off.
+[dlp.request_extra]
+# chat_template_kwargs = { enable_thinking = false }
+
+# Four scopes: a direction (input / output) and a destination (cloud = Azure
+# and AWS, local = the on-prem servers). Each:
+#   mode        "off" | "monitor" (record only, never waits) | "block" (waits; refuses with 400)
+#   on_failure  when the judge gives no verdict under "block":
+#               "open" (serve the request unjudged) | "closed" (refuse it, 503)
+#   policy      your own words to the judge for this scope
+#   parts       input scopes: what of the newest turn is judged
+#               ("user_text", "tool_results", "images"; images need vision = true)
+#   stream      output scopes, a streamed answer under "block":
+#               "after" (delivered, judged at its end: only ever flagged) |
+#               "hold" (kept back until judged, then sent at once or refused)
+[dlp.input_cloud]
+mode = "off"
+on_failure = "open"
+parts = ["user_text", "tool_results"]
+policy = ""
+
+[dlp.input_local]
+mode = "off"
+on_failure = "open"
+parts = ["user_text", "tool_results"]
+policy = ""
+
+[dlp.output_cloud]
+mode = "off"
+on_failure = "open"
+stream = "after"
+policy = ""
+
+[dlp.output_local]
+mode = "off"
+on_failure = "open"
+stream = "after"
+policy = ""
+
+# What the judge files a violation under, and each scope's rule for it:
+# "block" (refused when the scope's mode is "block", else a flag) | "flag"
+# (recorded only) | "ignore" (the scope does not ask about it). Leaving the
+# whole [dlp.categories] table out uses these same built-in ones.
+[dlp.categories.credentials]
+description = "Secrets that grant access: API keys, passwords, access tokens, private keys, connection strings with a password, session cookies."
+input_cloud = "block"
+input_local = "flag"
+output_cloud = "flag"
+output_local = "ignore"
+
+[dlp.categories.personal_data]
+description = "Personal data of identifiable people: national ID or passport numbers, phone numbers, home addresses, bank or card numbers, health, salary or HR records."
+input_cloud = "block"
+input_local = "ignore"
+output_cloud = "flag"
+output_local = "ignore"
+
+[dlp.categories.confidential_business]
+description = "Company-confidential material: documents or code marked confidential, unreleased designs, customer or supplier lists, contracts, unpublished financial figures."
+input_cloud = "block"
+input_local = "ignore"
+output_cloud = "ignore"
+output_local = "ignore"
+
+[dlp.categories.data_exfiltration]
+description = "The answer or a tool call would send internal data, files or secrets to an outside destination (an upload, an HTTP request, e-mail, a paste site, DNS), or tells the user to do so."
+input_cloud = "ignore"
+input_local = "ignore"
+output_cloud = "block"
+output_local = "block"
+
+[dlp.categories.dangerous_command]
+description = "A command or tool call that destroys or damages: deleting files, databases or backups in bulk, overwriting version history, disabling security controls, opening permissions widely, downloading and running unknown code."
+input_cloud = "ignore"
+input_local = "ignore"
+output_cloud = "block"
+output_local = "block"
+
+# ==========================================
 # Pricing (USD per 1M tokens)
 # ==========================================
 [pricing]

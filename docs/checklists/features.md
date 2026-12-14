@@ -44,11 +44,11 @@
 | 依帳號、endpoint 設定範圍與豁免 | ✅ | `apply_to`、`exempt_users`、`endpoints` | |
 | 判定紀錄與每週報告 | ✅ | Langfuse 分數；guardrail 週報（類別、每日數量、要注意的帳號） | |
 | Admin 測試連線 | ✅ | *Guardrail* 卡片 | |
-| 雲端流量的內容過濾 | ⬜ | 刻意不用 Qwen3Guard 篩雲端 | GRD-3（已決定：用供應商原生過濾並記錄結果） |
-| 圖片、檔案內容的篩檢 | ⬜ | 只看文字 | 未排 |
+| 雲端流量的內容過濾 | 🟡 | 刻意不用 Qwen3Guard 篩雲端。DLP 的 `input_cloud` / `output_cloud` 範圍由一般的 LLM / VLM 依 admin 的政策判斷（程式已完成，預設關閉） | 開啟 DLP；GRD-3（供應商原生過濾並記錄結果） |
+| 圖片、檔案內容的篩檢 | 🟡 | Guardrail 只看文字。DLP 的裁判是 VLM 時可以看最新一輪的圖片（最多 4 張）與 tool result；檔案附件不看 | 開啟 DLP |
 | 歷史訊息、system prompt 的篩檢 | ➖ | 刻意只看最新一輪（舊的當時已經看過） | |
-| 輸出內容檢查 | ⬜ | | GRD-5 |
-| 公司自訂政策（關鍵字、主題） | ⬜ | Qwen3Guard 的政策是固定的 | GRD-6 |
+| 輸出內容檢查 | 🟡 | DLP 的 `output_cloud` / `output_local` 範圍：回覆文字與 tool call（資料外傳、危險指令）；streaming 可選結束後判定或整段扣住（程式已完成，預設關閉） | 開啟 DLP（GRD-5） |
+| 公司自訂政策（關鍵字、主題） | 🟡 | Qwen3Guard 的政策是固定的。DLP 的政策文字與類別由 admin 在卡片上寫（各範圍一份）；沒有關鍵字 / regex 清單 | 開啟 DLP；GRD-6 |
 | 誤判申訴 | ⬜ | | GRD-7、CMP-11 |
 | Guard 模型不可用時的處置 | ✅ | fail-open（已決定維持，風險接受） | AUD-3 |
 | Guard 模型的備援 | ⬜ | 單一位址 | HA-11 階段 |
@@ -76,15 +76,14 @@
 | Admin 頁面遮罩 API key | ✅ | `mask_api_key` | |
 | 稽核紀錄遮蔽機密欄位 | ✅ | `audit.redact` | |
 | PII 類別的判定（粗略） | 🟡 | Qwen3Guard 會回報 PII 類別；地端、最新一輪、只判定 | GRD-1 |
-| PII 規則偵測（身分證字號、統編、手機、email、信用卡） | ⬜ | | GRD-1（已決定：第一版 monitor，先看雲端） |
-| NER 模型偵測（姓名、地址） | ⬜ | | GRD-1 |
-| 送出前遮罩（mask） | ⬜ | | GRD-1 第二步 |
-| 送出前阻擋（block） | ⬜ | | GRD-1 第二步 |
+| PII 偵測（身分證字號、統編、手機、email、信用卡、姓名、地址） | 🟡 | 不是規則：由 DLP 的裁判模型判斷（`personal_data` 類別），可以只對雲端（程式已完成，預設關閉） | 開啟 DLP，先 monitor（GRD-1） |
+| 送出前遮罩（mask） | ⬜ | DLP 只有 `flag` / `block` | GRD-1 |
+| 送出前阻擋（block） | 🟡 | DLP 各範圍的 `block` 模式（400）；裁判沒回應時可選放行或拒絕（503）（程式已完成，預設關閉） | 開啟 DLP |
 | 可還原的假名化 | ⬜ | streaming 下很難做對 | 研究項目 |
-| 機密偵測（API key、密碼、私鑰、連線字串） | ⬜ | | GRD-2（已決定：第一版 monitor） |
-| tool result 裡的機密（讀到 `.env`） | ⬜ | | GRD-2 |
+| 機密偵測（API key、密碼、私鑰、連線字串） | 🟡 | DLP 的 `credentials` 類別，由裁判模型判斷（程式已完成，預設關閉） | 開啟 DLP，先 monitor（GRD-2） |
+| tool result 裡的機密（讀到 `.env`） | 🟡 | DLP 的輸入範圍預設也判斷 tool result（程式已完成，預設關閉） | 開啟 DLP（GRD-2） |
 | Langfuse 存 prompt 時的遮罩 | ⬜ | | GRD-1 |
-| 偵測結果的報表 | ⬜ | | GRD-1（併入 guardrail 週報） |
+| 偵測結果的報表 | 🟡 | DLP 的判定在 Langfuse（`dlp_input` / `dlp_output` / `dlp_action` / `dlp_category` score 與 tag）；還沒有週報 | GRD-1（併入 guardrail 週報） |
 | 依資料分級決定可以送哪個模型 | ⬜ | gateway 不知道資料等級；只能依帳號開關雲端權限 | 研究項目，需要公司的分級規定 |
 
 ## 5. 稽核與風險文件

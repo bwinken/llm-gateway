@@ -242,6 +242,16 @@ def set_guardrail_result(result: Any) -> None:
         meta["guardrail"] = result
 
 
+def set_dlp_result(direction: str, result: Any) -> None:
+    """Stash a DLP verdict for this request (app/services/dlp.py) under its
+    direction, ``input`` or ``output``: a dict, or a ``dlp.Pending`` (still
+    being judged) that ``record_generation`` resolves. Read at the same seams
+    as the guardrail's. No-op outside a request."""
+    meta = _live_meta()
+    if meta is not None:
+        meta.setdefault("dlp", {})[direction] = result
+
+
 def set_io_input(payload: Any) -> None:
     """Stash the request input (OpenAI chat `messages` shape) for Phase 2 I/O
     capture. Set by the forward_* functions (which have the translated body)
@@ -519,6 +529,76 @@ def guardrail_metadata(guardrail: dict | None) -> dict[str, Any]:
     return out
 
 
+DLP_DIRECTIONS: tuple[str, ...] = ("input", "output")
+_DLP_ACTION_RANK = {"pass": 0, "flag": 1, "block": 2}
+
+
+def resolve_dlp(dlp: Any) -> dict[str, dict] | None:
+    """``{direction: verdict dict}`` of a request's DLP verdicts; one still
+    being judged resolves to ``pending`` (it never blocks). Never raises."""
+    if not isinstance(dlp, dict):
+        return None
+    out: dict[str, dict] = {}
+    for direction in DLP_DIRECTIONS:
+        verdict = resolve_guardrail(dlp.get(direction))
+        if isinstance(verdict, dict):
+            out[direction] = verdict
+    return out or None
+
+
+def unsettled_verdicts(guardrail: Any, dlp: Any) -> list[Any]:
+    """The guardrail and DLP verdicts of a request that are still being
+    judged: what its Langfuse generation waits for."""
+    found = [guardrail] + (list(dlp.values()) if isinstance(dlp, dict) else [])
+    return [v for v in found if v is not None and not isinstance(v, dict) and not v.done()]
+
+
+def build_dlp_scores(dlp: dict[str, dict] | None) -> list[dict]:
+    """Categorical scores for the DLP verdicts:
+
+      dlp_input / dlp_output  clean | violation | skipped | timeout | error
+                              | parse_error | pending
+      dlp_action              pass | flag | block: the stricter of the two
+                              (flag = the policy would block, but the scope is
+                              on monitor or the stream was already delivered)
+      dlp_category            one score per category the judge reported
+    """
+    if not dlp:
+        return []
+    scores = [
+        {"name": f"dlp_{direction}", "value": str(verdict.get("status")), "data_type": "CATEGORICAL"}
+        for direction, verdict in dlp.items()
+    ]
+    action = max((str(v.get("action")) for v in dlp.values()), key=lambda a: _DLP_ACTION_RANK.get(a, 0))
+    scores.append({"name": "dlp_action", "value": action, "data_type": "CATEGORICAL"})
+    scores += [{"name": "dlp_category", "value": c, "data_type": "CATEGORICAL"} for c in dlp_categories(dlp)]
+    return scores
+
+
+def dlp_categories(dlp: dict[str, dict] | None) -> list[str]:
+    """The categories of both verdicts, once each (admin-given names)."""
+    out: list[str] = []
+    for verdict in (dlp or {}).values():
+        for c in guardrail_categories(verdict):
+            if c not in out:
+                out.append(c)
+    return out
+
+
+def dlp_metadata(dlp: dict[str, dict] | None) -> dict[str, Any]:
+    """The verdicts as flat ``dlp_<direction>_*`` metadata keys (filterable)."""
+    out: dict[str, Any] = {}
+    for direction, verdict in (dlp or {}).items():
+        for key in ("scope", "status", "action", "categories", "latency_ms", "detail", "reason",
+                    "mode", "on_failure", "tokens"):
+            value = verdict.get(key)
+            if value is not None and value != []:
+                out[f"dlp_{direction}_{key}"] = value
+        if verdict.get("model"):
+            out["dlp_model"] = verdict["model"]
+    return out
+
+
 class StreamingChatOutput:
     """Accumulate OpenAI streaming ``delta``s into a single assistant-message
     dict for Langfuse output capture (Phase 2).
@@ -633,6 +713,7 @@ class GenerationRecord:
     input_payload: Any = None           # Phase 2 (LANGFUSE_CAPTURE_IO)
     output_payload: Any = None          # Phase 2
     guardrail: Any = None               # verdict dict or PendingVerdict (guardrail.py)
+    dlp: Any = None                     # {"input" / "output": verdict dict or dlp.Pending}
     blocked: bool = False               # refused by the guardrail → level=WARNING
 
 
@@ -934,6 +1015,7 @@ def record_generation(rec: GenerationRecord) -> None:
         # those routes has a parameter, so the set of names is the routes'.
         name = rec.request_path or rec.endpoint
         rec.guardrail = resolve_guardrail(rec.guardrail)
+        rec.dlp = resolve_dlp(rec.dlp)
         # The client label goes out three times, because each place answers
         # a different question and none answers all of them:
         #   version (below)  the one a report groups by. The Metrics API
@@ -950,6 +1032,10 @@ def record_generation(rec: GenerationRecord) -> None:
         if rec.guardrail and rec.guardrail.get("status"):
             tags.append(f"guardrail:{rec.guardrail['status']}")
             tags += [f"guardrail_category:{c}" for c in guardrail_categories(rec.guardrail)]
+        for direction, verdict in (rec.dlp or {}).items():
+            if verdict.get("status"):
+                tags.append(f"dlp_{direction}:{verdict['status']}")
+        tags += [f"dlp_category:{c}" for c in dlp_categories(rec.dlp)]
 
         metadata: dict[str, Any] = {
             "user_id": rec.user_id,
@@ -979,6 +1065,7 @@ def record_generation(rec: GenerationRecord) -> None:
             for k, v in rec.req_shape.items():
                 metadata[f"req_{k}"] = v
         metadata.update(guardrail_metadata(rec.guardrail))
+        metadata.update(dlp_metadata(rec.dlp))
 
         # The span starts "now" (see the end_time comment below), so the
         # completion start is placed ttft after now: Langfuse's TTFT
@@ -1062,6 +1149,7 @@ def record_generation(rec: GenerationRecord) -> None:
                     timing=rec.timing,
                 )
             scores += build_guardrail_scores(rec.guardrail)
+            scores += build_dlp_scores(rec.dlp)
             for s in scores:
                 gen.score(name=s["name"], value=s["value"], data_type=s["data_type"])
     except Exception as exc:  # never break the proxy

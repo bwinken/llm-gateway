@@ -25,6 +25,7 @@
 - **雲端資料**：公司有規定，允許部分資料送往 Azure / AWS；目前只靠使用者自律。
 - **費用**：預算在本部門，只看報表、不向其他部門收費（showback）；未來可能 by BU。
 - **Guardrail**：地端 Qwen3Guard 已開啟，monitor 模式，有每週報告。
+- **DLP**（2026-12-14）：程式已完成，預設全部關閉；裁判模型（一般的 LLM 或 VLM）與政策還沒在正式環境設定。見「2026-12-14 的更新」。
 
 ## 已定的決策（2026-11-14）
 
@@ -42,6 +43,18 @@
 | CMP-6 | `usage_logs` 明細保存 1 年；`usage_daily` 彙總永久保存 |
 | BIL-1 | `org_code` → BU 用另外維護的對照表 |
 | 順序 | HA 整個主題等 server 集群到位才開始；在那之前先做不需要大改動的項目（文件、設定、小改動），依改動大小排序 |
+
+### 2026-12-14 的更新：DLP 改由一般的 LLM / VLM 判斷
+
+Owner 的方向（2026-12-14）：guardrail 之後的 DLP 後端直接用一般的 LLM 或 VLM；輸入、輸出都檢查；輸入著重在送往雲端的資料，地端可以有不同的標準；輸出也檢查（雲端與地端），包含危險指令與 tool call；政策與判斷機制在 admin panel 編輯；fail-open / fail-closed 可以設定。做成獨立於 Qwen3Guard guardrail 的一層（`app/services/dlp.py`，`docs/architecture.md` *DLP*），guardrail 本身的行為與規則不變。它改動了上表的三項：
+
+| 項目 | 2026-11-14 的決策 | 2026-12-14 之後 |
+|---|---|---|
+| GRD-1、GRD-2 | 規則式（regex / gitleaks 規則 / NER）偵測，第一版只做 monitor | 改由裁判模型依 admin 寫的政策判斷（個資、機密各是一個類別）；每個範圍自己選 `off` / `monitor` / `block`，預設 `off`。「先 monitor、看過資料再開 block」仍是建議的啟用方式，但由 admin 在卡片上決定，不再寫死 |
+| GRD-3 | 雲端內容過濾用供應商原生功能；不把 Qwen3Guard 加到雲端路徑 | Qwen3Guard 仍然不上雲端路徑（規則不變）。gateway 現在可以用 DLP 的 `input_cloud` / `output_cloud` 範圍自己判斷雲端流量；供應商原生過濾仍可另外開，兩者不衝突 |
+| GRD-8 | Guardrail 維持 fail-open | Qwen3Guard guardrail 維持 fail-open（不變）。DLP 的每個範圍各自設定 `on_failure`：`open`（預設）或 `closed`（裁判沒有回應時以 503 拒絕）。設成 `closed` 的範圍，裁判模型就成了那段流量的相依服務，沒有 HA 時要算進風險（AUD-3） |
+
+還沒做、或還要決定的：正式環境用哪個模型當裁判（要在公司內：它會讀到被判斷的內容）、各範圍的政策文字與啟用順序；DLP 的每週報告與「同一帳號一再違規」的異常偵測（現在只有 Langfuse 的 score 與 tag）；遮罩（`mask`）沒有做，只有 `flag` / `block`。
 
 ## 執行順序
 
@@ -82,24 +95,24 @@
 
 | 順序 | 編號 | 做什麼 | 備註 |
 |---|---|---|---|
-| 22 | GRD-2 | 提示中的機密偵測（monitor，雲端） | 在請求路徑上；規則式，比 PII 簡單 |
-| 23 | GRD-1 | PII 偵測（monitor，雲端） | 在請求路徑上 |
+| 22 | GRD-2 | 提示中的機密偵測（雲端） | 程式已完成（DLP，2026-12-14），待正式環境設定裁判模型與政策後開啟（先 `monitor`） |
+| 23 | GRD-1 | PII 偵測（雲端） | 同上，同一套 DLP |
 | 24 | CMP-2 | 下游金鑰加密存放 | 動到設定的讀寫 |
 | 25 | CMP-4 | 設定變更歷史（含舊值、可回滾） | 動到設定的讀寫；和 CMP-2 一起設計 |
 | – | MCP-1 | MCP gateway（beta）：單一 MCP 入口，分階段做 | 獨立於上面的順序，照自己的階段與通過條件走：[mcp-gateway/design.md](mcp-gateway/design.md#分階段執行) |
 | – | PRJ-1 ~ PRJ-3 | 共用 Linux server 上的 Claude Code，以 project 為單位：狀態放在 project 目錄、流量歸到 project | 獨立於上面的順序；server 端不改 gateway，gateway 端分階段：[design/shared-server-projects.md](design/shared-server-projects.md) |
 
-公司對雲端資料有規定，所以 GRD-2、GRD-1 是階段 3 的第一順位。如果內稽或資安單位先問到這一塊，可以提前到階段 2 之前。
+公司對雲端資料有規定，所以 GRD-2、GRD-1 是階段 3 的第一順位；2026-12-14 起由 DLP（裁判模型）涵蓋，程式已完成，剩下正式環境的設定與啟用。
 
 ### 等待　有外部條件
 
 | 條件 | 項目 |
 |---|---|
 | **server 集群到位** | HA 整個主題（HA-1 ~ HA-11），加上 REL-3（壓力測試）、CMP-8（測試環境）。到位時先重新檢視 HA 的決策：當初選冷備是因為只有一台，有集群後可能直接做多台 |
-| GRD-1 / GRD-2 的 monitor 累積數週資料 | 決定是否對雲端開 mask / block |
+| DLP 的 monitor 累積數週資料（GRD-1 / GRD-2） | 決定哪些範圍、哪些類別改成 block，以及要不要 fail-closed |
 | 確定要 by BU 看費用 | BIL-1，接著 BIL-3 |
 | 確定要向其他部門收費 | BIL-2、BIL-4 ~ BIL-7 |
-| 有 GPU 與人力可用 | GRD-5、GRD-4、GRD-6 |
+| 有 GPU 與人力可用 | GRD-4；GRD-5、GRD-6 的程式已由 DLP 涵蓋（2026-12-14），裁判模型需要 GPU 才能開啟 |
 | 離線工作開始互相搶資源（條件見 BAT-2） | BAT-2 |
 
 ---
@@ -284,10 +297,10 @@
 - **進度（2026-11-14）**：初版已盤點，在 [checklists/](checklists/README.md)：ISO 27001、ISO 42001、NIST AI RMF、OWASP LLM Top 10 各一份。剩下的工作是補上標為 🏢（組織層級）與 ❓（待確認）的項目，以及對照標準原文核對編號與名稱。
 
 - **方向**：在 `docs/checklists/` 下各框架一份對照表，每列：控制項 → gateway 的做法（程式 / 設定位置）→ 證據（哪個報表、log、表格）→ 缺口（連到本 roadmap 的編號）。初步對照：
-  - **ISO 27001:2022 Annex A**：5.15 / 5.18 存取控制與存取權（SSO、API key、AUD-2）、5.17 認證資訊（CMP-3）、8.2 特權存取（admin scope）、8.8 技術弱點（pip-audit）、8.10 資訊刪除（CMP-6）、8.11 資料遮罩與 8.12 資料外洩防護（GRD-1、GRD-2）、8.13 備份（已有）、8.14 備援（HA 主題）、8.15 日誌與 8.16 監控（audit log、異常偵測、Prometheus）、8.24 密碼學（CMP-2）、8.32 變更管理（CMP-4）、5.24 ~ 5.27 事件管理（CMP-5）、5.30 營運持續（HA、還原演練）。
+  - **ISO 27001:2022 Annex A**：5.15 / 5.18 存取控制與存取權（SSO、API key、AUD-2）、5.17 認證資訊（CMP-3）、8.2 特權存取（admin scope）、8.8 技術弱點（pip-audit）、8.10 資訊刪除（CMP-6）、8.11 資料遮罩（GRD-1，未做）與 8.12 資料外洩防護（DLP：GRD-1、GRD-2，程式已完成、待開啟）、8.13 備份（已有）、8.14 備援（HA 主題）、8.15 日誌與 8.16 監控（audit log、異常偵測、Prometheus）、8.24 密碼學（CMP-2）、8.32 變更管理（CMP-4）、5.24 ~ 5.27 事件管理（CMP-5）、5.30 營運持續（HA、還原演練）。
   - **ISO 42001 Annex A**：A.4 AI 系統資源（模型與後端清冊，AUD-4）、A.5 影響評估（AUD-4）、A.6 生命週期中的運作與監控（Langfuse、週報）、A.8 對利害關係人的資訊（dashboard 公告、client notices）、A.9 AI 系統的使用（預算、guardrail、使用政策）、A.10 第三方（Azure、AWS 供應商管理）。
   - **NIST AI RMF**：GOVERN（角色與權限、政策）、MAP（AI 系統清冊與使用情境，AUD-4）、MEASURE（guardrail 判定率、錯誤率、延遲：週報）、MANAGE（block 模式、模型下架、事件處理 CMP-5）。
-  - **OWASP LLM Top 10（2025）**：LLM01 Prompt Injection（部分：Qwen3Guard 的 Jailbreak 類別只看使用者最新一輪 → GRD-4）、LLM02 Sensitive Information Disclosure（部分：log 已遮蔽；請求內容無 PII 處理 → GRD-1、GRD-2）、LLM03 Supply Chain（pip-audit、gitleaks；模型來源未記錄 → AUD-4）、LLM04 Data and Model Poisoning（gateway 不訓練模型，記錄模型來源即可）、LLM05 Improper Output Handling（輸出未檢查 → GRD-5；實際的輸出處理在 client 端）、LLM06 Excessive Agency（tool 執行在 client 端，gateway 看不到，寫明不在範圍）、LLM07 System Prompt Leakage（gateway 不注入 system prompt，風險低）、LLM08 Vector and Embedding Weaknesses（embeddings / rerank 直接轉送，RAG 在 client 端）、LLM09 Misinformation（不在 gateway 範圍）、LLM10 Unbounded Consumption（已涵蓋：每日預算、雲端上限、併發限制、throttle）。
+  - **OWASP LLM Top 10（2025）**：LLM01 Prompt Injection（部分：Qwen3Guard 的 Jailbreak 類別只看使用者最新一輪 → GRD-4）、LLM02 Sensitive Information Disclosure（部分：log 已遮蔽；請求內容由 DLP 判斷，程式已完成、待開啟 → GRD-1、GRD-2）、LLM03 Supply Chain（pip-audit、gitleaks；模型來源未記錄 → AUD-4）、LLM04 Data and Model Poisoning（gateway 不訓練模型，記錄模型來源即可）、LLM05 Improper Output Handling（DLP 的輸出範圍檢查回覆與 tool call，程式已完成、待開啟 → GRD-5；實際的輸出處理在 client 端）、LLM06 Excessive Agency（tool 執行在 client 端，gateway 看不到，寫明不在範圍）、LLM07 System Prompt Leakage（gateway 不注入 system prompt，風險低）、LLM08 Vector and Embedding Weaknesses（embeddings / rerank 直接轉送，RAG 在 client 端）、LLM09 Misinformation（不在 gateway 範圍）、LLM10 Unbounded Consumption（已涵蓋：每日預算、雲端上限、併發限制、throttle）。
 - 對照表要隨程式變更維護：可以在 AGENTS.md 加一條「改到對照表引用的控制，要同步更新 `docs/checklists/`」。
 
 ### CMP-2　機密資料加密 — 階段 3 · 未開始
@@ -446,10 +459,11 @@
 
 **目標**：在資料送出（特別是送往雲端）之前，攔下不該送出的內容；看得到並能處置不安全的使用。
 
-**已經具備的部分**（`app/services/guardrail.py`，`docs/architecture.md` *Guardrail*）：Qwen3Guard-Gen 篩檢**地端流量**中**使用者最新一輪**的文字；門檻、各類別 `block` / `flag` / `ignore`、適用帳號與 endpoint 可設定；`monitor`（預設，背景執行不增加延遲）或 `block`（400）；fails open；判定進 Langfuse 並有每週 guardrail 報告（含 Jailbreak、PII 等類別的統計與要注意的帳號）。
+**已經具備的部分**：DLP（`app/services/dlp.py`，`docs/architecture.md` *DLP*，2026-12-14，預設關閉）：一般的 LLM / VLM 依 admin 寫的政策判斷輸入（雲端、地端各一套標準）與輸出（文字與 tool call），各範圍可設 `monitor` / `block` 與 fail-open / fail-closed。Guardrail（`app/services/guardrail.py`，`docs/architecture.md` *Guardrail*）：Qwen3Guard-Gen 篩檢**地端流量**中**使用者最新一輪**的文字；門檻、各類別 `block` / `flag` / `ignore`、適用帳號與 endpoint 可設定；`monitor`（預設，背景執行不增加延遲）或 `block`（400）；fails open；判定進 Langfuse 並有每週 guardrail 報告（含 Jailbreak、PII 等類別的統計與要注意的帳號）。
 
-### GRD-1　PII 偵測與遮罩 — 階段 3 · 未開始
+### GRD-1　PII 偵測與遮罩 — 階段 3 · 進行中（偵測與 block 已完成，遮罩未做）
 
+- **更新（2026-12-14）**：偵測改由 DLP 的裁判模型做（`personal_data` 類別，`input_cloud` 範圍預設規則為 `block`），不是下面「方向」寫的規則 + NER；`flag` / `block` 已有，`mask` 與假名化沒有做。類別與數量進 Langfuse（`dlp_category`），內容不記；DLP 的週報還沒有。程式完成，待正式環境開啟。下面的「決定」與「方向」保留作為當時的紀錄。
 - **決定（2026-11-14）**：第一版只做 `monitor`：類型與數量進 Langfuse 與週報，不記內容；先對送往雲端的請求。公司規定允許部分資料送雲端，所以偵測類別要對應規定中「不可送」的類別。觀察數週的命中與誤判後，再決定是否開 `mask` / `block`。
 - **現況**：請求路徑沒有 PII 處理。Qwen3Guard 會回報 PII 類別，但只限地端流量、只看最新一輪，而且只判定、不遮罩。最需要保護的其實是**送往 Azure / AWS** 的資料（資料離開公司）。
 - **方向**：
@@ -459,14 +473,16 @@
   - `LANGFUSE_CAPTURE_IO` 開啟時，寫進 Langfuse 的內容也要套同樣的遮罩。
 - **要遵守的規則**：`detect` 類的程式在每個請求上跑，不能做 I/O、不能讓請求失敗；不得把被篩檢的文字寫進 log 或 Langfuse；遮罩不得改到 prefix caching 依賴的部分（system message、歷史訊息的位置）。
 
-### GRD-2　提示中的機密偵測 — 階段 3 · 未開始
+### GRD-2　提示中的機密偵測 — 階段 3 · 進行中（程式已完成，待開啟）
 
+- **更新（2026-12-14）**：由 DLP 的裁判模型做（`credentials` 類別），**包括 tool result**（範圍的 `parts` 預設勾選）；不是 gitleaks 類的規則。模型判斷比規則慢、也可能漏判或誤判，所以先 `monitor` 看過再決定。下面保留當時的紀錄。
 - **決定（2026-11-14）**：同 GRD-1，第一版只做 `monitor`。排在 GRD-1 之前做：規則式、誤判少、做得快。
 - **現況**：無。使用者常把 API key、密碼、連線字串、私鑰貼進 prompt，或 Claude Code 讀到 `.env` 後送出。
 - **方向**：用 gitleaks 類的規則（repo 已經在 CI 用 gitleaks，可共用規則來源）掃描請求內容，**包括 tool result**（機密最常從檔案內容進來）；模式同 GRD-1（monitor → mask / block），先只對雲端後端生效。命中只記規則名稱與數量。
 
-### GRD-3　雲端流量的內容過濾 — 階段 2 · 未開始
+### GRD-3　雲端流量的內容過濾 — 階段 2 · 未開始（供應商原生過濾）；gateway 自己的判斷已由 DLP 提供
 
+- **更新（2026-12-14）**：gateway 可以用 DLP 的 `input_cloud` / `output_cloud` 範圍判斷雲端流量。這不是把 Qwen3Guard 搬到雲端路徑：`.claude/rules/guardrail.md` 那條規則與 `test_cloud_traffic_is_not_screened` 都不變（`test_the_guardrail_is_untouched`）。供應商原生過濾（下面的方向）仍未做，可以並用。
 - **分兩步**：Azure 的內容篩選政策在 Azure 端設定就生效，不必改 gateway，可以先做；Bedrock Guardrails 要在請求裡帶 `guardrailConfig`，以及把兩邊的篩選結果記進 Langfuse 與週報，才需要改程式。
 
 - **決定（2026-11-14）**：用供應商原生過濾（Azure 內容篩選、Bedrock Guardrails），不把 Qwen3Guard 加到雲端路徑，規則維持不變。
@@ -482,13 +498,15 @@
   - Agent loop 的請求量大、tool result 長：只看新加入的那一輪、限制長度、取樣，並在週報看命中率與延遲再決定是否擴大。
   - 誠實寫明限制：gateway 能偵測，但實際的防護（不讓模型照著注入指令執行工具）在 client 端（Claude Code 的權限設定）。可以和 client rules 結合，提醒使用者開啟對應設定。
 
-### GRD-5　輸出內容檢查 — 等待（GPU 與人力） · 未開始
+### GRD-5　輸出內容檢查 — 等待（GPU 與人力） · 進行中（程式已完成，待開啟）
 
-- **現況**：只檢查 prompt，不檢查模型輸出。
+- **更新（2026-12-14）**：DLP 的 `output_cloud` / `output_local` 範圍檢查模型的回覆文字與 tool call（`data_exfiltration`、`dangerous_command` 類別）。`monitor` 在背景判定，Langfuse generation 等判定完成；`block` 對非 streaming 請求以 400 取代回覆；streaming 有兩種：`after`（照常送出、結束後判定，只能標記）或 `hold`（整段扣住、判定後才放行或送出錯誤事件，client 要等模型全部產生完才看到第一個字）。沒有做「中途截斷」。
+- **現況（2026-11-14）**：只檢查 prompt，不檢查模型輸出。
 - **方向**：`monitor` 模式在回應結束後於背景判定完整輸出（和現有的 `PendingVerdict` 機制同一套，Langfuse generation 等判定完成再送出）；`block` 模式只在非 streaming 請求可行；streaming 已送到 client 的內容收不回來，只能中途截斷，要另外設計並先評估對 client（Claude Code 的重試行為）的影響。
 
-### GRD-6　公司自訂內容政策 — 等待（GPU 與人力） · 未開始
+### GRD-6　公司自訂內容政策 — 等待（GPU 與人力） · 進行中（政策文字已可編輯；關鍵字清單未做）
 
+- **更新（2026-12-14）**：DLP 卡片上每個範圍有自己的政策文字，類別（名稱、說明、各範圍的規則）也可以新增修改；儲存進稽核紀錄，政策文字本身不寫進稽核紀錄與 log（只記「改了哪一段」）。下面方向裡的關鍵字 / regex 清單、依帳號群組限制主題沒有做（DLP 只有「全部 / 只有使用者 / 只有服務帳號」與豁免名單）。
 - **現況**：Qwen3Guard 的安全政策是固定的，只能調整 gateway 如何對判定結果採取動作。
 - **方向**：admin 可維護的關鍵字 / regex 清單（例如機密專案代號、客戶名稱），以及依帳號群組限制的主題；命中動作同 GRD-1。注意 `.claude/rules/client-rules.md` 對 client rules 的原則（判斷邏輯在程式、不在 admin 輸入）不適用於這裡，但清單本身可能就是機密（專案代號、客戶名稱），它的變更要進稽核紀錄，而且不能把清單內容寫進 log。
 
@@ -499,6 +517,7 @@
 ### GRD-8　Guardrail 失敗時的處置 — 階段 1 · 已決定（待寫入 AUD-3）
 
 - **決定（2026-11-14）**：維持 fail-open（方向 a），寫成風險接受放進 AUD-3，理由是可用性優先；以週報的「guard 沒在判定 ≥ 5%」監控。不改程式、不改規則。
+- **更新（2026-12-14）**：上面的決定對 Qwen3Guard guardrail 仍然成立。方向 (b) 由 DLP 提供：每個範圍自己的 `on_failure`（`open` 預設 / `closed`），例如只有「輸入 → 雲端」fail-closed。設成 `closed` 而裁判模型沒有 HA 時，裁判一停、那段流量就停：開啟前先寫進 AUD-3。
 - **現況**：guardrail 在 `block` 模式也 fail open（逾時、錯誤、無法解析都放行），這是 `.claude/rules/guardrail.md` 的規則（`test_block_mode_fails_open_on_timeout`）。Guard 模型目前也沒有 HA。
 - **方向**：(a) 維持 fail-open，寫進風險登錄表（AUD-3）作為風險接受，並監控 fail-open 的比例（週報已有「guard 沒在判定 ≥ 5%」的提醒）；(b) 或為特定類別 / 特定後端（例如雲端 + PII）提供 fail-closed 選項，需修改規則與測試。Guard 模型本身多台部署併入 HA 主題。
 

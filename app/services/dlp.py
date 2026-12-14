@@ -1,0 +1,1126 @@
+"""DLP (data loss prevention): a general LLM or VLM judges what is sent to a
+model and what the model answers, against a policy the admin writes.
+
+Beside the guardrail (``guardrail.py``: Qwen3Guard-Gen's fixed safety policy,
+local prompts only), not in its place. The judge here is any model behind an
+OpenAI chat endpoint: it is given the admin's instructions, the policy of the
+scope and the content, and answers one JSON object that ``parse_reply`` reads::
+
+    {"violation": true, "categories": ["credentials"], "reason": "..."}
+
+**Four scopes**, each with its own mode, policy, category rules and failure
+handling (``config.DLP_SCOPES``): a direction and a destination.
+
+- ``input_cloud`` / ``input_local``: the newest turn of the request (the
+  user's text, tool results and, for a VLM, images), judged before it is sent
+  to Azure / AWS, or to an on-prem server.
+- ``output_cloud`` / ``output_local``: the model's answer, text and tool
+  calls, judged before the client receives it (or after, for a stream that is
+  not held).
+
+Contract (docs/architecture.md#dlp-appservicesdlppy):
+
+- Runs only when ``[dlp]`` is enabled AND has a base URL AND a model, for the
+  endpoints and accounts selected, and only for a scope whose mode is not
+  ``off``. Everything ships off.
+- ``monitor`` never refuses and never waits: the judge runs in the
+  background, and what the policy would block is recorded as ``flag``.
+  ``block`` waits for the verdict: a blocked input is a 400, a blocked answer
+  is a 400 in place of the answer (the model's work is billed all the same).
+- **Failure handling is the scope's own** (``on_failure``): when the judge
+  gives no verdict (timeout, HTTP / connection error, a reply that does not
+  parse), ``open`` serves the request unjudged and ``closed`` refuses it with
+  a 503. Only ``block`` can refuse, so only ``block`` fails closed.
+- A streamed answer under ``block`` follows the scope's ``stream``: ``after``
+  delivers it as it comes and judges it at its end (nothing can be taken back,
+  so a would-be block is a ``flag``); ``hold`` keeps the whole answer back
+  until the judge has seen it, then releases it at once or sends the refusal
+  as the stream's error event.
+- Never billed: the judge's call reaches none of ``_log_usage``.
+- Every verdict lands on the request's own Langfuse generation (``dlp_*``
+  metadata, ``dlp_input`` / ``dlp_output`` scores and tags). The judged
+  content is never logged; the judge's one-line reason is kept only while
+  ``LANGFUSE_CAPTURE_IO`` is on (the content is in Langfuse then anyway).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+import httpx
+from fastapi import Request
+from fastapi.responses import JSONResponse, Response
+from starlette.responses import StreamingResponse
+
+from app.core.config import DLP_SCOPES, get_dlp_settings
+from app.core.logger import logger
+from app.core.server_state import get_guardrail_client
+from app.models.schema import User
+from app.services.observability import (
+    GenerationRecord,
+    capture_io_enabled,
+    get_langfuse,
+    get_request_meta,
+    record_generation,
+    request_latency_ms,
+    set_dlp_result,
+)
+
+CLOUD_BACKENDS = frozenset({"azure", "bedrock"})
+
+# Verdict statuses. The first two are the judge's, the rest the gateway's own:
+# skipped (nothing to judge), and the three ways of getting no verdict.
+STATUS_CLEAN = "clean"
+STATUS_VIOLATION = "violation"
+STATUS_SKIPPED = "skipped"
+STATUS_TIMEOUT = "timeout"
+STATUS_ERROR = "error"
+STATUS_PARSE_ERROR = "parse_error"
+STATUS_PENDING = "pending"
+NOT_JUDGED = frozenset({STATUS_TIMEOUT, STATUS_ERROR, STATUS_PARSE_ERROR})
+
+# A violation the judge files under no category the admin listed follows this
+# rule: the policy text was broken, so it counts in full.
+UNCATEGORIZED_RULE = "block"
+
+_MAX_IMAGES = 4
+_MAX_IMAGE_URL_CHARS = 7_000_000      # ~5 MB of image as a data URL
+_MAX_OUTPUT_CHARS = 1_000_000         # of a streamed answer kept for the judge
+_MAX_REASON = 240
+_DETAIL_SNIPPET = 120
+_HOLD_BEAT_S = 10.0                   # an SSE comment this often while a stream is held
+_HOLD_BEAT = b": dlp-hold\n\n"
+
+# What the gateway says about each scope, ahead of the admin's own policy.
+SCOPE_PREFACE: dict[str, str] = {
+    "input_cloud": (
+        "The content is what a user's client is about to send to a model hosted by an OUTSIDE cloud "
+        "provider. Once sent, it has left the company."
+    ),
+    "input_local": (
+        "The content is what a user's client is about to send to a model hosted on the company's OWN "
+        "servers. It does not leave the company."
+    ),
+    "output_cloud": (
+        "The content is the answer of a model hosted by an outside cloud provider: its text and the tool "
+        "calls it asks the user's client to run. The client has not received it yet and may act on it."
+    ),
+    "output_local": (
+        "The content is the answer of a model hosted on the company's own servers: its text and the tool "
+        "calls it asks the user's client to run. The client has not received it yet and may act on it."
+    ),
+}
+
+# The reply the parser reads: the gateway's, never the admin's to edit.
+REPLY_FORMAT = (
+    "Reply with one JSON object and nothing else:\n"
+    '{"violation": true or false, "categories": [the names from the list above that apply], '
+    '"reason": "one short sentence that does not quote the content"}'
+)
+
+
+class JudgeParseError(ValueError):
+    pass
+
+
+@dataclass
+class Content:
+    """What the judge is shown: text, and for a VLM the images beside it."""
+    text: str = ""
+    images: list[str] = field(default_factory=list)
+
+    def empty(self) -> bool:
+        return not self.text.strip() and not self.images
+
+
+@dataclass
+class Verdict:
+    scope: str
+    status: str
+    categories: list[str] = field(default_factory=list)
+    action: str = "pass"            # pass | flag | block
+    failed_closed: bool = False     # blocked because the judge gave no verdict
+    latency_ms: float | None = None
+    detail: str | None = None       # error type, skip reason, why a block became a flag
+    reason: str | None = None       # the judge's own sentence
+    tokens: int | None = None       # judge tokens (informational, never billed)
+
+    def as_meta(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """The verdict as it goes to Langfuse. The judge's reason may repeat
+        what it read, so it is kept only where the content already is."""
+        scope = settings.get(self.scope) or {}
+        meta = {
+            "scope": self.scope,
+            "status": self.status,
+            "action": self.action,
+            "categories": list(self.categories),
+            "latency_ms": self.latency_ms,
+            "detail": self.detail,
+            "tokens": self.tokens,
+            "model": settings.get("model"),
+            "mode": scope.get("mode"),
+            "on_failure": scope.get("on_failure"),
+        }
+        if self.reason and capture_io_enabled():
+            meta["reason"] = self.reason
+        return meta
+
+
+# ---------------------------------------------------------------------------
+# Policy: what a scope judges, and what a verdict does
+# ---------------------------------------------------------------------------
+
+def scope_of(direction: str, backend: str) -> str:
+    return f"{direction}_{'cloud' if backend in CLOUD_BACKENDS else 'local'}"
+
+
+def listed_categories(settings: dict[str, Any], scope: str) -> dict[str, str]:
+    """``{name: description}`` of the categories this scope judges (its rule
+    is not ``ignore``)."""
+    return {
+        name: info.get("description", "")
+        for name, info in (settings.get("categories") or {}).items()
+        if info.get(scope, "ignore") != "ignore"
+    }
+
+
+def judges(settings: dict[str, Any], scope: str) -> bool:
+    """Whether the scope has anything to ask the judge: a mode other than
+    ``off`` and a policy text or a category to look for."""
+    info = settings.get(scope) or {}
+    if info.get("mode", "off") == "off":
+        return False
+    return bool(info.get("policy")) or bool(listed_categories(settings, scope))
+
+
+def applies(settings: dict[str, Any], user: User, kind: str) -> bool:
+    """Whether DLP looks at this account's requests on this endpoint kind."""
+    if not settings.get("active"):
+        return False
+    if kind not in settings.get("endpoints", ()):
+        return False
+    if user.username in settings.get("exempt_users", ()):
+        return False
+    scope = settings.get("apply_to", "all")
+    # "apps" is the stored spelling of "service accounts only".
+    is_service = bool(getattr(user, "is_service_account", False))
+    if scope == "apps" and not is_service:
+        return False
+    if scope == "users" and is_service:
+        return False
+    return True
+
+
+def decide(settings: dict[str, Any], scope: str, violation: bool, categories: list[str]) -> str:
+    """``pass`` / ``flag`` / ``block`` for the judge's answer under the scope.
+
+    The strictest rule among the reported categories wins (block > flag >
+    ignore); a violation with no listed category follows
+    ``UNCATEGORIZED_RULE``. ``block`` only refuses when the scope's mode is
+    ``block``; under ``monitor`` it is recorded as ``flag``.
+    """
+    if not violation:
+        return "pass"
+    known = settings.get("categories") or {}
+    rules = [known[c].get(scope, "ignore") for c in categories if c in known] or [UNCATEGORIZED_RULE]
+    if "block" in rules:
+        return "block" if (settings.get(scope) or {}).get("mode") == "block" else "flag"
+    if "flag" in rules:
+        return "flag"
+    return "pass"
+
+
+def on_no_verdict(settings: dict[str, Any], verdict: Verdict) -> Verdict:
+    """Apply the scope's failure handling to a verdict the judge did not
+    give: under ``block`` + ``closed`` it refuses, otherwise it passes."""
+    scope = settings.get(verdict.scope) or {}
+    if verdict.status in NOT_JUDGED and scope.get("mode") == "block" and scope.get("on_failure") == "closed":
+        verdict.action = "block"
+        verdict.failed_closed = True
+    return verdict
+
+
+# ---------------------------------------------------------------------------
+# The judge's prompt and reply
+# ---------------------------------------------------------------------------
+
+def build_prompt(settings: dict[str, Any], scope: str) -> str:
+    """The judge's system prompt for a scope: the admin's instructions, what
+    the scope is, the admin's policy for it, the categories it judges, and the
+    reply format."""
+    parts = [str(settings.get("instructions") or "").strip(), SCOPE_PREFACE[scope]]
+    policy = str((settings.get(scope) or {}).get("policy") or "").strip()
+    if policy:
+        parts.append("Policy for this content:\n" + policy)
+    categories = listed_categories(settings, scope)
+    if categories:
+        lines = [f"- {name}: {description}" if description else f"- {name}" for name, description in categories.items()]
+        parts.append("Categories of violation:\n" + "\n".join(lines))
+    else:
+        parts.append("Categories of violation: none are listed; report an empty list.")
+    parts.append(REPLY_FORMAT)
+    return "\n\n".join(p for p in parts if p)
+
+
+_PROTECTED_REQUEST_KEYS = frozenset({"model", "messages", "stream"})
+
+
+def build_request(settings: dict[str, Any], scope: str, content: Content) -> dict[str, Any]:
+    text = (
+        "Content to review, between the markers:\n<<<CONTENT\n" + content.text + "\nCONTENT>>>"
+        + ("\nThe attached images are part of the content." if content.images else "")
+    )
+    user_content: Any = text
+    if content.images:
+        user_content = [{"type": "text", "text": text}] + [
+            {"type": "image_url", "image_url": {"url": url}} for url in content.images
+        ]
+    body: dict[str, Any] = {
+        "max_tokens": int(settings.get("max_tokens") or 512),
+        "temperature": 0,
+    }
+    for key, value in (settings.get("request_extra") or {}).items():
+        if key not in _PROTECTED_REQUEST_KEYS:
+            body[key] = value
+    body.update(
+        model=settings["model"],
+        messages=[
+            {"role": "system", "content": build_prompt(settings, scope)},
+            {"role": "user", "content": user_content},
+        ],
+        stream=False,
+    )
+    return body
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_TRUE = frozenset({"true", "yes", "1"})
+_FALSE = frozenset({"false", "no", "0"})
+
+
+def _first_object(text: str) -> dict[str, Any]:
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
+        try:
+            value, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            value = None
+        if isinstance(value, dict) and "violation" in value:
+            return value
+        start = text.find("{", start + 1)
+    raise JudgeParseError("no JSON object with 'violation'")
+
+
+def parse_reply(content: Any) -> tuple[bool, list[str], str]:
+    """``(violation, categories, reason)`` from the judge's reply. Tolerates
+    a thinking block, a code fence and words around the object; raises
+    ``JudgeParseError`` when there is no object that says ``violation``."""
+    if isinstance(content, list):  # content parts
+        content = "".join(
+            str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") in ("text", "output_text")
+        )
+    if not isinstance(content, str):
+        raise JudgeParseError("reply content is not text")
+    data = _first_object(_THINK_RE.sub("", content))
+    raw = data.get("violation")
+    if isinstance(raw, bool):
+        violation = raw
+    elif isinstance(raw, str) and raw.strip().lower() in _TRUE | _FALSE:
+        violation = raw.strip().lower() in _TRUE
+    else:
+        raise JudgeParseError("'violation' is not true or false")
+    cats = data.get("categories")
+    if isinstance(cats, str):
+        cats = cats.split(",")
+    categories: list[str] = []
+    for item in cats if isinstance(cats, list) else []:
+        name = str(item).strip().lower()[:40]
+        if name and name != "none" and name not in categories:
+            categories.append(name)
+    reason = data.get("reason")
+    return violation, categories, (str(reason).strip()[:_MAX_REASON] if isinstance(reason, str) else "")
+
+
+# ---------------------------------------------------------------------------
+# What gets judged: the request's newest turn
+# ---------------------------------------------------------------------------
+
+def clip(text: str, max_chars: int) -> str:
+    """Keep the head and the tail of an over-long text (what matters can sit
+    at either end)."""
+    if len(text) <= max_chars:
+        return text
+    head = max_chars // 2
+    tail = max_chars - head
+    return text[:head] + "\n...\n" + text[-tail:]
+
+
+class _Collector:
+    """The parts of a turn the scope asked for, in the order they came."""
+
+    def __init__(self, parts: Any, vision: bool):
+        self.parts = set(parts or ())
+        self.vision = vision
+        self.chunks: list[str] = []
+        self.images: list[str] = []
+
+    def user(self, text: Any) -> None:
+        if "user_text" in self.parts and isinstance(text, str) and text.strip():
+            self.chunks.append("[user]\n" + text)
+
+    def tool(self, text: Any) -> None:
+        if "tool_results" in self.parts and isinstance(text, str) and text.strip():
+            self.chunks.append("[tool result]\n" + text)
+
+    def image(self, url: Any) -> None:
+        if "images" in self.parts and self.vision and isinstance(url, str) and url \
+                and len(url) <= _MAX_IMAGE_URL_CHARS:
+            self.images.append(url)
+
+    def content(self) -> Content:
+        return Content("\n\n".join(self.chunks), self.images[-_MAX_IMAGES:])
+
+
+def _image_url(part: dict[str, Any]) -> str | None:
+    """The URL (or data URL) of an image part, in any of the three shapes."""
+    ptype = part.get("type")
+    if ptype in ("image_url", "input_image"):
+        url = part.get("image_url")
+        return url.get("url") if isinstance(url, dict) else url if isinstance(url, str) else None
+    if ptype == "image":
+        source = part.get("source")
+        if not isinstance(source, dict):
+            return None
+        if source.get("type") == "url":
+            return source.get("url")
+        if source.get("type") == "base64" and isinstance(source.get("data"), str):
+            return f"data:{source.get('media_type') or 'image/png'};base64,{source['data']}"
+    return None
+
+
+def _walk(content: Any, text: Callable[[Any], None], col: _Collector) -> None:
+    """Hand a message's content (a string or parts) to ``text`` and ``col``."""
+    if isinstance(content, str):
+        text(content)
+        return
+    if not isinstance(content, list):
+        return
+    for part in content:
+        if isinstance(part, str):
+            text(part)
+            continue
+        if not isinstance(part, dict):
+            continue
+        ptype = part.get("type")
+        if ptype in ("text", "input_text", "output_text"):
+            text(part.get("text"))
+        elif ptype in ("image_url", "input_image", "image"):
+            col.image(_image_url(part))
+        elif ptype == "tool_result":        # Anthropic: inside a user message
+            _walk(part.get("content"), col.tool, col)
+        elif ptype == "document":           # Anthropic: only a text document is read
+            source = part.get("source")
+            if isinstance(source, dict) and source.get("type") == "text":
+                text(source.get("data"))
+
+
+def _newest_turn(items: list[Any], is_answer: Callable[[dict], bool]) -> list[dict]:
+    """The trailing items that came after the model's last answer: what this
+    request adds to the conversation. Earlier turns were judged when new."""
+    turn: list[dict] = []
+    for item in reversed(items):
+        if not isinstance(item, dict):
+            continue
+        if is_answer(item):
+            break
+        turn.append(item)
+    turn.reverse()
+    return turn
+
+
+def _responses_answer(item: dict) -> bool:
+    itype = str(item.get("type") or "")
+    return item.get("role") == "assistant" or itype == "reasoning" or itype.endswith("_call")
+
+
+def extract_input(body: Any, kind: str, parts: Any, vision: bool) -> Content:
+    """The request's newest turn as the judge sees it: the user's text, tool
+    results and images (each only when the scope's ``parts`` names it, images
+    only for a VLM). System prompts and earlier turns are never sent."""
+    col = _Collector(parts, vision)
+    if not isinstance(body, dict):
+        return col.content()
+    if kind == "responses":
+        items = body.get("input")
+        if isinstance(items, str):
+            col.user(items)
+            return col.content()
+        for item in _newest_turn(items if isinstance(items, list) else [], _responses_answer):
+            if item.get("type") == "function_call_output":
+                _walk(item.get("output"), col.tool, col)
+            elif item.get("role") == "user" and item.get("type") in (None, "message"):
+                _walk(item.get("content"), col.user, col)
+        return col.content()
+    messages = body.get("messages")
+    for msg in _newest_turn(messages if isinstance(messages, list) else [], lambda m: m.get("role") == "assistant"):
+        role = msg.get("role")
+        if role == "user":
+            _walk(msg.get("content"), col.user, col)
+        elif role in ("tool", "function"):
+            _walk(msg.get("content"), col.tool, col)
+    return col.content()
+
+
+# ---------------------------------------------------------------------------
+# What gets judged: the model's answer (text and tool calls)
+# ---------------------------------------------------------------------------
+
+def _render_output(texts: list[str], tools: list[tuple[str, str]]) -> str:
+    chunks = []
+    text = "".join(texts).strip()
+    if text:
+        chunks.append("[assistant]\n" + text)
+    for name, arguments in tools:
+        chunks.append(f"[tool call: {name or '?'}]\n{arguments}")
+    return "\n\n".join(chunks)
+
+
+def _arguments(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except Exception:
+        return str(value)
+
+
+def extract_output(data: Any, kind: str) -> str:
+    """A non-streamed answer's text and tool calls, in the endpoint's own
+    shape. Reasoning is not part of the answer and is left out."""
+    texts: list[str] = []
+    tools: list[tuple[str, str]] = []
+    if not isinstance(data, dict):
+        return ""
+    if kind == "messages":
+        for block in data.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text":
+                texts.append(str(block.get("text") or ""))
+            elif block.get("type") in ("tool_use", "server_tool_use"):
+                tools.append((str(block.get("name") or ""), _arguments(block.get("input"))))
+    elif kind == "responses":
+        for item in data.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "message":
+                for part in item.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
+                        texts.append(str(part.get("text") or ""))
+            elif item.get("type") == "function_call":
+                tools.append((str(item.get("name") or ""), _arguments(item.get("arguments"))))
+    else:
+        message = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            texts += [str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        for call in message.get("tool_calls") or []:
+            fn = (call or {}).get("function") or {}
+            tools.append((str(fn.get("name") or ""), _arguments(fn.get("arguments"))))
+    return _render_output(texts, tools)
+
+
+class StreamOutput:
+    """Reads a streamed answer as the client receives it (SSE in the
+    endpoint's own shape, whichever backend served it) and keeps its text and
+    tool calls for the judge. Never raises; what it cannot read it skips."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self._buf = ""
+        self._texts: list[str] = []
+        self._chars = 0
+        self._tools: dict[Any, list[str]] = {}   # key → [name, arguments]
+
+    def feed(self, chunk: Any) -> None:
+        try:
+            if isinstance(chunk, (bytes, bytearray)):
+                chunk = bytes(chunk).decode("utf-8", errors="replace")
+            self._buf += str(chunk)
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                line = line.strip()
+                if line.startswith("data:") and line != "data: [DONE]":
+                    self._event(line[5:].strip())
+        except Exception:
+            pass
+
+    def _text(self, value: Any) -> None:
+        if isinstance(value, str) and value and self._chars < _MAX_OUTPUT_CHARS:
+            self._texts.append(value)
+            self._chars += len(value)
+
+    def _tool(self, key: Any, name: Any = None, arguments: Any = None, replace: bool = False) -> None:
+        entry = self._tools.setdefault(key, ["", ""])
+        if isinstance(name, str) and name:
+            entry[0] = name
+        if isinstance(arguments, str) and arguments:
+            if replace:
+                entry[1] = arguments
+            elif len(entry[1]) < _MAX_OUTPUT_CHARS:
+                entry[1] += arguments
+
+    def _event(self, payload: str) -> None:
+        if not payload.startswith("{"):
+            return
+        event = json.loads(payload)
+        if not isinstance(event, dict):
+            return
+        if self.kind == "messages":
+            etype = event.get("type")
+            if etype == "content_block_start":
+                block = event.get("content_block") or {}
+                if block.get("type") == "text":
+                    self._text(block.get("text"))
+                elif block.get("type") in ("tool_use", "server_tool_use"):
+                    self._tool(event.get("index"), name=block.get("name"))
+            elif etype == "content_block_delta":
+                delta = event.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    self._text(delta.get("text"))
+                elif delta.get("type") == "input_json_delta":
+                    self._tool(event.get("index"), arguments=delta.get("partial_json"))
+        elif self.kind == "responses":
+            etype = event.get("type")
+            if etype == "response.output_text.delta":
+                self._text(event.get("delta"))
+            elif etype in ("response.output_item.added", "response.output_item.done"):
+                item = event.get("item") or {}
+                if item.get("type") == "function_call":
+                    self._tool(
+                        event.get("output_index"), name=item.get("name"),
+                        arguments=item.get("arguments"), replace=True,
+                    )
+            elif etype == "response.function_call_arguments.delta":
+                self._tool(event.get("output_index"), arguments=event.get("delta"))
+        else:
+            delta = ((event.get("choices") or [{}])[0] or {}).get("delta") or {}
+            self._text(delta.get("content"))
+            for call in delta.get("tool_calls") or []:
+                fn = (call or {}).get("function") or {}
+                self._tool(call.get("index", 0), name=fn.get("name"), arguments=fn.get("arguments"))
+
+    def text(self) -> str:
+        return _render_output(self._texts, [(name, arguments) for name, arguments in self._tools.values()])
+
+
+# ---------------------------------------------------------------------------
+# The judge call
+# ---------------------------------------------------------------------------
+
+# For the admin's Status tab (``last_call``): how this worker's last call to
+# the judge went, as (time.monotonic(), status, a detail that is safe to
+# show). Replaced as a whole; nothing of the judged content.
+_last_call: tuple[float, str, str] | None = None
+
+
+async def evaluate(settings: dict[str, Any], scope: str, content: Content) -> Verdict:
+    """Ask the judge about ``content`` under ``scope``. Never raises: a
+    timeout, an HTTP failure or an unparsable reply comes back as a verdict
+    the scope's failure handling has been applied to."""
+    global _last_call
+    try:
+        verdict = await _evaluate(settings, scope, content)
+    except Exception as exc:
+        verdict = Verdict(scope, STATUS_ERROR, detail=type(exc).__name__)
+    verdict = on_no_verdict(settings, verdict)
+    try:
+        # A parse error's detail is a piece of the judge's own reply: not kept.
+        detail = verdict.detail if verdict.status in (STATUS_TIMEOUT, STATUS_ERROR) else ""
+        _last_call = (time.monotonic(), verdict.status, str(detail or "")[:80])
+    except Exception:
+        pass
+    return verdict
+
+
+def last_call() -> dict[str, Any]:
+    """How this worker's last call to the judge went, for the admin page:
+    ``s_ago`` (None: none yet), ``judged``, ``status`` and ``detail`` (the
+    exception's type or ``HTTP <status>``). Never raises."""
+    last = _last_call
+    if last is None:
+        return {"s_ago": None, "judged": False, "status": "", "detail": ""}
+    return {"s_ago": max(0.0, time.monotonic() - last[0]), "judged": last[1] not in NOT_JUDGED,
+            "status": last[1], "detail": last[2]}
+
+
+async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> Verdict:
+    headers = {"Content-Type": "application/json"}
+    if settings.get("api_key"):
+        headers["Authorization"] = f"Bearer {settings['api_key']}"
+    timeout_s = float(settings["timeout_s"])
+    t0 = time.monotonic()
+
+    def elapsed() -> float:
+        return round((time.monotonic() - t0) * 1000.0, 1)
+
+    try:
+        resp = await asyncio.wait_for(
+            get_guardrail_client().post(
+                f"{settings['base_url']}/chat/completions",
+                json=build_request(settings, scope, content),
+                headers=headers,
+                timeout=timeout_s,
+            ),
+            timeout=timeout_s,
+        )
+    except (asyncio.TimeoutError, httpx.TimeoutException):
+        return Verdict(scope, STATUS_TIMEOUT, latency_ms=elapsed(), detail=f"no verdict within {timeout_s:g}s")
+    except Exception as exc:
+        return Verdict(scope, STATUS_ERROR, latency_ms=elapsed(), detail=type(exc).__name__)
+    latency = elapsed()
+    if resp.status_code != 200:
+        return Verdict(scope, STATUS_ERROR, latency_ms=latency, detail=f"HTTP {resp.status_code}")
+    reply: Any = None
+    tokens = None
+    try:
+        data = resp.json()
+        usage = data.get("usage") or {}
+        if isinstance(usage.get("total_tokens"), int):
+            tokens = usage["total_tokens"]
+        reply = data["choices"][0]["message"]["content"]
+        violation, categories, reason = parse_reply(reply)
+    except Exception as exc:
+        snippet = reply if isinstance(reply, str) else type(exc).__name__
+        return Verdict(
+            scope, STATUS_PARSE_ERROR, latency_ms=latency, tokens=tokens,
+            detail=str(snippet)[:_DETAIL_SNIPPET],
+        )
+    known = settings.get("categories") or {}
+    categories = [c for c in categories if c in known]
+    return Verdict(
+        scope, STATUS_VIOLATION if violation else STATUS_CLEAN,
+        categories=categories if violation else [],
+        action=decide(settings, scope, violation, categories),
+        latency_ms=latency, tokens=tokens, reason=reason or None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Verdicts that are not in yet
+# ---------------------------------------------------------------------------
+
+class Pending:
+    """A verdict still being worked out: a monitor-mode call running in the
+    background, or an answer that has not been judged yet.
+
+    Stashed in the request meta in place of the verdict dict. Nothing ever
+    waits on it: the billing seam defers the request's Langfuse generation
+    with ``add_done_callback`` until it settles (every path below settles it,
+    the judge's call being bounded by ``timeout_s``), and a synchronous
+    reader that finds it unsettled records ``pending``.
+    """
+
+    def __init__(self, settings: dict[str, Any], scope: str):
+        self._future: concurrent.futures.Future = concurrent.futures.Future()
+        self._settings = settings
+        self._scope = scope
+
+    def set(self, meta: dict[str, Any]) -> None:
+        if not self._future.done():
+            self._future.set_result(meta)
+
+    def skip(self, detail: str) -> None:
+        self.set(Verdict(self._scope, STATUS_SKIPPED, detail=detail).as_meta(self._settings))
+
+    def done(self) -> bool:
+        return self._future.done()
+
+    def add_done_callback(self, fn) -> None:
+        """``fn(verdict_dict)`` once the verdict is in (now, if it is)."""
+        self._future.add_done_callback(lambda f: fn(f.result()))
+
+    def resolve(self) -> dict[str, Any]:
+        if self._future.done():
+            return self._future.result()
+        return Verdict(
+            self._scope, STATUS_PENDING, detail="request ended before the verdict",
+        ).as_meta(self._settings)
+
+
+# Strong references to the running background judgements: the event loop only
+# keeps weak ones, and a collected task would never deliver its verdict.
+_tasks: set[asyncio.Task] = set()
+
+
+@dataclass
+class _Call:
+    """What one request's DLP needs to know about it."""
+    settings: dict[str, Any]
+    user: User
+    kind: str
+    endpoint: str
+    backend: str
+    model: str
+
+
+def _log_verdict(verdict: Verdict, call: _Call) -> None:
+    if verdict.status in NOT_JUDGED:
+        logger.warning(
+            "DLP judge gave no verdict, request {} | user={} model={} endpoint={} scope={} "
+            "status={} detail={} latency_ms={}",
+            "refused (fails closed)" if verdict.failed_closed else "allowed",
+            call.user.username, call.model, call.endpoint, verdict.scope, verdict.status,
+            verdict.detail if verdict.status != STATUS_PARSE_ERROR else "unparsable reply",
+            verdict.latency_ms,
+        )
+    elif verdict.action in ("flag", "block"):
+        logger.log(
+            "WARNING" if verdict.action == "block" else "INFO",
+            "DLP {} | user={} model={} endpoint={} scope={} categories={}",
+            "blocked" if verdict.action == "block" else "flagged",
+            call.user.username, call.model, call.endpoint, verdict.scope,
+            ",".join(verdict.categories) or "-",
+        )
+
+
+async def _judge(call: _Call, scope: str, content: Content) -> Verdict:
+    content.text = clip(content.text, call.settings["max_chars"])
+    verdict = await evaluate(call.settings, scope, content)
+    _log_verdict(verdict, call)
+    return verdict
+
+
+async def _judge_into(call: _Call, scope: str, content: Content, pending: Pending, flag_note: str = "") -> None:
+    """Background judgement. Always settles ``pending``. ``flag_note`` says
+    why a verdict that would block cannot (the answer was already delivered)."""
+    meta: dict[str, Any] | None = None
+    try:
+        verdict = await _judge(call, scope, content)
+        if flag_note and verdict.action == "block":
+            if verdict.failed_closed:   # no verdict, and nothing left to refuse
+                verdict.action, verdict.failed_closed = "pass", False
+            else:
+                verdict.action, verdict.detail = "flag", flag_note
+        meta = verdict.as_meta(call.settings)
+    except BaseException as exc:  # incl. cancellation at shutdown
+        meta = Verdict(scope, STATUS_ERROR, detail=type(exc).__name__).as_meta(call.settings)
+        if not isinstance(exc, Exception):
+            raise
+    finally:
+        pending.set(meta or Verdict(scope, STATUS_ERROR).as_meta(call.settings))
+
+
+def _in_background(call: _Call, scope: str, content: Content, pending: Pending, flag_note: str = "") -> None:
+    task = asyncio.create_task(_judge_into(call, scope, content, pending, flag_note))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+# ---------------------------------------------------------------------------
+# Refusals
+# ---------------------------------------------------------------------------
+
+def _refusal(call: _Call, verdict: Verdict) -> tuple[int, str, str, str]:
+    """``(status, message, error type for Anthropic, code for OpenAI)``."""
+    if verdict.failed_closed:
+        return 503, call.settings["unavailable_message"], "api_error", "dlp_unavailable"
+    message = call.settings["block_message"]
+    if verdict.categories:
+        message += f" ({', '.join(verdict.categories)})"
+    return 400, message, "invalid_request_error", "content_policy_violation"
+
+
+def _refusal_body(call: _Call, verdict: Verdict) -> tuple[int, dict[str, Any]]:
+    status, message, anthropic_type, code = _refusal(call, verdict)
+    if call.kind == "messages":
+        return status, {"type": "error", "error": {"type": anthropic_type, "message": message}}
+    return status, {"error": {
+        "message": message,
+        "type": "server_error" if verdict.failed_closed else "invalid_request_error",
+        "param": None,
+        "code": code,
+    }}
+
+
+def _refusal_response(call: _Call, verdict: Verdict) -> JSONResponse:
+    status, body = _refusal_body(call, verdict)
+    return JSONResponse(
+        status_code=status, content=body,
+        headers={"X-DLP": "unavailable" if verdict.failed_closed else "blocked"},
+    )
+
+
+def _refusal_event(call: _Call, verdict: Verdict) -> bytes:
+    """The refusal as the error event of a held stream, in the endpoint's own
+    shape: the response's 200 was sent when the stream opened."""
+    _, body = _refusal_body(call, verdict)
+    if call.kind == "messages":
+        return f"event: error\ndata: {json.dumps(body)}\n\n".encode()
+    if call.kind == "responses":
+        error = body["error"]
+        event = {"type": "error", "code": error["code"], "message": error["message"], "param": None}
+        return f"event: error\ndata: {json.dumps(event)}\n\n".encode()
+    return f"data: {json.dumps(body)}\n\ndata: [DONE]\n\n".encode()
+
+
+def _record_blocked_input(call: _Call, verdict_meta: dict, reason: str) -> None:
+    """A Langfuse generation for a request refused before any model saw it
+    (it never reaches ``_log_usage``). Zero usage and cost."""
+    if get_langfuse() is None:
+        return
+    meta = get_request_meta()
+    record_generation(GenerationRecord(
+        username=call.user.username,
+        user_id=str(call.user.id),
+        endpoint=call.endpoint,
+        backend=call.backend,
+        model_alias=call.model or "unknown",
+        real_model=call.model or "unknown",
+        model_type="llm",
+        usage={"input": 0, "output": 0, "total": 0},
+        cost={"input": 0.0, "output": 0.0, "total": 0.0},
+        output_tokens=0,
+        error=reason,
+        blocked=True,
+        latency_ms=request_latency_ms(),
+        request_path=meta.get("path"),
+        user_agent=meta.get("user_agent"),
+        x_app=meta.get("x_app"),
+        x_title=meta.get("x_title"),
+        session_id=meta.get("session_id"),
+        display_name=getattr(call.user, "display_name", None),
+        guardrail=meta.get("guardrail"),
+        dlp={"input": verdict_meta},
+    ))
+
+
+# ---------------------------------------------------------------------------
+# Request-path entry points
+# ---------------------------------------------------------------------------
+
+async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> JSONResponse | None:
+    """Judge the request's newest turn under the input scope of its
+    destination. Returns the refusal to send, else None. Never raises.
+    ``record_refusal`` is False when the refusal is not the client's answer
+    (peak overflow then serves the request on-prem)."""
+    scope = scope_of("input", call.backend)
+    settings = call.settings
+    try:
+        if not judges(settings, scope):
+            return None
+        info = settings[scope]
+        content = extract_input(body, call.kind, info.get("parts"), bool(settings.get("vision")))
+        if content.empty():
+            set_dlp_result("input", Verdict(scope, STATUS_SKIPPED, detail="nothing new to judge").as_meta(settings))
+            return None
+        if info["mode"] != "block":
+            # Monitor can't change the outcome: judge alongside the model call.
+            pending = Pending(settings, scope)
+            set_dlp_result("input", pending)
+            _in_background(call, scope, content, pending)
+            return None
+        verdict = await _judge(call, scope, content)
+    except Exception as exc:
+        # A fault of the gateway's own is a missing verdict like any other.
+        logger.warning(
+            "DLP input check failed | user={} endpoint={} error={}",
+            getattr(call.user, "username", "?"), call.endpoint, type(exc).__name__,
+        )
+        verdict = on_no_verdict(settings, Verdict(scope, STATUS_ERROR, detail=type(exc).__name__))
+    meta = verdict.as_meta(settings)
+    set_dlp_result("input", meta)
+    if verdict.action != "block":
+        return None
+    if not record_refusal:
+        return _refusal_response(call, verdict)
+    try:
+        reason = f"dlp blocked input: {verdict.status}" + (
+            f" ({', '.join(verdict.categories)})" if verdict.categories else ""
+        )
+        _record_blocked_input(call, meta, reason)
+    except Exception as exc:
+        logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
+    return _refusal_response(call, verdict)
+
+
+def _is_stream(response: Response) -> bool:
+    return isinstance(response, StreamingResponse) or hasattr(response, "body_iterator")
+
+
+async def _screen_answer(call: _Call, scope: str, response: Response, pending: Pending) -> Response:
+    """Judge a non-streamed answer. Under ``block`` the client waits for the
+    verdict; under ``monitor`` the judge runs once the answer is on its way."""
+    try:
+        text = extract_output(json.loads(bytes(response.body)), call.kind)
+    except Exception:
+        text = ""
+    if not text.strip():
+        pending.skip("no text or tool call in the answer")
+        return response
+    content = Content(text)
+    if call.settings[scope]["mode"] != "block":
+        _in_background(call, scope, content, pending)
+        return response
+    verdict = await _judge(call, scope, content)
+    pending.set(verdict.as_meta(call.settings))
+    if verdict.action != "block":
+        return response
+    return _refusal_response(call, verdict)
+
+
+def _screen_stream(call: _Call, scope: str, response: Response, pending: Pending) -> Response:
+    """Read a streamed answer as it passes and judge it at its end; under
+    ``block`` + ``hold``, keep it back until then."""
+    info = call.settings[scope]
+    hold = info["mode"] == "block" and info.get("stream") == "hold"
+    inner = response.body_iterator
+    reader = StreamOutput(call.kind)
+
+    async def relay():
+        held: list[Any] = []
+        handed_over = False     # the verdict is someone else's to deliver
+        last_beat = time.monotonic()
+        try:
+            async for chunk in inner:
+                reader.feed(chunk)
+                if not hold:
+                    yield chunk
+                    continue
+                held.append(chunk)
+                # An SSE comment keeps the connection open and is dropped by
+                # every SSE reader. Nothing of the answer has been sent, so
+                # it is always at an event boundary.
+                now = time.monotonic()
+                if now - last_beat >= _HOLD_BEAT_S:
+                    last_beat = now
+                    yield _HOLD_BEAT
+            verdict: Verdict | None = None
+            try:
+                content = Content(reader.text())
+                if content.empty():
+                    pending.skip("no text or tool call in the answer")
+                elif hold:
+                    verdict = await _judge(call, scope, content)
+                    pending.set(verdict.as_meta(call.settings))
+                else:
+                    note = "the stream was delivered before the verdict" if info["mode"] == "block" else ""
+                    _in_background(call, scope, content, pending, flag_note=note)
+                    handed_over = True
+            except Exception as exc:
+                logger.warning("DLP output check failed | endpoint={} error={}", call.endpoint, type(exc).__name__)
+                verdict = on_no_verdict(call.settings, Verdict(scope, STATUS_ERROR, detail=type(exc).__name__))
+                if hold:
+                    pending.set(verdict.as_meta(call.settings))
+            if not hold:
+                return
+            if verdict is not None and verdict.action == "block":
+                yield _refusal_event(call, verdict)
+                return
+            for chunk in held:
+                yield chunk
+        finally:
+            # A client that went away, a pump that raised, a cancelled judge:
+            # the request's Langfuse generation must not wait for ever.
+            if not handed_over:
+                pending.skip("the stream did not finish")
+
+    response.body_iterator = relay()
+    return response
+
+
+async def guard(
+    request: Request, user: User, kind: str, endpoint: str, backend: str,
+    forward: Callable[[], Awaitable[Response]], record_refusal: bool = True,
+) -> Response:
+    """Serve one model request through DLP: judge its input for the backend
+    it goes to, call ``forward()``, and judge the answer. With DLP off (or
+    not for this account or endpoint) it is ``await forward()`` and nothing
+    else. Only ``forward``'s own exceptions leave it. Peak overflow passes
+    ``record_refusal=False``: a request its cloud scope refuses is served
+    on-prem, so that refusal is no blocked request."""
+    try:
+        settings = get_dlp_settings()
+        active = applies(settings, user, kind)
+    except Exception as exc:
+        logger.warning("DLP settings not read, request allowed | error={}", type(exc).__name__)
+        active = False
+    if not active:
+        return await forward()
+
+    try:
+        body = await request.json()
+    except Exception:
+        return await forward()  # the forwarder answers a bad body itself
+    model = body.get("model") if isinstance(body, dict) else None
+    call = _Call(settings, user, kind, endpoint, backend, model if isinstance(model, str) else "")
+
+    refusal = await screen_input(call, body, record_refusal)
+    if refusal is not None:
+        return refusal
+
+    out_scope = scope_of("output", backend)
+    try:
+        watch_output = judges(settings, out_scope)
+    except Exception:
+        watch_output = False
+    if not watch_output:
+        return await forward()
+
+    # In the request meta before the forwarder bills: the request's Langfuse
+    # generation waits for this verdict.
+    pending = Pending(settings, out_scope)
+    set_dlp_result("output", pending)
+    try:
+        response = await forward()
+    except BaseException:
+        pending.skip("the request failed")
+        raise
+    try:
+        if response.status_code >= 400:
+            pending.skip("the request failed")
+            return response
+        if _is_stream(response):
+            return _screen_stream(call, out_scope, response, pending)
+        return await _screen_answer(call, out_scope, response, pending)
+    except Exception as exc:
+        logger.warning("DLP output check failed | endpoint={} error={}", endpoint, type(exc).__name__)
+        verdict = on_no_verdict(settings, Verdict(out_scope, STATUS_ERROR, detail=type(exc).__name__))
+        pending.set(verdict.as_meta(settings))
+        if verdict.action == "block" and not _is_stream(response):
+            return _refusal_response(call, verdict)
+        return response
+
+
+# ---------------------------------------------------------------------------
+# Admin: try the judge
+# ---------------------------------------------------------------------------
+
+async def test_judge(settings: dict[str, Any], scope: str, text: str) -> dict[str, Any]:
+    """Admin *Test*: judge ``text`` under ``scope`` with ``settings`` (saved
+    or not, enabled or not) and report what the request path would do. The
+    judge's reason is returned here: the admin typed the text."""
+    if scope not in DLP_SCOPES:
+        scope = DLP_SCOPES[0]
+    verdict = await evaluate(settings, scope, Content(clip(text, settings["max_chars"])))
+    return {
+        "ok": verdict.status not in NOT_JUDGED,
+        "scope": scope,
+        "status": verdict.status,
+        "categories": verdict.categories,
+        "action": verdict.action,
+        "failed_closed": verdict.failed_closed,
+        "reason": verdict.reason or "",
+        "latency_ms": verdict.latency_ms,
+        "detail": verdict.detail,
+        "tokens": verdict.tokens,
+    }

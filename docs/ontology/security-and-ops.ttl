@@ -74,6 +74,22 @@ gw:GuardrailVerdict a owl:Class ;
                  "預設的 monitor 模式下，審查結果改變不了請求的結果，所以 guard 和 vLLM 呼叫並行、不增加延遲；結果寫進 Langfuse，讓 admin 先在那裡看過分數，再決定要不要改成 block。只審查地端流量、以及失敗時放行（fail-open）這兩條，在 2026-11-14 的 roadmap 檢視中重新看過，兩項的決策都是維持現行規則。"@zh-TW ;
     gw:history "#133" , "#154" , "4ab55bb" .
 
+gw:DlpVerdict a owl:Class ;
+    rdfs:label "DLP verdict"@en , "DLP 判定"@zh-TW ;
+    skos:altLabel "data loss prevention"@en , "DLP judge"@en , "judge model"@en , "fail open"@en , "fail closed"@en ,
+                  "資料外洩防護"@zh-TW , "資料防護"@zh-TW , "裁判模型"@zh-TW , "危險指令"@zh-TW ;
+    rdfs:comment "A general LLM or VLM's judgement of one request's newest turn, or of the answer and its tool calls, against the policy an admin wrote for that scope (input or output, cloud or on-prem): clean or a violation with categories, and what the scope did with it (pass, flag, block). Kept in Langfuse only."@en ,
+                 "一個通用 LLM 或 VLM，依管理者為該範圍（輸入或輸出、雲端或地端）寫的政策，對一個請求最新一輪、或對回覆及其 tool call 的判斷：clean 或違規並附類別，以及該範圍對它做了什麼（pass、flag、block）。只存在 Langfuse。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:code "app/services/dlp.py" ;
+    gw:doc "docs/architecture.md#dlp-appservicesdlppy" ;
+    gw:test "tests/test_dlp.py" ;
+    gw:setting "[dlp].enabled" , "[dlp.input_cloud].on_failure" , "[dlp.output_cloud].stream" ;
+    gw:route "POST /admin/dlp" , "POST /admin/dlp/test" ;
+    gw:caution "Ships off. Each of the four scopes has its own mode and its own fail-open or fail-closed; only a scope in block ever refuses. The judge reads what it judges, so it must be a model inside the company. A stream judged at its end was already delivered. Never billed; the judged text is never logged."@en ,
+               "預設關閉。四個範圍各有自己的模式與 fail-open / fail-closed；只有設為 block 的範圍會拒絕。裁判模型會讀到它判斷的內容，所以必須是公司內的模型。在結尾才判斷的串流已經送出。不計費；被判斷的文字從不寫進 log。"@zh-TW ;
+    gw:notToConfuseWith gw:GuardrailVerdict .
+
 gw:LangfuseGeneration a owl:Class ;
     rdfs:label "Langfuse generation"@en , "Langfuse 紀錄"@zh-TW ;
     skos:altLabel "trace"@en , "observability"@en ;

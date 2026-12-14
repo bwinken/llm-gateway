@@ -1876,6 +1876,293 @@ function submitExportCsv() {
     </form>
 </div>
 
+{# ── DLP (app/services/dlp.py): a general LLM / VLM judges what is sent and what is answered ── #}
+{% set d = dlp %}
+{% set dlp_scope_titles = {
+    'input_cloud': 'Input → cloud (Azure / AWS)',
+    'input_local': 'Input → on-prem',
+    'output_cloud': 'Output ← cloud (Azure / AWS)',
+    'output_local': 'Output ← on-prem',
+} %}
+{% set dlp_scope_hints = {
+    'input_cloud': 'What a request is about to send out of the company.',
+    'input_local': 'What a request sends to the on-prem servers. It stays inside.',
+    'output_cloud': 'The answer of a cloud model: its text and the tool calls it asks the client to run.',
+    'output_local': 'The answer of an on-prem model: its text and the tool calls it asks the client to run.',
+} %}
+{% macro dlp_rule(scope, value) %}
+<select name="cat_rule:{{ scope }}" class="gw-input text-xs py-1 px-1.5 gr-rule" data-gr-rule="{{ value }}">
+    {% for r in ('block', 'flag', 'ignore') %}<option value="{{ r }}" {{ 'selected' if value == r else '' }}>{{ r }}</option>{% endfor %}
+</select>
+{% endmacro %}
+{% macro dlp_category_row(name, info) %}
+<tr data-dlp-cat>
+    <td class="py-1 pr-2 align-top"><input type="text" name="cat_name" value="{{ name }}" maxlength="40" placeholder="category_name" spellcheck="false" class="gw-input w-44 text-xs font-mono py-1 px-1.5"></td>
+    <td class="py-1 pr-2 align-top"><textarea name="cat_description" rows="2" maxlength="600" placeholder="What the judge looks for" class="gw-input w-full text-xs py-1 px-1.5">{{ info.description if info else '' }}</textarea></td>
+    {% for scope in dlp_scopes %}
+    <td class="py-1 pr-2 align-top">{{ dlp_rule(scope, info[scope] if info else 'ignore') }}</td>
+    {% endfor %}
+    <td class="py-1 align-top"><button type="button" class="gw-btn gw-btn-ghost text-xs px-2 py-1" data-dlp-remove aria-label="Remove this category">Remove</button></td>
+</tr>
+{% endmacro %}
+<div id="dlp" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+        <div class="max-w-3xl">
+            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">DLP</h2><a href="/admin/guide#dlp" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
+            <p class="text-xs text-t4">
+                Data loss prevention by a general LLM or VLM: the judge model reads the newest turn of a chat / responses / messages request before it is sent,
+                and the model's answer (text and tool calls) before the client gets it, and decides by the policy written here.
+                Four scopes, each with its own mode, policy and failure handling: what goes <b>to the cloud</b> and what stays <b>on-prem</b>, in each direction.
+                Runs only when <b>enabled</b> with a <b>base URL</b> and a <b>model</b>, and only for a scope that is not Off. The judge's tokens are never billed.
+                Every verdict is recorded in Langfuse (<span class="font-mono">dlp_input</span> / <span class="font-mono">dlp_output</span> / <span class="font-mono">dlp_action</span> scores, <span class="font-mono">dlp_*</span> metadata).
+            </p>
+            <p class="text-xs mt-2 px-2.5 py-1.5 rounded" style="background:rgb(var(--gw-aa) / 0.10);color:rgb(var(--gw-aa))">
+                The judge sees what it judges. Point it at a model <b>inside the company</b>: a judge at an outside provider would itself be the leak.
+                It runs beside the Guardrail card above, which keeps screening on-prem prompts with its own guard model.
+            </p>
+        </div>
+        <span id="dlp-state" class="text-xs font-semibold px-2 py-1 rounded"
+              style="{{ 'background:rgb(var(--gw-ag) / 0.12);color:rgb(var(--gw-ag))' if d.on else 'background:rgb(var(--gw-t1) / 0.05)' }}">
+            {% if d.on %}Active — {{ d.on | length }} of 4 scopes{% if d.blocking %}, {{ d.blocking | length }} blocking{% else %}, monitor only{% endif %}
+            {% elif d.active %}Enabled — every scope is Off
+            {% elif d.enabled %}Inactive — no base URL or model
+            {% else %}Disabled{% endif %}
+        </span>
+    </div>
+    <form id="dlp-form" action="/admin/dlp" method="POST" class="space-y-5">
+        {# The judge #}
+        <div class="flex flex-wrap items-end gap-4">
+            <label class="flex items-center gap-2 cursor-pointer select-none pb-2">
+                <input type="hidden" name="enabled" value="off">
+                <input type="checkbox" name="enabled" value="on" {{ 'checked' if d.enabled else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))">
+                <span class="text-sm font-semibold text-t3">Enabled</span>
+            </label>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="The judge model's OpenAI-compatible endpoint: the gateway posts to <base URL>/chat/completions. Any chat model works; a stronger one judges better and answers slower.">Judge base URL</label>
+                <input type="text" name="base_url" value="{{ d.base_url }}" placeholder="http://judge-host:8000/v1"
+                       class="gw-input w-72 text-sm font-mono py-1.5 px-2">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Sent as Authorization: Bearer. Leave blank to keep the stored key; optional when the judge's server checks none.">API Key</label>
+                <input type="password" name="api_key" autocomplete="new-password"
+                       placeholder="{{ '•••••••• (set)' if d.api_key_set else 'none' }}"
+                       class="gw-input w-56 text-sm font-mono py-1.5 px-2">
+                {% if d.api_key_set %}
+                <label class="flex items-center gap-1.5 mt-1 text-[11px] text-t4"><input type="checkbox" name="clear_api_key" value="on"> remove key</label>
+                {% endif %}
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="The model name the judge's server serves.">Model</label>
+                <input type="text" name="model" value="{{ d.model }}" placeholder="served-model-name" class="gw-input w-60 text-sm font-mono py-1.5 px-2">
+            </div>
+            <label class="flex items-center gap-2 cursor-pointer select-none pb-2 gw-tip gw-tip-wide"
+                   data-tip="Tick when the judge is a vision model: the images of a request (up to 4, newest first) are then sent to it where a scope's Images box is ticked. A text-only model would refuse them.">
+                <input type="hidden" name="vision" value="off">
+                <input type="checkbox" name="vision" value="on" {{ 'checked' if d.vision else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))">
+                <span class="text-sm text-t3">The judge reads images (VLM)</span>
+            </label>
+        </div>
+        <div class="flex flex-wrap items-end gap-4">
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Longest wait for a verdict. Monitor: the judge runs in the background and adds no latency. Block: every judged request waits for the verdict, up to this long, before it is sent on (and its answer before it is returned). When the time is up, the scope's On failure decides.">Timeout (s)</label>
+                <input type="number" name="timeout_s" step="0.5" min="0.5" max="120" required value="{{ d.timeout_s }}"
+                       class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Longer content is cut to its head and tail before it is judged.">Max chars</label>
+                <input type="number" name="max_chars" step="1" min="500" max="200000" required value="{{ d.max_chars }}"
+                       class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="The judge's own output limit. A model that reasons before it answers needs more, or its reply is cut before the verdict (recorded as parse_error).">Judge max tokens</label>
+                <input type="number" name="max_tokens" step="1" min="64" max="8192" required value="{{ d.max_tokens }}"
+                       class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Accounts</label>
+                <select name="apply_to" class="gw-input text-sm py-1.5 px-2">
+                    <option value="all" {{ 'selected' if d.apply_to == 'all' else '' }}>All accounts</option>
+                    <option value="users" {{ 'selected' if d.apply_to == 'users' else '' }}>Users only</option>
+                    <option value="apps" {{ 'selected' if d.apply_to == 'apps' else '' }}>Service accounts only</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Endpoints</label>
+                <div class="flex items-center gap-3 py-1.5">
+                    {% for ep in dlp_endpoints %}
+                    <label class="flex items-center gap-1.5 text-xs text-t3">
+                        <input type="checkbox" name="endpoints" value="{{ ep }}" {{ 'checked' if ep in d.endpoints else '' }}>
+                        <span class="font-mono">{{ {'chat_completions': 'chat', 'responses': 'responses', 'messages': 'messages'}[ep] }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Usernames never judged, comma-separated.">Exempt users</label>
+                <input type="text" name="exempt_users" value="{{ d.exempt_users | join(', ') }}" placeholder="billing-etl, alice"
+                       class="gw-input w-56 text-sm font-mono py-1.5 px-2">
+            </div>
+        </div>
+
+        {# The four scopes #}
+        <div>
+            <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Scopes: one policy per direction and destination</div>
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {% for scope in dlp_scopes %}
+                {% set sc = d[scope] %}
+                <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)" data-dlp-scope="{{ scope }}">
+                    <div class="text-sm font-semibold text-t2">{{ dlp_scope_titles[scope] }}</div>
+                    <div class="text-[11px] text-t4 mb-2">{{ dlp_scope_hints[scope] }}</div>
+                    <div class="flex flex-wrap items-end gap-3 mb-2">
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="Off: this scope judges nothing. Monitor: nothing is refused and nothing waits; what the policy would block is recorded as a flag. Block: waits for the verdict and refuses with a 400.">Mode</label>
+                            <select name="{{ scope }}:mode" class="gw-input text-sm py-1.5 px-2" data-dlp-mode>
+                                <option value="off" {{ 'selected' if sc.mode == 'off' else '' }}>Off</option>
+                                <option value="monitor" {{ 'selected' if sc.mode == 'monitor' else '' }}>Monitor — record only</option>
+                                <option value="block" {{ 'selected' if sc.mode == 'block' else '' }}>Block — refuse</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="When the judge gives no verdict (timeout, error, a reply the gateway cannot read). Fail open: the request is served unjudged and the failure recorded. Fail closed: it is refused with a 503, so a judge that is down stops this traffic. Only Block can refuse, so this only matters under Block.">On failure</label>
+                            <select name="{{ scope }}:on_failure" class="gw-input text-sm py-1.5 px-2" data-dlp-failure>
+                                <option value="open" {{ 'selected' if sc.on_failure == 'open' else '' }}>Fail open — serve unjudged</option>
+                                <option value="closed" {{ 'selected' if sc.on_failure == 'closed' else '' }}>Fail closed — refuse (503)</option>
+                            </select>
+                        </div>
+                        {% if scope.startswith('input') %}
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="What of the request's newest turn the judge is shown. Tool results are where file contents arrive in an agent's loop, and they make it a judge call per step. Images need a judge that reads them. System prompts and earlier turns are never sent.">Judge</label>
+                            <div class="flex items-center gap-3 py-1.5">
+                                {% for part, label in (('user_text', 'user text'), ('tool_results', 'tool results'), ('images', 'images')) %}
+                                <label class="flex items-center gap-1.5 text-xs text-t3">
+                                    <input type="checkbox" name="{{ scope }}:parts" value="{{ part }}" {{ 'checked' if part in sc.parts else '' }}>
+                                    <span>{{ label }}</span>
+                                </label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        {% else %}
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="A streamed answer under Block. Judge at its end: the client gets it as it comes and it is judged afterwards; nothing can be taken back, so what would be blocked is recorded as a flag. Hold: the whole answer is kept back until the judge has seen it, then sent at once or refused; the client sees nothing until then.">Streams</label>
+                            <select name="{{ scope }}:stream" class="gw-input text-sm py-1.5 px-2" data-dlp-stream>
+                                <option value="after" {{ 'selected' if sc.stream == 'after' else '' }}>Judge at the end — never held</option>
+                                <option value="hold" {{ 'selected' if sc.stream == 'hold' else '' }}>Hold until judged</option>
+                            </select>
+                        </div>
+                        {% endif %}
+                    </div>
+                    <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                           data-tip="Your own words to the judge for this scope: what must not pass, and what is fine. It is added to the categories below; leave it empty to judge by the categories alone.">Policy</label>
+                    <textarea name="{{ scope }}:policy" rows="4" maxlength="8000" placeholder="e.g. Source code of project X may not leave the company. Public documentation and code from open-source projects are fine."
+                              class="gw-input w-full text-xs py-1.5 px-2">{{ sc.policy }}</textarea>
+                    <p class="text-[11px] mt-1 text-t4" data-dlp-note></p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        {# Categories and their rule per scope #}
+        <div>
+            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                   data-tip="What the judge files a violation under, in your words, and what each scope does with it. Block: refused when the scope's mode is Block (a flag under Monitor). Flag: recorded, never refused. Ignore: the scope does not ask the judge about it. Several categories: the strictest rule wins. A violation of a scope's policy that fits no category counts as block.">Categories and rules</label>
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs">
+                    <thead>
+                        <tr class="text-left text-t4">
+                            <th class="font-semibold pb-1 pr-2">Name</th>
+                            <th class="font-semibold pb-1 pr-2 w-full">What the judge looks for</th>
+                            <th class="font-semibold pb-1 pr-2 whitespace-nowrap">In → cloud</th>
+                            <th class="font-semibold pb-1 pr-2 whitespace-nowrap">In → on-prem</th>
+                            <th class="font-semibold pb-1 pr-2 whitespace-nowrap">Out ← cloud</th>
+                            <th class="font-semibold pb-1 pr-2 whitespace-nowrap">Out ← on-prem</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="dlp-categories">
+                        {% for name, info in d.categories.items() %}{{ dlp_category_row(name, info) }}{% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <template id="dlp-category-template">{{ dlp_category_row('', none) }}</template>
+            <button type="button" id="dlp-add-category" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5 mt-1">Add a category</button>
+        </div>
+
+        {# How the judge is asked #}
+        <details>
+            <summary class="text-[11px] font-semibold text-t4 uppercase tracking-wider cursor-pointer select-none">How the judge is asked</summary>
+            <div class="mt-3 space-y-3">
+                <div>
+                    <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                           data-tip="The judge's standing instructions, ahead of every scope's policy. Leave empty to use the built-in ones shown below the box.">Instructions</label>
+                    <textarea name="instructions" rows="6" maxlength="8000" placeholder="Empty: the built-in instructions below are used."
+                              class="gw-input w-full text-xs py-1.5 px-2">{{ d.instructions_text }}</textarea>
+                    <details class="mt-1">
+                        <summary class="text-[11px] text-t4 cursor-pointer select-none">The built-in instructions</summary>
+                        <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ dlp_default_instructions }}</pre>
+                    </details>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                           data-tip="Extra fields for the judge's request, as a JSON object: for instance to switch a model's thinking off. The gateway sets model, messages and stream itself.">Extra request fields (JSON)</label>
+                    <input type="text" name="request_extra" value="{{ d.request_extra_json }}" spellcheck="false"
+                           placeholder='{"chat_template_kwargs": {"enable_thinking": false}}'
+                           class="gw-input w-full text-xs font-mono py-1.5 px-2">
+                </div>
+                <div>
+                    <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">What the gateway adds, and reads</div>
+                    <p class="text-[11px] text-t4">After your instructions the judge is told which scope the content belongs to, given that scope's policy and the categories it judges, and asked for this reply. The gateway reads it and applies the rules above; this part is fixed.</p>
+                    <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ dlp_reply_format }}</pre>
+                </div>
+            </div>
+        </details>
+
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Error message returned to the client (HTTP 400) when a request or an answer is blocked. The names of the categories found are added to it.">Block message</label>
+                <input type="text" name="block_message" value="{{ d.block_message }}" maxlength="500"
+                       class="gw-input w-full text-sm py-1.5 px-2">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Error message returned to the client (HTTP 503) when a scope that fails closed got no verdict from the judge.">Message when the judge is unavailable</label>
+                <input type="text" name="unavailable_message" value="{{ d.unavailable_message }}" maxlength="500"
+                       class="gw-input w-full text-sm py-1.5 px-2">
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
+        </div>
+
+        {# Try the judge with the values in the form #}
+        <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)">
+            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                   data-tip="Sends your text to the judge under the scope chosen, with the values in this form (saved or not, enabled or not), and shows the verdict, what the scope would do, and the judge's reason. Nothing is recorded.">Try a text</label>
+            <div class="flex flex-wrap items-start gap-3">
+                <select name="test_scope" class="gw-input text-sm py-1.5 px-2">
+                    {% for scope in dlp_scopes %}<option value="{{ scope }}">{{ dlp_scope_titles[scope] }}</option>{% endfor %}
+                </select>
+                <textarea name="test_text" rows="2" placeholder="Paste a sample: a prompt for an input scope, an answer or a tool call for an output scope."
+                          class="gw-input flex-1 text-xs font-mono py-1.5 px-2" style="min-width:16rem"></textarea>
+                <button type="button" id="dlp-test" class="gw-btn gw-btn-ghost text-sm px-4 py-2">Test</button>
+            </div>
+            <p id="dlp-test-result" class="text-xs font-mono mt-2"></p>
+        </div>
+    </form>
+</div>
+
 {# ── Audit log (app/services/audit.py): newest entries, full trail as CSV ── #}
 <div id="auditLogCard" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
@@ -3605,6 +3892,104 @@ function submitExportCsv() {
                 })
                 .catch(function(err) {
                     out.className = 'text-xs font-mono text-ar';
+                    out.textContent = 'Failed — ' + err.message;
+                })
+                .then(function() { btn.disabled = false; });
+        });
+    })();
+
+    /* ── DLP: the category editor, what each scope's settings mean now, Test ── */
+    (function() {
+        var form = document.getElementById('dlp-form');
+        if (!form) return;
+        var rows = document.getElementById('dlp-categories');
+        var template = document.getElementById('dlp-category-template');
+        function paintRules() {
+            form.querySelectorAll('select.gr-rule').forEach(function(sel) { sel.dataset.grRule = sel.value; });
+        }
+        function paintScopes() {
+            form.querySelectorAll('[data-dlp-scope]').forEach(function(box) {
+                var mode = box.querySelector('[data-dlp-mode]').value;
+                var failure = box.querySelector('[data-dlp-failure]');
+                var stream = box.querySelector('[data-dlp-stream]');
+                var note = box.querySelector('[data-dlp-note]');
+                var text = '', warn = false;
+                // Only Block can refuse: under the other modes these two decide nothing.
+                failure.classList.toggle('opacity-50', mode !== 'block');
+                if (stream) stream.classList.toggle('opacity-50', mode !== 'block');
+                if (mode === 'off') {
+                    text = 'Off: nothing is judged here.';
+                } else if (mode === 'monitor') {
+                    text = 'Monitor: nothing is refused and nothing waits. A category set to block is recorded as a flag.';
+                } else {
+                    text = 'Block: every judged request waits for the judge. ';
+                    if (failure.value === 'closed') {
+                        text += 'Fails closed: while the judge does not answer, this traffic is refused with a 503.';
+                        warn = true;
+                    } else {
+                        text += 'Fails open: while the judge does not answer, this traffic is served unjudged.';
+                    }
+                    if (stream) {
+                        text += stream.value === 'hold'
+                            ? ' Streams are held: the client sees nothing until the whole answer is judged.'
+                            : ' Streams are judged at their end: a streamed answer is never refused, only flagged.';
+                    }
+                }
+                note.textContent = text;
+                note.className = 'text-[11px] mt-1 ' + (warn ? 'text-aa' : 'text-t4');
+            });
+        }
+        form.addEventListener('change', function(e) {
+            if (e.target.matches('select.gr-rule')) paintRules();
+            if (e.target.closest('[data-dlp-scope]')) paintScopes();
+        });
+        form.addEventListener('click', function(e) {
+            var remove = e.target.closest('[data-dlp-remove]');
+            if (remove) remove.closest('[data-dlp-cat]').remove();
+        });
+        document.getElementById('dlp-add-category').addEventListener('click', function() {
+            rows.appendChild(template.content.cloneNode(true));
+            paintRules();
+            var added = rows.querySelector('[data-dlp-cat]:last-child input[name="cat_name"]');
+            if (added) added.focus();
+        });
+        paintRules();
+        paintScopes();
+
+        // Saved in place: a refused value is a toast and the form keeps what was typed
+        // (a plain POST would answer with the error alone and lose every edit).
+        form.addEventListener('submit', function(e) {
+            e.preventDefault();
+            var save = form.querySelector('button[type="submit"]');
+            save.disabled = true;
+            gwPost(form.action, new FormData(form))
+                .then(function() { saveAdminScroll(); location.reload(); })
+                .catch(function(err) { save.disabled = false; gwToast(err.message, 'error'); });
+        });
+
+        var btn = document.getElementById('dlp-test');
+        var out = document.getElementById('dlp-test-result');
+        btn.addEventListener('click', function() {
+            btn.disabled = true;
+            // Classes, not style.color: Tailwind runs with important: true.
+            out.className = 'text-xs font-mono mt-2 text-t4';
+            out.textContent = 'Asking the judge…';
+            gwPost('/admin/dlp/test', new FormData(form))
+                .then(function(r) {
+                    var cats = (r.categories || []).join(', ');
+                    var does = r.failed_closed ? 'refused, 503 (fails closed)'
+                        : r.action === 'block' ? 'refused, 400'
+                        : r.action === 'flag' ? 'served and flagged' : 'served';
+                    out.className = 'text-xs font-mono mt-2 ' + (!r.ok ? 'text-ar' : r.action === 'pass' ? 'text-ag' : 'text-aa');
+                    out.textContent = (r.ok ? '' : 'No verdict — ') + r.status
+                        + (cats ? ' (' + cats + ')' : '')
+                        + ' → ' + (r.mode === 'off' ? 'this scope is Off; if it were on: ' : '') + does
+                        + (r.reason ? ' · ' + r.reason : '')
+                        + (r.detail ? ' · ' + r.detail : '')
+                        + (r.latency_ms != null ? ' · ' + r.latency_ms + ' ms' : '');
+                })
+                .catch(function(err) {
+                    out.className = 'text-xs font-mono mt-2 text-ar';
                     out.textContent = 'Failed — ' + err.message;
                 })
                 .then(function() { btn.disabled = false; });

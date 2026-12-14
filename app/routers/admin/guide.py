@@ -21,6 +21,8 @@ from app.core.config import (
     get_concurrency_offpeak,
     get_concurrency_settings,
     get_default_daily_limit,
+    DLP_SCOPES,
+    get_dlp_settings,
     get_guardrail_settings,
     get_ip_allowlist_settings,
 )
@@ -93,9 +95,15 @@ def _overflow() -> dict[str, str]:
 
 def _other() -> dict[str, str]:
     guard = get_guardrail_settings()
+    judge = get_dlp_settings()
     return {
         "ip-allowlist-mode": get_ip_allowlist_settings()["mode"],
         "guardrail-action": f"{'on' if guard.get('enabled') else 'off'} · {guard.get('action', 'monitor')}",
+        "dlp": ("off" if not judge.get("active") else " · ".join(
+            f"{scope} {judge[scope]['mode']}" for scope in DLP_SCOPES)),
+        "dlp-on-failure": " · ".join(f"{scope} {judge[scope]['on_failure']}" for scope in DLP_SCOPES),
+        "dlp-streams": " · ".join(
+            f"{scope} {judge[scope]['stream']}" for scope in DLP_SCOPES if scope.startswith("output")),
         "client-monthly-mail": "on" if get_client_monthly_mail() else "off",
         "account-sso-disabled": offboarding.settings()["mode"],
         "account-unused-key": (

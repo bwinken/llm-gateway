@@ -283,7 +283,7 @@ Limits are validated by `_limit_usd`: a finite number ≥ 0, where `0` is a $0 b
 
 ### Users panel, client rules, IP allowlist, guardrail
 
-Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Admin Users tab, Client rules, API IP allowlist, Guardrail). Form endpoints reply with JSON when sent `Accept: application/json`.
+Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Admin Users tab, Client rules, API IP allowlist, Guardrail, DLP). Form endpoints reply with JSON when sent `Accept: application/json`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -306,6 +306,8 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | End a rule now |
 | `POST` | `/admin/guardrail` | Save the `[guardrail]` section |
 | `POST` | `/admin/guardrail/test` | Test the connection to the guard model (not audited: a read-only probe) |
+| `POST` | `/admin/dlp` | Save the `[dlp]` section (the judge, the four scopes, the categories) |
+| `POST` | `/admin/dlp/test` | Have the DLP judge read a sample under one scope, with the form's values (not audited: a read-only probe) |
 | `POST` | `/admin/api/test-model` | Model Config's *Test connection*: `GET base_url/models` and check `real_model` is served (not audited) |
 
 ### Admin REST API (JWT auth, requires admin scope)

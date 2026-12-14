@@ -1,9 +1,10 @@
 """
-Admin *Security* tab: the API IP allowlist, the guardrail and the audit log.
+Admin *Security* tab: the API IP allowlist, the guardrail, DLP and the audit log.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import datetime, timedelta, timezone
 
@@ -13,6 +14,22 @@ from sqlmodel import Session, select
 
 from app.core.auth import get_web_user
 from app.core.config import (
+    DLP_ACCOUNT_SCOPES,
+    DLP_BLOCK_MESSAGE_MAX,
+    DLP_CATEGORY_DESCRIPTION_MAX,
+    DLP_CATEGORY_NAME_RE,
+    DLP_CATEGORY_RULES,
+    DLP_ENDPOINTS,
+    DLP_INPUT_PARTS,
+    DLP_MAX_CATEGORIES,
+    DLP_MAX_CHARS_RANGE,
+    DLP_MAX_TOKENS_RANGE,
+    DLP_MODES,
+    DLP_ON_FAILURE,
+    DLP_SCOPES,
+    DLP_STREAM_MODES,
+    DLP_TEXT_MAX,
+    DLP_TIMEOUT_RANGE_S,
     GUARDRAIL_ACTIONS,
     GUARDRAIL_BLOCK_MESSAGE_MAX,
     GUARDRAIL_CATEGORY_RULES,
@@ -22,7 +39,10 @@ from app.core.config import (
     GUARDRAIL_THRESHOLDS,
     GUARDRAIL_TIMEOUT_RANGE_S,
     IP_ALLOWLIST_MODES,
+    get_dlp_settings,
     get_guardrail_settings,
+    normalize_dlp,
+    set_dlp_settings,
     set_guardrail_settings,
     set_ip_allowlist_settings,
 )
@@ -31,7 +51,7 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import IpAllowRule, User
 from app.routers.admin.common import _local_label, _wants_json, router
-from app.services import guardrail, ip_allowlist
+from app.services import audit, dlp, guardrail, ip_allowlist
 
 
 # ── API IP allowlist ──
@@ -424,3 +444,214 @@ def export_audit_log_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="audit_log_{today}.csv"'},
     )
+
+
+# ── DLP ──
+
+def _dlp_view() -> dict:
+    """DLP settings for the template: never the API key itself. The extra
+    request fields are shown as the JSON the admin edits; the instructions
+    box is empty while the built-in ones are in use."""
+    settings = get_dlp_settings()
+    view = {k: v for k, v in settings.items() if k != "api_key"}
+    extra = settings.get("request_extra") or {}
+    view["request_extra_json"] = json.dumps(extra, ensure_ascii=False) if extra else ""
+    view["instructions_text"] = "" if settings.get("instructions_default") else settings["instructions"]
+    view["on"] = [scope for scope in DLP_SCOPES if settings["active"] and dlp.judges(settings, scope)]
+    view["blocking"] = [scope for scope in view["on"] if settings[scope]["mode"] == "block"]
+    return view
+
+
+def _dlp_from_form(form) -> dict:
+    """Validated ``[dlp]`` values from the admin card's form. A blank API key
+    keeps the stored one (the page never sees it); ``clear_api_key`` removes
+    it. Raises 400 on anything invalid, before anything is written."""
+    current = get_dlp_settings()
+
+    def bad(detail: str):
+        return HTTPException(status_code=400, detail=detail)
+
+    def choice(field: str, allowed: tuple[str, ...]) -> str:
+        value = str(form.get(field) or "").strip().lower()
+        if value not in allowed:
+            raise bad(f"{field} must be one of: {', '.join(allowed)}.")
+        return value
+
+    def ticked(field: str) -> bool:
+        # The card sends a hidden "off" plus the checkbox's "on" when ticked.
+        return any(str(v).lower() in ("on", "true", "1", "yes") for v in form.getlist(field))
+
+    def number(field: str, bounds: tuple, cast, what: str):
+        try:
+            value = cast(str(form.get(field) or "").strip())
+        except ValueError:
+            raise bad(f"{field} must be {what}.")
+        if not math.isfinite(value) or not bounds[0] <= value <= bounds[1]:
+            raise bad(f"{field} must be between {bounds[0]:g} and {bounds[1]:g}.")
+        return value
+
+    def text(field: str, limit: int) -> str:
+        value = str(form.get(field) or "").replace("\r\n", "\n").strip()
+        if len(value) > limit:
+            raise bad(f"{field} is limited to {limit} characters.")
+        return value
+
+    base_url = str(form.get("base_url") or "").strip().rstrip("/")
+    if base_url and not base_url.lower().startswith(("http://", "https://")):
+        raise bad("base_url must start with http:// or https://.")
+
+    api_key = str(form.get("api_key") or "").strip()
+    if str(form.get("clear_api_key") or "").lower() in ("on", "true", "1"):
+        api_key = ""
+    elif not api_key:
+        api_key = current["api_key"]
+
+    extra_text = str(form.get("request_extra") or "").strip()
+    request_extra: dict = {}
+    if extra_text:
+        try:
+            request_extra = json.loads(extra_text)
+        except ValueError:
+            raise bad("request_extra must be a JSON object, e.g. {\"chat_template_kwargs\": {\"enable_thinking\": false}}.")
+        if not isinstance(request_extra, dict):
+            raise bad("request_extra must be a JSON object.")
+        if any(key in ("model", "messages", "stream") for key in request_extra):
+            raise bad("request_extra cannot set model, messages or stream: the gateway sets those.")
+
+    names = [str(v).strip().lower() for v in form.getlist("cat_name")]
+    descriptions = [str(v) for v in form.getlist("cat_description")]
+    rules = {scope: [str(v).strip().lower() for v in form.getlist(f"cat_rule:{scope}")] for scope in DLP_SCOPES}
+    categories: dict[str, dict[str, str]] = {}
+    for i, name in enumerate(names):
+        if not name:
+            continue  # an empty row of the editor
+        if not DLP_CATEGORY_NAME_RE.match(name):
+            raise bad(f"category name {name!r}: 2 to 40 characters, a-z, 0-9 and _, starting with a letter.")
+        if name in categories:
+            raise bad(f"category {name!r} is listed twice.")
+        description = descriptions[i].strip() if i < len(descriptions) else ""
+        if len(description) > DLP_CATEGORY_DESCRIPTION_MAX:
+            raise bad(f"category {name!r}: the description is limited to {DLP_CATEGORY_DESCRIPTION_MAX} characters.")
+        entry = {"description": description}
+        for scope in DLP_SCOPES:
+            rule = rules[scope][i] if i < len(rules[scope]) else "ignore"
+            if rule not in DLP_CATEGORY_RULES:
+                raise bad(f"category {name!r}: the rule for {scope} must be one of: {', '.join(DLP_CATEGORY_RULES)}.")
+            entry[scope] = rule
+        categories[name] = entry
+    if len(categories) > DLP_MAX_CATEGORIES:
+        raise bad(f"At most {DLP_MAX_CATEGORIES} categories.")
+
+    exempt = []
+    for part in str(form.get("exempt_users") or "").replace("\n", ",").split(","):
+        name = part.strip()
+        if name and name not in exempt:
+            exempt.append(name)
+
+    values: dict = {
+        "enabled": ticked("enabled"),
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": str(form.get("model") or "").strip(),
+        "vision": ticked("vision"),
+        "timeout_s": number("timeout_s", DLP_TIMEOUT_RANGE_S, float, "a number of seconds"),
+        "max_chars": number("max_chars", DLP_MAX_CHARS_RANGE, int, "a whole number"),
+        "max_tokens": number("max_tokens", DLP_MAX_TOKENS_RANGE, int, "a whole number"),
+        "request_extra": request_extra,
+        "instructions": text("instructions", DLP_TEXT_MAX),
+        "block_message": text("block_message", DLP_BLOCK_MESSAGE_MAX),
+        "unavailable_message": text("unavailable_message", DLP_BLOCK_MESSAGE_MAX),
+        "apply_to": choice("apply_to", DLP_ACCOUNT_SCOPES),
+        "exempt_users": exempt,
+        "endpoints": [e for e in form.getlist("endpoints") if e in DLP_ENDPOINTS],
+        "categories": categories,
+    }
+    for scope in DLP_SCOPES:
+        entry: dict = {
+            "mode": choice(f"{scope}:mode", DLP_MODES),
+            "on_failure": choice(f"{scope}:on_failure", DLP_ON_FAILURE),
+            "policy": text(f"{scope}:policy", DLP_TEXT_MAX),
+        }
+        if scope.startswith("input"):
+            entry["parts"] = [p for p in form.getlist(f"{scope}:parts") if p in DLP_INPUT_PARTS]
+        else:
+            entry["stream"] = choice(f"{scope}:stream", DLP_STREAM_MODES)
+        values[scope] = entry
+    if values["enabled"] and any(values[s]["mode"] != "off" for s in DLP_SCOPES) and not (base_url and values["model"]):
+        raise bad("Set the judge's base URL and model before turning a scope on.")
+    return values
+
+
+def _dlp_changes(before: dict, after: dict) -> list[str]:
+    """What a save changed, for the audit row, from the settings before and
+    after as the request path reads them: a switch with its old and new
+    value, a text (a policy, the instructions, a message, a category's
+    description) by name only. A policy may itself name what is confidential."""
+    quoted = ("enabled", "model", "base_url", "vision", "timeout_s", "max_chars", "max_tokens",
+              "apply_to", "endpoints", "exempt_users")
+    named = ("instructions", "block_message", "unavailable_message", "request_extra", "api_key")
+    out = [f"{key}: {before.get(key)!r} → {after.get(key)!r}" for key in quoted if before.get(key) != after.get(key)]
+    out += [key for key in named if before.get(key) != after.get(key)]
+    for scope in DLP_SCOPES:
+        old, new = before[scope], after[scope]
+        out += [f"{scope}.{key}: {old.get(key)!r} → {new[key]!r}"
+                for key in ("mode", "on_failure", "stream", "parts") if key in new and old.get(key) != new[key]]
+        if old["policy"] != new["policy"]:
+            out.append(f"{scope}.policy")
+    old_cats, new_cats = before["categories"], after["categories"]
+    for name in sorted(set(old_cats) | set(new_cats)):
+        if name not in new_cats:
+            out.append(f"category {name}: removed")
+        elif name not in old_cats:
+            out.append(f"category {name}: added")
+        elif old_cats[name] != new_cats[name]:
+            rules = [f"{scope} {old_cats[name][scope]} → {new_cats[name][scope]}" for scope in DLP_SCOPES
+                     if old_cats[name][scope] != new_cats[name][scope]]
+            out.append(f"category {name}: " + (", ".join(rules) or "description"))
+    return out
+
+
+@router.post("/dlp")
+async def update_dlp(
+    request: Request,
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Save the ``[dlp]`` section (admin panel → DLP card). Takes effect on
+    the next request in every worker (config auto-reload)."""
+    before = get_dlp_settings()
+    values = _dlp_from_form(await request.form())
+    changes = _dlp_changes(before, normalize_dlp(values))
+    set_dlp_settings(values)
+    audit.note(dlp_changes=changes)
+    logger.info(
+        "DLP settings saved | enabled={} model={} scopes={} changed={} admin={}",
+        values["enabled"], values["model"] or "(none)",
+        ",".join(f"{scope}={values[scope]['mode']}/{values[scope]['on_failure']}" for scope in DLP_SCOPES),
+        len(changes), admin_user.username,
+    )
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "dlp": _dlp_view()})
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+_DLP_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
+
+
+@router.post("/dlp/test")
+async def test_dlp(request: Request):
+    """Admin *Test*: judge a sample text under one scope with the values
+    currently in the form (saved or not; enabled or not) and return the
+    verdict with the judge's reason, so the judge, a policy and the category
+    rules can be tried before they are turned on."""
+    form = await request.form()
+    values = _dlp_from_form(form)
+    if not values["base_url"] or not values["model"]:
+        raise HTTPException(status_code=400, detail="Set the judge's base URL and model first.")
+    scope = str(form.get("test_scope") or "").strip().lower()
+    if scope not in DLP_SCOPES:
+        raise HTTPException(status_code=400, detail=f"test_scope must be one of: {', '.join(DLP_SCOPES)}.")
+    settings = normalize_dlp(values)  # as the request path would read them
+    text = str(form.get("test_text") or "").strip() or _DLP_TEST_TEXT
+    result = await dlp.test_judge(settings, scope, text)
+    result["mode"] = settings[scope]["mode"]
+    return JSONResponse(result)

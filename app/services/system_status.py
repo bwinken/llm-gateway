@@ -59,6 +59,7 @@ from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
 from app.services import (
     billing,
     client_settings,
+    dlp,
     guardrail,
     langfuse_reader,
     mailer,
@@ -579,6 +580,39 @@ def _guardrail_row(probe: dict | None = None) -> dict[str, Any]:
     )
 
 
+def _dlp_row() -> dict[str, Any]:
+    """DLP's judge model: its settings and how this worker's last call to it
+    went. The status check does not ask it: a read of its model list would
+    say nothing of whether it judges."""
+    row = _row("dlp", "DLP (judge model)", "Security → DLP → Try a text")
+    settings = config.get_dlp_settings()
+    if not settings.get("active"):
+        return _set(row, OFF, "Off",
+                    "Enabled without a base URL or a model: nothing is judged." if settings.get("enabled")
+                    else "Not enabled: nothing is judged.")
+    on = [scope for scope in config.DLP_SCOPES if dlp.judges(settings, scope)]
+    if not on:
+        return _set(row, OFF, "Off", "Enabled, but every scope is Off (or has no policy and no category): nothing is judged.")
+    closed = [scope for scope in on if settings[scope]["mode"] == "block" and settings[scope]["on_failure"] == "closed"]
+    mode = (f"Judging with {settings.get('model')}: "
+            + ", ".join(f"{scope} ({settings[scope]['mode']})" for scope in on) + ".")
+    unjudged = (
+        f"While the judge does not answer, {', '.join(closed)} "
+        f"{'refuses' if len(closed) == 1 else 'refuse'} its traffic (fails closed); the other scopes serve theirs unjudged."
+        if closed else "Requests are served all the same, unjudged: every scope that is on fails open."
+    )
+    last = dlp.last_call()
+    if last["s_ago"] is None:
+        return _set(row, IDLE, "On, not used yet", mode, "This worker has judged nothing yet.")
+    if last["judged"]:
+        return _set(row, OK, "OK", mode, f"The judge answered this worker's last call {ago(last['s_ago'])}.")
+    return _set(
+        row, ATTENTION, "Judge not judging", mode,
+        f"This worker's last call to the judge gave no verdict {ago(last['s_ago'])} "
+        f"({last['status']}{': ' + last['detail'] if last['detail'] else ''}). " + unjudged,
+    )
+
+
 def _config_row() -> dict[str, Any]:
     row = _row("config", "config.toml", "Models: the models listed there are the file's")
     path = config._active_config_path()
@@ -618,6 +652,7 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
             ("langfuse", "Langfuse (traces)", lambda: _langfuse_row(probes.get(status_probe.LANGFUSE))),
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
             ("guardrail", "Guardrail (guard model)", lambda: _guardrail_row(probes.get(status_probe.GUARDRAIL))),
+            ("dlp", "DLP (judge model)", _dlp_row),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),

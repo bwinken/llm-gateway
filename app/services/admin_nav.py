@@ -83,6 +83,7 @@ SECTIONS: tuple[NavSection, ...] = (
     # Security
     NavSection("security", "ip-allowlist", "IP allowlist", "address cidr rule monitor enforce 白名單"),
     NavSection("security", "guardrail", "Guardrail", "qwen3guard screening unsafe block monitor categories 防護"),
+    NavSection("security", "dlp", "DLP", "data loss prevention leak judge llm vlm policy cloud on-prem input output tool call fail open closed 資料外洩 防護 機密 個資"),
     NavSection("security", "auditLogCard", "Audit log", "trail changes who csv 稽核"),
     # Limits
     NavSection("limits", "limits-summary", "In force now", "current limits summary 目前生效", fold=False),

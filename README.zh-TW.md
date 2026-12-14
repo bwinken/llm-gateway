@@ -23,7 +23,7 @@ Clients ──▶ LLM Gateway ──────────┼──▶ Azure O
 - **OpenAI 與 Anthropic API。** Chat completions、Responses、Messages（可直接搭配 Claude Code）、embeddings、rerank，都支援串流。
 - **穩定不斷線。** 健康檢查、自動切換到同類型的其他伺服器，長時間推理時送 keepalive ping。
 - **成本控管。** 每人每日預算、雲端花費另設上限、並行上限、逐模型計價。
-- **存取與安全。** 逐人授權雲端模型、可選的 IP allowlist、prompt 篩檢（guardrail），以及記錄每個管理操作的稽核紀錄。
+- **存取與安全。** 逐人授權雲端模型、可選的 IP allowlist、prompt 篩檢（guardrail）、由裁判模型判斷送往雲端的內容與模型回覆的資料防護（DLP），以及記錄每個管理操作的稽核紀錄。
 - **每週寄報表。** 各後端的 token、預估費用、延遲與錯誤率；guardrail 判定與需要留意的帳號。每封報表有自己的星期、時間與收件人。
 - **幫使用者修好設定。** 偵測設定有問題的 Claude Code，並在儀表板和信件裡給每位使用者一個修正設定的腳本。
 - **人人可用的 Web UI。** 使用者看自己的預算、用量與模型狀態；管理員不用改檔案就能管理帳號、模型與價格。
@@ -198,7 +198,7 @@ Azure 與 Bedrock 模型放在 `[azure_models.*]`、`[bedrock_models.*]`；價�
 | **Overview** | 查看各 backend 的花費、請求數與活躍使用者；檢視用量異常；匯出每月費用報表 |
 | **Users** | 設定預算與雲端上限、授權 Azure 或 AWS、停用帳號、建立服務帳號、查看或重新產生 key；點帳號名稱可看該帳號的用量、通知、key 與變更紀錄 |
 | **Clients** | 選擇要偵測哪些 client 問題、怎麼通知使用者、給他們什麼設定 patch；查看受影響的人和寄出的信；設定安裝工具提供給使用者的選項；查看這些工具在每個帳號、每台機器、每種 OS 上裝了什麼 |
-| **Security** | IP allowlist、prompt guardrail、稽核紀錄 |
+| **Security** | IP allowlist、prompt guardrail、DLP、稽核紀錄 |
 | **Settings** | 預設預算、並行上限、雲端上限用完時的處理方式、週報信、網站連結 |
 | **Models** | 新增與編輯模型、價格、備援；測試連線 |
 
@@ -247,6 +247,7 @@ Gateway 的所有功能、在哪裡開啟，以及在 `.env` 需要設什麼。�
 |---|---|---|
 | API 的 IP allowlist（monitor 或 enforce） | **Admin → Security**；預設關閉 | – |
 | 地端流量的 prompt guardrail（Qwen3Guard-Gen） | **Admin → Security**；預設關閉；需要一台 guard 模型伺服器 | 選用 `GUARDRAIL_MAX_CONNECTIONS` |
+| DLP：由一般的 LLM 或 VLM 依 admin panel 上寫的政策，判斷請求送出的內容（送往雲端的，以及地端另一套標準）與模型的回覆（文字與 tool call）；各範圍可選 monitor 或 block、fail open 或 fail closed | **Admin → Security → DLP**；預設關閉；需要一個**公司內**的裁判模型（它會讀到被判斷的內容） | – |
 | 同一位址送出多把不同的無效 API key 後暫時封鎖 | 預設開啟 | 選用 `AUTH_FAIL_DISTINCT_KEYS`、`AUTH_FAIL_WINDOW_S`、`AUTH_LOCKOUT_S` |
 | 記錄每個管理與儀表板操作的稽核紀錄 | 一律開啟 | – |
 | 離職者的帳號：依 Keycloak 的停用名單列給 admin（`monitor`）或直接停用（`enforce`） | 預設關閉；需要一個唯讀的 Keycloak client | `OFFBOARDING_MODE`、`OFFBOARDING_KEYCLOAK_*` |
