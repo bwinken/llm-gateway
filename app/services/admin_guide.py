@@ -692,7 +692,7 @@ SECTIONS: tuple[Section, ...] = (
             Entry(
                 id="guardrails-groups",
                 name="Guardrails: DLP and Conduct, two groups in one judge call",
-                keys=("[guardrails.dlp]", "[guardrails.conduct]", "[guardrails.categories.<name>].group", "[guardrails.<group>].block_message"),
+                keys=("[guardrails.dlp]", "[guardrails.conduct]", "[guardrails.categories.<name>].group", "[guardrails.categories.<name>].user_message", "[guardrails.<group>].block_message"),
                 default="every category in its built-in group · both groups Off",
                 what="Two policy groups. DLP is about the data: what the content holds and where it would go (secrets, personal data, confidential material, data sent out). Conduct is about the behaviour: what is being asked for, or what an answer or a tool call would do (a jailbreak, a harmful request, a destructive command). A category belongs to one group. Each group has, in each scope, its own mode, failure handling and policy text, and its own refusal message. Where both are on in a scope, one request to the judge carries both policies; the gateway then applies each group's rules to that group's categories.",
                 why="The two are owned and tuned differently: a site may refuse confidential data on its way to a cloud model on day one and only watch how people use the service for months. Set separately, one can block while the other monitors. Asked together, a request waits for one verdict, not two, and the judge's load does not double.",
@@ -702,6 +702,7 @@ SECTIONS: tuple[Section, ...] = (
                     "A violation the judge files under no listed category cannot be told apart: it counts in full for every group that is on in that scope.",
                     "Conduct judges what the user asks for: text a tool returned is material, not the user's request, unless the Conduct policy says otherwise. Whether tool results are read at all is the scope's own setting, shared by both groups.",
                     "When both groups block, the client gets both messages, DLP's first. The weekly report, the Langfuse score guardrails_group and the daily finding count each group on its own.",
+                    "A refusal names the categories found, so the user knows which policy they broke. A category's name is shown as it is; the optional sentence beside it ([guardrails.categories.<name>].user_message, the second box of its row) follows the name. What the judge looks for (the description) is never shown: it would say how to get past the check. Write the sentence about the rule, not about how it is detected.",
                 ),
                 decided="The owner asked for Guardrails to cover user behaviour beside data loss, in one judge request and set separately, and named the second group Conduct (2026-12-14).",
             ),

@@ -164,12 +164,15 @@ class TestSettings:
             assert all(s[group][scope] == {"mode": "off", "on_failure": "open", "policy": ""}
                        for scope in ("input_cloud", "input_local", "output_cloud", "output_local"))
         assert s["categories"] == {"ok_name": {
-            "group": "dlp", "description": "", "input_cloud": "ignore", "input_local": "ignore",
+            "group": "dlp", "description": "", "user_message": "", "input_cloud": "ignore", "input_local": "ignore",
             "output_cloud": "ignore", "output_local": "ignore"}}
 
     def test_the_built_in_categories_are_used_until_the_admin_writes_their_own(self):
         from app.core.config import GUARDRAILS_DEFAULT_CATEGORIES
-        assert guardrails_settings()["categories"] == GUARDRAILS_DEFAULT_CATEGORIES
+        built_in = guardrails_settings()["categories"]
+        # A built-in one has no sentence for the user of its own: its name is what a refusal shows.
+        assert all(info.pop("user_message") == "" for info in built_in.values())
+        assert built_in == GUARDRAILS_DEFAULT_CATEGORIES
         assert guardrails_settings(categories={})["categories"] == {}
         # Cloud and on-prem do not share a standard out of the box.
         assert GUARDRAILS_DEFAULT_CATEGORIES["personal_data"]["input_cloud"] == "block"
@@ -320,6 +323,27 @@ class TestGroups:
         with _on(s, _judge(_verdict(True, []))), _downstream(client):
             unnamed = _chat(client, model="azure-gpt-4")
         assert unnamed.status_code == 400 and unnamed.json()["error"]["message"] == "Data may not leave."
+
+    def test_a_category_tells_the_user_what_it_is_about_in_the_admins_words(self, client):
+        from app.services.guardrails import build_prompt, reply_schema
+        said = "Core source code may not be sent to a cloud model, see the wiki."
+        s = _two_groups(dlp={"block_message": "Data may not leave.", "input_cloud": {"mode": "block"}},
+                        conduct={"block_message": "Not what this service is for.", "input_cloud": {"mode": "block"}},
+                        categories={"core_code": {"group": "dlp", "input_cloud": "block", "user_message": said,
+                                                  "description": "Files under falcon/core/."},
+                                    "credentials": {"group": "dlp", "input_cloud": "block"},
+                                    "jailbreak": {"group": "conduct", "input_cloud": "block"}})
+        with _on(s, _judge(_verdict(True, ["core_code", "credentials", "jailbreak"]))), _downstream(client):
+            resp = _chat(client, model="azure-gpt-4")
+        # After its name; one without a sentence by its name alone; semicolons once a sentence is in the list.
+        assert resp.json()["error"]["message"] == (
+            f"Data may not leave. (core_code: {said}; credentials) Not what this service is for. (jailbreak)")
+        # It is for the person, never for the judge: not in the prompt, not in the reply's schema.
+        asked = build_prompt(s, "input_cloud") + json.dumps(reply_schema(s, "input_cloud"))
+        assert "see the wiki" not in asked and "- core_code: Files under falcon/core/." in asked
+        # One line, bounded: it goes into an error message.
+        long = guardrails_settings(categories={"x1": {"user_message": "a\n  b " + "c" * 400}})["categories"]["x1"]["user_message"]
+        assert long.startswith("a b c") and len(long) == 300
 
     def test_one_group_blocks_while_the_other_only_records(self, client):
         s = _two_groups(categories={"credentials": {"group": "dlp", "input_cloud": "block"},
@@ -1872,6 +1896,7 @@ def _form(**over) -> dict:
         "conduct:output_local:mode": "off", "conduct:output_local:on_failure": "open", "conduct:output_local:policy": "",
         "cat_name": ["credentials", "", "project_falcon"], "cat_group": ["dlp", "conduct", "dlp"],
         "cat_description": ["Keys and passwords.", "an empty row", "Anything naming project Falcon."],
+        "cat_user_message": ["", "", "Material of project Falcon\n stays inside the company."],
         "cat_rule:input_cloud": ["block", "block", "block"], "cat_rule:input_local": ["flag", "block", "ignore"],
         "cat_rule:output_cloud": ["flag", "block", "flag"], "cat_rule:output_local": ["ignore", "block", "ignore"],
     }
@@ -1895,6 +1920,7 @@ class TestAdmin:
         for needle in ('name="dlp:input_cloud:mode"', 'name="output_local:stream"', 'name="conduct:input_local:on_failure"',
                        'name="conduct:output_local:policy"', 'name="dlp:block_message"', 'name="conduct:block_message"',
                        'data-guardrails-group="dlp"', 'data-guardrails-group="conduct"', 'name="input_cloud:parts"',
+                       'name="cat_user_message"',
                        'value="dangerous_command"', "/admin/guide#guardrails", "Fail closed — refuse (503)",
                        "Hold until judged", "data-guardrails-category-template", "Judge as it comes",
                        'name="output_cloud:stream_every"', 'name="max_images"', 'type="file" name="test_image"',
@@ -1934,8 +1960,10 @@ class TestAdmin:
         assert v["conduct"]["output_local"]["mode"] == "off"
         assert list(v["categories"]) == ["credentials", "project_falcon"]                   # the empty row is dropped
         assert v["categories"]["project_falcon"] == {
-            "group": "dlp", "description": "Anything naming project Falcon.", "input_cloud": "block", "input_local": "ignore",
-            "output_cloud": "flag", "output_local": "ignore"}
+            "group": "dlp", "description": "Anything naming project Falcon.",
+            "user_message": "Material of project Falcon stays inside the company.",     # one line, as typed over two
+            "input_cloud": "block", "input_local": "ignore", "output_cloud": "flag", "output_local": "ignore"}
+        assert v["categories"]["credentials"]["user_message"] == ""
         assert "old-key" not in resp.text
 
     def test_what_is_saved_is_what_is_read(self, client, admin_user):
@@ -1979,6 +2007,7 @@ class TestAdmin:
         {"max_images": "0"}, {"max_images": "17"},
         {"request_extra": "[1]"}, {"request_extra": "{oops"}, {"request_extra": '{"model": "other"}'},
         {"cat_name": ["Bad Name", "", "x"]}, {"cat_name": ["dup", "", "dup"]},
+        {"cat_user_message": ["x" * 301, "", ""]},
         {"cat_rule:input_cloud": ["explode", "block", "block"]},
         {"cat_group": ["dlp", "dlp", "ethics"]},
         {"dlp:input_cloud:policy": "p" * 8001}, {"conduct:output_cloud:policy": "p" * 8001},
@@ -1989,6 +2018,18 @@ class TestAdmin:
         resp, save = self._post(client, **over)
         assert resp.status_code == 400, over
         save.assert_not_called()
+
+    def test_a_form_without_the_users_sentences_keeps_the_stored_ones(self, client, admin_user):
+        """A page loaded before the field existed posts no ``cat_user_message``: a save from it must not wipe them."""
+        stored = guardrails_settings(categories={"credentials": {"group": "dlp", "user_message": "Never paste a secret."}})
+        form = _form()
+        del form["cat_user_message"]
+        with patch("app.routers.admin.security.get_guardrails_settings", return_value=stored), \
+             patch("app.routers.admin.security.set_guardrails_settings") as save:
+            resp = client.post("/admin/guardrails", data=form, headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+        assert resp.status_code == 200, resp.text
+        saved = save.call_args.args[0]["categories"]
+        assert saved["credentials"]["user_message"] == "Never paste a secret." and saved["project_falcon"]["user_message"] == ""
 
     def test_the_audit_row_names_what_changed_and_never_a_policys_text(self, client, admin_user):
         notes = {}
@@ -2005,6 +2046,14 @@ class TestAdmin:
         assert any(c.startswith("category credentials: ") for c in changes)
         assert "api_key" not in changes
         assert not any("contracts" in c or "Falcon." in c or "for work" in c or "Blocked." in c for c in changes)
+        assert not any("stays inside" in c for c in changes)
+        # A sentence for the user that changed is named, like a description, and not quoted.
+        stored = guardrails_settings(categories={"credentials": {
+            "group": "dlp", "description": "Keys and passwords.", "user_message": "An older sentence.",
+            "input_cloud": "block", "input_local": "flag", "output_cloud": "flag", "output_local": "ignore"}})
+        with patch("app.routers.admin.security.audit.note", lambda **fields: notes.update(fields)):
+            self._post(client, stored=stored)
+        assert "category credentials: user message" in notes["guardrails_changes"]
 
     def test_try_a_text_uses_the_forms_values_unsaved(self, client, admin_user):
         judge = _judge(_verdict(True, ["project_falcon"], "it names the project"))
@@ -2017,6 +2066,8 @@ class TestAdmin:
         # What each group makes of it, and the mode each is really in there.
         assert out["groups"] == {"dlp": "block", "conduct": "pass"}
         assert out["modes"] == {"dlp": "block", "conduct": "monitor"}
+        # ... and what the client would be told, the category by the sentence written for the user.
+        assert out["client_message"] == "Blocked. (project_falcon: Material of project Falcon stays inside the company.)"
         save.assert_not_called()
         asked = _asked(judge)
         assert asked["model"] == "judge-llm" and asked["chat_template_kwargs"] == {"enable_thinking": False}

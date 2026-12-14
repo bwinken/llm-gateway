@@ -1360,6 +1360,8 @@ GUARDRAILS_TEXT_MAX = 8000                 # instructions, and each policy text
 GUARDRAILS_BLOCK_MESSAGE_MAX = 500
 GUARDRAILS_MAX_CATEGORIES = 24
 GUARDRAILS_CATEGORY_DESCRIPTION_MAX = 600
+# A category's sentence for the person whose request it refused: one line.
+GUARDRAILS_CATEGORY_USER_MESSAGE_MAX = 300
 GUARDRAILS_CATEGORY_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 GUARDRAILS_DEFAULT_BLOCK_MESSAGES: dict[str, str] = {
     "dlp": "This request was blocked by the gateway's data protection policy.",
@@ -1454,9 +1456,12 @@ def _guardrails_choice(raw: Any, allowed: tuple[str, ...], default: str) -> str:
 
 
 def _guardrails_categories(val: Any) -> dict[str, dict[str, str]]:
-    """``{name: {group, description, <scope>: rule, ...}}`` with valid names
-    and rules only; a scope left out is "ignore", a group left out or unknown
-    is the first one (``dlp``). Bounded in number and length."""
+    """``{name: {group, description, user_message, <scope>: rule, ...}}``
+    with valid names and rules only; a scope left out is "ignore", a group
+    left out or unknown is the first one (``dlp``). ``description`` is what
+    the judge is told to look for; ``user_message`` is one line for the
+    person whose request the category refused (empty: its name is shown), and
+    is never put to the judge. Bounded in number and length."""
     if not isinstance(val, dict):
         return {}
     out: dict[str, dict[str, str]] = {}
@@ -1467,6 +1472,7 @@ def _guardrails_categories(val: Any) -> dict[str, dict[str, str]]:
         entry = {
             "group": _guardrails_choice(info.get("group"), GUARDRAILS_GROUPS, GUARDRAILS_GROUPS[0]),
             "description": str(info.get("description") or "").strip()[:GUARDRAILS_CATEGORY_DESCRIPTION_MAX],
+            "user_message": " ".join(str(info.get("user_message") or "").split())[:GUARDRAILS_CATEGORY_USER_MESSAGE_MAX],
         }
         for scope in GUARDRAILS_SCOPES:
             entry[scope] = _guardrails_choice(info.get(scope), GUARDRAILS_CATEGORY_RULES, "ignore")
@@ -1595,7 +1601,7 @@ def normalize_guardrails(raw: dict[str, Any]) -> dict[str, Any]:
         "endpoints": endpoints,
         "categories": (
             _guardrails_categories(raw.get("categories")) if "categories" in raw
-            else {name: dict(info) for name, info in GUARDRAILS_DEFAULT_CATEGORIES.items()}
+            else _guardrails_categories(GUARDRAILS_DEFAULT_CATEGORIES)
         ),
     }
     for group in GUARDRAILS_GROUPS:

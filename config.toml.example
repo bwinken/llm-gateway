@@ -222,6 +222,11 @@ policy = ""
 # mode is "block", else a flag) | "flag" (recorded only) | "ignore" (the scope
 # does not ask about it). Leaving the whole [guardrails.categories] table out
 # uses these same built-in ones.
+#   description   what the judge is told to look for; never shown to a user
+#   user_message  optional: one sentence for the person whose request the category
+#                 refused, added after its name in the error message (never sent to
+#                 the judge). Left out, the name alone is shown. For example:
+#                 user_message = "Secrets such as API keys may not be sent to a cloud model."
 [guardrails.categories.credentials]
 group = "dlp"
 description = "Secrets that grant access: API keys, passwords, access tokens, private keys, connection strings with a password, session cookies."

@@ -1130,10 +1130,11 @@ def _in_background(call: _Call, scope: str, content: Content, pending: Pending, 
 # Refusals
 # ---------------------------------------------------------------------------
 
-def _refusal(call: _Call, verdict: Verdict) -> tuple[int, str, str, str]:
-    """``(status, message, error type for Anthropic, code for OpenAI)``."""
-    if verdict.failed_closed:
-        return 503, call.settings["unavailable_message"], "api_error", "guardrails_unavailable"
+def refusal_message(settings: dict[str, Any], verdict: Verdict) -> str:
+    """What the client is told when a verdict blocks: for each group that
+    blocked, its message and then its categories found, each by the sentence
+    the admin wrote for the person (``user_message``) after its name, or by
+    its name alone."""
     # The client is told every policy it broke (the owner's decision,
     # 2026-12-14): each group that blocks says so in its own words, followed
     # by its own categories, in the order of GUARDRAILS_GROUPS. A group that
@@ -1142,13 +1143,25 @@ def _refusal(call: _Call, verdict: Verdict) -> tuple[int, str, str, str]:
     # policy it broke: one message then, the first group's, never a claim
     # that both were broken.
     blocking = [g for g in GUARDRAILS_GROUPS if verdict.groups.get(g) == "block"] or list(GUARDRAILS_GROUPS[:1])
-    known = call.settings.get("categories") or {}
+    known = settings.get("categories") or {}
     named = {g: [c for c in verdict.categories if (known.get(c) or {}).get("group") == g] for g in blocking}
-    said = [
-        call.settings[g]["block_message"] + (f" ({', '.join(named[g])})" if named[g] else "")
-        for g in ([g for g in blocking if named[g]] or blocking[:1])
-    ]
-    return 400, " ".join(said), "invalid_request_error", "content_policy_violation"
+
+    def found(group: str) -> str:
+        told = {c: str(known[c].get("user_message") or "") for c in named[group]}
+        if not told:
+            return ""
+        # A sentence may hold commas: with one in the list, the categories are parted by semicolons.
+        parted = "; " if any(told.values()) else ", "
+        return " (" + parted.join(f"{c}: {said}" if said else c for c, said in told.items()) + ")"
+
+    return " ".join(settings[g]["block_message"] + found(g) for g in ([g for g in blocking if named[g]] or blocking[:1]))
+
+
+def _refusal(call: _Call, verdict: Verdict) -> tuple[int, str, str, str]:
+    """``(status, message, error type for Anthropic, code for OpenAI)``."""
+    if verdict.failed_closed:
+        return 503, call.settings["unavailable_message"], "api_error", "guardrails_unavailable"
+    return 400, refusal_message(call.settings, verdict), "invalid_request_error", "content_policy_violation"
 
 
 def _refusal_body(call: _Call, verdict: Verdict) -> tuple[int, dict[str, Any]]:
@@ -1690,6 +1703,8 @@ async def test_judge(
         "groups": verdict.groups,
         "modes": modes,
         "failed_closed": verdict.failed_closed,
+        # What the client would be told, where a group blocks.
+        "client_message": refusal_message(settings, verdict) if verdict.action == "block" and not verdict.failed_closed else "",
         "reason": verdict.reason or "",
         "latency_ms": verdict.latency_ms,
         "detail": verdict.detail,

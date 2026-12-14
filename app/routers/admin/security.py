@@ -18,6 +18,7 @@ from app.core.config import (
     GUARDRAILS_ACCOUNT_SCOPES,
     GUARDRAILS_BLOCK_MESSAGE_MAX,
     GUARDRAILS_CATEGORY_DESCRIPTION_MAX,
+    GUARDRAILS_CATEGORY_USER_MESSAGE_MAX,
     GUARDRAILS_CATEGORY_NAME_RE,
     GUARDRAILS_CATEGORY_RULES,
     GUARDRAILS_ENDPOINTS,
@@ -410,6 +411,8 @@ def _guardrails_from_form(form) -> dict:
     names = [str(v).strip().lower() for v in form.getlist("cat_name")]
     groups = [str(v).strip().lower() for v in form.getlist("cat_group")]
     descriptions = [str(v) for v in form.getlist("cat_description")]
+    # A form that does not carry the field (an older page) keeps what is stored.
+    told = [str(v) for v in form.getlist("cat_user_message")] if form.getlist("cat_user_message") else None
     rules = {scope: [str(v).strip().lower() for v in form.getlist(f"cat_rule:{scope}")] for scope in GUARDRAILS_SCOPES}
     categories: dict[str, dict[str, str]] = {}
     for i, name in enumerate(names):
@@ -425,7 +428,13 @@ def _guardrails_from_form(form) -> dict:
         group = groups[i] if i < len(groups) else GUARDRAILS_GROUPS[0]
         if group not in GUARDRAILS_GROUPS:
             raise bad(f"category {name!r}: the group must be one of: {', '.join(GUARDRAILS_GROUPS)}.")
-        entry = {"group": group, "description": description}
+        if told is None:
+            user_message = str((current["categories"].get(name) or {}).get("user_message") or "")
+        else:
+            user_message = " ".join(told[i].split()) if i < len(told) else ""
+        if len(user_message) > GUARDRAILS_CATEGORY_USER_MESSAGE_MAX:
+            raise bad(f"category {name!r}: what the user is told is limited to {GUARDRAILS_CATEGORY_USER_MESSAGE_MAX} characters.")
+        entry = {"group": group, "description": description, "user_message": user_message}
         for scope in GUARDRAILS_SCOPES:
             rule = rules[scope][i] if i < len(rules[scope]) else "ignore"
             if rule not in GUARDRAILS_CATEGORY_RULES:
@@ -490,7 +499,8 @@ def _guardrails_changes(before: dict, after: dict) -> list[str]:
     """What a save changed, for the audit row, from the settings before and
     after as the request path reads them: a switch with its old and new
     value, a text (a policy, the instructions, a message, a category's
-    description) by name only. A policy may itself name what is confidential."""
+    description or what it tells the user) by name only. A policy may itself
+    name what is confidential."""
     quoted = ("enabled", "model", "base_url", "vision", "thinking", "structured_output",
               "timeout_s", "max_chars", "max_tokens", "max_images",
               "apply_to", "endpoints", "exempt_users")
@@ -521,7 +531,9 @@ def _guardrails_changes(before: dict, after: dict) -> list[str]:
                      if old_cats[name][scope] != new_cats[name][scope]]
             if old_cats[name]["group"] != new_cats[name]["group"]:
                 rules.insert(0, f"group {old_cats[name]['group']} → {new_cats[name]['group']}")
-            out.append(f"category {name}: " + (", ".join(rules) or "description"))
+            rules += [label for key, label in (("description", "description"), ("user_message", "user message"))
+                      if old_cats[name].get(key) != new_cats[name].get(key)]
+            out.append(f"category {name}: " + ", ".join(rules))
     return out
 
 
