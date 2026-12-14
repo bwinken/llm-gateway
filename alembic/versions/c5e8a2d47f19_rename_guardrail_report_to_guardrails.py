@@ -1,16 +1,16 @@
-"""Rename the guardrail weekly report to dlp
+"""Rename the guardrail weekly report to guardrails
 
 Revision ID: c5e8a2d47f19
 Revises: a7d4e19c53b6
 Create Date: 2026-12-14
 
-The Qwen3Guard-Gen guardrail is gone and its weekly report now reports DLP's
-verdicts under the name ``dlp`` (app/services/weekly_reports.py). The
+The Qwen3Guard-Gen guardrail is gone and its weekly report now reports Guardrails'
+verdicts under the name ``guardrails`` (app/services/weekly_reports.py). The
 schedule an admin set for the old report (day, time, recipients, and the
 week it last mailed) is kept under the new name, so the mail keeps going out
 to the same people and no week is mailed twice. One UPDATE of at most one
 row of ``report_schedules``: instant and safe under live traffic. A site
-that already has a ``dlp`` row keeps it, and the old row is left where it
+that already has a ``guardrails`` row keeps it, and the old row is left where it
 is (no report reads it).
 """
 
@@ -34,9 +34,9 @@ def _rename(old: str, new: str) -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    _rename("guardrail", "dlp")
+    _rename("guardrail", "guardrails")
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    _rename("dlp", "guardrail")
+    _rename("guardrails", "guardrail")

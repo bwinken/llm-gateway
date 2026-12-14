@@ -20,11 +20,11 @@ is put together from what is already known:
 - what the settings ask for (``.env``, ``config.toml``),
 - what is recorded in the database (``scheduled_jobs``, the rollup's
   watermark, today's ``usage_logs``, the mail log, and ``status_probes``:
-  what the background status check last heard from Keycloak, Langfuse, DLP's
+  what the background status check last heard from Keycloak, Langfuse, Guardrails'
   judge and each Azure endpoint), which is the same on every worker,
   and
 - what the worker that renders the page has seen itself (its health check,
-  its last request to each backend, its last call to DLP's judge, its signing keys):
+  its last request to each backend, its last call to Guardrails' judge, its signing keys):
   another worker may have seen something else.
 
 The asking is ``status_probe``'s, a job one worker runs every few minutes:
@@ -59,7 +59,7 @@ from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
 from app.services import (
     billing,
     client_settings,
-    dlp,
+    guardrails,
     langfuse_reader,
     mailer,
     mcp_downstream,
@@ -552,32 +552,35 @@ def _mail_row(session: Session) -> dict[str, Any]:
     return row
 
 
-def _dlp_row(probe: dict | None = None) -> dict[str, Any]:
-    """DLP's judge model: its settings, whether the status check found its
+def _guardrails_row(probe: dict | None = None) -> dict[str, Any]:
+    """Guardrails' judge model: its settings, whether the status check found its
     server answering (a read of its model list: that it is there and serves
     the model, not that it judges) and how this worker's last call to it
     went."""
-    row = _row("dlp", "DLP (judge model)", "Security → DLP → Try a text")
-    settings = config.get_dlp_settings()
+    row = _row("guardrails", "Guardrails (judge model)", "Security → Guardrails → Try a text")
+    settings = config.get_guardrails_settings()
     if not settings.get("active"):
         return _set(row, OFF, "Off",
                     "Enabled without a base URL or a model: nothing is judged." if settings.get("enabled")
                     else "Not enabled: nothing is judged.")
-    on = [scope for scope in config.DLP_SCOPES if dlp.judges(settings, scope)]
+    on = [scope for scope in config.GUARDRAILS_SCOPES if guardrails.judges(settings, scope)]
     if not on:
-        return _set(row, OFF, "Off", "Enabled, but every scope is Off (or has no policy and no category): nothing is judged.")
+        return _set(row, OFF, "Off", "Enabled, but both groups are Off in every scope (or have no policy and no category there): nothing is judged.")
     closed = [scope for scope in on if settings[scope]["mode"] == "block" and settings[scope]["on_failure"] == "closed"]
-    mode = (f"Judging with {settings.get('model')}: "
-            + ", ".join(f"{scope} ({settings[scope]['mode']})" for scope in on) + ".")
+    # Per scope, what each group asking there is set to: "input_cloud (DLP block, Conduct monitor)".
+    mode = (f"Judging with {settings.get('model')}: " + ", ".join(
+        f"{scope} (" + ", ".join(
+            f"{config.GUARDRAILS_GROUP_TITLES[group]} {settings[group][scope]['mode']}" for group in settings[scope]["groups"]
+        ) + ")" for scope in on) + ".")
     unjudged = (
         f"While the judge does not answer, {', '.join(closed)} "
         f"{'refuses' if len(closed) == 1 else 'refuse'} its traffic (fails closed); the other scopes serve theirs unjudged."
         if closed else "Requests are served all the same, unjudged: every scope that is on fails open."
     )
     if probe and not probe["ok"]:
-        return _not_answering(row, "The DLP judge", probe, mode, unjudged)
+        return _not_answering(row, "The Guardrails judge", probe, mode, unjudged)
     checked = _answering(probe) if probe else ""
-    last = dlp.last_call()
+    last = guardrails.last_call()
     if last["s_ago"] is None:
         if probe:
             return _set(row, OK, "Answering", mode, checked, "This worker has judged nothing yet.")
@@ -629,7 +632,7 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
         "rows": _rows((
             ("langfuse", "Langfuse (traces)", lambda: _langfuse_row(probes.get(status_probe.LANGFUSE))),
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
-            ("dlp", "DLP (judge model)", lambda: _dlp_row(probes.get(status_probe.DLP_JUDGE))),
+            ("guardrails", "Guardrails (judge model)", lambda: _guardrails_row(probes.get(status_probe.GUARDRAILS_JUDGE))),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),

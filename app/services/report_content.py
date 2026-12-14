@@ -1,6 +1,6 @@
 """What the two weekly report mails say: their figures and their HTML.
 
-``usage_report`` and ``dlp_report`` each take a session and a
+``usage_report`` and ``guardrails_report`` each take a session and a
 ``Period`` (one Asia/Taipei calendar week, Monday to Sunday) and return a
 ``Rendered`` mail: subject, HTML body and the PNG charts the body shows as
 ``cid:`` images. ``weekly_reports`` schedules and sends them; the admin's
@@ -16,9 +16,9 @@ Where each figure comes from:
 * Latency (p50 / p95), time to first token and error rate: Langfuse
   (``langfuse_reader``). ``usage_logs`` holds neither a duration nor a
   failed request.
-* DLP verdicts (what the judge found in what was sent and in the answers,
+* Guardrails verdicts (what the judge found in what was sent and in the answers,
   for cloud and on-prem models), categories and the accounts behind them:
-  Langfuse too (the ``dlp_*`` scores and tags ``observability`` writes).
+  Langfuse too (the ``guardrails_*`` scores and tags ``observability`` writes).
 
 So a report needs Langfuse for everything but its token section. When a
 read fails the section says so, with the reader's error summary, and the
@@ -27,7 +27,7 @@ lines to the job's status.
 
 What counts as worth pointing out (an error rate, a slower p95, an account
 with repeated violations) is the constants below: code, like the client
-checks' thresholds, not an admin setting. The DLP mail carries counts per
+checks' thresholds, not an admin setting. The Guardrails mail carries counts per
 account and never the judged content. Everything that comes from outside
 (model names, account names, categories, error text) is escaped.
 """
@@ -62,7 +62,7 @@ PANEL_MODELS = 9             # latency panels per backend (the busiest models)
 COST_WEEKS = 8               # weeks on the cost trend, this one last
 TABLE_MODELS = 40            # table rows per backend
 
-# ── DLP report ──
+# ── Guardrails report ──
 JUDGED = ("clean", "violation")
 NOT_JUDGED = ("timeout", "error", "parse_error", "pending")
 NOT_JUDGED_ALERT = 0.05      # share of the checks the judge gave no verdict for
@@ -388,7 +388,7 @@ _TTFT = [{"measure": "timeToFirstToken", "aggregation": "p50"}, {"measure": "tim
 
 def _observations(client, start: date, end: date, measures: list[dict]) -> dict[str, dict[str, Any]]:
     """Per model over local days ``[start, end)``: requests that succeeded,
-    failed (level ERROR) or were refused or cut by DLP (WARNING), and the
+    failed (level ERROR) or were refused or cut by Guardrails (WARNING), and the
     percentiles of the ones that succeeded."""
     rows = langfuse_reader.metrics(client, {
         "view": "observations",
@@ -702,7 +702,7 @@ def render_usage(period: Period, usage: dict[str, Any], observed: dict[str, Any]
         parts.append(_heading("Error rate"))
         parts.append(_note(
             "Failed requests (connection failure or an error status from the model server) over all requests. "
-            "Requests DLP refused or cut are left out of both."
+            "Requests Guardrails refused or cut are left out of both."
         ))
         rows = []
         series = []
@@ -749,10 +749,10 @@ def render_usage(period: Period, usage: dict[str, Any], observed: dict[str, Any]
     return Rendered(subject, _page("Weekly usage report", period, parts, notes), images, problems)
 
 
-# ── DLP report: figures ──
+# ── Guardrails report: figures ──
 
 def _score_counts(client, start: date, end: date) -> Counter:
-    """``(score name, value) -> count`` of the DLP scores over local days
+    """``(score name, value) -> count`` of the Guardrails scores over local days
     ``[start, end)``."""
     rows = langfuse_reader.metrics(client, {
         "view": "scores-categorical",
@@ -765,19 +765,19 @@ def _score_counts(client, start: date, end: date) -> Counter:
     counts: Counter = Counter()
     for row in rows:
         name = str(row.get("name") or "")
-        if name in ("dlp_verdict", "dlp_action", "dlp_category"):
+        if name in ("guardrails_verdict", "guardrails_action", "guardrails_group", "guardrails_category"):
             counts[(name, str(row.get("stringValue") or ""))] += langfuse_reader.count(row)
     return counts
 
 
-def _dlp_accounts(client, start: date, end: date, max_pages: int) -> tuple[dict[str, dict], bool]:
-    """``langfuse_reader.dlp_accounts`` over local days ``[start, end)``."""
-    return langfuse_reader.dlp_accounts(
+def _guardrails_accounts(client, start: date, end: date, max_pages: int) -> tuple[dict[str, dict], bool]:
+    """``langfuse_reader.guardrails_accounts`` over local days ``[start, end)``."""
+    return langfuse_reader.guardrails_accounts(
         client, local_day_start_utc_of(start), local_day_start_utc_of(end), max_pages,
     )
 
 
-def dlp_figures(period: Period) -> dict[str, Any]:
+def guardrails_figures(period: Period) -> dict[str, Any]:
     with langfuse_reader.new_client() as client:
         days = [_score_counts(client, day, day + timedelta(days=1)) for day in period.days]
         previous = _score_counts(client, period.previous.start, period.previous.end)
@@ -785,11 +785,11 @@ def dlp_figures(period: Period) -> dict[str, Any]:
         before: dict[str, dict] = {}
         truncated, accounts_error = False, ""
         try:
-            accounts, truncated = _dlp_accounts(client, period.start, period.end, FLAGGED_MAX_PAGES)
-            before, _cut = _dlp_accounts(client, period.previous.start, period.previous.end, FLAGGED_MAX_PAGES // 2)
+            accounts, truncated = _guardrails_accounts(client, period.start, period.end, FLAGGED_MAX_PAGES)
+            before, _cut = _guardrails_accounts(client, period.previous.start, period.previous.end, FLAGGED_MAX_PAGES // 2)
         except LangfuseError as exc:
             accounts_error = str(exc)
-            logger.warning("DLP report: accounts not read | error={}", accounts_error)
+            logger.warning("Guardrails report: accounts not read | error={}", accounts_error)
     week: Counter = Counter()
     for counts in days:
         week.update(counts)
@@ -801,7 +801,7 @@ def dlp_figures(period: Period) -> dict[str, Any]:
 
 def _violation_share(entry: dict, requests: int | None) -> float | None:
     """The account's requests with a violation against all it made. A request
-    DLP refused has no usage row, so the requests served can be fewer than
+    Guardrails refused has no usage row, so the requests served can be fewer than
     the violations: the share is of whichever is larger, never above 100 %."""
     if not requests:
         return None
@@ -824,9 +824,9 @@ def account_reasons(entry: dict, requests: int | None) -> list[str]:
 
 
 def _account_requests(session: Session, period: Period, names: list[str]) -> tuple[dict[str, int], set[str]]:
-    """``username -> requests this week`` (every backend: DLP judges cloud and
+    """``username -> requests this week`` (every backend: Guardrails judges cloud and
     on-prem traffic) for the accounts that still exist, and which of them are
-    service accounts. A request DLP refused has no usage row, so it is not
+    service accounts. A request Guardrails refused has no usage row, so it is not
     among them."""
     if not names:
         return {}, set()
@@ -842,70 +842,83 @@ def _account_requests(session: Session, period: Period, names: list[str]) -> tup
     return requests, {username for _id, username, service in rows if service}
 
 
-# ── DLP report: the mail ──
+# ── Guardrails report: the mail ──
 
-def dlp_report(session: Session, period: Period) -> Rendered:
+def guardrails_report(session: Session, period: Period) -> Rendered:
     figures: dict[str, Any] | None = None
     error = ""
     if not langfuse_reader.is_configured():
         error = "Langfuse is not configured."
     else:
         try:
-            figures = dlp_figures(period)
+            figures = guardrails_figures(period)
         except LangfuseError as exc:
             error = str(exc)
-            logger.warning("DLP report: Langfuse read failed | error={}", error)
+            logger.warning("Guardrails report: Langfuse read failed | error={}", error)
     requests: dict[str, int] = {}
     service: set[str] = set()
     if figures and figures["accounts"]:
         requests, service = _account_requests(session, period, list(figures["accounts"]))
         session.commit()
-    return render_dlp(period, figures, requests, service, error)
+    return render_guardrails(period, figures, requests, service, error)
 
 
 def _scope_counts(counts: Counter, scope: str, statuses: tuple[str, ...]) -> int:
-    return sum(counts[("dlp_verdict", f"{scope}:{status}")] for status in statuses)
+    return sum(counts[("guardrails_verdict", f"{scope}:{status}")] for status in statuses)
+
+
+def _group_modes(settings: dict[str, Any], scope: str) -> str:
+    """What each group is set to in a scope now: ``DLP block · Conduct monitor``
+    (``off`` when no group asks there)."""
+    asking = (settings.get(scope) or {}).get("groups") or []
+    return " · ".join(
+        f"{config.GUARDRAILS_GROUP_TITLES[group]} {settings[group][scope]['mode']}" for group in asking
+    ) or "off"
 
 
 def _policy_line(settings: dict[str, Any]) -> tuple[str, list[str]]:
-    """What DLP is set to now, as one line of HTML, and the scopes that judge."""
-    on = [scope for scope in config.DLP_SCOPES if (settings.get(scope) or {}).get("mode") in ("monitor", "block")]
+    """What Guardrails is set to now, as HTML (a line per group), and the scopes that judge."""
+    on = [scope for scope in config.GUARDRAILS_SCOPES if (settings.get(scope) or {}).get("mode") in ("monitor", "block")]
     if not settings.get("active") or not on:
-        return "DLP as configured now: <b>off</b>. Nothing is judged.", []
-    modes = []
-    for scope in config.DLP_SCOPES:
-        info = settings.get(scope) or {}
-        mode = str(info.get("mode") or "off")
-        closed = mode == "block" and info.get("on_failure") == "closed"
-        modes.append(f"{_esc(SCOPE_LABELS[scope])} <b>{_esc(mode)}</b>{' (fails closed)' if closed else ''}")
+        return "Guardrails as configured now: <b>off</b>. Nothing is judged.", []
+    lines = []
+    for group in config.GUARDRAILS_GROUPS:
+        modes = []
+        for scope in on:
+            if group not in settings[scope]["groups"]:
+                continue
+            info = settings[group][scope]
+            closed = info["mode"] == "block" and info["on_failure"] == "closed"
+            modes.append(f"{_esc(SCOPE_LABELS[scope].lower())} <b>{_esc(info['mode'])}</b>{' (fails closed)' if closed else ''}")
+        lines.append(f"<b>{config.GUARDRAILS_GROUP_TITLES[group]}</b>: " + (", ".join(modes) if modes else "<b>off</b>") + ".")
     return (
-        f"DLP as configured now: <b>on</b>, judged by <b>{_esc(settings.get('model') or 'the judge model')}</b>. "
-        + ", ".join(modes) + "."
+        f"Guardrails as configured now: <b>on</b>, judged by <b>{_esc(settings.get('model') or 'the judge model')}</b>, "
+        "both groups in one call.<br>" + "<br>".join(lines)
     ), on
 
 
-def render_dlp(
+def render_guardrails(
     period: Period, figures: dict[str, Any] | None, requests: dict[str, int], service: set[str], error: str = "",
 ) -> Rendered:
     images: dict[str, bytes] = {}
     problems: list[str] = [f"langfuse: {error}"] if error else []
     parts: list[str] = []
-    subject = f"[{APP_TITLE}] DLP weekly report, {period.label}"
-    settings = config.get_dlp_settings()
+    subject = f"[{APP_TITLE}] Guardrails weekly report, {period.label}"
+    settings = config.get_guardrails_settings()
     policy, judging = _policy_line(settings)
     parts.append(f'<p style="font-size:13px;color:{_INK2};margin:10px 0 0">{policy}</p>')
     if figures is None:
-        parts.append(_unavailable("The DLP verdicts", error or "no data"))
-        return Rendered(subject, _page("DLP weekly report", period, parts, []), images, problems)
+        parts.append(_unavailable("The Guardrails verdicts", error or "no data"))
+        return Rendered(subject, _page("Guardrails weekly report", period, parts, []), images, problems)
 
     week, before = figures["week"], figures["previous"]
 
     def total(counts: Counter, statuses: tuple[str, ...]) -> int:
-        return sum(_scope_counts(counts, scope, statuses) for scope in config.DLP_SCOPES)
+        return sum(_scope_counts(counts, scope, statuses) for scope in config.GUARDRAILS_SCOPES)
 
     judged, missed = total(week, JUDGED), total(week, NOT_JUDGED)
     violations, violations_before = total(week, ("violation",)), total(before, ("violation",))
-    blocked, flagged = week[("dlp_action", "block")], week[("dlp_action", "flag")]
+    blocked, flagged = week[("guardrails_action", "block")], week[("guardrails_action", "flag")]
     checks = judged + missed
 
     accounts = figures["accounts"] or {}
@@ -913,16 +926,16 @@ def render_dlp(
     pointed = {name: account_reasons(entry, requests.get(name)) for name, entry in accounts.items()}
     pointed = {name: reasons for name, reasons in pointed.items() if reasons}
 
-    categories = {value: number for (name, value), number in week.items() if name == "dlp_category" and number}
-    categories_before = {value: number for (name, value), number in before.items() if name == "dlp_category"}
+    categories = {value: number for (name, value), number in week.items() if name == "guardrails_category" and number}
+    categories_before = {value: number for (name, value), number in before.items() if name == "guardrails_category"}
 
     alerts: list[str] = []
     if not judging:
-        alerts.append("DLP is <b>off</b> now: nothing is being judged.")
+        alerts.append("Guardrails is <b>off</b> now: nothing is being judged.")
     if judging and not checks:
         alerts.append(
-            "No verdict was recorded this week although DLP is on: check the judge "
-            "(Admin &rarr; Security &rarr; DLP &rarr; Try a text) and that Langfuse is receiving data."
+            "No verdict was recorded this week although Guardrails is on: check the judge "
+            "(Admin &rarr; Security &rarr; Guardrails &rarr; Try a text) and that Langfuse is receiving data."
         )
     if checks and missed / checks >= NOT_JUDGED_ALERT:
         detail = ", ".join(
@@ -963,11 +976,11 @@ def render_dlp(
     # 1. By scope: what is sent and what is answered, cloud and on-prem.
     parts.append(_heading("By scope"))
     rows = []
-    for scope in config.DLP_SCOPES:
+    for scope in config.GUARDRAILS_SCOPES:
         asked = _scope_counts(week, scope, JUDGED + NOT_JUDGED)
         found, then = _scope_counts(week, scope, ("violation",)), _scope_counts(before, scope, ("violation",))
         unjudged, skipped = _scope_counts(week, scope, NOT_JUDGED), _scope_counts(week, scope, ("skipped",))
-        mode = str((settings.get(scope) or {}).get("mode") or "off")
+        mode = _group_modes(settings, scope)
         if not asked and not skipped and not then and mode == "off":
             continue
         rows.append([
@@ -977,7 +990,7 @@ def render_dlp(
         ])
     if rows:
         parts.append(_table(
-            [("Scope (mode now)", "left"), ("Checks", "right"), ("Violations", "right"), ("Share", "right"),
+            [("Scope (modes now)", "left"), ("Checks", "right"), ("Violations", "right"), ("Share", "right"),
              ("No verdict", "right"), ("Skipped", "right"), ("Last week", "right"), ("Change", "right")],
             rows,
         ))
@@ -992,7 +1005,7 @@ def render_dlp(
     if violations:
         def per_day(direction: str) -> list[float]:
             return [
-                float(sum(_scope_counts(day, scope, ("violation",)) for scope in config.DLP_SCOPES if scope.startswith(direction)))
+                float(sum(_scope_counts(day, scope, ("violation",)) for scope in config.GUARDRAILS_SCOPES if scope.startswith(direction)))
                 for day in figures["days"]
             ]
 
@@ -1004,36 +1017,73 @@ def render_dlp(
             images, problems, "violations_by_day", "Violations per day, in what was sent and in the answer",
             lambda: report_charts.stacked_columns(list(WEEKDAYS), series),
         ))
-    actions = [(value, week[("dlp_action", value)]) for value in ("pass", "flag", "block")]
+    actions = [(value, week[("guardrails_action", value)]) for value in ("pass", "flag", "block")]
     if any(number for _value, number in actions):
         parts.append(_note(
-            "What happened to the requests DLP looked at: "
+            "What happened to the requests Guardrails looked at: "
             + ", ".join(f"<b>{_int(number)}</b> {value}" for value, number in actions)
             + ". <i>block</i> is a request refused, an answer withheld or a stream cut (a scope that fails closed "
             "counts its unjudged requests here too); <i>flag</i> was served and recorded: the scope is on "
             "<i>monitor</i>, the category's rule is <i>flag</i>, or the stream had already been delivered."
         ))
 
-    # 2. Categories.
+    # 2. By group: the data (DLP) and the behaviour (Conduct), each set on its own.
+    def group_count(counts: Counter, group: str, *decided: str) -> int:
+        return sum(counts[("guardrails_group", f"{group}:{value}")] for value in decided)
+
+    rows = []
+    for group in config.GUARDRAILS_GROUPS:
+        looked = group_count(week, group, "pass", "flag", "block")
+        found, then = group_count(week, group, "flag", "block"), group_count(before, group, "flag", "block")
+        if not looked and not then:
+            continue
+        rows.append([
+            f"<b>{config.GUARDRAILS_GROUP_TITLES[group]}</b>", _int(looked),
+            (_swatch(report_charts.CRITICAL) if found else "") + f"<b>{_int(found)}</b>", _pct(_share(found, looked)),
+            _int(group_count(week, group, "block")), _int(group_count(week, group, "flag")),
+            _int(then), _delta(found, then, worse="up"),
+        ])
+    if rows:
+        parts.append(_heading("By group"))
+        parts.append(_table(
+            [("Group", "left"), ("Requests", "right"), ("With a violation", "right"), ("Share", "right"),
+             ("Refused or cut", "right"), ("Flagged only", "right"), ("Last week", "right"), ("Change", "right")],
+            rows,
+        ))
+        parts.append(_note(
+            "<i>DLP</i> is about the data (what the content holds, where it would go), <i>Conduct</i> about the "
+            "behaviour (what is asked for, what an answer or a tool call would do). One judge call serves both, and "
+            "each group decides by its own modes and categories, so a request can be counted under both. "
+            "<i>Requests</i> is the requests in which the group asked the judge something."
+        ))
+
+    # 3. Categories.
+    known = settings.get("categories") or {}
+
+    def category_label(name: str) -> str:
+        group = (known.get(name) or {}).get("group")
+        title = config.GUARDRAILS_GROUP_TITLES.get(group)
+        return _esc(name) + (f' <span style="color:{_MUTED}">({title})</span>' if title else "")
+
     parts.append(_heading("Categories"))
     if categories:
         most = max(categories.values())
         parts.append(_table(
             [("Category", "left"), ("Requests", "right"), ("", "left"), ("Last week", "right"), ("Change", "right")],
             [
-                [_esc(name), _int(number), _bar(number / most, report_charts.BLUE), _int(categories_before.get(name, 0)),
+                [category_label(name), _int(number), _bar(number / most, report_charts.BLUE), _int(categories_before.get(name, 0)),
                  _delta(number, categories_before.get(name, 0), worse="up")]
                 for name, number in sorted(categories.items(), key=lambda kv: (-kv[1], kv[0]))
             ],
         ))
         parts.append(_note(
-            "The categories are the ones written on the DLP card. A verdict can name more than one, so these add "
-            "up to more than the requests with a violation."
+            "The categories are the ones written on the Guardrails card, each with the group it belongs to now. A verdict "
+            "can name more than one, so these add up to more than the requests with a violation."
         ))
     else:
         parts.append(f'<p style="font-size:13px;color:{_INK2}">No category was reported this week.</p>')
 
-    # 3. Accounts.
+    # 4. Accounts.
     parts.append(_heading("Accounts"))
     if figures["accounts_error"]:
         parts.append(_unavailable("The accounts behind the verdicts", figures["accounts_error"]))
@@ -1058,6 +1108,7 @@ def render_dlp(
             return [
                 label, f"<b>{_int(entry['violations'])}</b>", _int(entry["input"]), _int(entry["output"]),
                 _int(entry["cloud"]), _int(entry["blocked"]),
+                *(_int((entry.get("groups") or {}).get(group, 0)) for group in config.GUARDRAILS_GROUPS),
                 _int(asked) if asked is not None else "–",
                 _pct(_violation_share(entry, asked)) if asked else "–",
                 _int(then) if then else f'<span style="color:{_MUTED}">–</span>', top,
@@ -1065,7 +1116,9 @@ def render_dlp(
 
         columns = [
             ("Account", "left"), ("Violations", "right"), ("Sent", "right"), ("Answer", "right"), ("Cloud", "right"),
-            ("Refused", "right"), ("Requests", "right"), ("Share", "right"), ("Last week", "right"),
+            ("Refused", "right"),
+            *((config.GUARDRAILS_GROUP_TITLES[group], "right") for group in config.GUARDRAILS_GROUPS),
+            ("Requests", "right"), ("Share", "right"), ("Last week", "right"),
             ("Top categories", "left"),
         ]
         ranked = sorted(accounts, key=lambda n: (-accounts[n]["violations"], -accounts[n]["blocked"], n))
@@ -1082,7 +1135,8 @@ def render_dlp(
         parts.append(_note(
             "<i>Violations</i> is the account's requests in which the judge found one: in what it <i>sent</i>, in "
             "the <i>answer</i>, or both. <i>Cloud</i> is how many of them were going to or coming from Azure / AWS, "
-            "<i>Refused</i> how many were refused or cut. <i>Requests</i> is everything the account was served this "
+            "<i>Refused</i> how many were refused or cut, <i>DLP</i> and <i>Conduct</i> how many each group flagged "
+            "or blocked. <i>Requests</i> is everything the account was served this "
             "week (a refused request is not among them), <i>Share</i> the violations against that, <i>Last week</i> "
             "its violations the week before."
         ))
@@ -1100,7 +1154,7 @@ def render_dlp(
         link = f'<a href="{_esc(where)}">Langfuse</a>' if where.startswith(("http://", "https://")) else "Langfuse"
         parts.append(_note(
             f"To see what was sent or answered: in {link}, filter Tracing by the user and the tag "
-            "<code>dlp_input:violation</code> or <code>dlp_output:violation</code> "
+            "<code>guardrails_input:violation</code> or <code>guardrails_output:violation</code> "
             "(the content is there only when LANGFUSE_CAPTURE_IO is on)."
         ))
 
@@ -1113,4 +1167,4 @@ def render_dlp(
     sampling = _sampling_note()
     if sampling:
         notes.append(_esc(sampling))
-    return Rendered(subject, _page("DLP weekly report", period, parts, notes), images, problems)
+    return Rendered(subject, _page("Guardrails weekly report", period, parts, notes), images, problems)

@@ -370,13 +370,35 @@ OVERFLOW_OFF: dict[str, Any] = {
 }
 
 
-def dlp_settings(**raw: Any) -> dict[str, Any]:
-    """The ``[dlp]`` settings as ``config.get_dlp_settings`` builds them from
-    a raw section (``dlp_settings()`` is DLP off, whatever a local
-    config.toml says). For ``patch("app.services.dlp.get_dlp_settings")``."""
+def guardrails_settings(**raw: Any) -> dict[str, Any]:
+    """The ``[guardrails]`` settings as ``config.get_guardrails_settings`` builds them from
+    a raw section (``guardrails_settings()`` is Guardrails off, whatever a local
+    config.toml says). For ``patch("app.services.guardrails.get_guardrails_settings")``.
+
+    A test about one group writes the section as the file has it
+    (``dlp={"input_cloud": {"mode": "block"}}``). As a shorthand, ``mode`` and
+    ``on_failure`` given on a scope (``input_cloud={"mode": "block"}``) are
+    both groups' there, a ``policy`` on a scope is DLP's, and a top-level
+    ``block_message`` is both groups'."""
     from app.core import config
 
-    return config.normalize_dlp(raw)
+    raw = dict(raw)
+    message = raw.pop("block_message", None)
+    for group in config.GUARDRAILS_GROUPS:
+        if group in raw and not isinstance(raw[group], dict):
+            continue    # a malformed section, passed on as it is
+        section = dict(raw.get(group) or {})
+        if message is not None:
+            section.setdefault("block_message", message)
+        for scope in config.GUARDRAILS_SCOPES:
+            given = raw.get(scope) if isinstance(raw.get(scope), dict) else {}
+            keys = ("mode", "on_failure", "policy") if group == config.GUARDRAILS_GROUPS[0] else ("mode", "on_failure")
+            shorthand = {key: given[key] for key in keys if key in given}
+            if shorthand:
+                section[scope] = {**shorthand, **(section.get(scope) or {})}
+        if section:
+            raw[group] = section
+    return config.normalize_guardrails(raw)
 
 
 _mock_httpx_client = AsyncMock(spec=httpx.AsyncClient)
@@ -493,9 +515,9 @@ _ALL_PATCHES = [
     lambda: patch("app.core.server_state.get_azure_client", return_value=_mock_httpx_client),
     lambda: patch("app.core.server_state.get_bedrock_client", return_value=_mock_httpx_client),
     lambda: patch("app.core.auth._decode_jwt", _test_decode_jwt),
-    # DLP stays off whatever a local config.toml says; its tests patch in
-    # their own settings (tests/test_dlp.py).
-    lambda: patch("app.services.dlp.get_dlp_settings", side_effect=lambda: dlp_settings()),
+    # Guardrails stays off whatever a local config.toml says; its tests patch in
+    # their own settings (tests/test_guardrails.py).
+    lambda: patch("app.services.guardrails.get_guardrails_settings", side_effect=lambda: guardrails_settings()),
     lambda: patch("app.services.ip_allowlist.engine", _test_engine),
     lambda: patch("app.services.client_rules.engine", _test_engine),
     lambda: patch("app.services.client_mail.engine", _test_engine),
@@ -521,7 +543,7 @@ def _patch_all():
     import app.services.concurrency  # noqa: F401 — same, for the lease-store engine patch
     import app.services.usage_rollup  # noqa: F401 — same, for the rollup engine patch
     import app.services.scheduler  # noqa: F401 — same, for the job-claim engine patch
-    import app.services.dlp  # noqa: F401 — same, for the settings patch
+    import app.services.guardrails  # noqa: F401 — same, for the settings patch
     import app.services.client_rules as client_rules  # same, for the engine patch
     import app.services.client_mail  # noqa: F401 — same, for the mail job's engine patch
     import app.services.ip_allowlist as ip_allowlist  # same, for the engine / settings patches
@@ -541,8 +563,8 @@ def _patch_all():
     mcp_downstream.reset()  # what a worker keeps of each (tokens, catalogues, failures)
     mcp_gateway._exchange_pending = 0  # and how many token exchanges are under way
     auth_throttle.reset()  # so are failed-auth counts and locks
-    import app.services.dlp as dlp
-    dlp.reset()  # and which request fields each DLP judge's server took or refused
+    import app.services.guardrails as guardrails
+    guardrails.reset()  # and which request fields each Guardrails judge's server took or refused
     from app.core.deps import reset_key_use_cache
     reset_key_use_cache()  # and which users' key use was stamped recently
     from app.services.stats import reset_rank_cache

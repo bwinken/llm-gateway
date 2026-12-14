@@ -280,7 +280,7 @@ cost_usd = (uncached_input_tokens × input_price_per_1m
 |---|---|---|---|---|
 | `id` | `INTEGER` | PK, auto-increment | — | 主鍵 |
 | `scope` | `VARCHAR` | UNIQUE（與 `rule`、`window_start`） | — | 帳號層級規則為 `user:<id>`，模型層級規則為 `model:<alias>` |
-| `rule` | `VARCHAR` | UNIQUE（與 `scope`、`window_start`） | — | `cost_spike`、`off_hours`、`burst_rate`、`behavior_shift`、`empty_turn_rate`、`dlp_violations`（Qwen3Guard guardrail 移除前寫入的紀錄仍是 `guardrail_unsafe`） |
+| `rule` | `VARCHAR` | UNIQUE（與 `scope`、`window_start`） | — | `cost_spike`、`off_hours`、`burst_rate`、`behavior_shift`、`empty_turn_rate`、`guardrails_violations`（Qwen3Guard guardrail 移除前寫入的紀錄仍是 `guardrail_unsafe`） |
 | `severity` | `VARCHAR` | — | `"warning"` | `info`、`warning`、`critical` |
 | `user_id` | `INTEGER` | FK → `users.id`, INDEX, NULLABLE | `None` | `scope` 中使用者的反正規化副本，供 join 與顯示 |
 | `model` | `VARCHAR` | NULLABLE | `None` | 反正規化的模型別名 |
@@ -376,7 +376,7 @@ cost_usd = (uncached_input_tokens × input_price_per_1m
 
 ## ReportSchedule 模型
 
-對應 `report_schedules` 資料表：每份週報信什麼時候寄、寄給誰（`app/services/weekly_reports.py`）。每份報表一列（`name` = `usage` 或 `dlp`，主鍵；migration `c5e8a2d47f19` 把原本的 `guardrail` 那一列改名），由管理面板的 *Weekly reports* 卡片寫入；沒有列的報表就是關閉的。欄位：`enabled`、`weekday`（0 = 星期一）與 `send_time`（`HH:MM`），兩者都是 Asia/Taipei；`recipients`（以逗號分隔的公司網域信箱）；`last_period`（上一份報表所屬那一週的星期一：job 用條件式 UPDATE 把它往前推來認領一週）；`last_attempt_at`、`last_status`、`last_detail`、`updated_by`（username）、`updated_at`（naive UTC）。這張表只存「什麼時候、寄給誰」，不存報表要點出什麼。
+對應 `report_schedules` 資料表：每份週報信什麼時候寄、寄給誰（`app/services/weekly_reports.py`）。每份報表一列（`name` = `usage` 或 `guardrails`，主鍵；migration `c5e8a2d47f19` 把原本的 `guardrail` 那一列改名），由管理面板的 *Weekly reports* 卡片寫入；沒有列的報表就是關閉的。欄位：`enabled`、`weekday`（0 = 星期一）與 `send_time`（`HH:MM`），兩者都是 Asia/Taipei；`recipients`（以逗號分隔的公司網域信箱）；`last_period`（上一份報表所屬那一週的星期一：job 用條件式 UPDATE 把它往前推來認領一週）；`last_attempt_at`、`last_status`、`last_detail`、`updated_by`（username）、`updated_at`（naive UTC）。這張表只存「什麼時候、寄給誰」，不存報表要點出什麼。
 
 ## AuditLog 模型
 

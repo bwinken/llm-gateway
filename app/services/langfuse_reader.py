@@ -1,5 +1,5 @@
 """Reading back from Langfuse: the Public API, for the weekly reports and the
-anomaly scan's DLP rule.
+anomaly scan's Guardrails rule.
 
 ``observability.py`` writes one generation per request; this module is the
 only place that reads. It is used by the report job, the admin's preview and
@@ -231,15 +231,16 @@ def scores(
 _CLOUD_TAGS = frozenset({"backend:azure", "backend:bedrock"})
 
 
-def dlp_accounts(
+def guardrails_accounts(
     client: httpx.Client, start: datetime, end: datetime, max_pages: int,
 ) -> tuple[dict[str, dict], bool]:
     """Per account (the trace's user): the requests in ``[start, end)`` in
-    which DLP's judge found a violation. ``violations`` counts the requests,
+    which Guardrails' judge found a violation. ``violations`` counts the requests,
     ``input`` and ``output`` those with one in what was sent and in the answer
     (a request can be both), ``cloud`` those going to or coming from Azure /
-    AWS, ``blocked`` those refused or cut, and ``categories`` the names the
-    judge gave. ``(accounts, truncated)``. Counts and category names only:
+    AWS, ``blocked`` those refused or cut, ``groups`` those in which each
+    policy group (``dlp``, ``conduct``) flagged or blocked, and ``categories``
+    the names the judge gave. ``(accounts, truncated)``. Counts and category names only:
     whatever else a Langfuse item holds, the judged content never leaves this
     function."""
     accounts: dict[str, dict] = {}
@@ -247,7 +248,7 @@ def dlp_accounts(
     seen: set[str] = set()
     for direction in ("input", "output"):
         items, cut = scores(
-            client, name="dlp_action", trace_tags=[f"dlp_{direction}:violation"],
+            client, name="guardrails_action", trace_tags=[f"guardrails_{direction}:violation"],
             start=start, end=end, max_pages=max_pages,
         )
         truncated = truncated or cut
@@ -255,7 +256,8 @@ def dlp_accounts(
             trace = item.get("trace") if isinstance(item.get("trace"), dict) else {}
             name = str(trace.get("userId") or "(unknown)")
             entry = accounts.setdefault(name, {
-                "violations": 0, "input": 0, "output": 0, "cloud": 0, "blocked": 0, "categories": Counter(),
+                "violations": 0, "input": 0, "output": 0, "cloud": 0, "blocked": 0,
+                "groups": Counter(), "categories": Counter(),
             })
             entry[direction] += 1
             # A request with a violation both ways is in both lists: once here.
@@ -271,6 +273,8 @@ def dlp_accounts(
             if str(item.get("stringValue") or "") == "block":
                 entry["blocked"] += 1
             for tag in tags:
-                if tag.startswith("dlp_category:"):
+                if tag.startswith("guardrails_category:"):
                     entry["categories"][tag.partition(":")[2]] += 1
+                elif tag.startswith("guardrails_group:"):
+                    entry["groups"][tag.partition(":")[2]] += 1
     return accounts, truncated

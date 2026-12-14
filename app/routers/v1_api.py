@@ -70,7 +70,7 @@ from app.services.azure_proxy import (
 from app.services import (
     billing,
     client_rules,
-    dlp,
+    guardrails,
     overflow,
 )
 from app.services.bedrock_proxy import (
@@ -220,8 +220,8 @@ async def _overflow_plan(
         return None
 
 
-# The DLP kind of each endpoint peak overflow can move to the cloud.
-_DLP_KINDS = {
+# The Guardrails kind of each endpoint peak overflow can move to the cloud.
+_GUARDRAILS_KINDS = {
     "/v1/chat/completions": "chat_completions",
     "/v1/responses": "responses",
     "/v1/messages": "messages",
@@ -241,7 +241,7 @@ async def _overflow_dispatch(
     the client received anything (any error status, or the forwarder
     raising) is not the client's answer: the account asked for an on-prem
     model, so it gets one. The usage row is marked through
-    ``billing.mark_overflow``. DLP judges an overflowed request under its
+    ``billing.mark_overflow``. Guardrails judges an overflowed request under its
     cloud scopes, and a request those refuse is such a failed attempt: it
     stays on-prem.
     """
@@ -261,11 +261,11 @@ async def _overflow_dispatch(
     problem: str | None = None
     response: Response | None = None
     try:
-        # DLP's cloud scopes apply: the request leaves the company after all.
+        # Guardrails' cloud scopes apply: the request leaves the company after all.
         # A refusal is an error status like any other, so what may not go to
         # the cloud is served on-prem (and judged there by the on-prem scopes).
-        response = await dlp.guard(
-            request, user, _DLP_KINDS[endpoint], ("/azure" if backend == "azure" else "/aws") + endpoint, backend,
+        response = await guardrails.guard(
+            request, user, _GUARDRAILS_KINDS[endpoint], ("/azure" if backend == "azure" else "/aws") + endpoint, backend,
             lambda: (azure if backend == "azure" else bedrock)(request, user),
             record_refusal=False,
         )
@@ -486,7 +486,7 @@ async def list_models(user: User = Depends(get_current_user)):
     return {"object": "list", "data": models}
 
 
-_CHAT_RESPONSES = api_docs.with_dlp(
+_CHAT_RESPONSES = api_docs.with_guardrails(
     {**api_docs.upstream(api_docs.OPENAI_CHAT), **api_docs.BUSY_429},
 )
 
@@ -522,7 +522,7 @@ async def chat_completions(request: Request, user: User = Depends(limited_v1_use
     - Holds one of the account's concurrent-request slots until the response, a stream included, has
       been sent.
     - What the request sends, and the model's answer with its tool calls, are judged by the data
-      protection check (DLP) when an admin turned it on, by one policy for cloud models and another for
+      protection check (Guardrails) when an admin turned it on, by one policy for cloud models and another for
       on-prem ones. By default it is off; set to monitor it only records; set to block it answers 400,
       also in place of an answer already generated (which is billed). A stream is then, as the admin
       chose, judged as it comes and cut at the first violation (what was sent before stays sent, and
@@ -537,8 +537,8 @@ async def chat_completions(request: Request, user: User = Depends(limited_v1_use
 
     | Status | When |
     |---|---|
-    | 400 | Also when the data protection check refused the request or the answer (`X-DLP: blocked`) |
-    | 503 | The data protection check could not judge it, and an admin set that traffic to be refused then (`X-DLP: unavailable`) |
+    | 400 | Also when the content check (Guardrails) refused the request or the answer (`X-Guardrails: blocked`) |
+    | 503 | The content check (Guardrails) could not judge it, and an admin set that traffic to be refused then (`X-Guardrails: unavailable`) |
     | 429 | Also when the account's requests in flight are at their limit (`Retry-After: 5`) |
     | 502 | The backend failed or could not be reached |
     """
@@ -549,7 +549,7 @@ async def chat_completions(request: Request, user: User = Depends(limited_v1_use
         # this is a 429 unless the operator enabled cloud_budget_fallback,
         # in which case the request drops through to the vLLM path below.
         if await _cloud_budget_gate(user, "azure", alias, "/v1/chat/completions"):
-            return await dlp.guard(
+            return await guardrails.guard(
                 request, user, "chat_completions", "/azure/v1/chat/completions", "azure",
                 lambda: azure_forward_chat_completions(request, user),
             )
@@ -557,7 +557,7 @@ async def chat_completions(request: Request, user: User = Depends(limited_v1_use
     elif alias and _route_to_bedrock(alias, user):
         # Same contract as the Azure gate above, for Bedrock.
         if await _cloud_budget_gate(user, "bedrock", alias, "/v1/chat/completions"):
-            return await dlp.guard(
+            return await guardrails.guard(
                 request, user, "chat_completions", "/aws/v1/chat/completions", "bedrock",
                 lambda: bedrock_forward_chat_completions(request, user),
             )
@@ -569,8 +569,8 @@ async def chat_completions(request: Request, user: User = Depends(limited_v1_use
     )
     if overflowed is not None:
         return overflowed
-    # DLP: the on-prem scopes (a cloud-budget fallback is served on-prem).
-    response = await dlp.guard(
+    # Guardrails: the on-prem scopes (a cloud-budget fallback is served on-prem).
+    response = await guardrails.guard(
         request, user, "chat_completions", "/v1/chat/completions", "vllm",
         lambda: vllm_forward_chat_completions(request, user, allowed_types=["llm", "vlm"]),
     )
@@ -912,7 +912,7 @@ print(resp.json()["decoded_prompt"])
     )
 
 
-_RESPONSES_RESPONSES = api_docs.with_dlp({
+_RESPONSES_RESPONSES = api_docs.with_guardrails({
     **api_docs.upstream(api_docs.OPENAI_RESPONSES), **api_docs.BUSY_429,
 })
 
@@ -944,7 +944,7 @@ async def responses(request: Request, user: User = Depends(limited_v1_responses_
     - Holds one of the account's concurrent-request slots until the response, a stream included, has
       been sent.
     - What the request sends, and the model's answer with its tool calls, are judged by the data
-      protection check (DLP) when an admin turned it on, by one policy for cloud models and another for
+      protection check (Guardrails) when an admin turned it on, by one policy for cloud models and another for
       on-prem ones. By default it is off; set to monitor it only records; set to block it answers 400,
       also in place of an answer already generated (which is billed). A stream is then, as the admin
       chose, judged as it comes and cut at the first violation (what was sent before stays sent, and
@@ -959,8 +959,8 @@ async def responses(request: Request, user: User = Depends(limited_v1_responses_
 
     | Status | When |
     |---|---|
-    | 400 | Also when the data protection check refused the request or the answer (`X-DLP: blocked`) |
-    | 503 | The data protection check could not judge it, and an admin set that traffic to be refused then (`X-DLP: unavailable`) |
+    | 400 | Also when the content check (Guardrails) refused the request or the answer (`X-Guardrails: blocked`) |
+    | 503 | The content check (Guardrails) could not judge it, and an admin set that traffic to be refused then (`X-Guardrails: unavailable`) |
     | 429 | Also when the account's requests in flight are at their limit (`Retry-After: 5`) |
     | 502 | The backend failed or could not be reached |
     """
@@ -969,7 +969,7 @@ async def responses(request: Request, user: User = Depends(limited_v1_responses_
     if alias and _route_to_azure(alias, user):
         # Same cloud-cap gate as /v1/chat/completions.
         if await _cloud_budget_gate(user, "azure", alias, "/v1/responses"):
-            return await dlp.guard(
+            return await guardrails.guard(
                 request, user, "responses", "/azure/v1/responses", "azure",
                 lambda: azure_forward_responses(request, user),
             )
@@ -980,7 +980,7 @@ async def responses(request: Request, user: User = Depends(limited_v1_responses_
     )
     if overflowed is not None:
         return overflowed
-    response = await dlp.guard(
+    response = await guardrails.guard(
         request, user, "responses", "/v1/responses", "vllm",
         lambda: vllm_forward_responses(request, user, allowed_types=["llm", "vlm"], path_suffix="/responses"),
     )
@@ -989,7 +989,7 @@ async def responses(request: Request, user: User = Depends(limited_v1_responses_
     return response
 
 
-_MESSAGES_RESPONSES = api_docs.with_dlp({
+_MESSAGES_RESPONSES = api_docs.with_guardrails({
     **api_docs.upstream(api_docs.ANTHROPIC_MESSAGES),
     400: {"description": api_docs.MODEL_API_ERRORS[400]["description"] + " Also: a reminder that this client needs a "
                          "setting changed (the day's first such request, when an admin set the check to "
@@ -1026,7 +1026,7 @@ async def messages(request: Request, user: User = Depends(limited_v1_user)):
     - Holds one of the account's concurrent-request slots until the response, a stream included, has
       been sent.
     - What the request sends, and the model's answer with its tool calls, are judged by the data
-      protection check (DLP) when an admin turned it on, by one policy for cloud models and another for
+      protection check (Guardrails) when an admin turned it on, by one policy for cloud models and another for
       on-prem ones. By default it is off; set to monitor it only records; set to block it answers 400,
       also in place of an answer already generated (which is billed). A stream is then, as the admin
       chose, judged as it comes and cut at the first violation (what was sent before stays sent, and
@@ -1050,8 +1050,8 @@ async def messages(request: Request, user: User = Depends(limited_v1_user)):
     | Status | When |
     |---|---|
     | 400 | A reminder that this client needs a setting changed, on the day's first such request, when an admin set that check to remind |
-    | 400 | Also when the data protection check refused the request or the answer (`X-DLP: blocked`) |
-    | 503 | The data protection check could not judge it, and an admin set that traffic to be refused then (`X-DLP: unavailable`) |
+    | 400 | Also when the content check (Guardrails) refused the request or the answer (`X-Guardrails: blocked`) |
+    | 503 | The content check (Guardrails) could not judge it, and an admin set that traffic to be refused then (`X-Guardrails: unavailable`) |
     | 429 | Also when the account's requests in flight are at their limit (`Retry-After: 5`) |
     | 502 | The backend failed or could not be reached |
     """
@@ -1063,14 +1063,14 @@ async def messages(request: Request, user: User = Depends(limited_v1_user)):
     if alias and _route_to_azure(alias, user):
         # Same cloud-cap gate as /v1/chat/completions.
         if await _cloud_budget_gate(user, "azure", alias, "/v1/messages"):
-            return await dlp.guard(
+            return await guardrails.guard(
                 request, user, "messages", "/azure/v1/messages", "azure",
                 lambda: azure_forward_messages(request, user),
             )
         budget_fallback = "azure"
     elif alias and _route_to_bedrock(alias, user):
         if await _cloud_budget_gate(user, "bedrock", alias, "/v1/messages"):
-            return await dlp.guard(
+            return await guardrails.guard(
                 request, user, "messages", "/aws/v1/messages", "bedrock",
                 lambda: bedrock_forward_messages(request, user),
             )
@@ -1082,7 +1082,7 @@ async def messages(request: Request, user: User = Depends(limited_v1_user)):
     )
     if overflowed is not None:
         return overflowed
-    response = await dlp.guard(
+    response = await guardrails.guard(
         request, user, "messages", "/v1/messages", "vllm",
         lambda: vllm_forward_messages(request, user, allowed_types=["llm", "vlm"]),
     )
@@ -1200,7 +1200,7 @@ async def embeddings(request: Request, user: User = Depends(get_current_user)):
       instead of a 404; the header `X-Model-Fallback` says which. Vectors of two models are not
       comparable, so check that header before storing a vector.
     - Billed by the input tokens the server reports.
-    - It holds no concurrent-request slot and is not judged by the data protection check (DLP).
+    - It holds no concurrent-request slot and is not judged by the content check (Guardrails).
 
     **Errors.** Only the group's (400, 401, 403, 429, 502).
     """
@@ -1239,7 +1239,7 @@ async def rerank(request: Request, user: User = Depends(get_current_user)):
     - A name the gateway does not have, or a model that is down, is answered by another reranker
       instead of a 404; the header `X-Model-Fallback` says which. Scores of two models are not
       comparable.
-    - Billed by the input tokens the server reports. No concurrent-request slot, no data protection check (DLP).
+    - Billed by the input tokens the server reports. No concurrent-request slot, no content check (Guardrails).
 
     **Errors.** Only the group's (400, 401, 403, 429, 502).
     """
@@ -1271,7 +1271,7 @@ async def systemone(request: Request, user: User = Depends(get_current_user)):
 
     - On-prem only, and only by a model of type `systemone`.
     - Nothing is generated, so it is billed by input tokens alone.
-    - It holds no concurrent-request slot and is not judged by the data protection check (DLP).
+    - It holds no concurrent-request slot and is not judged by the content check (Guardrails).
 
     **Errors.** Only the group's (400, 401, 403, 429, 502).
     """

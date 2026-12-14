@@ -56,20 +56,20 @@ MODEL_API_ERRORS: dict[int | str, dict] = {
 BUSY_429 = {429: {"description": MODEL_API_ERRORS[429]["description"] + " Also: the account already has as many "
                                  "requests in flight as it may (`Retry-After: 5`)."}}
 
-# DLP (chat completions, responses and messages, on-prem and cloud), when an
+# Guardrails (chat completions, responses and messages, on-prem and cloud), when an
 # admin turned a scope on: it can refuse the request, or the model's answer.
-_DLP_400 = (" Also: the data protection check (DLP) refused what the request sends, or the model's answer "
-            "(header `X-DLP: blocked`), when an admin set that to block.")
-DLP_503 = {503: {"description": "The data protection check (DLP) could not judge the request or the answer, and "
+_GUARDRAILS_400 = (" Also: the content check (Guardrails) refused what the request sends, or the model's answer "
+            "(header `X-Guardrails: blocked`), when an admin set that to block.")
+GUARDRAILS_503 = {503: {"description": "The content check (Guardrails) could not judge the request or the answer, and "
                                 "an admin set that traffic to be refused when it cannot (header "
-                                "`X-DLP: unavailable`). Trying again later may work."}}
+                                "`X-Guardrails: unavailable`). Trying again later may work."}}
 
 
-def with_dlp(responses: dict) -> dict:
-    """The answers of a route DLP guards: its 400 names the refusal too, and
+def with_guardrails(responses: dict) -> dict:
+    """The answers of a route Guardrails guards: its 400 names the refusal too, and
     it can answer the 503 of a scope that fails closed."""
     base = responses.get(400) or MODEL_API_ERRORS[400]
-    return {**responses, 400: {"description": base["description"] + _DLP_400}, **DLP_503}
+    return {**responses, 400: {"description": base["description"] + _GUARDRAILS_400}, **GUARDRAILS_503}
 
 
 # The day's first request from a client that needs a setting changed (the

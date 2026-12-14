@@ -68,7 +68,7 @@ _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Read-only POSTs: probes that change nothing.
 _NOT_AUDITED: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/admin/api/test-model"),
-    ("POST", "/admin/dlp/test"),
+    ("POST", "/admin/guardrails/test"),
     ("POST", "/admin/client-settings/check"),
 })
 _AUDITED_READS = re.compile(

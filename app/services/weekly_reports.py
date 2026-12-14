@@ -2,7 +2,7 @@
 
 Two reports (``REPORTS``), each about the last full Asia/Taipei week
 (Monday to Sunday): ``usage`` (tokens by backend, latency p50 / p95 per
-model, error rate) and ``dlp`` (what DLP's judge found: verdicts per scope,
+model, error rate) and ``guardrails`` (what Guardrails' judge found: verdicts per scope,
 categories, accounts to look at). What they say is ``report_content``; this module is the engine.
 
 Each report has its own row in ``report_schedules``: on / off, a weekday and
@@ -84,14 +84,14 @@ REPORTS: dict[str, Report] = {
         ),
         build=report_content.usage_report,
     ),
-    "dlp": Report(
-        name="dlp",
-        title="DLP report",
+    "guardrails": Report(
+        name="guardrails",
+        title="Guardrails report",
         summary=(
-            "Last week's DLP verdicts (what was sent and what was answered, cloud and on-prem), the categories "
+            "Last week's Guardrails verdicts (what was sent and what was answered, cloud and on-prem), the categories "
             "found, what was refused or cut, what changed against the week before, and the accounts worth a look."
         ),
-        build=report_content.dlp_report,
+        build=report_content.guardrails_report,
     ),
 }
 

@@ -656,9 +656,9 @@ SECTIONS: tuple[Section, ...] = (
     Section(
         id="security",
         title="Security switches",
-        where="Security → IP Allowlist, DLP",
+        where="Security → IP Allowlist, Guardrails",
         href="/admin#security",
-        intro="Each can be watched before it refuses anything. The allowlist fails in the direction that keeps the service up; DLP lets the admin choose, scope by scope.",
+        intro="Each can be watched before it refuses anything. The allowlist fails in the direction that keeps the service up; Guardrails lets the admin choose, scope by scope.",
         entries=(
             Entry(
                 id="ip-allowlist-mode",
@@ -674,11 +674,11 @@ SECTIONS: tuple[Section, ...] = (
                 ),
             ),
             Entry(
-                id="dlp",
-                name="DLP: the judge and its four scopes",
-                keys=("[dlp].enabled", "[dlp].input_cloud", "[dlp].input_local", "[dlp].output_cloud", "[dlp].output_local", "[dlp.categories]"),
-                default="off · every scope Off",
-                what="A general LLM or VLM reads the newest turn of a request (text, tool results and, for a VLM, images) before it is sent, and the model's answer (text and tool calls) before the client gets it, and judges them by the policy and the categories written on the card. Input and output, cloud and on-prem, are four scopes: each has its own mode (Off, Monitor, Block), policy and rule per category.",
+                id="guardrails",
+                name="Guardrails: the judge, its two groups and four scopes",
+                keys=("[guardrails].enabled", "[guardrails.dlp.<scope>].mode", "[guardrails.conduct.<scope>].mode", "[guardrails.<group>.<scope>].policy", "[guardrails.categories]"),
+                default="off · both groups Off in every scope",
+                what="A general LLM or VLM reads the newest turn of a request (text, tool results and, for a VLM, images) before it is sent, and the model's answer (text and tool calls) before the client gets it, and judges them by the policies and the categories written on the card. Input and output, cloud and on-prem, are four scopes. In each, two groups are set separately: DLP (the data) and Conduct (the behaviour), each with its own mode (Off, Monitor, Block), policy and categories with a rule per scope.",
                 why="What may not leave the company is a different list from what may not reach an on-prem model, and what a model may tell a client to run is a third. A policy in words covers what a pattern cannot: a contract, a design, a command that sends a file out.",
                 tradeoffs=(
                     "The judge is a model: it misjudges, and under Block every judged request waits for it, once for its input and once for its answer. Monitor adds no latency and shows what Block would refuse.",
@@ -690,9 +690,25 @@ SECTIONS: tuple[Section, ...] = (
                 decided="The owner chose a general LLM / VLM as the judge, rather than patterns or a fixed guard model, for input and output and for cloud as well as on-prem traffic, with the policy and the rules edited here (2026-12-14).",
             ),
             Entry(
-                id="dlp-judge-request",
-                name="DLP: how the judge is asked (thinking, structured output)",
-                keys=("[dlp].thinking", "[dlp].structured_output", "[dlp.request_extra]"),
+                id="guardrails-groups",
+                name="Guardrails: DLP and Conduct, two groups in one judge call",
+                keys=("[guardrails.dlp]", "[guardrails.conduct]", "[guardrails.categories.<name>].group", "[guardrails.<group>].block_message"),
+                default="every category in its built-in group · both groups Off",
+                what="Two policy groups. DLP is about the data: what the content holds and where it would go (secrets, personal data, confidential material, data sent out). Conduct is about the behaviour: what is being asked for, or what an answer or a tool call would do (a jailbreak, a harmful request, a destructive command). A category belongs to one group. Each group has, in each scope, its own mode, failure handling and policy text, and its own refusal message. Where both are on in a scope, one request to the judge carries both policies; the gateway then applies each group's rules to that group's categories.",
+                why="The two are owned and tuned differently: a site may refuse confidential data on its way to a cloud model on day one and only watch how people use the service for months. Set separately, one can block while the other monitors. Asked together, a request waits for one verdict, not two, and the judge's load does not double.",
+                tradeoffs=(
+                    "One call means one wait and one failure: where either group is in Block, the request waits for the judge, and where either group fails closed, a judge that does not answer refuses the request for both.",
+                    "The judge reads both policies at once. A long policy in one group makes every check longer for the other, and a category that could belong to either should be given to one.",
+                    "A violation the judge files under no listed category cannot be told apart: it counts in full for every group that is on in that scope.",
+                    "Conduct judges what the user asks for: text a tool returned is material, not the user's request, unless the Conduct policy says otherwise. Whether tool results are read at all is the scope's own setting, shared by both groups.",
+                    "When both groups block, the client gets DLP's message. The weekly report, the Langfuse score guardrails_group and the daily finding count each group on its own.",
+                ),
+                decided="The owner asked for Guardrails to cover user behaviour beside data loss, in one judge request and set separately, and named the second group Conduct (2026-12-14).",
+            ),
+            Entry(
+                id="guardrails-judge-request",
+                name="Guardrails: how the judge is asked (thinking, structured output)",
+                keys=("[guardrails].thinking", "[guardrails].structured_output", "[guardrails.request_extra]"),
                 default="thinking off · structured output on",
                 what="Two switches on the judge's request. Thinking off: the request carries chat_template_kwargs.enable_thinking = false, so a model that can skip its thinking pass does. Structured output on: the reply's JSON schema is sent as response_format, with the scope's category names as the only ones allowed, so the judge's server produces nothing but a verdict the gateway reads.",
                 why="A verdict is a yes or no with a category. Under Block every judged request waits for it, and a stream judged as it comes waits at every tool call and at its end, so the judge's answer time is latency the user feels. A reply that is not the expected JSON is no verdict at all (parse_error), which a scope failing closed turns into a refusal.",
@@ -706,25 +722,26 @@ SECTIONS: tuple[Section, ...] = (
                 decided="The owner raised both on 2026-12-14 (thinking off by default, a structured reply); they have been the defaults since.",
             ),
             Entry(
-                id="dlp-on-failure",
-                name="DLP: when the judge gives no verdict",
-                keys=("[dlp].<scope>.on_failure",),
+                id="guardrails-on-failure",
+                name="Guardrails: when the judge gives no verdict",
+                keys=("[guardrails.dlp.<scope>].on_failure", "[guardrails.conduct.<scope>].on_failure"),
                 default="open",
-                what="Per scope, what Block does when the judge times out, errors or answers something the gateway cannot read. Fail open serves the request unjudged and records the failure; fail closed refuses it with a 503. A reply counts only when it is the verdict asked for: the gateway never takes a yes or a no from prose, and it does not ask the judge again.",
+                what="Per group and scope, what Block does when the judge times out, errors or answers something the gateway cannot read. Fail open serves the request unjudged and records the failure; fail closed refuses it with a 503. A reply counts only when it is the verdict asked for: the gateway never takes a yes or a no from prose, and it does not ask the judge again.",
                 why="For data that must not leave, an unjudged request is the leak the scope exists to stop; for everything else, a judge that is down should not take the service down with it. Which one a scope is, is the site's call.",
                 tradeoffs=(
                     "Fail closed makes the judge a dependency of that traffic: while it is down or slow, every request of the scope is refused. Status → Outside services shows it.",
+                    "The judge call is one for both groups, so a scope fails closed as soon as one group in Block there does: a group that fails open cannot let through what the other refuses.",
                     "Monitor never refuses, so it has nothing to fail closed.",
                     "A reply that cannot be read is recorded with its cause (cut at Judge max tokens, empty, not the JSON asked for), never with its text, which may repeat what was judged. Try a text on the card shows how such a reply began. Asking again would give the same reply at temperature 0 and double the wait; structured output and thinking off are what keep replies readable.",
                 ),
-                decided="The owner asked for the choice per scope (2026-12-14).",
+                decided="The owner asked for the choice per scope (2026-12-14); it has been per group since the two groups were set separately.",
             ),
             Entry(
-                id="dlp-context",
-                name="DLP: how much the judge reads (Max chars, Judge max tokens)",
-                keys=("[dlp].max_chars", "[dlp].max_tokens"),
+                id="guardrails-context",
+                name="Guardrails: how much the judge reads (Max chars, Judge max tokens)",
+                keys=("[guardrails].max_chars", "[guardrails].max_tokens"),
                 default="12000 characters · 512 tokens",
-                what="One check is one request to the judge: its system prompt (the instructions, the scope's policy, the categories and the reply format), one message holding what is judged, and the images. Max chars (500 to 200,000) is the most text that message carries: longer content keeps its first half and its last half, with a line of dots between, and the middle is not judged. Judge max tokens (64 to 8,192) is the most the judge may answer.",
+                what="One check is one request to the judge: its system prompt (the instructions, the policy and the categories of each group that is on in the scope, and the reply format), one message holding what is judged, and the images. Max chars (500 to 200,000) is the most text that message carries: longer content keeps its first half and its last half, with a line of dots between, and the middle is not judged. Judge max tokens (64 to 8,192) is the most the judge may answer.",
                 why="A check has to fit the judge model's context and come back in time, whatever a request holds: a pasted file, a tool result of a megabyte, an answer of many pages. What matters is most often at the start (what the turn asks, the top of a file) or at the end (the newest tool result, the command an answer ends with), so those are what is kept.",
                 tradeoffs=(
                     "The limit is in characters, not tokens: the gateway does not know the judge's tokenizer or its context length. As a rule of thumb a character is a third of a token for mixed text and up to one for Chinese, and an image is a thousand tokens or more. Content the judge's server refuses as too long is no verdict, which the scope's failure handling decides.",
@@ -735,9 +752,9 @@ SECTIONS: tuple[Section, ...] = (
                 ),
             ),
             Entry(
-                id="dlp-streams",
-                name="DLP: streamed answers",
-                keys=("[dlp].output_cloud.stream", "[dlp].output_cloud.stream_every", "[dlp].output_local.stream", "[dlp].output_local.stream_every"),
+                id="guardrails-streams",
+                name="Guardrails: streamed answers",
+                keys=("[guardrails].output_cloud.stream", "[guardrails].output_cloud.stream_every", "[guardrails].output_local.stream", "[guardrails].output_local.stream_every"),
                 default="live · every 40 chunks",
                 what="What an output scope under Block does with a streamed answer. Judge as it comes (live): the client gets the stream as it comes; after every N chunks the judge is shown the whole answer so far, and the first verdict that blocks cuts the stream there, with the refusal as its error event. Judge at the end (after): delivered whole and judged afterwards, never cut. Hold: the whole answer is kept back until the judge has seen it, then sent at once or refused.",
                 why="A stream that has been sent cannot be taken back. Judging it while it is written stops it at the first piece the judge objects to and keeps it streaming; each call is given everything so far, because a secret or a command is rarely inside one chunk.",
@@ -745,16 +762,16 @@ SECTIONS: tuple[Section, ...] = (
                     "Judged as it comes, what was sent before the cut stays sent: up to N chunks, plus what arrived while the judge was answering. A smaller N cuts sooner and calls the judge more often; one call runs at a time, so a slow judge is simply asked less often, each time about everything that came meanwhile.",
                     "A tool call's last event and the end of the answer wait for a verdict on everything before them, so a client never has a complete tool call the judge has not seen. That wait is the judge's answer time, once per tool call and once at the end.",
                     "Every call is given the whole answer so far (cut to Max chars, head and tail), so a long answer is read many times: the judge's load grows with the answer's length divided by N.",
-                    "An answer cut while the model is still writing is closed at once, like a stream the client abandoned: the model stops, the request is not billed, and it is recorded in Langfuse by DLP itself. One cut at its end (a tool call's last event, the end of the answer) had been generated in full and is billed as usual.",
+                    "An answer cut while the model is still writing is closed at once, like a stream the client abandoned: the model stops, the request is not billed, and it is recorded in Langfuse by Guardrails itself. One cut at its end (a tool call's last event, the end of the answer) had been generated in full and is billed as usual.",
                     "Judged at the end, a streamed answer is never refused: what the policy would block is recorded as a flag. An agent's tool call has reached the client by then.",
                     "Held, the client sees nothing until the model has finished and the judge has answered: the answer no longer streams, and a client with a short idle timeout may give up on a long one. A refused answer was still generated: its tokens are billed.",
                 ),
                 decided="The owner asked for a streamed answer to be judged every N chunks, each time with everything so far, and cut at once when the judge objects (2026-12-14). It is what Block does with a stream unless another choice is made.",
             ),
             Entry(
-                id="dlp-images",
-                name="DLP: images in a request",
-                keys=("[dlp].vision", "[dlp].max_images", "[dlp].input_cloud.parts", "[dlp].input_local.parts"),
+                id="guardrails-images",
+                name="Guardrails: images in a request",
+                keys=("[guardrails].vision", "[guardrails].max_images", "[guardrails].input_cloud.parts", "[guardrails].input_local.parts"),
                 default="images ticked on both input scopes · judge not marked as a VLM · 4 images",
                 what="The images of a request's newest turn, the user's own and those a tool returned (a screenshot, a scanned page), are shown to the judge beside the text when the judge is marked as a model that reads images and the input scope ticks Images. At most Max images are sent, the newest ones.",
                 why="A screenshot of a contract or of a terminal holding a key leaves the company as surely as its text does, and a judge that reads only text never sees it.",
@@ -806,7 +823,7 @@ SECTIONS: tuple[Section, ...] = (
                     "5 minutes behind, and the tab says when the last check was.",
                     "What is asked is a read, nothing more. Keycloak: the realm's public signing keys, the same "
                     "read the token check makes, with no client, no secret, no sign-in and nothing about a user. "
-                    "Langfuse: the project its key pair belongs to. DLP's judge: the list of models its "
+                    "Langfuse: the project its key pair belongs to. Guardrails' judge: the list of models its "
                     "server serves. Azure: each endpoint's list of models, with its key. No model is called, so "
                     "nothing is billed, and nothing is written anywhere.",
                     "Not asked: AWS Bedrock (it has no read that costs nothing and needs no further permission) "
@@ -821,7 +838,7 @@ SECTIONS: tuple[Section, ...] = (
                     "prove a deployment or its quota. The scripts and buttons each row names prove those.",
                     "The on-prem servers' lights are this worker's own health check (every 30 seconds), and a "
                     "few rows still show what the worker that drew the page saw itself (its last request to a "
-                    "backend, its last call to DLP's judge): reload to ask another worker.",
+                    "backend, its last call to Guardrails' judge): reload to ask another worker.",
                     "Needs attention gets only what is the same on every worker: a service the status check "
                     "found not answering, a job that failed or stopped running, a rollup days behind, a schema "
                     "that does not match the code, mail failing several times in a row, a setting that cannot work.",
@@ -1029,7 +1046,7 @@ SECTIONS: tuple[Section, ...] = (
                 name="Weekly reports",
                 keys=("report_schedules",),
                 default="off",
-                what="Two mails about last week: usage, and DLP (what the judge found). Each has its own day, time and recipients.",
+                what="Two mails about last week: usage, and Guardrails (what the judge found). Each has its own day, time and recipients.",
                 why="Tokens and cost come from the usage record (the bill); latency, errors and verdicts exist only in Langfuse.",
                 tradeoffs=(
                     "A report can only be turned on while Langfuse monitoring is on; a due report waits and goes out once it is back.",

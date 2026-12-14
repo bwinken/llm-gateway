@@ -12,7 +12,7 @@ touched either way.
 
 Usage:
     uv run python scripts/weekly_report.py usage                    # -> weekly-usage.html (last week)
-    uv run python scripts/weekly_report.py dlp --out /tmp/d.html
+    uv run python scripts/weekly_report.py guardrails --out /tmp/d.html
     uv run python scripts/weekly_report.py usage --week 2026-11-02  # the week containing that day
     uv run python scripts/weekly_report.py usage --send alice,bob   # mail it
 """

@@ -2,8 +2,8 @@
 the gateway depends on and whether each looks right, and the two things a
 worker remembers for it besides Keycloak's (``tests/test_keycloak_status.py``):
 how its last request to each backend went (``billing.outcomes``) and its last
-call to DLP's judge (``dlp.last_call``; its row is tested with DLP, in
-``tests/test_dlp.py::TestStatusRow``).
+call to Guardrails' judge (``guardrails.last_call``; its row is tested with Guardrails, in
+``tests/test_guardrails.py::TestStatusRow``).
 
 The tab shows what the gateway already knows. Opening it asks no downstream
 anything."""
@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import text
 
 from app.models.schema import ClientMailLog, ScheduledJob, StatusProbe, UsageLog
-from app.services import billing, dlp, system_status
+from app.services import billing, guardrails, system_status
 from app.services.scheduler import Job
 from tests.conftest import auth_header, earlier_today, make_httpx_response, web_auth_header
 
@@ -34,7 +34,7 @@ def _utcnow() -> datetime:
 def _nothing_seen_yet(monkeypatch):
     """What a worker remembers is per process: every test starts with none."""
     billing.reset_outcomes()
-    monkeypatch.setattr(dlp, "_last_call", None)
+    monkeypatch.setattr(guardrails, "_last_call", None)
     yield
     billing.reset_outcomes()
 

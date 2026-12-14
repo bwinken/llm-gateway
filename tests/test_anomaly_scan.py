@@ -24,7 +24,7 @@ from app.services.anomaly_scan import (
     detect_burst_rate,
     detect_cost_spike,
     detect_empty_turn_rate,
-    detect_dlp_violations,
+    detect_guardrails_violations,
     detect_off_hours,
     persist,
     prune_resolved,
@@ -303,19 +303,19 @@ class TestBehaviorShift:
         assert [(f["scope"], f["severity"]) for f in findings] == [(f"user:{u.id}", "info")]
 
 
-def _verdicts(violations, blocked=0, cloud=0, **categories):
+def _verdicts(violations, blocked=0, cloud=0, groups=None, **categories):
     return {"violations": violations, "input": violations, "output": 0, "cloud": cloud, "blocked": blocked,
-            "categories": Counter(categories)}
+            "groups": Counter(groups or {}), "categories": Counter(categories)}
 
 
-def _dlp(on=True):
-    from tests.conftest import dlp_settings
+def _guardrails(on=True):
+    from tests.conftest import guardrails_settings
     if not on:
-        return dlp_settings()
-    return dlp_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-llm", input_cloud={"mode": "block"})
+        return guardrails_settings()
+    return guardrails_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-llm", input_cloud={"mode": "block"})
 
 
-class TestDlpViolations:
+class TestGuardrailsViolations:
     """Verdicts live in Langfuse only: the rule reads counts per account from there."""
 
     @contextmanager
@@ -323,11 +323,11 @@ class TestDlpViolations:
         """``per_day``: one ``{account: verdicts}`` per read, today first."""
         reads = iter(per_day)
         flagged = MagicMock(side_effect=lambda *a, **k: (next(reads), cut))
-        with patch("app.services.anomaly_scan.get_dlp_settings", return_value=_dlp(active)), \
+        with patch("app.services.anomaly_scan.get_guardrails_settings", return_value=_guardrails(active)), \
              patch("app.services.langfuse_reader.monitoring", return_value={"on": monitoring, "reason": ""}), \
              patch("app.services.langfuse_reader.sample_rate", return_value=sample_rate), \
              patch("app.services.langfuse_reader.new_client", return_value=MagicMock()), \
-             patch("app.services.langfuse_reader.dlp_accounts", flagged):
+             patch("app.services.langfuse_reader.guardrails_accounts", flagged):
             yield flagged
 
     # Well into the local day, so only today is read.
@@ -339,14 +339,15 @@ class TestDlpViolations:
         refused = _seed_user(db_session, "refused")
         app = _seed_user(db_session, "batch-runner", service=True)
         with self._langfuse([{
-            "repeat": _verdicts(4, blocked=1, cloud=3, credentials=3, personal_data=1),
+            "repeat": _verdicts(4, blocked=1, cloud=3, groups={"dlp": 3, "conduct": 1, "retired": 2},
+                                credentials=3, personal_data=1),
             "once": _verdicts(1, credentials=1),             # the judge misjudges: one verdict is not a finding
             "refused": _verdicts(2, blocked=2, source_code=2),   # two requests refused or cut are
             "batch-runner": _verdicts(3, credentials=3),     # a program's account counts too
             "gone": _verdicts(9, credentials=9),             # no such account any more
             "(unknown)": _verdicts(5),
         }]) as flagged:
-            findings = detect_dlp_violations(db_session, self.MIDDAY)
+            findings = detect_guardrails_violations(db_session, self.MIDDAY)
 
         assert {(f["scope"], f["observed"]) for f in findings} == {
             (f"user:{repeat.id}", 4), (f"user:{refused.id}", 2), (f"user:{app.id}", 3),
@@ -354,19 +355,20 @@ class TestDlpViolations:
         assert once.id not in {f["user_id"] for f in findings}
         first = next(f for f in findings if f["user_id"] == repeat.id)
         assert (first["rule"], first["severity"], first["window_start"]) == (
-            "dlp_violations", "warning", local_day_start_utc())
-        assert "4 request(s) with a DLP violation" in first["detail"] and "credentials ×3" in first["detail"]
+            "guardrails_violations", "warning", local_day_start_utc())
+        assert "4 request(s) with a Guardrails violation" in first["detail"] and "credentials ×3" in first["detail"]
         assert "3 to or from a cloud model" in first["detail"] and "1 refused or cut" in first["detail"]
+        assert "; DLP 3, Conduct 1;" in first["detail"] and "retired" not in first["detail"]      # which group found them
         # One read, of today's violations up to now.
         (_client, start, end, _pages), _kw = flagged.call_args
         assert flagged.call_count == 1
         assert (start, end) == (local_day_start_utc(), self.MIDDAY)
 
-    def test_off_without_dlp_or_langfuse_and_nothing_is_read(self, db_session):
+    def test_off_without_guardrails_or_langfuse_and_nothing_is_read(self, db_session):
         _seed_user(db_session, "repeat")
         for off in ({"active": False}, {"monitoring": False}):
             with self._langfuse([{"repeat": _verdicts(9)}], **off) as flagged:
-                assert detect_dlp_violations(db_session, self.MIDDAY) == []
+                assert detect_guardrails_violations(db_session, self.MIDDAY) == []
             flagged.assert_not_called()
 
     def test_early_in_the_day_yesterday_is_read_once_more(self, db_session):
@@ -374,7 +376,7 @@ class TestDlpViolations:
         u = _seed_user(db_session, "late")
         day_start = local_day_start_utc()
         with self._langfuse([{}, {"late": _verdicts(3, credentials=3)}]) as flagged:
-            findings = detect_dlp_violations(db_session, day_start + timedelta(minutes=30))
+            findings = detect_guardrails_violations(db_session, day_start + timedelta(minutes=30))
         assert flagged.call_count == 2
         assert [(f["scope"], f["window_start"], f["window_end"]) for f in findings] == [
             (f"user:{u.id}", day_start - timedelta(days=1), day_start),
@@ -383,7 +385,7 @@ class TestDlpViolations:
     def test_the_summary_says_when_the_count_is_a_sample_or_cut(self, db_session):
         _seed_user(db_session, "repeat")
         with self._langfuse([{"repeat": _verdicts(3)}], sample_rate=0.25, cut=True):
-            (finding,) = detect_dlp_violations(db_session, self.MIDDAY)
+            (finding,) = detect_guardrails_violations(db_session, self.MIDDAY)
         assert "a sample" in finding["detail"] and "more verdicts than were read" in finding["detail"]
 
     def test_the_connection_is_released_before_langfuse_is_asked(self, db_session):
@@ -393,7 +395,7 @@ class TestDlpViolations:
         with self._langfuse([{"repeat": _verdicts(3)}]) as flagged, \
              patch.object(db_session, "rollback", side_effect=lambda: order.append("released")):
             flagged.side_effect = lambda *a, **k: (order.append("read") or {"repeat": _verdicts(3)}, False)
-            detect_dlp_violations(db_session, self.MIDDAY)
+            detect_guardrails_violations(db_session, self.MIDDAY)
         assert order == ["released", "read"]
 
     def test_langfuse_down_costs_this_rule_only(self, db_session):

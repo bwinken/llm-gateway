@@ -9,7 +9,7 @@
 | [nist-ai-rmf.md](nist-ai-rmf.md) | NIST AI RMF 1.0 的四個功能與各類別 |
 | [owasp-llm-top10.md](owasp-llm-top10.md) | OWASP Top 10 for LLM Applications（2025） |
 | [reliability.md](reliability.md) | 系統可靠度：單點故障、告警、容量、部署、備份、SLO |
-| [features.md](features.md) | 功能：計費、內容檢查（DLP）、prompt injection、內容過濾、PII、稽核文件 |
+| [features.md](features.md) | 功能：計費、內容檢查（Guardrails）、prompt injection、內容過濾、PII、稽核文件 |
 
 ## 狀態標記
 

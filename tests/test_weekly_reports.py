@@ -4,6 +4,7 @@ reports say (report_content.py, report_charts.py), their schedule and sending
 
 from __future__ import annotations
 
+import re
 import dataclasses
 import json
 from collections import Counter
@@ -153,13 +154,13 @@ class TestLangfuseReader:
     def test_scores_are_paged_and_a_cut_is_reported(self, langfuse_on):
         def handler(request):
             assert request.url.path == "/api/public/v2/scores"
-            assert request.url.params["name"] == "dlp_action"
-            assert request.url.params["traceTags"] == "dlp_input:violation"
+            assert request.url.params["name"] == "guardrails_action"
+            assert request.url.params["traceTags"] == "guardrails_input:violation"
             page = int(request.url.params["page"])
             size = 100 if page < 3 else 40
             return httpx.Response(200, json={"data": [{"stringValue": "flag"}] * size, "meta": {"totalPages": 3}})
 
-        args = dict(name="dlp_action", trace_tags=["dlp_input:violation"],
+        args = dict(name="guardrails_action", trace_tags=["guardrails_input:violation"],
                     start=local_day_start_utc_of(WEEK.start), end=local_day_start_utc_of(WEEK.end))
         with _fake_langfuse(handler), langfuse_reader.new_client() as client:
             items, cut = langfuse_reader.scores(client, max_pages=10, **args)
@@ -222,7 +223,7 @@ class TestSettings:
 
     def test_a_report_without_a_row_is_off(self, db_session, mail_on, stub_reports):
         views = weekly_reports.schedules(db_session, now=MONDAY_9)
-        assert [(v["name"], v["enabled"], v["next"]) for v in views] == [("usage", False, None), ("dlp", False, None)]
+        assert [(v["name"], v["enabled"], v["next"]) for v in views] == [("usage", False, None), ("guardrails", False, None)]
         assert weekly_reports.run_due(db_session, now=MONDAY_9) == "nothing due"
         assert mail_on == []
 
@@ -255,14 +256,14 @@ class TestSchedule:
 
     def test_each_report_keeps_its_own_time_and_recipients(self, db_session, mail_on, stub_reports, langfuse_on):
         _schedule(db_session, "usage", now=MONDAY_9 - timedelta(days=3))
-        _schedule(db_session, "dlp", now=MONDAY_9 - timedelta(days=3), weekday=2, send_time="18:30",
+        _schedule(db_session, "guardrails", now=MONDAY_9 - timedelta(days=3), weekday=2, send_time="18:30",
                   recipients=["carol@example.test"])
         assert weekly_reports.run_due(db_session, now=MONDAY_9) == "usage=sent"
         wednesday = datetime(2026, 11, 11, 10, 30)          # 18:30 Asia/Taipei
         assert weekly_reports.run_due(db_session, now=wednesday - timedelta(minutes=1)) == "nothing due"
-        assert weekly_reports.run_due(db_session, now=wednesday) == "dlp=sent"
+        assert weekly_reports.run_due(db_session, now=wednesday) == "guardrails=sent"
         assert [args[0] for args in mail_on] == [["alice@example.test", "bob@example.test"], ["carol@example.test"]]
-        assert stub_reports == [("usage", WEEK), ("dlp", WEEK)]     # both about the same last week
+        assert stub_reports == [("usage", WEEK), ("guardrails", WEEK)]     # both about the same last week
 
     def test_a_gateway_that_was_down_sends_when_it_is_back(self, db_session, mail_on, stub_reports):
         _schedule(db_session, now=MONDAY_9 - timedelta(days=3))
@@ -373,7 +374,7 @@ class TestNeedsLangfuseMonitoring:
         state = langfuse_reader.monitoring()
         assert state["on"] is False and "LANGFUSE_SECRET_KEY" in state["reason"] and "sk-lf-test" not in state["reason"]
 
-    @pytest.mark.parametrize("name", ["usage", "dlp"])
+    @pytest.mark.parametrize("name", ["usage", "guardrails"])
     def test_a_report_cannot_be_turned_on_while_it_is_off(self, db_session, mail_on, langfuse_off, name):
         with pytest.raises(ValueError, match="Langfuse is not configured"):
             _schedule(db_session, name, now=MONDAY_9 - timedelta(days=3))
@@ -404,14 +405,14 @@ class TestNeedsLangfuseMonitoring:
 
     def test_a_due_report_waits_and_goes_out_once_monitoring_is_back(self, db_session, mail_on, stub_reports, monkeypatch):
         _schedule(db_session, "usage", now=MONDAY_9 - timedelta(days=3))
-        _schedule(db_session, "dlp", now=MONDAY_9 - timedelta(days=3))
+        _schedule(db_session, "guardrails", now=MONDAY_9 - timedelta(days=3))
         monkeypatch.delenv("LANGFUSE_PUBLIC_KEY")
-        assert weekly_reports.run_due(db_session, now=MONDAY_9) == "usage=langfuse monitoring off dlp=langfuse monitoring off"
+        assert weekly_reports.run_due(db_session, now=MONDAY_9) == "usage=langfuse monitoring off guardrails=langfuse monitoring off"
         assert mail_on == [] and stub_reports == []
         assert db_session.get(ReportSchedule, "usage").last_period == WEEK.previous.start     # not claimed
         monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
-        assert weekly_reports.run_due(db_session, now=MONDAY_9 + timedelta(hours=2)) == "usage=sent dlp=sent"
-        assert stub_reports == [("usage", WEEK), ("dlp", WEEK)]
+        assert weekly_reports.run_due(db_session, now=MONDAY_9 + timedelta(hours=2)) == "usage=sent guardrails=sent"
+        assert stub_reports == [("usage", WEEK), ("guardrails", WEEK)]
 
     def test_nothing_is_sent_by_hand_either(self, client, admin_user, db_session, mail_on, stub_reports, langfuse_off):
         assert weekly_reports.send(db_session, "usage", ["alice@example.test"])[:2] == (
@@ -424,12 +425,12 @@ class TestNeedsLangfuseMonitoring:
         assert db_session.exec(select(ClientMailLog)).all() == []
 
     def test_the_admin_form_is_refused_and_the_switch_is_locked(self, client, admin_user, db_session, mail_on, langfuse_off):
-        reply = client.post("/admin/reports/dlp", headers=_admin(admin_user), data={
+        reply = client.post("/admin/reports/guardrails", headers=_admin(admin_user), data={
             "enabled": "on", "weekday": "0", "send_time": "09:00", "recipients": "alice",
         })
         assert reply.status_code == 400 and "Langfuse is not configured" in reply.json()["detail"]
-        assert db_session.get(ReportSchedule, "dlp") is None
-        saved = client.post("/admin/reports/dlp", headers=_admin(admin_user), data={
+        assert db_session.get(ReportSchedule, "guardrails") is None
+        saved = client.post("/admin/reports/guardrails", headers=_admin(admin_user), data={
             "enabled": "off", "weekday": "0", "send_time": "09:00", "recipients": "alice",
         })
         assert saved.status_code == 200 and saved.json()["enabled"] is False
@@ -571,28 +572,31 @@ class TestUsageReport:
         assert "got slower" not in report_content.render_usage(WEEK, usage, observed).html
 
 
-def _flagged(violations=0, blocked=0, cloud=0, output=0, **categories) -> dict:
+def _flagged(violations=0, blocked=0, cloud=0, output=0, groups=None, **categories) -> dict:
     return {"violations": violations, "input": violations - output, "output": output, "cloud": cloud,
-            "blocked": blocked, "categories": Counter(categories)}
+            "blocked": blocked, "groups": Counter(groups or {}), "categories": Counter(categories)}
 
 
 def _figures(week: dict, previous: dict | None = None, accounts: dict | None = None, **extra) -> dict:
-    counts = Counter({("dlp_verdict", "input_cloud:clean"): 1000, **week})
+    counts = Counter({("guardrails_verdict", "input_cloud:clean"): 1000, **week})
     return {
         "week": counts, "days": [counts] + [Counter()] * 6,
-        "previous": Counter(previous or {("dlp_verdict", "input_cloud:clean"): 1000}),
+        "previous": Counter(previous or {("guardrails_verdict", "input_cloud:clean"): 1000}),
         "accounts": accounts or {}, "accounts_before": {}, "accounts_truncated": False, "accounts_error": "", **extra,
     }
 
 
-def _dlp_on(**scopes) -> dict:
-    from tests.conftest import dlp_settings
-    return dlp_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-llm",
-                        **(scopes or {"input_cloud": {"mode": "block", "on_failure": "closed"},
-                                      "output_local": {"mode": "monitor"}}))
+def _guardrails_on(**groups) -> dict:
+    """DLP refusing what goes to the cloud and watching on-prem answers,
+    Conduct watching what goes to the cloud."""
+    from tests.conftest import guardrails_settings
+    return guardrails_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-llm", **(groups or {
+        "dlp": {"input_cloud": {"mode": "block", "on_failure": "closed"}, "output_local": {"mode": "monitor"}},
+        "conduct": {"input_cloud": {"mode": "monitor"}},
+    }))
 
 
-class TestDlpReport:
+class TestGuardrailsReport:
     def test_who_is_pointed_out(self):
         reasons = report_content.account_reasons
         assert reasons(_flagged(4), 1000) == []
@@ -612,60 +616,79 @@ class TestDlpReport:
 
     def test_alerts_scopes_and_accounts(self):
         accounts = {
-            "alice": _flagged(9, blocked=2, cloud=6, output=1, credentials=6, personal_data=3),
+            "alice": _flagged(9, blocked=2, cloud=6, output=1, groups={"dlp": 8, "conduct": 2},
+                              credentials=6, personal_data=3),
             "<i>bob</i>": _flagged(1),
             "batch": _flagged(3),
         }
         figures = _figures(
-            {("dlp_verdict", "input_cloud:violation"): 28, ("dlp_verdict", "output_local:violation"): 12,
-             ("dlp_verdict", "output_local:clean"): 40, ("dlp_verdict", "input_cloud:timeout"): 80,
-             ("dlp_verdict", "input_local:skipped"): 7,
-             ("dlp_action", "block"): 28, ("dlp_action", "flag"): 12, ("dlp_action", "pass"): 1040,
-             ("dlp_category", "credentials"): 6, ("dlp_category", "personal_data"): 3},
-            previous={("dlp_verdict", "input_cloud:clean"): 900, ("dlp_verdict", "input_cloud:violation"): 10,
-                      ("dlp_category", "personal_data"): 2},
+            {("guardrails_verdict", "input_cloud:violation"): 28, ("guardrails_verdict", "output_local:violation"): 12,
+             ("guardrails_verdict", "output_local:clean"): 40, ("guardrails_verdict", "input_cloud:timeout"): 80,
+             ("guardrails_verdict", "input_local:skipped"): 7,
+             ("guardrails_action", "block"): 28, ("guardrails_action", "flag"): 12, ("guardrails_action", "pass"): 1040,
+             ("guardrails_group", "dlp:block"): 28, ("guardrails_group", "dlp:flag"): 9, ("guardrails_group", "dlp:pass"): 963,
+             ("guardrails_group", "conduct:flag"): 5, ("guardrails_group", "conduct:pass"): 995,
+             ("guardrails_category", "credentials"): 6, ("guardrails_category", "personal_data"): 3,
+             ("guardrails_category", "jailbreak"): 5, ("guardrails_category", "retired_name"): 1},
+            previous={("guardrails_verdict", "input_cloud:clean"): 900, ("guardrails_verdict", "input_cloud:violation"): 10,
+                      ("guardrails_group", "dlp:flag"): 10, ("guardrails_group", "dlp:pass"): 900,
+                      ("guardrails_category", "personal_data"): 2},
             accounts=accounts,
         )
-        with patch.object(report_content.config, "get_dlp_settings", return_value=_dlp_on()):
-            mail = report_content.render_dlp(WEEK, figures, {"alice": 200, "batch": 10}, {"batch"})
-        assert mail.subject.startswith("[") and "DLP weekly report" in mail.subject
+        with patch.object(report_content.config, "get_guardrails_settings", return_value=_guardrails_on()):
+            mail = report_content.render_guardrails(WEEK, figures, {"alice": 200, "batch": 10}, {"batch"})
+        assert mail.subject.startswith("[") and "Guardrails weekly report" in mail.subject
         assert mail.subject.endswith("· ⚠ 4 to look at")
-        # What DLP is set to now, scope by scope.
+        # What Guardrails is set to now, group by group.
         assert "judged by <b>judge-llm</b>" in mail.html
-        assert "Sent to a cloud model <b>block</b> (fails closed)" in mail.html
-        assert "Answer of an on-prem model <b>monitor</b>" in mail.html and "Sent to an on-prem model <b>off</b>" in mail.html
+        assert ("<b>DLP</b>: sent to a cloud model <b>block</b> (fails closed), "
+                "answer of an on-prem model <b>monitor</b>.") in mail.html
+        assert "<b>Conduct</b>: sent to a cloud model <b>monitor</b>." in mail.html
         assert "gave no verdict for <b>6.9%</b>" in mail.html and "80 timeout" in mail.html
         assert "Violations rose to <b>40</b>, from 10 last week." in mail.html
-        assert "did not appear last week: <b>credentials (6)</b>" in mail.html
+        assert "did not appear last week: <b>credentials (6), jailbreak (5)</b>" in mail.html
         assert "<b>2 accounts</b> to look at: alice, batch" in mail.html
         assert "9 requests with a violation; 6 violations on the way to or from a cloud model" in mail.html
         assert "(service account)" in mail.html and "a violation in 30% of its requests" in mail.html
         assert "<i>bob</i>" not in mail.html and "&lt;i&gt;bob&lt;/i&gt;" in mail.html
         assert "(no longer an account)" in mail.html
         # One row per scope that judged something or is on; a scope that is off and silent has none.
-        assert mail.html.count("(block)</span>") == 1 and mail.html.count("(monitor)</span>") == 1
+        assert mail.html.count("(DLP block · Conduct monitor)</span>") == 1 and mail.html.count("(DLP monitor)</span>") == 1
         assert "Sent to an on-prem model <span" in mail.html            # off now, but it skipped 7 this week
         assert "Answer of a cloud model <span" not in mail.html
         assert "<b>28</b> block" in mail.html and "<b>12</b> flag" in mail.html
         assert set(mail.images) == {"violations_by_day"}
+        # Each group on its own: the requests it looked at, those it flagged or blocked, last week's.
+        by_group = mail.html[mail.html.index(">By group<"):mail.html.index(">Categories<")]
+        cells = [re.sub(r"<[^>]+>|&#9632;|&nbsp;", "", cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", by_group, flags=re.S)]
+        assert cells[:8] == ["DLP", "1,000", "37", "3.7%", "28", "9", "10", cells[7]]
+        assert cells[8:15] == ["Conduct", "1,000", "5", "0.5%", "0", "5", "0"]
+        # A category is printed with the group it belongs to now; one no longer on the card with none.
+        categories = mail.html[mail.html.index(">Categories<"):mail.html.index(">Accounts<")]
+        assert "credentials <span" in categories and "(DLP)</span>" in categories and "(Conduct)</span>" in categories
+        assert re.search(r"retired_name</td>", categories)
+        # Per account, how many of its requests each group flagged or blocked.
+        accounts_part = mail.html[mail.html.index(">Accounts<"):]
+        assert ">DLP</th>" in accounts_part and ">Conduct</th>" in accounts_part
 
     def test_a_quiet_week_says_so(self):
-        with patch.object(report_content.config, "get_dlp_settings", return_value=_dlp_on()):
-            mail = report_content.render_dlp(WEEK, _figures({}), {}, set())
+        with patch.object(report_content.config, "get_guardrails_settings", return_value=_guardrails_on()):
+            mail = report_content.render_guardrails(WEEK, _figures({}), {}, set())
         assert "Nothing stood out this week" in mail.html and "⚠" not in mail.subject
         assert "No request had a violation." in mail.html and mail.images == {}
+        assert ">By group<" not in mail.html                     # no group score this week: no empty table
 
-    def test_dlp_off_or_silent_is_an_alert(self):
-        from tests.conftest import dlp_settings
+    def test_guardrails_off_or_silent_is_an_alert(self):
+        from tests.conftest import guardrails_settings
         empty = {"week": Counter(), "days": [Counter()] * 7, "previous": Counter(), "accounts": {}, "accounts_before": {},
                  "accounts_truncated": False, "accounts_error": ""}
-        every_scope_off = dlp_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-llm")
-        for off in (dlp_settings(), every_scope_off):
-            with patch.object(report_content.config, "get_dlp_settings", return_value=off):
-                html = report_content.render_dlp(WEEK, empty, {}, set()).html
-            assert "DLP is <b>off</b> now" in html and "DLP as configured now: <b>off</b>" in html
-        with patch.object(report_content.config, "get_dlp_settings", return_value=_dlp_on()):
-            assert "No verdict was recorded this week although DLP is on" in report_content.render_dlp(WEEK, empty, {}, set()).html
+        every_scope_off = guardrails_settings(enabled=True, base_url="http://judge:8000/v1", model="judge-llm")
+        for off in (guardrails_settings(), every_scope_off):
+            with patch.object(report_content.config, "get_guardrails_settings", return_value=off):
+                html = report_content.render_guardrails(WEEK, empty, {}, set()).html
+            assert "Guardrails is <b>off</b> now" in html and "Guardrails as configured now: <b>off</b>" in html
+        with patch.object(report_content.config, "get_guardrails_settings", return_value=_guardrails_on()):
+            assert "No verdict was recorded this week although Guardrails is on" in report_content.render_guardrails(WEEK, empty, {}, set()).html
 
     def test_read_from_langfuse_with_the_accounts_usage_from_the_gateway(self, db_session, test_user, langfuse_on):
         _log(db_session, test_user.id, date(2026, 11, 3), "vllm", "test-llm", 10, 10)
@@ -679,56 +702,61 @@ class TestDlpReport:
                 assert query["view"] == "scores-categorical"
                 one_day = query["toTimestamp"] == "2026-11-02T16:00:00.000Z"
                 return httpx.Response(200, json={"data": [
-                    {"name": "dlp_verdict", "stringValue": "input_cloud:violation", "count_count": 6 if one_day else 0},
-                    {"name": "dlp_verdict", "stringValue": "input_cloud:clean", "count_count": 50},
-                    {"name": "dlp_action", "stringValue": "block", "count_count": 6 if one_day else 0},
+                    {"name": "guardrails_verdict", "stringValue": "input_cloud:violation", "count_count": 6 if one_day else 0},
+                    {"name": "guardrails_verdict", "stringValue": "input_cloud:clean", "count_count": 50},
+                    {"name": "guardrails_action", "stringValue": "block", "count_count": 6 if one_day else 0},
                     {"name": "client", "stringValue": "claude-code", "count_count": 999},
                 ]})
-            assert request.url.params["name"] == "dlp_action"
+            assert request.url.params["name"] == "guardrails_action"
             direction = request.url.params["traceTags"].partition(":")[0]
             this_week = request.url.params["fromTimestamp"] == "2026-11-01T16:00:00.000Z"
-            if direction == "dlp_input":
+            if direction == "guardrails_input":
                 items = [
                     {"traceId": f"t{n}", "stringValue": "block", "comment": judged_text,
                      "trace": {"userId": test_user.username,
-                               "tags": ["backend:azure", "dlp_input:violation", "dlp_category:credentials"]}}
+                               "tags": ["backend:azure", "guardrails_input:violation", "guardrails_group:dlp",
+                                        "guardrails_category:credentials"]}}
                     for n in range(6 if this_week else 1)
                 ]
             else:
                 # One of those requests had a violation in its answer too: the same request, counted once.
                 items = [{"traceId": "t0", "stringValue": "block",
                           "trace": {"userId": test_user.username,
-                                    "tags": ["backend:azure", "dlp_input:violation", "dlp_output:violation"]}}]
+                                    "tags": ["backend:azure", "guardrails_input:violation", "guardrails_output:violation"]}}]
             return httpx.Response(200, json={"data": items, "meta": {"totalPages": 1}})
 
-        with _fake_langfuse(handler), patch.object(report_content.config, "get_dlp_settings", return_value=_dlp_on()):
-            mail = report_content.dlp_report(db_session, WEEK)
+        with _fake_langfuse(handler), patch.object(report_content.config, "get_guardrails_settings", return_value=_guardrails_on()):
+            mail = report_content.guardrails_report(db_session, WEEK)
         assert mail.problems == []
         assert f"<b>⚠ {test_user.username}</b>" in mail.html
         assert "6 requests with a violation; 6 requests refused or cut; 6 violations on the way to or from a cloud model" in mail.html
         assert "credentials (6)" in mail.html
+        # ... and which group flagged or blocked them, from the trace's guardrails_group tags: DLP 6, Conduct 0.
+        row = mail.html[mail.html.index(f"<b>⚠ {test_user.username}</b>"):]
+        cells = [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row[:row.index("</tr>")], flags=re.S)]
+        assert cells[:6] == ["6", "6", "1", "6", "6", "6"] and cells[6] == "0", cells
         # Its requests this week are the gateway's own usage record, cloud and on-prem: 2.
         # ... and four of the six were refused before they were served, so the share is of the six.
         assert "a violation in 100% of its requests" in mail.html
         assert judged_text not in mail.html         # counts, never content
-        assert "claude-code" not in mail.html       # other scores are not DLP's
+        assert "claude-code" not in mail.html       # other scores are not Guardrails'
 
     def test_accounts_unreadable_keeps_the_rest(self, db_session, langfuse_on):
         def handler(request):
             if request.url.path.endswith("/metrics"):
                 return httpx.Response(200, json={"data": [
-                    {"name": "dlp_verdict", "stringValue": "output_local:violation", "count_count": 3},
+                    {"name": "guardrails_verdict", "stringValue": "output_local:violation", "count_count": 3},
                 ]})
             return httpx.Response(404, json={"message": "Not Found"})
 
         with _fake_langfuse(handler):
-            mail = report_content.dlp_report(db_session, WEEK)
+            mail = report_content.guardrails_report(db_session, WEEK)
         assert "The accounts behind the verdicts could not be read from Langfuse: HTTP 404: Not Found" in mail.html
         assert mail.problems == ["langfuse accounts: HTTP 404: Not Found"]
         assert "violations_by_day" in mail.images
 
     def test_without_langfuse_it_says_so(self, db_session, langfuse_off):
-        mail = report_content.dlp_report(db_session, WEEK)
+        mail = report_content.guardrails_report(db_session, WEEK)
         assert "Langfuse is not configured." in mail.html and mail.problems == ["langfuse: Langfuse is not configured."]
 
 
@@ -773,18 +801,18 @@ class TestAdmin:
         card = body.index('id="weekly-reports"')
         assert body.index('data-panel="settings"') < card < body.index("gwSideNav('adminTabs', 'adminTab'")
         assert card > body.index('data-panel="security"')
-        assert 'action="/admin/reports/usage"' in body and 'action="/admin/reports/dlp"' in body
-        assert "/admin/reports/dlp/preview" in body
+        assert 'action="/admin/reports/usage"' in body and 'action="/admin/reports/guardrails"' in body
+        assert "/admin/reports/guardrails/preview" in body
 
     def test_save_a_schedule(self, client, admin_user, db_session, mail_on):
-        reply = client.post("/admin/reports/dlp", headers=_admin(admin_user), data={
+        reply = client.post("/admin/reports/guardrails", headers=_admin(admin_user), data={
             "enabled": "on", "weekday": "2", "send_time": "18:30", "recipients": "alice, bob@example.test",
         })
         assert reply.status_code == 200, reply.text
         data = reply.json()
         assert data["enabled"] is True and data["recipients"] == ["alice@example.test", "bob@example.test"]
         assert data["next"]
-        row = db_session.get(ReportSchedule, "dlp")
+        row = db_session.get(ReportSchedule, "guardrails")
         assert (row.enabled, row.weekday, row.send_time, row.updated_by) == (True, 2, "18:30", admin_user.username)
         assert mail_on == []          # saving never sends
         assert db_session.get(ReportSchedule, "usage") is None

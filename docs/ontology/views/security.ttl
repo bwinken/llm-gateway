@@ -91,17 +91,17 @@ gw:q.security.screening a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
     rdfs:label "What does the content screening catch, and who is repeatedly flagged?"@en ,
         "內容審查抓到什麼？誰一再被標記？"@zh-TW ;
-    gw:involves gw:DlpVerdict , gw:AnomalyFinding , gw:WeeklyReport ;
+    gw:involves gw:GuardrailsVerdict , gw:AnomalyFinding , gw:WeeklyReport ;
     gw:answeredAt "GET /admin/reports/{name}/preview" , "GET /admin/api/anomalies" ;
-    gw:caution "The verdicts are DLP's and are kept in Langfuse only: the weekly DLP report counts them per scope, category and account, and the hourly scan's dlp_violations rule names an account with repeated violations in a day. Counts only, never the judged text; nothing is counted while DLP is off."@en ,
-        "判定是 DLP 的，只存在 Langfuse：每週的 DLP 報告依範圍、類別、帳號統計，每小時掃描的 dlp_violations 規則會點出一天內多次違規的帳號。只有數量，沒有被判斷的文字；DLP 關閉時沒有任何統計。"@zh-TW .
+    gw:caution "The verdicts are Guardrails' and are kept in Langfuse only: the weekly Guardrails report counts them per scope, group (DLP, Conduct), category and account, and the hourly scan's guardrails_violations rule names an account with repeated violations in a day. Counts only, never the judged text; nothing is counted while Guardrails is off."@en ,
+        "判定是 Guardrails 的，只存在 Langfuse：每週的 Guardrails 報告依範圍、分組（DLP、Conduct）、類別、帳號統計，每小時掃描的 guardrails_violations 規則會點出一天內多次違規的帳號。只有數量，沒有被判斷的文字；Guardrails 關閉時沒有任何統計。"@zh-TW .
 
-gw:q.security.dlp a owl:NamedIndividual , gw:Concern ;
+gw:q.security.guardrails a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
-    rdfs:label "What may be sent to a cloud model, what may an answer or a tool call do, and what happens when the DLP judge does not answer?"@en ,
-        "什麼可以送到雲端模型？回覆或 tool call 可以做什麼？DLP 裁判模型沒有回應時會怎樣？"@zh-TW ;
-    gw:involves gw:DlpVerdict ;
-    gw:answeredAt "POST /admin/dlp" , "POST /admin/dlp/test" ;
+    rdfs:label "What may be sent to a cloud model, what may an answer or a tool call do, and what happens when the Guardrails judge does not answer?"@en ,
+        "什麼可以送到雲端模型？回覆或 tool call 可以做什麼？Guardrails 裁判模型沒有回應時會怎樣？"@zh-TW ;
+    gw:involves gw:GuardrailsVerdict ;
+    gw:answeredAt "POST /admin/guardrails" , "POST /admin/guardrails/test" ;
     gw:caution "Four scopes (input or output, cloud or on-prem), each with its own policy, mode and fail-open or fail-closed. It ships off, and only a scope set to block refuses. Only the newest turn is judged, its images only by a judge that reads images. A streamed answer is judged as it comes and cut at the first violation; what was sent before the cut stays sent."@en ,
         "四個範圍（輸入或輸出、雲端或地端），各有自己的政策、模式與 fail-open / fail-closed。預設關閉，只有設為 block 的範圍會拒絕。只判斷最新一輪，其中的圖片只有看得懂圖片的裁判才會判斷。串流的回覆邊送邊判斷，一有違規就截斷；截斷前已送出的內容收不回來。"@zh-TW .
 

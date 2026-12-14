@@ -20,7 +20,7 @@ The same concept is asked about by several roles (a daily limit: the user wants 
 | `views/governance.ttl` · AI governance AI 治理 | which models for whom, when prompts leave the premises, what is screened and recorded |
 | `views/auditor.ttl` · Auditor 稽核 | who changed what, keys shown, exports, mail, whether the usage record holds |
 | `views/finance.ttl` · Finance 財務 | where the money goes, the caps, overflow spend, who a service account spends for |
-| `views/security.ttl` · Security 資安 | credentials and what they open, the allowlist, leavers, anomalies, DLP |
+| `views/security.ttl` · Security 資安 | credentials and what they open, the allowlist, leavers, anomalies, Guardrails |
 | `views/developer.ttl` · Developer 開發維護者 | where a concept is implemented, how a request flows, versions, jobs |
 
 ## The competency questions

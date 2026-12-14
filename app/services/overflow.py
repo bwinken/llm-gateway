@@ -32,7 +32,7 @@ request path never raises.
 
 The overflowed request is an ordinary cloud request for billing: the cloud
 model's price, on the account's daily limit, ``usage_logs.overflow`` saying
-why it went there. DLP judges it under its cloud scopes.
+why it went there. Guardrails judges it under its cloud scopes.
 """
 
 from __future__ import annotations

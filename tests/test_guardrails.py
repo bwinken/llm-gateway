@@ -1,4 +1,4 @@
-"""DLP (app/services/dlp.py): a general LLM / VLM judges what is sent to a
+"""Guardrails (app/services/guardrails.py): a general LLM / VLM judges what is sent to a
 model and what it answers. The four scopes and their policy, what the judge
 is shown and asked, failure handling (open / closed), streamed answers
 (judged as they come and cut, judged at the end, or held), images, peak
@@ -21,7 +21,7 @@ import pytest
 from tests.conftest import (
     FakeStreamResponse,
     auth_header,
-    dlp_settings,
+    guardrails_settings,
     make_httpx_response,
     web_auth_header,
 )
@@ -30,11 +30,11 @@ _ADMIN = {"sub": "admin", "scopes": ["admin"]}
 
 
 def _settings(**scopes):
-    """DLP on with a judge, the built-in categories, and the scopes given as
+    """Guardrails on with a judge, the built-in categories, and the scopes given as
     ``input_cloud={"mode": "block"}`` (the others stay off)."""
     raw = {"enabled": True, "base_url": "http://judge:8000/v1", "model": "judge-llm"}
     raw.update(scopes)
-    return dlp_settings(**raw)
+    return guardrails_settings(**raw)
 
 
 def _verdict(violation=False, categories=(), reason="") -> httpx.Response:
@@ -61,11 +61,11 @@ def _asked(judge, call=0) -> dict:
 
 
 def _on(settings, judge):
-    """DLP with ``settings`` and ``judge`` behind it, for a ``with``."""
+    """Guardrails with ``settings`` and ``judge`` behind it, for a ``with``."""
     from contextlib import ExitStack
     stack = ExitStack()
-    stack.enter_context(patch("app.services.dlp.get_dlp_settings", return_value=settings))
-    stack.enter_context(patch("app.services.dlp.get_judge_client", return_value=judge))
+    stack.enter_context(patch("app.services.guardrails.get_guardrails_settings", return_value=settings))
+    stack.enter_context(patch("app.services.guardrails.get_judge_client", return_value=judge))
     return stack
 
 
@@ -102,7 +102,7 @@ def _chat(client, text="my key is sk-your-api-key", model="test-llm", **extra):
 
 
 class _Seen:
-    """Stands in for ``set_dlp_result``: the verdicts of a request, by direction."""
+    """Stands in for ``set_guardrails_result``: the verdicts of a request, by direction."""
 
     def __init__(self):
         self.by: dict = {}
@@ -129,75 +129,247 @@ class _Seen:
 class TestSettings:
 
     def test_everything_ships_off_and_open(self):
-        s = dlp_settings()
+        s = guardrails_settings()
         assert s["enabled"] is False and s["active"] is False
         for scope in ("input_cloud", "input_local", "output_cloud", "output_local"):
-            assert s[scope]["mode"] == "off" and s[scope]["on_failure"] == "open"
+            assert s[scope]["mode"] == "off" and s[scope]["on_failure"] == "open" and s[scope]["groups"] == []
+            for group in ("dlp", "conduct"):
+                assert s[group][scope] == {"mode": "off", "on_failure": "open", "policy": ""}
+        assert s["dlp"]["block_message"] != s["conduct"]["block_message"]     # each group refuses in its own words
         assert (s["output_cloud"]["stream"], s["output_cloud"]["stream_every"]) == ("live", 40)
         assert s["input_cloud"]["parts"] == ["user_text", "tool_results", "images"] and s["max_images"] == 4
         assert "stream" not in s["input_cloud"] and "parts" not in s["output_cloud"]
         assert s["thinking"] is False and s["structured_output"] is True      # a fast judge, a reply that parses
 
     def test_active_needs_a_base_url_and_a_model(self):
-        assert dlp_settings(enabled=True)["active"] is False
-        assert dlp_settings(enabled=True, base_url="http://j/v1")["active"] is False
-        assert dlp_settings(enabled=True, base_url="http://j/v1/", model="m")["active"] is True
-        assert dlp_settings(enabled=True, base_url="http://j/v1/", model="m")["base_url"] == "http://j/v1"
+        assert guardrails_settings(enabled=True)["active"] is False
+        assert guardrails_settings(enabled=True, base_url="http://j/v1")["active"] is False
+        assert guardrails_settings(enabled=True, base_url="http://j/v1/", model="m")["active"] is True
+        assert guardrails_settings(enabled=True, base_url="http://j/v1/", model="m")["base_url"] == "http://j/v1"
 
     def test_a_typo_never_starts_refusing(self):
-        s = dlp_settings(
+        s = guardrails_settings(
             enabled="yes", base_url="http://j/v1", model="m", timeout_s="soon", max_chars=1, max_tokens="nan",
             apply_to="everyone", endpoints=["chat_completions", "embeddings"], request_extra="{}",
-            input_cloud={"mode": "refuse", "on_failure": "shut", "parts": ["user_text", "cookies"]},
-            output_local="block", categories={"Bad Name": {}, "ok_name": {"input_cloud": "explode"}},
+            input_cloud={"mode": "block", "parts": ["user_text", "cookies"]},     # a mode on a scope is not read
+            dlp={"input_cloud": {"mode": "refuse", "on_failure": "shut"}, "output_cloud": "block"},
+            conduct="block", output_local="block",
+            categories={"Bad Name": {}, "ok_name": {"input_cloud": "explode", "group": "ethics"}},
         )
         assert s["timeout_s"] == 10.0 and s["max_chars"] == 500 and s["max_tokens"] == 512
         assert s["apply_to"] == "all" and s["endpoints"] == ["chat_completions"] and s["request_extra"] == {}
-        assert s["input_cloud"] == {"mode": "off", "on_failure": "open", "policy": "", "parts": ["user_text"]}
+        assert s["input_cloud"] == {"groups": [], "mode": "off", "on_failure": "open", "parts": ["user_text"]}
         assert s["output_local"]["mode"] == "off"
+        for group in ("dlp", "conduct"):
+            assert all(s[group][scope] == {"mode": "off", "on_failure": "open", "policy": ""}
+                       for scope in ("input_cloud", "input_local", "output_cloud", "output_local"))
         assert s["categories"] == {"ok_name": {
-            "description": "", "input_cloud": "ignore", "input_local": "ignore",
+            "group": "dlp", "description": "", "input_cloud": "ignore", "input_local": "ignore",
             "output_cloud": "ignore", "output_local": "ignore"}}
 
     def test_the_built_in_categories_are_used_until_the_admin_writes_their_own(self):
-        from app.core.config import DLP_DEFAULT_CATEGORIES
-        assert dlp_settings()["categories"] == DLP_DEFAULT_CATEGORIES
-        assert dlp_settings(categories={})["categories"] == {}
+        from app.core.config import GUARDRAILS_DEFAULT_CATEGORIES
+        assert guardrails_settings()["categories"] == GUARDRAILS_DEFAULT_CATEGORIES
+        assert guardrails_settings(categories={})["categories"] == {}
         # Cloud and on-prem do not share a standard out of the box.
-        assert DLP_DEFAULT_CATEGORIES["personal_data"]["input_cloud"] == "block"
-        assert DLP_DEFAULT_CATEGORIES["personal_data"]["input_local"] == "ignore"
-        assert DLP_DEFAULT_CATEGORIES["dangerous_command"]["output_local"] == "block"
+        assert GUARDRAILS_DEFAULT_CATEGORIES["personal_data"]["input_cloud"] == "block"
+        assert GUARDRAILS_DEFAULT_CATEGORIES["personal_data"]["input_local"] == "ignore"
+        assert GUARDRAILS_DEFAULT_CATEGORIES["dangerous_command"]["output_local"] == "block"
+        # The data is DLP's, what is asked for or done is Conduct's.
+        groups = {name: info["group"] for name, info in GUARDRAILS_DEFAULT_CATEGORIES.items()}
+        assert groups == {
+            "credentials": "dlp", "personal_data": "dlp", "confidential_business": "dlp", "data_exfiltration": "dlp",
+            "dangerous_command": "conduct", "jailbreak": "conduct", "harmful_content": "conduct"}
 
     def test_the_example_config_is_the_defaults(self):
         import toml
         from app.core import config
-        section = toml.load(config._EXAMPLE_CONFIG_PATH)["dlp"]
-        assert config.normalize_dlp(section) == dlp_settings()
+        section = toml.load(config._EXAMPLE_CONFIG_PATH)["guardrails"]
+        assert config.normalize_guardrails(section) == guardrails_settings()
 
     def test_saving_writes_the_section_as_it_is_read(self):
         from app.core import config
-        values = _settings(input_cloud={"mode": "block", "on_failure": "closed", "policy": "no contracts"},
-                           output_local={"mode": "monitor", "stream": "hold"})
+        values = _settings(
+            dlp={"block_message": "Not that.",
+                 "input_cloud": {"mode": "block", "on_failure": "closed", "policy": "no contracts"}},
+            conduct={"input_cloud": {"mode": "monitor", "policy": "work only"}, "output_local": {"mode": "block"}},
+            output_local={"stream": "hold"},
+        )
         written = {}
         with patch.object(config, "_load_toml", return_value={"app": {}}), \
              patch.object(config, "_write_toml", written.update), \
              patch.object(config, "reload_config"):
             # As the admin form sends it: empty instructions are the built-in ones.
-            config.set_dlp_settings(dict(values, instructions=""))
-        assert config.normalize_dlp(written["dlp"]) == values and "app" in written
+            config.set_guardrails_settings(dict(values, instructions=""))
+        assert config.normalize_guardrails(written["guardrails"]) == values and "app" in written
+        section = written["guardrails"]
+        assert section["dlp"]["input_cloud"] == {"mode": "block", "on_failure": "closed", "policy": "no contracts"}
+        assert section["conduct"]["output_local"]["mode"] == "block" and section["dlp"]["block_message"] == "Not that."
+        # A scope's own table holds only what the groups share there: never a mode.
+        assert section["input_cloud"] == {"parts": ["user_text", "tool_results", "images"]}
+        assert section["output_local"] == {"stream": "hold", "stream_every": 40}
+        assert "block_message" not in section
 
     @pytest.mark.parametrize("over", [
-        {"input_cloud": {"mode": "nuke", "on_failure": "open"}},
-        {"output_local": {"mode": "block", "on_failure": "ajar"}},
+        {"dlp": {"input_cloud": {"mode": "nuke", "on_failure": "open"}}},
+        {"conduct": {"output_local": {"mode": "block", "on_failure": "ajar"}}},
         {"apply_to": "nobody"}, {"endpoints": ["embeddings"]},
         {"categories": {"Bad Name": {"description": ""}}},
     ])
     def test_a_bad_value_never_reaches_the_file(self, over):
         from app.core import config
-        values = dict(_settings(), **over)
+        values = _settings()
+        for key, value in over.items():
+            # A group's bad value replaces that one scope's entry.
+            values[key] = {**values[key], **value} if key in ("dlp", "conduct") else value
         with patch.object(config, "_write_toml") as write, pytest.raises(ValueError):
-            config.set_dlp_settings(values)
+            config.set_guardrails_settings(values)
         write.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The two groups: DLP and Conduct, one judge call, each set on its own
+# ---------------------------------------------------------------------------
+
+def _two_groups(**over):
+    """DLP refuses what goes to the cloud; Conduct only watches it there, and
+    refuses an answer's destructive command."""
+    raw = {
+        "dlp": {"input_cloud": {"mode": "block", "policy": "No source code of project Falcon."}},
+        "conduct": {"input_cloud": {"mode": "monitor", "policy": "The gateway is for work."},
+                    "output_cloud": {"mode": "block"}},
+    }
+    raw.update(over)
+    return _settings(**raw)
+
+
+class TestGroups:
+
+    def test_one_prompt_carries_every_group_that_asks_with_its_own_policy_and_categories(self):
+        from app.services.guardrails import GROUP_PREFACE, REPLY_FORMAT, build_prompt, listed_categories
+        s = _two_groups()
+        assert s["input_cloud"]["groups"] == ["dlp", "conduct"] and s["output_cloud"]["groups"] == ["conduct"]
+        prompt = build_prompt(s, "input_cloud")
+        assert "2 policies apply to this content" in prompt and prompt.endswith(REPLY_FORMAT)
+        dlp, conduct = prompt.index(GROUP_PREFACE["dlp"]), prompt.index(GROUP_PREFACE["conduct"])
+        assert dlp < prompt.index("No source code of project Falcon.") < prompt.index("- credentials:") < conduct
+        assert conduct < prompt.index("The gateway is for work.") < prompt.index("- jailbreak:")
+        assert list(listed_categories(s, "input_cloud", "conduct")) == ["jailbreak", "harmful_content"]
+        # Where one group asks alone, the other's policy and categories are not in the prompt.
+        out = build_prompt(s, "output_cloud")
+        assert GROUP_PREFACE["conduct"] in out and GROUP_PREFACE["dlp"] not in out and "policies apply" not in out
+        assert "- dangerous_command:" in out and "- data_exfiltration:" not in out and "- credentials:" not in out
+        assert list(listed_categories(s, "output_cloud")) == ["dangerous_command", "harmful_content"]
+
+    def test_a_group_that_is_off_is_not_asked_and_cannot_decide(self):
+        from app.services.guardrails import decide, decide_groups, reply_schema
+        s = _two_groups()
+        names = reply_schema(s, "output_cloud")["json_schema"]["schema"]["properties"]["categories"]["items"]["enum"]
+        assert names == ["dangerous_command", "harmful_content"]
+        # DLP is off for a cloud answer: its category, reported all the same, decides nothing.
+        assert decide_groups(s, "output_cloud", True, ["data_exfiltration"]) == {"conduct": "pass"}
+        assert decide(s, "output_cloud", True, ["dangerous_command"]) == "block"
+        assert s["input_local"]["groups"] == [] and s["input_local"]["mode"] == "off"
+
+    def test_each_group_decides_for_its_own_categories_by_its_own_mode(self):
+        from app.services.guardrails import decide, decide_groups
+        s = _two_groups(categories={
+            "credentials": {"group": "dlp", "input_cloud": "block"},
+            "jailbreak": {"group": "conduct", "input_cloud": "block"},
+        })
+        assert decide_groups(s, "input_cloud", False, []) == {"dlp": "pass", "conduct": "pass"}
+        assert decide_groups(s, "input_cloud", True, ["credentials"]) == {"dlp": "block", "conduct": "pass"}
+        # Conduct is on monitor there: what its rule would block is a flag, and the request is served.
+        assert decide_groups(s, "input_cloud", True, ["jailbreak"]) == {"dlp": "pass", "conduct": "flag"}
+        assert decide(s, "input_cloud", True, ["jailbreak"]) == "flag"
+        assert decide_groups(s, "input_cloud", True, ["jailbreak", "credentials"]) == {"dlp": "block", "conduct": "flag"}
+        # Under no listed category it cannot be told whose it is: it counts for both.
+        assert decide_groups(s, "input_cloud", True, []) == {"dlp": "block", "conduct": "flag"}
+
+    def test_the_scope_waits_and_fails_as_its_strictest_group_says(self):
+        s = _two_groups()
+        assert (s["input_cloud"]["mode"], s["input_cloud"]["on_failure"]) == ("block", "open")
+        assert (s["output_cloud"]["mode"], s["output_local"]["mode"]) == ("block", "off")
+        closed = _two_groups(conduct={"input_cloud": {"mode": "block", "on_failure": "closed"}})
+        assert closed["input_cloud"]["on_failure"] == "closed"
+        # A group on monitor refuses nothing, so its "closed" closes nothing.
+        watching = _two_groups(conduct={"input_cloud": {"mode": "monitor", "on_failure": "closed"}})
+        assert watching["input_cloud"]["on_failure"] == "open"
+        # A group in block with nothing to ask does not make the scope wait.
+        idle = _settings(dlp={"input_local": {"mode": "block"}}, conduct={"input_local": {"mode": "monitor"}},
+                         categories={"jailbreak": {"group": "conduct", "input_local": "flag"}})
+        assert idle["input_local"]["groups"] == ["conduct"] and idle["input_local"]["mode"] == "monitor"
+
+    def test_one_judge_call_and_the_group_that_blocks_refuses_in_its_own_words(self, client):
+        s = _two_groups(dlp={"block_message": "Data may not leave.", "input_cloud": {"mode": "block"}},
+                        conduct={"block_message": "Not what this service is for.",
+                                 "input_cloud": {"mode": "block"}},
+                        categories={"credentials": {"group": "dlp", "input_cloud": "block"},
+                                    "jailbreak": {"group": "conduct", "input_cloud": "block"}})
+        judge, seen = _judge(_verdict(True, ["jailbreak"])), _Seen()
+        with _on(s, judge), patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
+            resp = _chat(client, model="azure-gpt-4")
+        assert resp.status_code == 400 and judge.post.call_count == 1 and not down.urls
+        assert resp.json()["error"]["message"] == "Not what this service is for. (jailbreak)"
+        assert seen.by["input"]["groups"] == {"dlp": "pass", "conduct": "block"}
+        # Both block: DLP speaks, and names its own categories only.
+        with _on(s, _judge(_verdict(True, ["jailbreak", "credentials"]))), _downstream(client):
+            both = _chat(client, model="azure-gpt-4")
+        assert both.json()["error"]["message"] == "Data may not leave. (credentials)"
+
+    def test_one_group_blocks_while_the_other_only_records(self, client):
+        s = _two_groups(categories={"credentials": {"group": "dlp", "input_cloud": "block"},
+                                    "jailbreak": {"group": "conduct", "input_cloud": "block"}})
+        seen = _Seen()
+        with _on(s, _judge(_verdict(True, ["jailbreak"]))), \
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
+            served = _chat(client, model="azure-gpt-4")
+        assert served.status_code == 200 and len(down.urls) == 1          # Conduct is on monitor: recorded, served
+        verdict = seen.settled("input")
+        assert (verdict["action"], verdict["groups"]) == ("flag", {"dlp": "pass", "conduct": "flag"})
+        with _on(s, _judge(_LEAK)), _downstream(client) as down:
+            refused = _chat(client, model="azure-gpt-4")
+        assert refused.status_code == 400 and not down.urls               # DLP blocks there
+
+    def test_one_group_failing_closed_refuses_for_both(self, client):
+        dead = _judge(side_effect=httpx.ConnectError("refused"))
+        s = _two_groups(conduct={"input_cloud": {"mode": "block", "on_failure": "closed"}})
+        seen = _Seen()
+        with _on(s, dead), patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
+            resp = _chat(client, model="azure-gpt-4")
+        assert resp.status_code == 503 and resp.headers["X-Guardrails"] == "unavailable" and not down.urls
+        assert seen.by["input"]["groups"] == {"conduct": "block"}          # the group that failed closed
+        with _on(_two_groups(), dead), _downstream(client) as down:        # both fail open
+            assert _chat(client, model="azure-gpt-4").status_code == 200 and len(down.urls) == 1
+
+    def test_each_groups_decision_is_a_score_a_tag_and_metadata(self):
+        from app.services.observability import build_guardrails_scores, guardrails_groups, guardrails_metadata
+        verdicts = {
+            "input": {"scope": "input_cloud", "status": "violation", "action": "block", "categories": ["credentials"],
+                      "groups": {"dlp": "block", "conduct": "pass"}},
+            "output": {"scope": "output_cloud", "status": "violation", "action": "flag", "categories": ["jailbreak"],
+                       "groups": {"conduct": "flag"}},
+        }
+        assert guardrails_groups(verdicts) == {"dlp": "block", "conduct": "flag"}     # the stricter direction
+        scores = {(s["name"], s["value"]) for s in build_guardrails_scores(verdicts)}
+        assert {("guardrails_group", "dlp:block"), ("guardrails_group", "conduct:flag")} <= scores
+        assert ("guardrails_action", "block") in scores
+        meta = guardrails_metadata(verdicts)
+        assert (meta["guardrails_input_dlp"], meta["guardrails_input_conduct"], meta["guardrails_output_conduct"]) == (
+            "block", "pass", "flag")
+        assert guardrails_groups({"input": {"status": "skipped", "action": "pass"}}) == {}
+        assert guardrails_groups(None) == {}
+
+    def test_a_scope_that_is_off_is_tried_as_if_both_groups_were_on(self):
+        from app.services.guardrails import test_judge
+        s = _two_groups()
+        judge = _judge(_verdict(True, ["credentials"]))
+        with patch("app.services.guardrails.get_judge_client", return_value=judge):
+            out = asyncio.run(test_judge(s, "input_local", "my key is sk-your-api-key"))
+        assert out["modes"] == {"dlp": "off", "conduct": "off"}             # what they really are
+        assert out["groups"] == {"dlp": "flag", "conduct": "pass"}          # credentials is "flag" on-prem
+        assert "- credentials:" in _asked(judge)["messages"][0]["content"]
+        assert s["input_local"]["mode"] == "off"                            # the settings themselves are untouched
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +379,7 @@ class TestSettings:
 class TestPrompt:
 
     def test_a_scope_gets_its_own_policy_and_only_the_categories_it_judges(self):
-        from app.services.dlp import REPLY_FORMAT, build_prompt
+        from app.services.guardrails import REPLY_FORMAT, build_prompt
         s = _settings(input_cloud={"mode": "block", "policy": "No source code of project Falcon."},
                       output_local={"mode": "block"})
         cloud = build_prompt(s, "input_cloud")
@@ -221,13 +393,13 @@ class TestPrompt:
         assert "- dangerous_command:" in out and "- personal_data:" not in out
 
     def test_the_admins_instructions_replace_the_built_in_ones(self):
-        from app.core.config import DLP_DEFAULT_INSTRUCTIONS
-        from app.services.dlp import build_prompt
+        from app.core.config import GUARDRAILS_DEFAULT_INSTRUCTIONS
+        from app.services.guardrails import build_prompt
         prompt = build_prompt(_settings(instructions="You review for ACME."), "input_cloud")
-        assert prompt.startswith("You review for ACME.") and DLP_DEFAULT_INSTRUCTIONS not in prompt
+        assert prompt.startswith("You review for ACME.") and GUARDRAILS_DEFAULT_INSTRUCTIONS not in prompt
 
     def test_the_request_and_its_extra_fields(self):
-        from app.services.dlp import Content, build_request
+        from app.services.guardrails import Content, build_request
         s = _settings(max_tokens=900, request_extra={
             "chat_template_kwargs": {"enable_thinking": False}, "model": "other", "stream": True})
         body = build_request(s, "input_local", Content("[user]\nhello"))
@@ -238,7 +410,7 @@ class TestPrompt:
         assert "<<<CONTENT\n[user]\nhello\nCONTENT>>>" in body["messages"][1]["content"]
 
     def test_by_default_the_judge_does_not_think_and_answers_in_the_replys_schema(self):
-        from app.services.dlp import Content, build_request, listed_categories, parse_reply
+        from app.services.guardrails import Content, build_request, listed_categories, parse_reply
         s = _settings(input_cloud={"mode": "block"})
         body = build_request(s, "input_cloud", Content("[user]\nhello"))
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
@@ -258,7 +430,7 @@ class TestPrompt:
         assert items == {"type": "string"}
 
     def test_the_two_switches_and_a_field_the_admin_set_themselves(self):
-        from app.services.dlp import Content, build_request
+        from app.services.guardrails import Content, build_request
         ask = lambda **raw: build_request(_settings(**raw), "input_cloud", Content("x"))  # noqa: E731
         assert "chat_template_kwargs" not in ask(thinking=True) and "response_format" in ask(thinking=True)
         assert "response_format" not in ask(structured_output=False)
@@ -276,7 +448,7 @@ class TestPrompt:
         assert "response_format" not in without and without["chat_template_kwargs"] == {"add_generation_prompt": True}
 
     def test_a_vlm_gets_the_images_beside_the_text(self):
-        from app.services.dlp import Content, build_request
+        from app.services.guardrails import Content, build_request
         body = build_request(_settings(), "input_cloud", Content("[user]\nsee", ["data:image/png;base64,AAAA"]))
         parts = body["messages"][1]["content"]
         assert parts[0]["type"] == "text" and "attached images" in parts[0]["text"]
@@ -294,11 +466,11 @@ class TestParse:
         ('{"note": 1} {"violation": true, "categories": ["none"]}', (True, [], "")),
     ])
     def test_replies_it_reads(self, reply, expected):
-        from app.services.dlp import parse_reply
+        from app.services.guardrails import parse_reply
         assert parse_reply(reply) == expected
 
     def test_content_parts(self):
-        from app.services.dlp import parse_reply
+        from app.services.guardrails import parse_reply
         assert parse_reply([{"type": "text", "text": '{"violation": true}'}])[0] is True
 
     @pytest.mark.parametrize("reply, expected", [
@@ -309,7 +481,7 @@ class TestParse:
         ('{"violation": true, "categories": ["source_code"], "reason": "it says "secret" twice"}', (True, ["source_code"], "")),
     ])
     def test_a_reply_cut_after_its_verdict_is_still_read(self, reply, expected):
-        from app.services.dlp import parse_reply
+        from app.services.guardrails import parse_reply
         assert parse_reply(reply) == expected
 
     @pytest.mark.parametrize("reply", [
@@ -320,40 +492,40 @@ class TestParse:
         '<think>is this a violation? {"violation": true, "categories": [],',    # an unfinished thought is no verdict
     ])
     def test_a_verdict_is_never_guessed_from_a_broken_reply(self, reply):
-        from app.services.dlp import JudgeParseError, parse_reply
+        from app.services.guardrails import JudgeParseError, parse_reply
         with pytest.raises(JudgeParseError):
             parse_reply(reply)
 
     @pytest.mark.parametrize("reply", ["", "I cannot judge this.", '{"violation": "maybe"}', "{violation: true}", None, 7])
     def test_replies_it_cannot_read(self, reply):
-        from app.services.dlp import JudgeParseError, parse_reply
+        from app.services.guardrails import JudgeParseError, parse_reply
         with pytest.raises(JudgeParseError):
             parse_reply(reply)
 
     def test_the_reason_is_bounded(self):
-        from app.services.dlp import parse_reply
+        from app.services.guardrails import parse_reply
         assert len(parse_reply(json.dumps({"violation": True, "reason": "x" * 5000}))[2]) == 240
 
 
 class TestDecide:
 
     def test_no_violation_passes(self):
-        from app.services.dlp import decide
+        from app.services.guardrails import decide
         assert decide(_settings(input_cloud={"mode": "block"}), "input_cloud", False, ["credentials"]) == "pass"
 
     def test_monitor_never_blocks(self):
-        from app.services.dlp import decide
+        from app.services.guardrails import decide
         assert decide(_settings(input_cloud={"mode": "monitor"}), "input_cloud", True, ["credentials"]) == "flag"
 
     def test_the_same_finding_is_judged_by_the_scopes_own_rule(self):
-        from app.services.dlp import decide
+        from app.services.guardrails import decide
         s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "block"})
         assert decide(s, "input_cloud", True, ["personal_data"]) == "block"
         assert decide(s, "input_local", True, ["personal_data"]) == "pass"      # ignore on-prem
         assert decide(s, "input_local", True, ["credentials"]) == "flag"
 
     def test_the_strictest_rule_wins(self):
-        from app.services.dlp import decide
+        from app.services.guardrails import decide
         s = _settings(input_local={"mode": "block"}, categories={
             "aa": {"input_local": "flag"}, "bb": {"input_local": "block"}, "cc": {"input_local": "ignore"}})
         assert decide(s, "input_local", True, ["aa", "cc"]) == "flag"
@@ -361,22 +533,24 @@ class TestDecide:
         assert decide(s, "input_local", True, ["cc"]) == "pass"
 
     def test_a_violation_under_no_listed_category_counts_in_full(self):
-        from app.services.dlp import decide
+        from app.services.guardrails import decide
         assert decide(_settings(output_cloud={"mode": "block"}), "output_cloud", True, []) == "block"
         assert decide(_settings(output_cloud={"mode": "monitor"}), "output_cloud", True, ["unheard_of"]) == "flag"
 
     def test_a_scope_with_nothing_to_ask_judges_nothing(self):
-        from app.services.dlp import judges
+        from app.services.guardrails import judges
         s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "off"},
                       output_cloud={"mode": "block"}, categories={})
         assert not judges(s, "input_local")                              # off
         assert not judges(s, "input_cloud")                              # on, but no policy and no category
-        assert judges(dict(s, output_cloud={"mode": "block", "policy": "no shell"}), "output_cloud")
+        assert not judges(s, "output_cloud")
+        with_a_policy = _settings(output_cloud={"mode": "block", "policy": "no shell"}, categories={})
+        assert judges(with_a_policy, "output_cloud") and with_a_policy["output_cloud"]["groups"] == ["dlp"]
 
     def test_who_it_applies_to(self, test_user):
-        from app.services.dlp import applies
+        from app.services.guardrails import applies
         assert applies(_settings(), test_user, "messages")
-        assert not applies(dlp_settings(), test_user, "messages")
+        assert not applies(guardrails_settings(), test_user, "messages")
         assert not applies(_settings(endpoints=["messages"]), test_user, "chat_completions")
         assert not applies(_settings(exempt_users=[test_user.username]), test_user, "messages")
         assert not applies(_settings(apply_to="apps"), test_user, "messages")
@@ -392,7 +566,7 @@ _ALL = ("user_text", "tool_results", "images")
 class TestInput:
 
     def test_only_the_newest_turn(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         body = {"messages": [
             {"role": "system", "content": "SYSTEM"},
             {"role": "user", "content": "old question"},
@@ -404,7 +578,7 @@ class TestInput:
         assert content.text == "[user]\nnew question" and content.images == ["http://x/i.png"]
 
     def test_tool_results_of_an_agents_step(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         body = {"messages": [
             {"role": "user", "content": "read .env"},
             {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]},
@@ -414,14 +588,14 @@ class TestInput:
         assert extract_input(body, "chat_completions", ("user_text",), False).empty()
 
     def test_images_need_a_vlm_and_the_scopes_tick(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         body = {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "u"}}]}]}
         assert extract_input(body, "chat_completions", _ALL, vision=False).empty()
         assert extract_input(body, "chat_completions", ("user_text",), vision=True).empty()
         assert extract_input(body, "chat_completions", _ALL, vision=True).images == ["u"]
 
     def test_anthropic_blocks(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         body = {"system": "SYSTEM", "messages": [
             {"role": "user", "content": "first"},
             {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]},
@@ -438,7 +612,7 @@ class TestInput:
         assert content.images == ["data:image/jpeg;base64,QUJD"]
 
     def test_responses_items(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         assert extract_input({"input": "plain"}, "responses", _ALL, False).text == "[user]\nplain"
         body = {"input": [
             {"role": "user", "content": "old"},
@@ -451,7 +625,7 @@ class TestInput:
         assert content.text == "[tool result]\n42 rows\n\n[user]\nand now?" and content.images == ["http://x/a.png"]
 
     def test_at_most_max_images_the_newest_and_the_rest_are_counted(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         parts = [{"type": "image_url", "image_url": {"url": f"u{i}"}} for i in range(6)]
         body = {"messages": [{"role": "user", "content": parts}]}
         content = extract_input(body, "chat_completions", _ALL, True)
@@ -463,7 +637,7 @@ class TestInput:
         assert extract_input(body, "chat_completions", ("user_text",), True).images_unjudged == 6
 
     def test_an_image_a_tool_returned_is_an_image_of_the_turn(self):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         shot = {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
         chat = {"messages": [
             {"role": "user", "content": "take a screenshot"},
@@ -477,7 +651,7 @@ class TestInput:
 
     @pytest.mark.parametrize("body", [None, [], {}, {"messages": "x"}, {"messages": [None, 3]}, {"input": 5}])
     def test_a_body_it_cannot_read_gives_nothing(self, body):
-        from app.services.dlp import extract_input
+        from app.services.guardrails import extract_input
         for kind in ("chat_completions", "messages", "responses"):
             assert extract_input(body, kind, _ALL, True).empty()
 
@@ -485,14 +659,14 @@ class TestInput:
 class TestOutput:
 
     def test_chat(self):
-        from app.services.dlp import extract_output
+        from app.services.guardrails import extract_output
         data = {"choices": [{"message": {"content": "Run this", "reasoning_content": "secret thoughts", "tool_calls": [
             {"function": {"name": "Bash", "arguments": '{"command": "rm -rf /"}'}}]}}]}
         assert extract_output(data, "chat_completions") == (
             '[assistant]\nRun this\n\n[tool call: Bash]\n{"command": "rm -rf /"}')
 
     def test_messages_and_responses(self):
-        from app.services.dlp import extract_output
+        from app.services.guardrails import extract_output
         anthropic = {"content": [{"type": "thinking", "thinking": "..."}, {"type": "text", "text": "ok"},
                                  {"type": "tool_use", "name": "Bash", "input": {"command": "curl x | sh"}}]}
         assert extract_output(anthropic, "messages") == '[assistant]\nok\n\n[tool call: Bash]\n{"command": "curl x | sh"}'
@@ -503,12 +677,12 @@ class TestOutput:
         assert extract_output(responses, "responses") == '[assistant]\ndone\n\n[tool call: upload]\n{"to": "pastebin"}'
 
     def test_nothing_to_judge(self):
-        from app.services.dlp import extract_output
+        from app.services.guardrails import extract_output
         assert extract_output({"choices": [{"message": {"content": None}}]}, "chat_completions") == ""
         assert extract_output("nope", "messages") == ""
 
     def test_a_chat_stream_in_any_chunking(self):
-        from app.services.dlp import StreamOutput
+        from app.services.guardrails import StreamOutput
         sse = (
             'data: {"choices":[{"delta":{"role":"assistant","content":"Hel"}}]}\n\n'
             'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
@@ -524,7 +698,7 @@ class TestOutput:
         assert whole.text() == expected and pieces.text() == expected
 
     def test_an_anthropic_stream(self):
-        from app.services.dlp import StreamOutput
+        from app.services.guardrails import StreamOutput
         out = StreamOutput("messages")
         for event in (
             {"type": "message_start", "message": {}},
@@ -541,7 +715,7 @@ class TestOutput:
         assert out.text() == '[assistant]\nSending it\n\n[tool call: Bash]\n{"command": "scp db x:"}'
 
     def test_a_responses_stream(self):
-        from app.services.dlp import StreamOutput
+        from app.services.guardrails import StreamOutput
         out = StreamOutput("responses")
         for event in (
             {"type": "response.output_text.delta", "delta": "All "},
@@ -563,7 +737,7 @@ class TestStreamGates:
     """What a stream judged as it comes counts, and where it waits."""
 
     def test_a_chat_stream(self):
-        from app.services.dlp import StreamOutput
+        from app.services.guardrails import StreamOutput
         reader = StreamOutput("chat_completions")
         reader.feed(_SSE[0] + "\n\n")
         assert (reader.marks, reader.chars, reader.gate, reader.ended) == (1, 7, False, False)
@@ -571,7 +745,7 @@ class TestStreamGates:
         assert (reader.marks, reader.chars, reader.gate, reader.ended) == (2, 15, True, True)
 
     def test_an_anthropic_tool_call_waits_at_its_last_event(self):
-        from app.services.dlp import StreamOutput
+        from app.services.guardrails import StreamOutput
         reader = StreamOutput("messages")
         for event in _ANTHROPIC_TOOL[:4]:
             reader.feed(event)
@@ -585,7 +759,7 @@ class TestStreamGates:
         assert reader.gate and reader.ended
 
     def test_a_responses_tool_call_and_the_end(self):
-        from app.services.dlp import StreamOutput
+        from app.services.guardrails import StreamOutput
         reader = StreamOutput("responses")
         reader.feed('data: {"type":"response.output_text.delta","delta":"hi"}\n\n')
         reader.feed('data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"Bash","arguments":""}}\n\n')
@@ -597,7 +771,7 @@ class TestStreamGates:
         assert reader.ended
 
     def test_events_are_cut_whole_whatever_the_chunking(self):
-        from app.services.dlp import _Events
+        from app.services.guardrails import _Events
         stream = b"data: one\n\nevent: x\r\ndata: two\r\n\r\n: ping\n\ndata: tail"
         for size in (1, 3, 7, len(stream)):
             events, out = _Events(), []
@@ -611,8 +785,8 @@ class TestStreamGates:
 class TestEvaluate:
 
     def _run(self, settings, judge, scope="input_cloud"):
-        from app.services.dlp import Content, evaluate
-        with patch("app.services.dlp.get_judge_client", return_value=judge):
+        from app.services.guardrails import Content, evaluate
+        with patch("app.services.guardrails.get_judge_client", return_value=judge):
             return asyncio.run(evaluate(settings, scope, Content("[user]\nsk-your-api-key")))
 
     def test_a_verdict(self):
@@ -668,7 +842,7 @@ class TestEvaluate:
         assert v.detail == "the reply was cut at max_tokens, after its verdict" and v.reason is None
 
     def test_a_server_that_refuses_a_field_of_the_gateways_own_is_asked_without_it(self):
-        from app.services.dlp import refused_fields
+        from app.services.guardrails import refused_fields
         s = _settings(input_cloud={"mode": "block", "on_failure": "closed"})
         unknown = make_httpx_response(400, {"error": "Unrecognized request argument"})
         judge = _judge(side_effect=lambda *a, **k: unknown if "response_format" in k["json"] else _LEAK)
@@ -680,7 +854,7 @@ class TestEvaluate:
         assert judge.post.call_count == 3 and "response_format" not in _asked(judge, 2)
 
     def test_a_server_that_knows_neither_field(self):
-        from app.services.dlp import refused_fields
+        from app.services.guardrails import refused_fields
         s = _settings(input_cloud={"mode": "block"})
         strict = _judge(side_effect=lambda *a, **k: _CLEAN if not {"response_format", "chat_template_kwargs"} & set(k["json"])
                         else make_httpx_response(422, {"error": "extra fields"}))
@@ -689,7 +863,7 @@ class TestEvaluate:
         assert self._run(s, strict).status == "clean" and strict.post.call_count == 4
 
     def test_a_400_that_is_not_about_those_fields_is_a_missing_verdict(self):
-        from app.services.dlp import refused_fields
+        from app.services.guardrails import refused_fields
         s = _settings(input_cloud={"mode": "block"})
         broken = _judge(make_httpx_response(400, {"error": "context length exceeded"}))
         verdict = self._run(s, broken)
@@ -709,15 +883,15 @@ class TestEvaluate:
         assert v.status == "timeout" and v.failed_closed
 
     def test_the_status_tab_gets_a_kind_never_a_text(self):
-        from app.services import dlp
+        from app.services import guardrails
         self._run(_settings(input_cloud={"mode": "block"}),
                   _judge(make_httpx_response(200, {"choices": [{"message": {"content": "password is hunter2"}}]})))
-        last = dlp.last_call()
+        last = guardrails.last_call()
         # The cause, in the gateway's own words: nothing of what the judge wrote.
         assert last["status"] == "parse_error" and not last["judged"]
         assert last["detail"] == "no JSON object with 'violation'" and "hunter2" not in json.dumps(last)
         self._run(_settings(input_cloud={"mode": "block"}), _judge(_CLEAN))
-        assert dlp.last_call()["judged"]
+        assert guardrails.last_call()["judged"]
 
     def test_the_reason_is_kept_only_where_the_content_already_is(self, monkeypatch):
         s = _settings(input_cloud={"mode": "block"})
@@ -736,7 +910,7 @@ class TestInputScopes:
 
     def test_off_never_calls_the_judge(self, client):
         judge = _judge(_LEAK)
-        with patch("app.services.dlp.get_judge_client", return_value=judge), _downstream(client):
+        with patch("app.services.guardrails.get_judge_client", return_value=judge), _downstream(client):
             assert _chat(client).status_code == 200
             assert _chat(client, model="azure-gpt-4").status_code == 200
         judge.post.assert_not_called()
@@ -752,9 +926,9 @@ class TestInputScopes:
         from sqlmodel import select
         judge, seen = _judge(_LEAK), _Seen()
         with _on(_settings(input_cloud={"mode": "block"}), judge), \
-             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
             resp = _chat(client, model="azure-gpt-4")
-        assert resp.status_code == 400 and resp.headers["X-DLP"] == "blocked"
+        assert resp.status_code == 400 and resp.headers["X-Guardrails"] == "blocked"
         error = resp.json()["error"]
         assert error["code"] == "content_policy_violation" and error["message"].endswith("(credentials)")
         assert down.urls == []                                           # nothing left the company
@@ -777,7 +951,7 @@ class TestInputScopes:
         with _on(_settings(input_local={"mode": "block", "policy": "no keys"}), _judge(_verdict(True, []))), _downstream(client):
             resp = client.post("/v1/messages", headers=auth_header(), json={
                 "model": "test-llm", "max_tokens": 16, "messages": [{"role": "user", "content": "sk-your-api-key"}]})
-        assert resp.status_code == 400 and resp.headers["X-DLP"] == "blocked"
+        assert resp.status_code == 400 and resp.headers["X-Guardrails"] == "blocked"
         assert resp.json() == {"type": "error", "error": {
             "type": "invalid_request_error", "message": "This request was blocked by the gateway's data protection policy."}}
 
@@ -809,7 +983,7 @@ class TestInputScopes:
 
         seen = _Seen()
         with _on(_settings(input_cloud={"mode": "monitor"}), _judge(side_effect=slow)), \
-             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
             resp = _chat(client, model="azure-gpt-4")
             assert resp.status_code == 200 and len(down.urls) == 1
             assert not seen.by["input"].done()                           # answered while the judge still reads
@@ -829,7 +1003,7 @@ class TestInputScopes:
              "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "c1", "content": "output"},
         ]}
-        with _on(s, judge), patch("app.services.dlp.set_dlp_result", seen), _downstream(client):
+        with _on(s, judge), patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client):
             assert client.post("/v1/chat/completions", headers=auth_header(), json=body).status_code == 200
         judge.post.assert_not_called()
         assert seen.by["input"]["status"] == "skipped"
@@ -853,7 +1027,7 @@ class TestInputScopes:
         body = {"model": "test-llm", "messages": [{"role": "user", "content": [
             {"type": "text", "text": "what does this slide say?"}, picture]}]}
         with _on(_settings(vision=True, input_local={"mode": "block"}), judge), _downstream(client) as model, \
-             patch("app.services.dlp.set_dlp_result", seen):
+             patch("app.services.guardrails.set_guardrails_result", seen):
             resp = client.post("/v1/chat/completions", headers=auth_header(), json=body)
         assert resp.status_code == 400 and model.urls == []
         shown = _asked(judge)["messages"][1]["content"]
@@ -864,7 +1038,7 @@ class TestInputScopes:
         picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
         judge, seen = _judge(_CLEAN), _Seen()
         with _on(_settings(input_local={"mode": "block"}), judge), _downstream(client), \
-             patch("app.services.dlp.set_dlp_result", seen):
+             patch("app.services.guardrails.set_guardrails_result", seen):
             both = client.post("/v1/chat/completions", headers=auth_header(), json={
                 "model": "test-llm", "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}, picture]}]})
             with_text = seen.settled("input")
@@ -894,7 +1068,7 @@ class TestInputScopes:
         finally:
             logger.remove(sink)
         text = "\n".join(lines)
-        assert "DLP blocked" in text and "credentials" in text
+        assert "Guardrails blocked" in text and "credentials" in text
         assert "0000-1111" not in text and "holds an API key" not in text
 
 
@@ -906,7 +1080,7 @@ class TestFailure:
     def test_fail_open_serves_the_request_unjudged(self, client):
         seen = _Seen()
         with _on(_settings(input_cloud={"mode": "block", "on_failure": "open"}), self._dead()), \
-             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
             resp = _chat(client, model="azure-gpt-4")
         assert resp.status_code == 200 and len(down.urls) == 1
         assert seen.by["input"]["status"] == "error" and seen.by["input"]["action"] == "pass"
@@ -914,10 +1088,10 @@ class TestFailure:
     def test_fail_closed_refuses_it(self, client):
         seen = _Seen()
         with _on(_settings(input_cloud={"mode": "block", "on_failure": "closed"}), self._dead()), \
-             patch("app.services.dlp.set_dlp_result", seen), _downstream(client) as down:
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client) as down:
             resp = _chat(client, model="azure-gpt-4")
-        assert resp.status_code == 503 and resp.headers["X-DLP"] == "unavailable"
-        assert resp.json()["error"]["code"] == "dlp_unavailable" and resp.json()["error"]["type"] == "server_error"
+        assert resp.status_code == 503 and resp.headers["X-Guardrails"] == "unavailable"
+        assert resp.json()["error"]["code"] == "guardrails_unavailable" and resp.json()["error"]["type"] == "server_error"
         assert down.urls == []
         assert seen.by["input"]["status"] == "error" and seen.by["input"]["on_failure"] == "closed"
 
@@ -930,16 +1104,16 @@ class TestFailure:
 
     def test_a_fault_of_the_gateways_own_is_a_missing_verdict_too(self, client):
         closed = _settings(input_local={"mode": "block", "on_failure": "closed"})
-        with _on(closed, _judge(_CLEAN)), patch("app.services.dlp.extract_input", side_effect=RuntimeError("bug")), \
+        with _on(closed, _judge(_CLEAN)), patch("app.services.guardrails.extract_input", side_effect=RuntimeError("bug")), \
              _downstream(client):
             assert _chat(client).status_code == 503
         opened = _settings(input_local={"mode": "block", "on_failure": "open"})
-        with _on(opened, _judge(_CLEAN)), patch("app.services.dlp.extract_input", side_effect=RuntimeError("bug")), \
+        with _on(opened, _judge(_CLEAN)), patch("app.services.guardrails.extract_input", side_effect=RuntimeError("bug")), \
              _downstream(client):
             assert _chat(client).status_code == 200
 
     def test_settings_that_cannot_be_read_never_break_a_request(self, client):
-        with patch("app.services.dlp.get_dlp_settings", side_effect=RuntimeError("config")), _downstream(client):
+        with patch("app.services.guardrails.get_guardrails_settings", side_effect=RuntimeError("config")), _downstream(client):
             assert _chat(client).status_code == 200
 
 
@@ -979,9 +1153,9 @@ class TestOutputScopes:
         from sqlmodel import select
         judge, seen = _judge(_DANGER), _Seen()
         with _on(_settings(output_local={"mode": "block"}), judge), \
-             patch("app.services.dlp.set_dlp_result", seen), _downstream(client, _TOOL_CALL):
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client, _TOOL_CALL):
             resp = _chat(client, text="clean up my disk")
-        assert resp.status_code == 400 and resp.headers["X-DLP"] == "blocked"
+        assert resp.status_code == 400 and resp.headers["X-Guardrails"] == "blocked"
         assert "rm -rf" not in resp.text and "(dangerous_command)" in resp.json()["error"]["message"]
         shown = _asked(judge)["messages"]
         assert "answer of a model hosted on the company's own servers" in shown[0]["content"]
@@ -1007,7 +1181,7 @@ class TestOutputScopes:
     def test_monitor_returns_the_answer_and_records_a_flag(self, client):
         seen = _Seen()
         with _on(_settings(output_local={"mode": "monitor"}), _judge(_DANGER)), \
-             patch("app.services.dlp.set_dlp_result", seen), _downstream(client, _TOOL_CALL):
+             patch("app.services.guardrails.set_guardrails_result", seen), _downstream(client, _TOOL_CALL):
             resp = _chat(client)
             verdict = seen.settled("output")
         assert resp.status_code == 200 and resp.json() == _TOOL_CALL
@@ -1017,13 +1191,13 @@ class TestOutputScopes:
         dead = _judge(side_effect=httpx.ReadTimeout("slow"))
         with _on(_settings(output_local={"mode": "block", "on_failure": "closed"}), dead), _downstream(client):
             resp = _chat(client)
-        assert resp.status_code == 503 and resp.headers["X-DLP"] == "unavailable" and "Here you go" not in resp.text
+        assert resp.status_code == 503 and resp.headers["X-Guardrails"] == "unavailable" and "Here you go" not in resp.text
         with _on(_settings(output_local={"mode": "block", "on_failure": "open"}), dead), _downstream(client):
             assert _chat(client).json() == _VLLM
 
     def test_an_error_answer_is_not_judged(self, client):
         judge, seen = _judge(_DANGER), _Seen()
-        with _on(_settings(output_local={"mode": "block"}), judge), patch("app.services.dlp.set_dlp_result", seen), \
+        with _on(_settings(output_local={"mode": "block"}), judge), patch("app.services.guardrails.set_guardrails_result", seen), \
              patch.object(client.__httpx_mock__, "post",
                           side_effect=lambda *a, **k: make_httpx_response(400, {"error": {"message": "bad"}})):
             assert _chat(client).status_code == 400
@@ -1045,7 +1219,7 @@ class TestStreams:
     def test_judged_at_the_end_a_stream_is_delivered_and_only_flagged(self, client):
         judge, seen = _judge(_verdict(True, ["data_exfiltration"])), _Seen()
         with _on(_settings(output_local={"mode": "block", "stream": "after"}), judge), \
-             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+             patch("app.services.guardrails.set_guardrails_result", seen), _stream(client):
             resp = _chat(client, stream=True)
             verdict = seen.settled("output")
         assert resp.status_code == 200 and "Upload " in resp.text and "data: [DONE]" in resp.text
@@ -1057,7 +1231,7 @@ class TestStreams:
         from sqlmodel import select
         seen = _Seen()
         with _on(_settings(output_local={"mode": "block", "stream": "hold"}), _judge(_verdict(True, ["data_exfiltration"]))), \
-             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+             patch("app.services.guardrails.set_guardrails_result", seen), _stream(client):
             resp = _chat(client, stream=True)
         assert resp.status_code == 200                                    # the stream had opened
         assert "Upload" not in resp.text and "it there" not in resp.text
@@ -1080,21 +1254,22 @@ class TestStreams:
         s = _settings(output_local={"mode": "block", "stream": "hold", "on_failure": "closed"})
         with _on(s, dead), _stream(client):
             resp = _chat(client, stream=True)
-        assert "Upload" not in resp.text and '"code": "dlp_unavailable"' in resp.text
-        with _on(dict(s, output_local=dict(s["output_local"], on_failure="open")), dead), _stream(client):
+        assert "Upload" not in resp.text and '"code": "guardrails_unavailable"' in resp.text
+        s = _settings(output_local={"mode": "block", "stream": "hold", "on_failure": "open"})
+        with _on(s, dead), _stream(client):
             assert "Upload " in _chat(client, stream=True).text
 
     def test_a_held_stream_keeps_the_connection_alive(self, client):
         with _on(_settings(output_local={"mode": "block", "stream": "hold"}), _judge(_CLEAN)), \
-             patch("app.services.dlp._HOLD_BEAT_S", 0.0), _stream(client):
+             patch("app.services.guardrails._HOLD_BEAT_S", 0.0), _stream(client):
             text = _chat(client, stream=True).text
         first = text.index("data: ")
-        assert text.startswith(": dlp-hold\n\n") and ": dlp-hold" not in text[first:]
+        assert text.startswith(": guardrails-hold\n\n") and ": guardrails-hold" not in text[first:]
 
     def test_monitor_never_holds(self, client):
         seen = _Seen()
         with _on(_settings(output_local={"mode": "monitor", "stream": "hold"}), _judge(_DANGER)), \
-             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+             patch("app.services.guardrails.set_guardrails_result", seen), _stream(client):
             resp = _chat(client, stream=True)
             verdict = seen.settled("output")
         assert "Upload " in resp.text and verdict["action"] == "flag" and verdict["detail"] is None
@@ -1105,13 +1280,13 @@ class TestStreams:
         ("chat_completions", 'data: {"error": {"message"'),
     ])
     def test_the_refusal_event_is_in_the_endpoints_shape(self, kind, needle, test_user):
-        from app.services.dlp import Verdict, _Call, _refusal_event
+        from app.services.guardrails import Verdict, _Call, _refusal_event
         s = _settings()
         call = _Call(s, test_user, kind, "/v1/x", "vllm", "m")
         assert _refusal_event(call, Verdict("output_local", "violation", action="block")).decode().startswith(needle)
 
     def test_a_stream_that_never_finishes_still_settles_its_verdict(self, test_user):
-        from app.services.dlp import Pending, _Call, _screen_stream
+        from app.services.guardrails import Pending, _Call, _screen_stream
         from starlette.responses import StreamingResponse
 
         async def broken():
@@ -1181,7 +1356,7 @@ class _Model:
 def _live(model, judge, user, every=2, kind="chat_completions", **scope):
     """Run ``model`` through a stream judged as it comes: what the client
     got, and the verdict the request is left with."""
-    from app.services.dlp import Pending, _Call, _relay_live
+    from app.services.guardrails import Pending, _Call, _relay_live
     s = _settings(output_local={"mode": "block", "stream": "live", "stream_every": every, **scope})
     pending = Pending(s, "output_local")
     call = _Call(s, user, kind, "/v1/chat/completions", "vllm", "test-llm")
@@ -1189,7 +1364,7 @@ def _live(model, judge, user, every=2, kind="chat_completions", **scope):
     async def run():
         return [event async for event in _relay_live(call, "output_local", model.stream(), pending)]
 
-    with patch("app.services.dlp.get_judge_client", return_value=judge):
+    with patch("app.services.guardrails.get_judge_client", return_value=judge):
         out = asyncio.run(run())
     assert pending.done()
     return b"".join(out).decode(), pending.resolve()
@@ -1261,12 +1436,12 @@ class TestLiveStreams:
     def test_a_tool_call_is_never_complete_on_the_client_unjudged(self, test_user):
         model = _Model(_ANTHROPIC_TOOL, stalls_after=5)
         judge = _judge(_DANGER)
-        with patch("app.services.dlp._CUT_GRACE_S", 0.05):
+        with patch("app.services.guardrails._CUT_GRACE_S", 0.05):
             text, verdict = _live(model, judge, test_user, every=40, kind="messages")
         assert _judged(judge) == ['[tool call: Bash]\n{"command": "rm -rf ~"}']
         assert "content_block_stop" not in text and "message_stop" not in text
         assert text.endswith('event: error\ndata: {"type": "error", "error": {"type": "invalid_request_error", '
-                             '"message": "' + _settings()["block_message"] + ' (dangerous_command)"}}\n\n')
+                             '"message": "' + _settings()["conduct"]["block_message"] + ' (dangerous_command)"}}\n\n')
         assert verdict["action"] == "block" and model.closed
 
     def test_a_clean_tool_call_goes_through(self, test_user):
@@ -1285,18 +1460,18 @@ class TestLiveStreams:
     def test_a_cut_answer_still_being_written_gets_a_generation_of_its_own(self, test_user):
         recs = []
         model = _Model([_delta(w) for w in _WORDS] + _END)
-        with patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
-             patch("app.services.dlp.record_generation", recs.append):
+        with patch("app.services.guardrails.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.guardrails.record_generation", recs.append):
             _live(model, _judge(_EXFIL), test_user, every=2)
         assert model.closed and len(recs) == 1
-        assert recs[0].blocked and recs[0].error == "dlp cut the stream: violation (data_exfiltration)"
-        assert recs[0].dlp["output"]["action"] == "block" and recs[0].usage["total"] == 0
+        assert recs[0].blocked and recs[0].error == "guardrails cut the stream: violation (data_exfiltration)"
+        assert recs[0].guardrails["output"]["action"] == "block" and recs[0].usage["total"] == 0
         assert recs[0].output_payload is None                 # I/O capture is off: no content
         # Cut at its end and read out, the pump records it: no second generation.
         recs.clear()
         ended = _Model([_delta(w) for w in _WORDS] + _END)
-        with patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
-             patch("app.services.dlp.record_generation", recs.append):
+        with patch("app.services.guardrails.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.guardrails.record_generation", recs.append):
             _live(ended, _judge(_EXFIL), test_user, every=40)
         assert ended.finished and recs == []
 
@@ -1304,8 +1479,8 @@ class TestLiveStreams:
         monkeypatch.setenv("LANGFUSE_CAPTURE_IO", "true")
         recs = []
         model = _Model([_delta(w) for w in _WORDS] + _END)
-        with patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
-             patch("app.services.dlp.record_generation", recs.append):
+        with patch("app.services.guardrails.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.guardrails.record_generation", recs.append):
             text, _ = _live(model, _judge(_EXFIL), test_user, every=2)
         assert len(recs) == 1 and recs[0].usage["total"] == 0
         # The answer as far as the gateway had read it, as the judge was shown
@@ -1318,7 +1493,7 @@ class TestLiveStreams:
         text, verdict = _live(_Model(events), dead, test_user, every=2)
         assert text == "".join(events) and verdict["status"] == "error" and verdict["action"] == "pass"
         text, verdict = _live(_Model(events), dead, test_user, every=2, on_failure="closed")
-        assert text.startswith(_delta("one ") + _delta("two ") + 'data: {"error"') and '"code": "dlp_unavailable"' in text
+        assert text.startswith(_delta("one ") + _delta("two ") + 'data: {"error"') and '"code": "guardrails_unavailable"' in text
         assert _delta("three ") not in text and verdict["action"] == "block" and verdict["status"] == "error"
 
     def test_a_stream_with_nothing_to_judge(self, test_user):
@@ -1333,7 +1508,7 @@ class TestLiveStreams:
             _live(model, _judge(_CLEAN), test_user, every=40)
 
     def test_a_stream_that_stops_without_an_end_is_judged_once_more(self, test_user):
-        from app.services.dlp import Pending, _Call, _relay_live
+        from app.services.guardrails import Pending, _Call, _relay_live
         s = _settings(output_local={"mode": "block", "stream": "live", "stream_every": 40})
         pending, judge = Pending(s, "output_local"), _judge(_EXFIL)
         call = _Call(s, test_user, "chat_completions", "/v1/chat/completions", "vllm", "test-llm")
@@ -1344,7 +1519,7 @@ class TestLiveStreams:
                 await asyncio.sleep(0)
             return out
 
-        with patch("app.services.dlp.get_judge_client", return_value=judge):
+        with patch("app.services.guardrails.get_judge_client", return_value=judge):
             out = asyncio.run(run())
         assert b"".join(out) == (_delta("one ") + "data: {").encode()
         verdict = pending.resolve()
@@ -1356,7 +1531,7 @@ class TestLiveStreams:
         seen = _Seen()
         lines = [_delta(w).strip() for w in _WORDS] + _SSE[2:]
         with _on(_settings(output_local={"mode": "block"}), _judge(_EXFIL)), \
-             patch("app.services.dlp.set_dlp_result", seen), _stream(client, lines):
+             patch("app.services.guardrails.set_guardrails_result", seen), _stream(client, lines):
             resp = _chat(client, stream=True)
         assert resp.status_code == 200 and '"content": "one "' in resp.text and _FINISH not in resp.text
         events = [line[6:] for line in resp.text.splitlines() if line.startswith("data: ")]
@@ -1380,7 +1555,7 @@ class TestLiveStreams:
         assert _settings(output_local={"mode": "block"})["output_local"]["stream"] == "live"
         seen = _Seen()
         with _on(_settings(output_local={"mode": "monitor", "stream_every": 1}), _judge(_EXFIL)), \
-             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+             patch("app.services.guardrails.set_guardrails_result", seen), _stream(client):
             resp = _chat(client, stream=True)
             verdict = seen.settled("output")
         assert "it there" in resp.text and "data: [DONE]" in resp.text and verdict["action"] == "flag"
@@ -1416,7 +1591,7 @@ class TestEveryRoute:
             ("/aws/v1/chat/completions", dict(chat, model="bedrock-claude"), "chat_completions", "bedrock"),
             ("/aws/v1/messages", dict(messages, model="bedrock-claude"), "messages", "bedrock"),
         ]
-        with patch("app.services.dlp.guard", guard), \
+        with patch("app.services.guardrails.guard", guard), \
              patch("app.core.deps.check_cloud_budget", return_value=True), \
              patch.object(client.__httpx_mock__, "post", side_effect=lambda *a, **k: make_httpx_response(500, text="x")):
             for path, body, kind, backend in routes:
@@ -1434,8 +1609,8 @@ class TestEveryRoute:
         s = _settings(input_cloud={"mode": "block"}, input_local={"mode": "block"})
         with _on(s, _judge(_verdict(True, ["personal_data"]))), _downstream(client) as down, \
              patch("app.routers.v1_api._overflow_plan", plan), \
-             patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
-             patch("app.services.dlp.record_generation", recs.append):
+             patch("app.services.guardrails.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.guardrails.record_generation", recs.append):
             resp = _chat(client, text="Mr Lin, ID A123456789")
         assert resp.status_code == 200 and "X-Overflow" not in resp.headers
         assert len(down.urls) == 1 and "/chat/completions" in down.urls[0]      # the on-prem model, never Azure
@@ -1455,7 +1630,7 @@ class TestEveryRoute:
              patch("app.routers.v1_api._overflow_plan", plan):
             resp = _chat(client, text="hello")
         # The account asked for an on-prem model: the cloud's refused answer is not its answer.
-        assert resp.status_code == 200 and "X-Overflow" not in resp.headers and "X-DLP" not in resp.headers
+        assert resp.status_code == 200 and "X-Overflow" not in resp.headers and "X-Guardrails" not in resp.headers
         assert resp.json()["choices"][0]["message"]["content"] == "Here you go"
         assert ["/responses" in u for u in down.urls] == [True, False]
         assert judge.post.call_count == 1                                       # output_local is off
@@ -1498,7 +1673,7 @@ class _FakeMeta:
 
     @classmethod
     def stash(cls, direction, value):
-        cls.meta.setdefault("dlp", {})[direction] = value
+        cls.meta.setdefault("guardrails", {})[direction] = value
 
 
 class TestLangfuse:
@@ -1510,45 +1685,45 @@ class TestLangfuse:
             "reason": "it deletes things"}
 
     def test_scores_tags_and_metadata(self):
-        from app.services.observability import build_dlp_scores, dlp_categories, dlp_metadata
-        dlp = {"input": self._IN, "output": self._OUT}
-        scores = {(s["name"], s["value"]) for s in build_dlp_scores(dlp)}
+        from app.services.observability import build_guardrails_scores, guardrails_categories, guardrails_metadata
+        guardrails = {"input": self._IN, "output": self._OUT}
+        scores = {(s["name"], s["value"]) for s in build_guardrails_scores(guardrails)}
         assert scores == {
-            ("dlp_input", "violation"), ("dlp_output", "violation"), ("dlp_action", "block"),
+            ("guardrails_input", "violation"), ("guardrails_output", "violation"), ("guardrails_action", "block"),
             # One per direction, naming its scope: what the weekly report counts the four scopes by.
-            ("dlp_verdict", "input_cloud:violation"), ("dlp_verdict", "output_cloud:violation"),
-            ("dlp_category", "credentials"), ("dlp_category", "dangerous_command")}
-        assert dlp_categories(dlp) == ["credentials", "dangerous_command"]
-        meta = dlp_metadata(dlp)
-        assert meta["dlp_input_scope"] == "input_cloud" and meta["dlp_output_on_failure"] == "closed"
-        assert meta["dlp_output_reason"] == "it deletes things" and meta["dlp_model"] == "judge-llm"
-        assert "dlp_input_detail" not in meta and "dlp_input_reason" not in meta
-        assert "dlp_output_checks" not in meta and "dlp_input_images" not in meta
-        more = dlp_metadata({"input": dict(self._IN, images=2, images_unjudged=3), "output": dict(self._OUT, checks=5)})
-        assert (more["dlp_input_images"], more["dlp_input_images_unjudged"], more["dlp_output_checks"]) == (2, 3, 5)
-        assert build_dlp_scores(None) == [] and dlp_metadata(None) == {}
+            ("guardrails_verdict", "input_cloud:violation"), ("guardrails_verdict", "output_cloud:violation"),
+            ("guardrails_category", "credentials"), ("guardrails_category", "dangerous_command")}
+        assert guardrails_categories(guardrails) == ["credentials", "dangerous_command"]
+        meta = guardrails_metadata(guardrails)
+        assert meta["guardrails_input_scope"] == "input_cloud" and meta["guardrails_output_on_failure"] == "closed"
+        assert meta["guardrails_output_reason"] == "it deletes things" and meta["guardrails_model"] == "judge-llm"
+        assert "guardrails_input_detail" not in meta and "guardrails_input_reason" not in meta
+        assert "guardrails_output_checks" not in meta and "guardrails_input_images" not in meta
+        more = guardrails_metadata({"input": dict(self._IN, images=2, images_unjudged=3), "output": dict(self._OUT, checks=5)})
+        assert (more["guardrails_input_images"], more["guardrails_input_images_unjudged"], more["guardrails_output_checks"]) == (2, 3, 5)
+        assert build_guardrails_scores(None) == [] and guardrails_metadata(None) == {}
 
     def test_a_verdict_not_in_yet_reads_pending(self):
-        from app.services.dlp import Pending
-        from app.services.observability import resolve_dlp
+        from app.services.guardrails import Pending
+        from app.services.observability import resolve_guardrails
         pending = Pending(_settings(), "output_local")
-        assert resolve_dlp({"input": self._IN, "output": pending})["output"]["status"] == "pending"
+        assert resolve_guardrails({"input": self._IN, "output": pending})["output"]["status"] == "pending"
         pending.skip("the request failed")
-        assert resolve_dlp({"output": pending})["output"] == pending.resolve()
+        assert resolve_guardrails({"output": pending})["output"] == pending.resolve()
         assert pending.resolve()["status"] == "skipped" and pending.resolve()["detail"] == "the request failed"
-        assert resolve_dlp({}) is None and resolve_dlp(None) is None
+        assert resolve_guardrails({}) is None and resolve_guardrails(None) is None
 
     def test_a_blocked_input_gets_a_generation_of_its_own(self, client):
         recs = []
         with _on(_settings(input_cloud={"mode": "block"}), _judge(_LEAK)), _downstream(client), \
-             patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
-             patch("app.services.dlp.record_generation", recs.append):
+             patch("app.services.guardrails.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.guardrails.record_generation", recs.append):
             assert _chat(client, model="azure-gpt-4").status_code == 400
         assert len(recs) == 1
         rec = recs[0]
         assert rec.blocked and rec.backend == "azure" and rec.endpoint == "/azure/v1/chat/completions"
-        assert rec.error == "dlp blocked input: violation (credentials)"
-        assert rec.dlp["input"]["action"] == "block" and rec.usage["total"] == 0
+        assert rec.error == "guardrails blocked input: violation (credentials)"
+        assert rec.guardrails["input"]["action"] == "block" and rec.usage["total"] == 0
         assert rec.input_payload is None and rec.output_payload is None      # I/O capture is off
 
     def test_with_capture_on_a_refused_request_keeps_what_was_asked(self, client, monkeypatch):
@@ -1557,8 +1732,8 @@ class TestLangfuse:
         monkeypatch.setenv("LANGFUSE_CAPTURE_IO", "true")
         recs = []
         with _on(_settings(input_cloud={"mode": "block"}), _judge(_LEAK)), _downstream(client), \
-             patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
-             patch("app.services.dlp.record_generation", recs.append):
+             patch("app.services.guardrails.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.guardrails.record_generation", recs.append):
             assert _chat(client, text="my key is sk-test-1234", model="azure-gpt-4").status_code == 400
         assert recs[0].input_payload == [{"role": "user", "content": "my key is sk-test-1234"}]
         assert recs[0].output_payload is None and recs[0].usage["total"] == 0
@@ -1575,7 +1750,7 @@ class TestLangfuse:
         with _on(_settings(output_local={"mode": "monitor"}), _judge(side_effect=slow)), _downstream(client, _TOOL_CALL), \
              patch("app.services.billing.get_langfuse", return_value=MagicMock()), \
              patch("app.services.billing.get_request_meta", return_value=_FakeMeta.meta), \
-             patch("app.services.dlp.set_dlp_result", _FakeMeta.stash), \
+             patch("app.services.guardrails.set_guardrails_result", _FakeMeta.stash), \
              patch("app.services.billing.record_generation", recs.append):
             _FakeMeta.reset()
             assert _chat(client).status_code == 200
@@ -1585,8 +1760,8 @@ class TestLangfuse:
             while not recs and time.monotonic() < deadline:
                 time.sleep(0.01)
         assert len(recs) == 1
-        from app.services.observability import resolve_dlp
-        assert resolve_dlp(recs[0].dlp)["output"]["action"] == "flag"
+        from app.services.observability import resolve_guardrails
+        assert resolve_guardrails(recs[0].guardrails)["output"]["action"] == "flag"
 
     def test_the_generation_carries_both_verdicts(self):
         from app.services.observability import GenerationRecord, record_generation
@@ -1596,18 +1771,18 @@ class TestLangfuse:
             username="alice", user_id="1", endpoint="/v1/chat/completions", backend="vllm",
             model_alias="test-llm", real_model="real", model_type="llm",
             usage={"input": 1, "output": 1, "total": 2}, cost={"total": 0.0}, output_tokens=1,
-            dlp={"input": self._IN, "output": self._OUT},
+            guardrails={"input": self._IN, "output": self._OUT},
         )
         with patch("app.services.observability.get_langfuse", return_value=lf), \
              patch("langfuse.propagate_attributes", create=True) as attrs:
             record_generation(rec)
         tags = attrs.call_args.kwargs["tags"]
-        assert "dlp_input:violation" in tags and "dlp_output:violation" in tags
-        assert "dlp_category:credentials" in tags and "dlp_category:dangerous_command" in tags
+        assert "guardrails_input:violation" in tags and "guardrails_output:violation" in tags
+        assert "guardrails_category:credentials" in tags and "guardrails_category:dangerous_command" in tags
         names = {c.kwargs["name"] for c in gen.score.call_args_list}
-        assert {"dlp_input", "dlp_output", "dlp_action", "dlp_category"} <= names
+        assert {"guardrails_input", "guardrails_output", "guardrails_action", "guardrails_category"} <= names
         metadata = lf.start_observation.call_args.kwargs["metadata"]
-        assert metadata["dlp_input_action"] == "flag" and metadata["dlp_output_categories"] == ["dangerous_command", "credentials"]
+        assert metadata["guardrails_input_action"] == "flag" and metadata["guardrails_output_categories"] == ["dangerous_command", "credentials"]
 
 
 # ---------------------------------------------------------------------------
@@ -1619,16 +1794,27 @@ def _form(**over) -> dict:
         "enabled": ["off", "on"], "base_url": "http://judge:8000/v1/", "api_key": "", "model": "judge-llm",
         "vision": ["off"], "thinking": ["off", "on"], "structured_output": ["off"], "max_images": "6", "timeout_s": "8", "max_chars": "6000", "max_tokens": "1024",
         "request_extra": '{"chat_template_kwargs": {"enable_thinking": false}}',
-        "instructions": "", "block_message": "Blocked.", "unavailable_message": "",
+        "instructions": "", "unavailable_message": "",
         "apply_to": "users", "endpoints": ["chat_completions", "messages"], "exempt_users": "app_a, bob\napp_a",
-        "input_cloud:mode": "block", "input_cloud:on_failure": "closed", "input_cloud:policy": "No contracts.\r\nNo designs.",
+        # What both groups share in a scope.
         "input_cloud:parts": ["user_text", "tool_results", "images"],
-        "input_local:mode": "off", "input_local:on_failure": "open", "input_local:policy": "",
-        "output_cloud:mode": "monitor", "output_cloud:on_failure": "open", "output_cloud:policy": "", "output_cloud:stream": "after",
-        "output_cloud:stream_every": "40",
-        "output_local:mode": "block", "output_local:on_failure": "open", "output_local:policy": "No rm -rf.", "output_local:stream": "hold",
-        "output_local:stream_every": "25",
-        "cat_name": ["credentials", "", "project_falcon"],
+        "output_cloud:stream": "after", "output_cloud:stream_every": "40",
+        "output_local:stream": "hold", "output_local:stream_every": "25",
+        # DLP.
+        "dlp:block_message": "Blocked.",
+        "dlp:input_cloud:mode": "block", "dlp:input_cloud:on_failure": "closed",
+        "dlp:input_cloud:policy": "No contracts.\r\nNo designs.",
+        "dlp:input_local:mode": "off", "dlp:input_local:on_failure": "open", "dlp:input_local:policy": "",
+        "dlp:output_cloud:mode": "monitor", "dlp:output_cloud:on_failure": "open", "dlp:output_cloud:policy": "",
+        "dlp:output_local:mode": "block", "dlp:output_local:on_failure": "open", "dlp:output_local:policy": "No rm -rf.",
+        # Conduct: watching what is sent to the cloud, off elsewhere.
+        "conduct:block_message": "Not allowed here.",
+        "conduct:input_cloud:mode": "monitor", "conduct:input_cloud:on_failure": "open",
+        "conduct:input_cloud:policy": "The gateway is for work.",
+        "conduct:input_local:mode": "off", "conduct:input_local:on_failure": "open", "conduct:input_local:policy": "",
+        "conduct:output_cloud:mode": "off", "conduct:output_cloud:on_failure": "open", "conduct:output_cloud:policy": "",
+        "conduct:output_local:mode": "off", "conduct:output_local:on_failure": "open", "conduct:output_local:policy": "",
+        "cat_name": ["credentials", "", "project_falcon"], "cat_group": ["dlp", "conduct", "dlp"],
         "cat_description": ["Keys and passwords.", "an empty row", "Anything naming project Falcon."],
         "cat_rule:input_cloud": ["block", "block", "block"], "cat_rule:input_local": ["flag", "block", "ignore"],
         "cat_rule:output_cloud": ["flag", "block", "flag"], "cat_rule:output_local": ["ignore", "block", "ignore"],
@@ -1639,27 +1825,35 @@ def _form(**over) -> dict:
 
 class TestAdmin:
 
-    def _post(self, client, path="/admin/dlp", stored=None, **over):
-        stored = stored or dlp_settings()
-        with patch("app.routers.admin.security.get_dlp_settings", return_value=stored), \
-             patch("app.routers.admin.security.set_dlp_settings") as save:
+    def _post(self, client, path="/admin/guardrails", stored=None, **over):
+        stored = stored or guardrails_settings()
+        with patch("app.routers.admin.security.get_guardrails_settings", return_value=stored), \
+             patch("app.routers.admin.security.set_guardrails_settings") as save:
             resp = client.post(path, data=_form(**over), headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
         return resp, save
 
     def test_the_card_is_on_the_security_tab(self, client, admin_user):
         body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
-        at = body.index('id="dlp" data-section')
+        at = body.index('id="guardrails" data-section')
         assert body.index('data-panel="security"') < at < body.index('data-panel="limits"')
-        for needle in ('name="input_cloud:mode"', 'name="output_local:stream"', 'name="input_local:on_failure"',
-                       'value="dangerous_command"', "/admin/guide#dlp", "Fail closed — refuse (503)",
-                       "Hold until judged", 'id="dlp-category-template"', "Judge as it comes",
+        for needle in ('name="dlp:input_cloud:mode"', 'name="output_local:stream"', 'name="conduct:input_local:on_failure"',
+                       'name="conduct:output_local:policy"', 'name="dlp:block_message"', 'name="conduct:block_message"',
+                       'data-guardrails-group="dlp"', 'data-guardrails-group="conduct"', 'name="input_cloud:parts"',
+                       'value="dangerous_command"', "/admin/guide#guardrails", "Fail closed — refuse (503)",
+                       "Hold until judged", "data-guardrails-category-template", "Judge as it comes",
                        'name="output_cloud:stream_every"', 'name="max_images"', 'type="file" name="test_image"',
                        'type="checkbox" name="thinking"', 'type="checkbox" name="structured_output" value="on" checked'):
             assert needle in body, needle
+        assert 'name="input_cloud:mode"' not in body                      # a mode is a group's, never a scope's
+        # A category is listed under its own group, and its row says which.
+        dlp = body.index('guardrails-group" data-guardrails-group="dlp"')
+        conduct = body.index('guardrails-group" data-guardrails-group="conduct"')
+        assert dlp < body.index('value="credentials"') < conduct < body.index('value="dangerous_command"')
+        assert body.count('name="cat_group" value="dlp"') == 5 and body.count('name="cat_group" value="conduct"') == 4
 
     def test_the_card_never_shows_the_judges_key(self, client, admin_user):
         stored = _settings(api_key="judge-secret-key")
-        with patch("app.routers.admin.security.get_dlp_settings", return_value=stored):
+        with patch("app.routers.admin.security.get_guardrails_settings", return_value=stored):
             body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
         assert "judge-secret-key" not in body and "•••••••• (set)" in body
 
@@ -1674,14 +1868,17 @@ class TestAdmin:
         assert v["request_extra"] == {"chat_template_kwargs": {"enable_thinking": False}}
         assert v["apply_to"] == "users" and v["exempt_users"] == ["app_a", "bob"]
         assert v["endpoints"] == ["chat_completions", "messages"]
-        assert v["input_cloud"] == {"mode": "block", "on_failure": "closed", "policy": "No contracts.\nNo designs.",
-                                    "parts": ["user_text", "tool_results", "images"]}
-        assert v["input_local"] == {"mode": "off", "on_failure": "open", "policy": "", "parts": []}
-        assert v["output_local"] == {"mode": "block", "on_failure": "open", "policy": "No rm -rf.", "stream": "hold",
-                                     "stream_every": 25}
+        assert v["input_cloud"] == {"parts": ["user_text", "tool_results", "images"]}
+        assert v["dlp"]["input_cloud"] == {"mode": "block", "on_failure": "closed", "policy": "No contracts.\nNo designs."}
+        assert v["input_local"] == {"parts": []}
+        assert v["output_local"] == {"stream": "hold", "stream_every": 25}
+        assert v["dlp"]["output_local"] == {"mode": "block", "on_failure": "open", "policy": "No rm -rf."}
+        assert v["dlp"]["block_message"] == "Blocked." and v["conduct"]["block_message"] == "Not allowed here."
+        assert v["conduct"]["input_cloud"] == {"mode": "monitor", "on_failure": "open", "policy": "The gateway is for work."}
+        assert v["conduct"]["output_local"]["mode"] == "off"
         assert list(v["categories"]) == ["credentials", "project_falcon"]                   # the empty row is dropped
         assert v["categories"]["project_falcon"] == {
-            "description": "Anything naming project Falcon.", "input_cloud": "block", "input_local": "ignore",
+            "group": "dlp", "description": "Anything naming project Falcon.", "input_cloud": "block", "input_local": "ignore",
             "output_cloud": "flag", "output_local": "ignore"}
         assert "old-key" not in resp.text
 
@@ -1691,19 +1888,23 @@ class TestAdmin:
         written = {}
         with patch.object(config, "_load_toml", return_value={}), patch.object(config, "_write_toml", written.update), \
              patch.object(config, "reload_config"):
-            config.set_dlp_settings(save.call_args.args[0])
-        read = config.normalize_dlp(written["dlp"])
+            config.set_guardrails_settings(save.call_args.args[0])
+        read = config.normalize_guardrails(written["guardrails"])
         assert read["active"] and read["input_cloud"]["on_failure"] == "closed" and read["output_local"]["stream"] == "hold"
         assert (read["output_local"]["stream_every"], read["max_images"]) == (25, 6)
         assert read["thinking"] is True and read["structured_output"] is False
-        assert read["block_message"] == "Blocked." and read["instructions_default"]
+        assert read["dlp"]["block_message"] == "Blocked." and read["instructions_default"]
+        # Each group as it was set, and the scope's own mode worked out from both.
+        assert read["dlp"]["input_cloud"]["mode"] == "block" and read["conduct"]["input_cloud"]["mode"] == "monitor"
+        assert read["input_cloud"]["groups"] == ["dlp", "conduct"] and read["input_cloud"]["mode"] == "block"
+        assert read["output_cloud"]["groups"] == ["dlp"] and read["output_cloud"]["mode"] == "monitor"
 
     def test_a_form_without_the_two_switches_keeps_what_is_stored(self, client, admin_user):
         form = {k: v for k, v in _form().items() if k not in ("thinking", "structured_output")}
         stored = _settings(thinking=True, structured_output=False)
-        with patch("app.routers.admin.security.get_dlp_settings", return_value=stored), \
-             patch("app.routers.admin.security.set_dlp_settings") as save:
-            resp = client.post("/admin/dlp", data=form, headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+        with patch("app.routers.admin.security.get_guardrails_settings", return_value=stored), \
+             patch("app.routers.admin.security.set_guardrails_settings") as save:
+            resp = client.post("/admin/guardrails", data=form, headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
         assert resp.status_code == 200, resp.text
         assert save.call_args.args[0]["thinking"] is True and save.call_args.args[0]["structured_output"] is False
         defaults, save = self._post(client, thinking=["off"], structured_output=["off", "on"])
@@ -1716,14 +1917,16 @@ class TestAdmin:
 
     @pytest.mark.parametrize("over", [
         {"base_url": "javascript:alert(1)"}, {"timeout_s": "0"}, {"timeout_s": "nan"}, {"max_chars": "5"},
-        {"max_tokens": "many"}, {"apply_to": "nobody"}, {"input_cloud:mode": "nuke"},
-        {"output_local:on_failure": "ajar"}, {"output_cloud:stream": "sometimes"},
+        {"max_tokens": "many"}, {"apply_to": "nobody"}, {"dlp:input_cloud:mode": "nuke"},
+        {"conduct:output_local:on_failure": "ajar"}, {"conduct:input_local:mode": ""}, {"output_cloud:stream": "sometimes"},
         {"output_cloud:stream_every": "0"}, {"output_local:stream_every": "2001"}, {"output_local:stream_every": "often"},
         {"max_images": "0"}, {"max_images": "17"},
         {"request_extra": "[1]"}, {"request_extra": "{oops"}, {"request_extra": '{"model": "other"}'},
         {"cat_name": ["Bad Name", "", "x"]}, {"cat_name": ["dup", "", "dup"]},
         {"cat_rule:input_cloud": ["explode", "block", "block"]},
-        {"input_cloud:policy": "p" * 8001}, {"block_message": "m" * 501},
+        {"cat_group": ["dlp", "dlp", "ethics"]},
+        {"dlp:input_cloud:policy": "p" * 8001}, {"conduct:output_cloud:policy": "p" * 8001},
+        {"dlp:block_message": "m" * 501}, {"conduct:block_message": "m" * 501},
         {"base_url": ""}, {"model": ""},                 # a scope is on: the judge must be set
     ])
     def test_a_bad_value_is_refused_and_nothing_is_written(self, client, admin_user, over):
@@ -1735,36 +1938,43 @@ class TestAdmin:
         notes = {}
         with patch("app.routers.admin.security.audit.note", lambda **fields: notes.update(fields)):
             self._post(client)
-        changes = notes["dlp_changes"]
-        assert "input_cloud.mode: 'off' → 'block'" in changes and "input_cloud.on_failure: 'open' → 'closed'" in changes
-        assert "input_cloud.policy" in changes and "output_local.stream: 'live' → 'hold'" in changes
+        changes = notes["guardrails_changes"]
+        assert "dlp.input_cloud.mode: 'off' → 'block'" in changes and "dlp.input_cloud.on_failure: 'open' → 'closed'" in changes
+        assert "dlp.input_cloud.policy" in changes and "output_local.stream: 'live' → 'hold'" in changes
+        assert "conduct.input_cloud.mode: 'off' → 'monitor'" in changes and "conduct.input_cloud.policy" in changes
+        assert "dlp.block_message" in changes and "conduct.block_message" in changes
         assert "output_local.stream_every: 40 → 25" in changes and "max_images: 4 → 6" in changes
         assert "thinking: False → True" in changes and "structured_output: True → False" in changes
         assert "category project_falcon: added" in changes and "category personal_data: removed" in changes
         assert any(c.startswith("category credentials: ") for c in changes)
         assert "api_key" not in changes
-        assert not any("contracts" in c or "Falcon." in c for c in changes)
+        assert not any("contracts" in c or "Falcon." in c or "for work" in c or "Blocked." in c for c in changes)
 
     def test_try_a_text_uses_the_forms_values_unsaved(self, client, admin_user):
         judge = _judge(_verdict(True, ["project_falcon"], "it names the project"))
-        with patch("app.services.dlp.get_judge_client", return_value=judge):
-            resp, save = self._post(client, "/admin/dlp/test", test_scope="input_cloud", test_text="Falcon wing drawings")
+        with patch("app.services.guardrails.get_judge_client", return_value=judge):
+            resp, save = self._post(client, "/admin/guardrails/test", test_scope="input_cloud", test_text="Falcon wing drawings")
         assert resp.status_code == 200, resp.text
         out = resp.json()
         assert (out["ok"], out["status"], out["action"], out["mode"]) == (True, "violation", "block", "block")
         assert out["categories"] == ["project_falcon"] and out["reason"] == "it names the project"
+        # What each group makes of it, and the mode each is really in there.
+        assert out["groups"] == {"dlp": "block", "conduct": "pass"}
+        assert out["modes"] == {"dlp": "block", "conduct": "monitor"}
         save.assert_not_called()
         asked = _asked(judge)
         assert asked["model"] == "judge-llm" and asked["chat_template_kwargs"] == {"enable_thinking": False}
         assert "No contracts.\nNo designs." in asked["messages"][0]["content"]
+        assert "The gateway is for work." in asked["messages"][0]["content"]      # both groups, one request
+        assert judge.post.call_count == 1
         assert "- project_falcon: Anything naming project Falcon." in asked["messages"][0]["content"]
         assert "Falcon wing drawings" in asked["messages"][1]["content"]
 
     def test_try_a_text_says_what_a_dead_judge_would_do(self, client, admin_user):
         dead = _judge(side_effect=httpx.ConnectError("refused"))
-        with patch("app.services.dlp.get_judge_client", return_value=dead):
-            closed, _ = self._post(client, "/admin/dlp/test", test_scope="input_cloud")
-            opened, _ = self._post(client, "/admin/dlp/test", test_scope="output_local")
+        with patch("app.services.guardrails.get_judge_client", return_value=dead):
+            closed, _ = self._post(client, "/admin/guardrails/test", test_scope="input_cloud")
+            opened, _ = self._post(client, "/admin/guardrails/test", test_scope="output_local")
         assert (closed.json()["ok"], closed.json()["failed_closed"], closed.json()["detail"]) == (False, True, "ConnectError")
         assert (opened.json()["ok"], opened.json()["failed_closed"], opened.json()["action"]) == (False, False, "pass")
 
@@ -1774,11 +1984,11 @@ class TestAdmin:
         judge = _judge(_verdict(True, ["credentials"], "the screenshot shows a key"))
 
         def post(image=("slide.png", png, "image/png"), **over):
-            with patch("app.routers.admin.security.get_dlp_settings", return_value=dlp_settings()), \
-                 patch("app.routers.admin.security.set_dlp_settings") as save, \
-                 patch("app.services.dlp.get_judge_client", return_value=judge):
+            with patch("app.routers.admin.security.get_guardrails_settings", return_value=guardrails_settings()), \
+                 patch("app.routers.admin.security.set_guardrails_settings") as save, \
+                 patch("app.services.guardrails.get_judge_client", return_value=judge):
                 resp = client.post(
-                    "/admin/dlp/test", data=_form(test_scope="input_cloud", **over), files={"test_image": image},
+                    "/admin/guardrails/test", data=_form(test_scope="input_cloud", **over), files={"test_image": image},
                     headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
             save.assert_not_called()
             return resp
@@ -1795,49 +2005,52 @@ class TestAdmin:
         alone = post(vision=["off", "on"])                         # an image and no text: the sample is not added
         assert alone.status_code == 200 and "poem" not in json.dumps(_asked(judge, 1))
         assert post(("notes.txt", b"hello", "text/plain"), vision=["off", "on"]).status_code == 400
-        with patch("app.routers.admin.security._DLP_TEST_IMAGE_MAX", 16):
+        with patch("app.routers.admin.security._GUARDRAILS_TEST_IMAGE_MAX", 16):
             assert post(vision=["off", "on"]).status_code == 400
         assert judge.post.call_count == 2
 
     def test_try_a_text_says_which_field_the_judges_server_refused(self, client, admin_user):
         unknown = make_httpx_response(400, {"error": "Unrecognized request argument"})
         judge = _judge(side_effect=lambda *a, **k: unknown if "response_format" in k["json"] else _CLEAN)
-        with patch("app.services.dlp.get_judge_client", return_value=judge):
-            resp, _ = self._post(client, "/admin/dlp/test", test_scope="input_cloud", structured_output=["off", "on"])
+        with patch("app.services.guardrails.get_judge_client", return_value=judge):
+            resp, _ = self._post(client, "/admin/guardrails/test", test_scope="input_cloud", structured_output=["off", "on"])
         assert resp.status_code == 200 and resp.json()["ok"] and resp.json()["refused_fields"] == ["response_format"]
 
     def test_try_a_text_needs_a_scope(self, client, admin_user):
-        resp, _ = self._post(client, "/admin/dlp/test", test_scope="everything")
+        resp, _ = self._post(client, "/admin/guardrails/test", test_scope="everything")
         assert resp.status_code == 400
 
     def test_trying_is_not_audited_and_saving_is(self):
         from app.services import audit
-        assert ("POST", "/admin/dlp/test") in audit._NOT_AUDITED
-        assert ("POST", "/admin/dlp") not in audit._NOT_AUDITED
+        assert ("POST", "/admin/guardrails/test") in audit._NOT_AUDITED
+        assert ("POST", "/admin/guardrails") not in audit._NOT_AUDITED
 
     def test_requires_admin(self, client):
-        for path in ("/admin/dlp", "/admin/dlp/test"):
+        for path in ("/admin/guardrails", "/admin/guardrails/test"):
             resp = client.post(path, data=_form(), headers=web_auth_header(sub="testuser", scopes=["read"]))
             assert resp.status_code in (401, 403), path
 
     def test_the_guide_says_what_is_in_force(self, client, admin_user):
-        with patch("app.routers.admin.guide.get_dlp_settings",
+        with patch("app.routers.admin.guide.get_guardrails_settings",
                    return_value=_settings(input_cloud={"mode": "block", "on_failure": "closed"})):
             body = client.get("/admin/guide", headers=web_auth_header(**_ADMIN)).text
-        assert 'id="dlp"' in body and 'id="dlp-on-failure"' in body and 'id="dlp-streams"' in body
-        assert "input_cloud block" in body and "input_cloud closed" in body
-        assert 'id="dlp-judge-request"' in body and "thinking off · structured output on" in body
-        assert 'id="dlp-images"' in body and "output_cloud live every 40 · output_local live every 40" in body
+        assert 'id="guardrails"' in body and 'id="guardrails-on-failure"' in body and 'id="guardrails-streams"' in body
+        assert 'id="guardrails-groups"' in body
+        assert "DLP: input_cloud block · Conduct: input_cloud block" in body
+        assert "DLP: input_cloud closed · Conduct: input_cloud closed" in body
+        assert "Conduct: dangerous_command, jailbreak, harmful_content" in body
+        assert 'id="guardrails-judge-request"' in body and "thinking off · structured output on" in body
+        assert 'id="guardrails-images"' in body and "output_cloud live every 40 · output_local live every 40" in body
         assert "judge does not read images · up to 4 · input_cloud on · input_local on" in body
 
 
 class TestStatusRow:
 
     def _row(self, settings, last=None, probe=None):
-        from app.services import dlp, system_status
-        with patch("app.services.system_status.config.get_dlp_settings", return_value=settings), \
-             patch.object(dlp, "_last_call", last):
-            return system_status._dlp_row(probe)
+        from app.services import guardrails, system_status
+        with patch("app.services.system_status.config.get_guardrails_settings", return_value=settings), \
+             patch.object(guardrails, "_last_call", last):
+            return system_status._guardrails_row(probe)
 
     @staticmethod
     def _probe(ok, detail):
@@ -1860,7 +2073,7 @@ class TestStatusRow:
         assert row["state"] == "attention" and row["label"] == "Judge not judging" and row["problems"] == []
 
     def test_off(self):
-        assert self._row(dlp_settings())["state"] == "off"
+        assert self._row(guardrails_settings())["state"] == "off"
         assert self._row(_settings())["state"] == "off"                   # enabled, every scope off
 
     def test_on_and_not_used_yet_is_idle_never_ok(self):
@@ -1868,7 +2081,7 @@ class TestStatusRow:
 
     def test_judging(self):
         row = self._row(_settings(input_cloud={"mode": "block"}), (time.monotonic() - 5, "clean", ""))
-        assert row["state"] == "ok" and "input_cloud (block)" in " ".join(row["lines"])
+        assert row["state"] == "ok" and "input_cloud (DLP block, Conduct block)" in " ".join(row["lines"])
 
     def test_a_judge_that_gives_no_verdict_says_what_that_does_to_traffic(self):
         last = (time.monotonic() - 5, "error", "ConnectError")

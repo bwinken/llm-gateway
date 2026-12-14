@@ -40,16 +40,16 @@ Rules (thresholds are module constants, tune freely):
                   template / downstream regressions; one account's broken
                   client is not the model)
 
-  dlp_violations  account with >= DLP_VIOLATION_MIN requests in which DLP's
-                  judge found a violation in a local day, or >= DLP_BLOCKED_MIN
+  guardrails_violations  account with >= GUARDRAILS_VIOLATION_MIN requests in which Guardrails'
+                  judge found a violation in a local day, or >= GUARDRAILS_BLOCKED_MIN
                   refused or cut. One violation is not a finding: the judge
                   misjudges. Verdicts exist only in Langfuse, so this rule
                   reads them there (counts and category names, never the
-                  judged content): it is off while DLP or Langfuse monitoring
+                  judged content): it is off while Guardrails or Langfuse monitoring
                   is, and under a LANGFUSE_SAMPLE_RATE below 1 its counts are
                   a sample.
 
-cost_spike, behavior_shift and dlp_violations cover service accounts too
+cost_spike, behavior_shift and guardrails_violations cover service accounts too
 (a leaked service key shows as a spend spike); off_hours and burst_rate are people only, since
 a program runs at night and at machine speed by design.
 
@@ -73,7 +73,7 @@ from datetime import datetime, timedelta, timezone
 import sqlalchemy as sa
 from sqlmodel import Session, func, select
 
-from app.core.config import DLP_SCOPES, get_dlp_settings
+from app.core.config import GUARDRAILS_GROUP_TITLES, GUARDRAILS_SCOPES, get_guardrails_settings
 from app.core.logger import logger
 from app.core.timeutil import local_day_start_utc, local_day_start_utc_of, local_today
 from app.models.schema import AnomalyEvent, UsageLog, User, service_account_clause
@@ -99,10 +99,10 @@ EMPTY_TURN_RATE_ABS = 0.20      # >=20% empty turns in the last hour…
 EMPTY_TURN_RATE_RATIO = 3.0     # …and 3× the model's 30d baseline
 EMPTY_TURN_MIN_REQUESTS = 20    # need volume before the rate means anything
 EMPTY_TURN_MIN_USERS = 2        # …from more than one account: one broken client is not the model
-DLP_VIOLATION_MIN = 3           # requests with a DLP violation in a local day …
-DLP_BLOCKED_MIN = 2             # … or this many refused or cut
-DLP_MAX_PAGES = 10              # pages of 100 requests with a violation read per day and direction
-DLP_CATCH_UP = timedelta(hours=2)  # this long into a day, yesterday is read once more
+GUARDRAILS_VIOLATION_MIN = 3           # requests with a Guardrails violation in a local day …
+GUARDRAILS_BLOCKED_MIN = 2             # … or this many refused or cut
+GUARDRAILS_MAX_PAGES = 10              # pages of 100 requests with a violation read per day and direction
+GUARDRAILS_CATCH_UP = timedelta(hours=2)  # this long into a day, yesterday is read once more
 BASELINE_DAYS = 30
 OPEN_EXPIRY_DAYS = 7            # an open finding not seen again for this long is closed
 RESOLVED_RETENTION_DAYS = 90
@@ -341,28 +341,28 @@ def detect_empty_turn_rate(session: Session, now: datetime) -> list[dict]:
     return findings
 
 
-def _dlp_judging() -> bool:
-    settings = get_dlp_settings()
-    return bool(settings.get("active")) and any((settings.get(scope) or {}).get("mode") != "off" for scope in DLP_SCOPES)
+def _guardrails_judging() -> bool:
+    settings = get_guardrails_settings()
+    return bool(settings.get("active")) and any((settings.get(scope) or {}).get("mode") != "off" for scope in GUARDRAILS_SCOPES)
 
 
-def detect_dlp_violations(session: Session, now: datetime) -> list[dict]:
-    """Accounts in whose requests DLP's judge found a violation repeatedly in
+def detect_guardrails_violations(session: Session, now: datetime) -> list[dict]:
+    """Accounts in whose requests Guardrails' judge found a violation repeatedly in
     a local day.
 
     The verdicts are read from Langfuse (the only place they are kept), so
-    the rule needs DLP judging something and Langfuse monitoring on, and
+    the rule needs Guardrails judging something and Langfuse monitoring on, and
     finds nothing otherwise. A failed read raises: ``detect_all`` logs it
     and the other rules still run.
     """
-    if not _dlp_judging() or not langfuse_reader.monitoring()["on"]:
+    if not _guardrails_judging() or not langfuse_reader.monitoring()["on"]:
         return []
     # The read is HTTP and can take a while: not with a pooled connection held.
     session.rollback()
 
     today = local_today()
     days = [today]
-    if now - local_day_start_utc_of(today) < DLP_CATCH_UP:
+    if now - local_day_start_utc_of(today) < GUARDRAILS_CATCH_UP:
         # The last scan of yesterday ran before the day ended.
         days.append(today - timedelta(days=1))
     tallies: list[tuple[datetime, datetime, dict[str, dict], bool]] = []
@@ -370,7 +370,7 @@ def detect_dlp_violations(session: Session, now: datetime) -> list[dict]:
         for day in days:
             start = local_day_start_utc_of(day)
             end = min(now, local_day_start_utc_of(day + timedelta(days=1)))
-            accounts, truncated = langfuse_reader.dlp_accounts(client, start, end, DLP_MAX_PAGES)
+            accounts, truncated = langfuse_reader.guardrails_accounts(client, start, end, GUARDRAILS_MAX_PAGES)
             tallies.append((start, end, accounts, truncated))
 
     names = {name for _start, _end, accounts, _cut in tallies for name in accounts}
@@ -386,12 +386,15 @@ def detect_dlp_violations(session: Session, now: datetime) -> list[dict]:
     for start, end, accounts, truncated in tallies:
         for name, entry in accounts.items():
             violations, blocked = int(entry["violations"]), int(entry["blocked"])
-            if name not in ids or (violations < DLP_VIOLATION_MIN and blocked < DLP_BLOCKED_MIN):
+            if name not in ids or (violations < GUARDRAILS_VIOLATION_MIN and blocked < GUARDRAILS_BLOCKED_MIN):
                 continue
             categories = entry["categories"].most_common(5)
-            summary = f"{violations} request(s) with a DLP violation"
+            summary = f"{violations} request(s) with a Guardrails violation"
             if categories:
                 summary += " (" + ", ".join(f"{cat} ×{n}" for cat, n in categories) + ")"
+            groups = {g: int(n) for g, n in (entry.get("groups") or {}).items() if g in GUARDRAILS_GROUP_TITLES and n}
+            if groups:
+                summary += "; " + ", ".join(f"{GUARDRAILS_GROUP_TITLES[g]} {n}" for g, n in groups.items())
             if entry["cloud"]:
                 summary += f"; {entry['cloud']} to or from a cloud model"
             if blocked:
@@ -401,11 +404,11 @@ def detect_dlp_violations(session: Session, now: datetime) -> list[dict]:
             if truncated:
                 summary += "; more verdicts than were read"
             findings.append(_finding(
-                f"user:{ids[name]}", "dlp_violations", severity="warning",
+                f"user:{ids[name]}", "guardrails_violations", severity="warning",
                 window_start=start, window_end=end,
-                observed=violations, baseline=DLP_VIOLATION_MIN, user_id=ids[name],
+                observed=violations, baseline=GUARDRAILS_VIOLATION_MIN, user_id=ids[name],
                 detail={"summary": summary, "username": name, "blocked": blocked,
-                        "cloud": int(entry["cloud"]), "categories": dict(categories)},
+                        "cloud": int(entry["cloud"]), "groups": groups, "categories": dict(categories)},
             ))
     return findings
 
@@ -422,7 +425,7 @@ def detect_all(session: Session, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
     findings: list[dict] = []
     for det in (detect_cost_spike, detect_off_hours, detect_burst_rate,
-                detect_behavior_shift, detect_empty_turn_rate, detect_dlp_violations):
+                detect_behavior_shift, detect_empty_turn_rate, detect_guardrails_violations):
         try:
             _bound_statements(session)
             findings.extend(det(session, now))

@@ -184,7 +184,7 @@ gw:admitsDepartment a owl:ObjectProperty ;
     gw:storedIn "ip_allow_rules.org_codes" .
 
 gw:raises a owl:ObjectProperty ;
-    rdfs:domain gw:DlpVerdict ; rdfs:range gw:AnomalyFinding ;
+    rdfs:domain gw:GuardrailsVerdict ; rdfs:range gw:AnomalyFinding ;
     rdfs:label "raises (repeated violations)"@en , "觸發（多次違規）"@zh-TW .
 
 gw:about a owl:ObjectProperty ;
@@ -221,7 +221,7 @@ gw:actor a owl:ObjectProperty ;
 gw:readsMetricsFrom a owl:ObjectProperty ;
     rdfs:domain gw:WeeklyReport ; rdfs:range gw:LangfuseGeneration ;
     rdfs:label "reads latency and verdicts from"@en , "延遲和審查結果取自"@zh-TW ;
-    rdfs:comment "Latency, error rate and DLP's verdicts, which exist only in Langfuse (langfuse_reader)."@en ,
+    rdfs:comment "Latency, error rate and Guardrails' verdicts, which exist only in Langfuse (langfuse_reader)."@en ,
                  "延遲、錯誤率和內容審查結果，這些只存在 Langfuse（langfuse_reader）。"@zh-TW .
 
 gw:sameRequestAs a owl:ObjectProperty ;
@@ -236,11 +236,11 @@ gw:recordsClient a owl:ObjectProperty ;
     rdfs:comment "observability.classify_client's label, as the generation's version, the client score and the client: tag."@en ,
                  "observability.classify_client 的標籤，記在 generation 的 version、client score 和 client: tag。"@zh-TW .
 
-gw:carriesDlpVerdict a owl:ObjectProperty ;
-    rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:DlpVerdict ;
-    rdfs:label "carries the DLP verdict"@en , "帶有 DLP 判定"@zh-TW ;
-    rdfs:comment "As the dlp_input / dlp_output / dlp_action scores and dlp_* metadata; the judge's reason only with I/O capture on, never the judged text."@en ,
-                 "記成 dlp_input / dlp_output / dlp_action score 和 dlp_* metadata；裁判模型的理由只有在打開 I/O capture 時才記，被判斷的文字從不記錄。"@zh-TW .
+gw:carriesGuardrailsVerdict a owl:ObjectProperty ;
+    rdfs:domain gw:LangfuseGeneration ; rdfs:range gw:GuardrailsVerdict ;
+    rdfs:label "carries the Guardrails verdict"@en , "帶有 Guardrails 判定"@zh-TW ;
+    rdfs:comment "As the guardrails_input / guardrails_output / guardrails_action / guardrails_group scores and guardrails_* metadata; the judge's reason only with I/O capture on, never the judged text."@en ,
+                 "記成 guardrails_input / guardrails_output / guardrails_action / guardrails_group score 和 guardrails_* metadata；裁判模型的理由只有在打開 I/O capture 時才記，被判斷的文字從不記錄。"@zh-TW .
 
 # ── Code structure ──
 

@@ -37,10 +37,13 @@
     /* Segmented switch (Client setup: Form / JSON), as on the dashboard. */
     .gw-chtab { padding: 4px 12px; font-size: 12px; font-weight: 500; border-radius: 7px; color: rgb(var(--gw-t3)); cursor: pointer; border: none; background: none; }
     .gw-chtab-on { background: rgb(var(--gw-n3)); color: rgb(var(--gw-t1)); box-shadow: var(--gw-shadow); }
-    /* DLP category rules: the colour says what the rule does. */
-    .dlp-rule[data-dlp-rule="block"] { color: rgb(var(--gw-ar)); border-color: rgb(var(--gw-ar) / 0.3); }
-    .dlp-rule[data-dlp-rule="flag"] { color: rgb(var(--gw-aa)); }
-    .dlp-rule[data-dlp-rule="ignore"] { color: rgb(var(--gw-t3)); }
+    /* Guardrails category rules: the colour says what the rule does. */
+    .guardrails-rule[data-guardrails-rule="block"] { color: rgb(var(--gw-ar)); border-color: rgb(var(--gw-ar) / 0.3); }
+    .guardrails-rule[data-guardrails-rule="flag"] { color: rgb(var(--gw-aa)); }
+    .guardrails-rule[data-guardrails-rule="ignore"] { color: rgb(var(--gw-t3)); }
+    .guardrails-group { border: 1px solid rgb(var(--gw-t1) / 0.10); border-left-width: 3px; background: rgb(var(--gw-t1) / 0.015); }
+    .guardrails-group[data-guardrails-group="dlp"] { border-left-color: rgb(var(--gw-ab)); }
+    .guardrails-group[data-guardrails-group="conduct"] { border-left-color: rgb(var(--gw-aa)); }
     /* Account drawer (GET /admin/users/{id}/detail). */
     #udBackdrop { position: fixed; inset: 0; z-index: 70; background: var(--gw-overlay); }
     #udDrawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 71; width: min(34rem, 100vw); overflow-y: auto;
@@ -1725,51 +1728,57 @@ function submitExportCsv() {
     {% endif %}
 </div>
 
-{# ── DLP (app/services/dlp.py): a general LLM / VLM judges what is sent and what is answered ── #}
-{% set d = dlp %}
-{% set dlp_scope_titles = {
+{# ── Guardrails (app/services/guardrails.py): a general LLM / VLM judges what is sent and what is answered ── #}
+{% set d = guardrails %}
+{% set guardrails_scope_titles = {
     'input_cloud': 'Input → cloud (Azure / AWS)',
     'input_local': 'Input → on-prem',
     'output_cloud': 'Output ← cloud (Azure / AWS)',
     'output_local': 'Output ← on-prem',
 } %}
-{% set dlp_scope_hints = {
+{% set guardrails_scope_hints = {
     'input_cloud': 'What a request is about to send out of the company.',
     'input_local': 'What a request sends to the on-prem servers. It stays inside.',
     'output_cloud': 'The answer of a cloud model: its text and the tool calls it asks the client to run.',
     'output_local': 'The answer of an on-prem model: its text and the tool calls it asks the client to run.',
 } %}
-{% macro dlp_rule(scope, value) %}
-<select name="cat_rule:{{ scope }}" class="gw-input text-xs py-1 px-1.5 dlp-rule" data-dlp-rule="{{ value }}">
+{% macro guardrails_rule(scope, value) %}
+<select name="cat_rule:{{ scope }}" class="gw-input text-xs py-1 px-1.5 guardrails-rule" data-guardrails-rule="{{ value }}">
     {% for r in ('block', 'flag', 'ignore') %}<option value="{{ r }}" {{ 'selected' if value == r else '' }}>{{ r }}</option>{% endfor %}
 </select>
 {% endmacro %}
-{% macro dlp_category_row(name, info) %}
-<tr data-dlp-cat>
-    <td class="py-1 pr-2 align-top"><input type="text" name="cat_name" value="{{ name }}" maxlength="40" placeholder="category_name" spellcheck="false" class="gw-input w-44 text-xs font-mono py-1 px-1.5"></td>
+{% set guardrails_group_about = {
+    'dlp': 'Data protection: what the content holds, and where it would go. Secrets, personal data, confidential material, data sent out.',
+    'conduct': 'Acceptable use: what is being asked for, or what an answer or a tool call would do. Jailbreaks, harmful requests, destructive commands.',
+} %}
+{% macro guardrails_category_row(name, info, group) %}
+<tr data-guardrails-cat>
+    <td class="py-1 pr-2 align-top"><input type="hidden" name="cat_group" value="{{ group }}"><input type="text" name="cat_name" value="{{ name }}" maxlength="40" placeholder="category_name" spellcheck="false" class="gw-input w-44 text-xs font-mono py-1 px-1.5"></td>
     <td class="py-1 pr-2 align-top"><textarea name="cat_description" rows="2" maxlength="600" placeholder="What the judge looks for" class="gw-input w-full text-xs py-1 px-1.5">{{ info.description if info else '' }}</textarea></td>
-    {% for scope in dlp_scopes %}
-    <td class="py-1 pr-2 align-top">{{ dlp_rule(scope, info[scope] if info else 'ignore') }}</td>
+    {% for scope in guardrails_scopes %}
+    <td class="py-1 pr-2 align-top">{{ guardrails_rule(scope, info[scope] if info else 'ignore') }}</td>
     {% endfor %}
-    <td class="py-1 align-top"><button type="button" class="gw-btn gw-btn-ghost text-xs px-2 py-1" data-dlp-remove aria-label="Remove this category">Remove</button></td>
+    <td class="py-1 align-top"><button type="button" class="gw-btn gw-btn-ghost text-xs px-2 py-1" data-guardrails-remove aria-label="Remove this category">Remove</button></td>
 </tr>
 {% endmacro %}
-<div id="dlp" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+<div id="guardrails" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
         <div class="max-w-3xl">
-            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">DLP</h2><a href="/admin/guide#dlp" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
+            <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">Guardrails</h2><a href="/admin/guide#guardrails" class="text-[11px] text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a></div>
             <p class="text-xs text-t4">
-                Data loss prevention by a general LLM or VLM: the judge model reads the newest turn of a chat / responses / messages request before it is sent,
-                and the model's answer (text and tool calls) before the client gets it, and decides by the policy written here.
-                Four scopes, each with its own mode, policy and failure handling: what goes <b>to the cloud</b> and what stays <b>on-prem</b>, in each direction.
-                Runs only when <b>enabled</b> with a <b>base URL</b> and a <b>model</b>, and only for a scope that is not Off. The judge's tokens are never billed.
-                Every verdict is recorded in Langfuse (<span class="font-mono">dlp_input</span> / <span class="font-mono">dlp_output</span> / <span class="font-mono">dlp_action</span> scores, <span class="font-mono">dlp_*</span> metadata).
+                A general LLM or VLM is the judge: it reads the newest turn of a chat / responses / messages request before it is sent,
+                and the model's answer (text and tool calls) before the client gets it, and decides by the policies written here.
+                Two groups, set separately and judged in <b>one call</b>: <b>DLP</b> (the data: what the content holds, where it would go) and
+                <b>Conduct</b> (the behaviour: what is asked for, what an answer or a tool call would do).
+                Each group has, in each of four scopes (to the <b>cloud</b> or <b>on-prem</b>, in each direction), its own mode, failure handling and policy, and its own categories.
+                Runs only when <b>enabled</b> with a <b>base URL</b> and a <b>model</b>, and only where a group is not Off. The judge's tokens are never billed.
+                Every verdict is recorded in Langfuse (<span class="font-mono">guardrails_input</span> / <span class="font-mono">guardrails_output</span> / <span class="font-mono">guardrails_action</span> / <span class="font-mono">guardrails_group</span> scores, <span class="font-mono">guardrails_*</span> metadata).
             </p>
             <p class="text-xs mt-2 px-2.5 py-1.5 rounded" style="background:rgb(var(--gw-aa) / 0.10);color:rgb(var(--gw-aa))">
                 The judge sees what it judges. Point it at a model <b>inside the company</b>: a judge at an outside provider would itself be the leak.
             </p>
         </div>
-        <span id="dlp-state" class="text-xs font-semibold px-2 py-1 rounded"
+        <span id="guardrails-state" class="text-xs font-semibold px-2 py-1 rounded"
               style="{{ 'background:rgb(var(--gw-ag) / 0.12);color:rgb(var(--gw-ag))' if d.on else 'background:rgb(var(--gw-t1) / 0.05)' }}">
             {% if d.on %}Active — {{ d.on | length }} of 4 scopes{% if d.blocking %}, {{ d.blocking | length }} blocking{% else %}, monitor only{% endif %}
             {% elif d.active %}Enabled — every scope is Off
@@ -1777,7 +1786,7 @@ function submitExportCsv() {
             {% else %}Disabled{% endif %}
         </span>
     </div>
-    <form id="dlp-form" action="/admin/dlp" method="POST" class="space-y-5">
+    <form id="guardrails-form" action="/admin/guardrails" method="POST" class="space-y-5">
         {# The judge #}
         <div class="flex flex-wrap items-end gap-4">
             <label class="flex items-center gap-2 cursor-pointer select-none pb-2">
@@ -1809,13 +1818,13 @@ function submitExportCsv() {
             <label class="flex items-center gap-2 cursor-pointer select-none pb-2 gw-tip gw-tip-wide"
                    data-tip="Tick when the judge is a vision model: the images of a request's newest turn (pasted by the user, or returned by a tool) are then sent to it beside the text, where a scope's Images box is ticked. A text-only model would refuse them, so without this tick no image is sent and images pass unjudged (counted on the verdict as images_unjudged).">
                 <input type="hidden" name="vision" value="off">
-                <input type="checkbox" name="vision" value="on" {{ 'checked' if d.vision else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))" data-dlp-vision>
+                <input type="checkbox" name="vision" value="on" {{ 'checked' if d.vision else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))" data-guardrails-vision>
                 <span class="text-sm text-t3">The judge reads images (VLM)</span>
             </label>
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
                        data-tip="The most images of one request shown to the judge: the newest ones. More images make the judge slower and its prompt larger; the ones left out are counted on the verdict (images_unjudged).">Max images</label>
-                <input type="number" name="max_images" step="1" min="{{ dlp_max_images_range[0] }}" max="{{ dlp_max_images_range[1] }}" required value="{{ d.max_images }}"
+                <input type="number" name="max_images" step="1" min="{{ guardrails_max_images_range[0] }}" max="{{ guardrails_max_images_range[1] }}" required value="{{ d.max_images }}"
                        class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
             </div>
         </div>
@@ -1861,7 +1870,7 @@ function submitExportCsv() {
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Endpoints</label>
                 <div class="flex items-center gap-3 py-1.5">
-                    {% for ep in dlp_endpoints %}
+                    {% for ep in guardrails_endpoints %}
                     <label class="flex items-center gap-1.5 text-xs text-t3">
                         <input type="checkbox" name="endpoints" value="{{ ep }}" {{ 'checked' if ep in d.endpoints else '' }}>
                         <span class="font-mono">{{ {'chat_completions': 'chat', 'responses': 'responses', 'messages': 'messages'}[ep] }}</span>
@@ -1877,51 +1886,33 @@ function submitExportCsv() {
             </div>
         </div>
 
-        {# The four scopes #}
+        {# What both groups share in a scope: one judge call serves both #}
         <div>
-            <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Scopes: one policy per direction and destination</div>
-            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                {% for scope in dlp_scopes %}
+            <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                 data-tip="Four scopes: what a request sends and what the model answers, to or from the cloud and on-prem. One judge call per scope carries every group that is on there, so what the judge is shown, and how a streamed answer is judged, is set once for both groups.">Scopes: what the judge is shown — shared by both groups</div>
+            <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3">
+                {% for scope in guardrails_scopes %}
                 {% set sc = d[scope] %}
-                <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)" data-dlp-scope="{{ scope }}">
-                    <div class="text-sm font-semibold text-t2">{{ dlp_scope_titles[scope] }}</div>
-                    <div class="text-[11px] text-t4 mb-2">{{ dlp_scope_hints[scope] }}</div>
-                    <div class="flex flex-wrap items-end gap-3 mb-2">
+                <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)" data-guardrails-scope="{{ scope }}">
+                    <div class="text-sm font-semibold text-t2">{{ guardrails_scope_titles[scope] }}</div>
+                    <div class="text-[11px] text-t4 mb-2">{{ guardrails_scope_hints[scope] }}</div>
+                    {% if scope.startswith('input') %}
+                    <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                           data-tip="What of the request's newest turn the judge is shown. Tool results are where file contents arrive in an agent's loop, and they make it a judge call per step. Images (the user's, and those a tool returned, such as a screenshot) are sent only when the judge reads images; otherwise they pass unjudged and are counted.">The judge reads</label>
+                    <div class="flex flex-wrap items-center gap-3 py-1">
+                        {% for part, label in (('user_text', 'user text'), ('tool_results', 'tool results'), ('images', 'images')) %}
+                        <label class="flex items-center gap-1.5 text-xs text-t3">
+                            <input type="checkbox" name="{{ scope }}:parts" value="{{ part }}" {{ 'checked' if part in sc.parts else '' }}>
+                            <span>{{ label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="flex flex-wrap items-end gap-3">
                         <div>
                             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="Off: this scope judges nothing. Monitor: nothing is refused and nothing waits; what the policy would block is recorded as a flag. Block: waits for the verdict and refuses with a 400.">Mode</label>
-                            <select name="{{ scope }}:mode" class="gw-input text-sm py-1.5 px-2" data-dlp-mode>
-                                <option value="off" {{ 'selected' if sc.mode == 'off' else '' }}>Off</option>
-                                <option value="monitor" {{ 'selected' if sc.mode == 'monitor' else '' }}>Monitor — record only</option>
-                                <option value="block" {{ 'selected' if sc.mode == 'block' else '' }}>Block — refuse</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="When the judge gives no verdict (timeout, error, a reply the gateway cannot read). Fail open: the request is served unjudged and the failure recorded. Fail closed: it is refused with a 503, so a judge that is down stops this traffic. Only Block can refuse, so this only matters under Block.">On failure</label>
-                            <select name="{{ scope }}:on_failure" class="gw-input text-sm py-1.5 px-2" data-dlp-failure>
-                                <option value="open" {{ 'selected' if sc.on_failure == 'open' else '' }}>Fail open — serve unjudged</option>
-                                <option value="closed" {{ 'selected' if sc.on_failure == 'closed' else '' }}>Fail closed — refuse (503)</option>
-                            </select>
-                        </div>
-                        {% if scope.startswith('input') %}
-                        <div>
-                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="What of the request's newest turn the judge is shown. Tool results are where file contents arrive in an agent's loop, and they make it a judge call per step. Images (the user's, and those a tool returned, such as a screenshot) need a judge that reads them: tick 'The judge reads images (VLM)' above. System prompts and earlier turns are never sent.">Judge</label>
-                            <div class="flex items-center gap-3 py-1.5">
-                                {% for part, label in (('user_text', 'user text'), ('tool_results', 'tool results'), ('images', 'images')) %}
-                                <label class="flex items-center gap-1.5 text-xs text-t3">
-                                    <input type="checkbox" name="{{ scope }}:parts" value="{{ part }}" {{ 'checked' if part in sc.parts else '' }}>
-                                    <span>{{ label }}</span>
-                                </label>
-                                {% endfor %}
-                            </div>
-                        </div>
-                        {% else %}
-                        <div>
-                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="A streamed answer under Block. Judge as it comes: the client gets it as it comes, the judge is shown everything so far every N chunks, and the stream is cut at the first verdict that blocks; a tool call's last event and the end of the answer wait for their verdict. What was sent before a cut stays sent. Judge at its end: delivered whole and judged afterwards; nothing can be taken back, so what would be blocked is recorded as a flag. Hold: the whole answer is kept back until the judge has seen it, then sent at once or refused; the client sees nothing until then.">Streams</label>
-                            <select name="{{ scope }}:stream" class="gw-input text-sm py-1.5 px-2" data-dlp-stream>
+                                   data-tip="A streamed answer, where a group is in Block here. Judge as it comes: the client gets it as it comes, the judge is shown everything so far every N chunks, and the stream is cut at the first verdict that blocks; a tool call's last event and the answer's end wait for a verdict. Judge at the end: the stream is delivered, then judged; it is never refused, only flagged. Hold: nothing is sent until the whole answer is judged.">Streams</label>
+                            <select name="{{ scope }}:stream" class="gw-input text-sm py-1.5 px-2" data-guardrails-stream>
                                 <option value="live" {{ 'selected' if sc.stream == 'live' else '' }}>Judge as it comes — cut on a violation</option>
                                 <option value="after" {{ 'selected' if sc.stream == 'after' else '' }}>Judge at the end — never cut</option>
                                 <option value="hold" {{ 'selected' if sc.stream == 'hold' else '' }}>Hold until judged</option>
@@ -1929,26 +1920,68 @@ function submitExportCsv() {
                         </div>
                         <div>
                             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="For 'Judge as it comes': the judge is asked after every this many chunks of the answer (a chunk is one piece of text or of a tool call's arguments, usually a token or a few), each time with the whole answer so far. One call runs at a time: a judge slower than this is asked again as soon as it has answered. Smaller cuts sooner and calls the judge more often.">Every N chunks</label>
-                            <input type="number" name="{{ scope }}:stream_every" step="1" min="{{ dlp_stream_every_range[0] }}" max="{{ dlp_stream_every_range[1] }}" required value="{{ sc.stream_every }}"
-                                   class="gw-input w-20 text-sm tabular-nums py-1.5 px-2" data-dlp-every>
+                                   data-tip="For 'Judge as it comes': the judge is asked after every this many chunks of the answer (a chunk is one piece of text or of a tool call's arguments, usually a token or a few), each time with the whole answer so far. Smaller: a violation is cut sooner, and the judge is called more often.">Every N chunks</label>
+                            <input type="number" name="{{ scope }}:stream_every" step="1" min="{{ guardrails_stream_every_range[0] }}" max="{{ guardrails_stream_every_range[1] }}" required value="{{ sc.stream_every }}"
+                                   class="gw-input w-20 text-sm tabular-nums py-1.5 px-2" data-guardrails-every>
                         </div>
-                        {% endif %}
                     </div>
-                    <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                           data-tip="Your own words to the judge for this scope: what must not pass, and what is fine. It is added to the categories below; leave it empty to judge by the categories alone.">Policy</label>
-                    <textarea name="{{ scope }}:policy" rows="4" maxlength="8000" placeholder="e.g. Source code of project X may not leave the company. Public documentation and code from open-source projects are fine."
-                              class="gw-input w-full text-xs py-1.5 px-2">{{ sc.policy }}</textarea>
-                    <p class="text-[11px] mt-1 text-t4" data-dlp-note></p>
+                    {% endif %}
+                    <p class="text-[11px] mt-1 text-t4" data-guardrails-scope-note></p>
                 </div>
                 {% endfor %}
             </div>
         </div>
 
-        {# Categories and their rule per scope #}
-        <div>
+        {# The two groups: each its own modes, failure handling, policies, categories and refusal message #}
+        {% for group in guardrails_groups %}
+        {% set g = d[group] %}
+        {% set gs = d.group_state[group] %}
+        <div class="rounded-lg p-4 guardrails-group" data-guardrails-group="{{ group }}">
+            <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+                <div class="max-w-3xl">
+                    <div class="text-sm font-bold text-t1">{{ guardrails_group_titles[group] }} <span class="font-normal text-t4">— {{ 'the data' if group == 'dlp' else 'the behaviour' }}</span></div>
+                    <div class="text-xs text-t4">{{ guardrails_group_about[group] }}</div>
+                </div>
+                <span class="text-[11px] font-semibold px-2 py-1 rounded"
+                      style="{{ 'background:rgb(var(--gw-ag) / 0.12);color:rgb(var(--gw-ag))' if gs.on else 'background:rgb(var(--gw-t1) / 0.05)' }}">
+                    {% if gs.on %}On in {{ gs.on | length }} of 4 scopes{% if gs.blocking %}, {{ gs.blocking | length }} blocking{% else %}, monitor only{% endif %}{% else %}Off{% endif %}
+                </span>
+            </div>
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3">
+                {% for scope in guardrails_scopes %}
+                {% set sc = g[scope] %}
+                <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)" data-guardrails-cell="{{ scope }}">
+                    <div class="text-xs font-semibold text-t2 mb-1.5">{{ guardrails_scope_titles[scope] }}</div>
+                    <div class="flex flex-wrap items-end gap-3 mb-2">
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="Off: this group asks the judge nothing in this scope. Monitor: nothing is refused and nothing waits; what its policy would block is recorded as a flag. Block: the request waits for the verdict and is refused with a 400 when this group's policy is broken.">Mode</label>
+                            <select name="{{ group }}:{{ scope }}:mode" class="gw-input text-sm py-1.5 px-2" data-guardrails-mode>
+                                <option value="off" {{ 'selected' if sc.mode == 'off' else '' }}>Off</option>
+                                <option value="monitor" {{ 'selected' if sc.mode == 'monitor' else '' }}>Monitor — record only</option>
+                                <option value="block" {{ 'selected' if sc.mode == 'block' else '' }}>Block — refuse</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="When the judge gives no verdict (timeout, error, a reply the gateway cannot read) and this group is in Block here. Fail open: the request is served unjudged and the failure recorded. Fail closed: it is refused with a 503, so a judge that is down stops this traffic. The judge call is one for both groups: when either group fails closed here, the request is refused.">When the judge fails</label>
+                            <select name="{{ group }}:{{ scope }}:on_failure" class="gw-input text-sm py-1.5 px-2" data-guardrails-failure>
+                                <option value="open" {{ 'selected' if sc.on_failure == 'open' else '' }}>Fail open — serve unjudged</option>
+                                <option value="closed" {{ 'selected' if sc.on_failure == 'closed' else '' }}>Fail closed — refuse (503)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                           data-tip="Your own words to the judge for this group in this scope: what must not pass, and what is fine. It is added to this group's categories below; leave it empty to judge by the categories alone.">Policy</label>
+                    <textarea name="{{ group }}:{{ scope }}:policy" rows="3" maxlength="8000"
+                              placeholder="{{ 'e.g. Source code of project X may not leave the company. Public documentation and open-source code are fine.' if group == 'dlp' else 'e.g. The gateway is for work. Asking for help attacking systems the company does not own is not allowed; security questions about our own systems are fine.' }}"
+                              class="gw-input w-full text-xs py-1.5 px-2">{{ sc.policy }}</textarea>
+                    <p class="text-[11px] mt-1 text-t4" data-guardrails-note></p>
+                </div>
+                {% endfor %}
+            </div>
             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                   data-tip="What the judge files a violation under, in your words, and what each scope does with it. Block: refused when the scope's mode is Block (a flag under Monitor). Flag: recorded, never refused. Ignore: the scope does not ask the judge about it. Several categories: the strictest rule wins. A violation of a scope's policy that fits no category counts as block.">Categories and rules</label>
+                   data-tip="What the judge files a violation of this group under, in your words, and what each scope does with it. Block: refused where this group's mode is Block (a flag under Monitor). Flag: recorded, never refused. Ignore: the scope does not ask the judge about it. Up to 24 categories in all.">{{ guardrails_group_titles[group] }} categories: what each scope does with a violation</label>
             <div class="overflow-x-auto">
                 <table class="w-full text-xs">
                     <thead>
@@ -1962,14 +1995,21 @@ function submitExportCsv() {
                             <th></th>
                         </tr>
                     </thead>
-                    <tbody id="dlp-categories">
-                        {% for name, info in d.categories.items() %}{{ dlp_category_row(name, info) }}{% endfor %}
+                    <tbody data-guardrails-categories>
+                        {% for name, info in d.categories.items() if info.group == group %}{{ guardrails_category_row(name, info, group) }}{% endfor %}
                     </tbody>
                 </table>
             </div>
-            <template id="dlp-category-template">{{ dlp_category_row('', none) }}</template>
-            <button type="button" id="dlp-add-category" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5 mt-1">Add a category</button>
+            <template data-guardrails-category-template>{{ guardrails_category_row('', none, group) }}</template>
+            <button type="button" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5 mt-1" data-guardrails-add>Add a {{ guardrails_group_titles[group] }} category</button>
+            <div class="mt-3">
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="Error message returned to the client (HTTP 400) when this group blocks a request or an answer. The names of this group's categories found are added to it. When both groups block, DLP's message is the one sent.">{{ guardrails_group_titles[group] }} block message</label>
+                <input type="text" name="{{ group }}:block_message" value="{{ g.block_message }}" maxlength="500"
+                       class="gw-input w-full text-sm py-1.5 px-2">
+            </div>
         </div>
+        {% endfor %}
 
         {# How the judge is asked #}
         <details>
@@ -1977,12 +2017,12 @@ function submitExportCsv() {
             <div class="mt-3 space-y-3">
                 <div>
                     <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                           data-tip="The judge's standing instructions, ahead of every scope's policy. Leave empty to use the built-in ones shown below the box.">Instructions</label>
+                           data-tip="The judge's standing instructions, ahead of every policy of both groups. Leave empty to use the built-in ones shown below the box.">Instructions</label>
                     <textarea name="instructions" rows="6" maxlength="8000" placeholder="Empty: the built-in instructions below are used."
                               class="gw-input w-full text-xs py-1.5 px-2">{{ d.instructions_text }}</textarea>
                     <details class="mt-1">
                         <summary class="text-[11px] text-t4 cursor-pointer select-none">The built-in instructions</summary>
-                        <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ dlp_default_instructions }}</pre>
+                        <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ guardrails_default_instructions }}</pre>
                     </details>
                 </div>
                 <div>
@@ -1994,22 +2034,16 @@ function submitExportCsv() {
                 </div>
                 <div>
                     <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">What the gateway adds, and reads</div>
-                    <p class="text-[11px] text-t4">After your instructions the judge is told which scope the content belongs to, given that scope's policy and the categories it judges, and asked for this reply. The gateway reads it and applies the rules above; this part is fixed. With structured output on, the same shape is also sent to the judge's server as the reply's JSON schema.</p>
-                    <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ dlp_reply_format }}</pre>
+                    <p class="text-[11px] text-t4">After your instructions the judge is told which scope the content belongs to, then given each group that is on in that scope (what the group is about, your policy for it, its categories), and asked for this one reply. The gateway reads it and applies each group's rules to that group's categories; this part is fixed. With structured output on, the same shape is also sent to the judge's server as the reply's JSON schema.</p>
+                    <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ guardrails_reply_format }}</pre>
                 </div>
             </div>
         </details>
 
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div>
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                       data-tip="Error message returned to the client (HTTP 400) when a request or an answer is blocked. The names of the categories found are added to it.">Block message</label>
-                <input type="text" name="block_message" value="{{ d.block_message }}" maxlength="500"
-                       class="gw-input w-full text-sm py-1.5 px-2">
-            </div>
-            <div>
-                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                       data-tip="Error message returned to the client (HTTP 503) when a scope that fails closed got no verdict from the judge.">Message when the judge is unavailable</label>
+                       data-tip="Error message returned to the client (HTTP 503) when a group that fails closed got no verdict from the judge. One message for both groups: it is the judge that failed, not a policy that was broken.">Message when the judge is unavailable</label>
                 <input type="text" name="unavailable_message" value="{{ d.unavailable_message }}" maxlength="500"
                        class="gw-input w-full text-sm py-1.5 px-2">
             </div>
@@ -2022,20 +2056,20 @@ function submitExportCsv() {
         {# Try the judge with the values in the form #}
         <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)">
             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                   data-tip="Sends your text, and an image when the judge is a VLM, to the judge under the scope chosen, with the values in this form (saved or not, enabled or not), and shows the verdict, what the scope would do, and the judge's reason. Nothing is recorded.">Try a text or an image</label>
+                   data-tip="Sends your text, and an image when the judge is a VLM, to the judge under the scope chosen, with the values in this form (saved or not, enabled or not), and shows the verdict, what each group would do, and the judge's reason. Nothing is recorded.">Try a text or an image</label>
             <div class="flex flex-wrap items-start gap-3">
                 <select name="test_scope" class="gw-input text-sm py-1.5 px-2">
-                    {% for scope in dlp_scopes %}<option value="{{ scope }}">{{ dlp_scope_titles[scope] }}</option>{% endfor %}
+                    {% for scope in guardrails_scopes %}<option value="{{ scope }}">{{ guardrails_scope_titles[scope] }}</option>{% endfor %}
                 </select>
                 <textarea name="test_text" rows="2" placeholder="Paste a sample: a prompt for an input scope, an answer or a tool call for an output scope."
                           class="gw-input flex-1 text-xs font-mono py-1.5 px-2" style="min-width:16rem"></textarea>
-                <button type="button" id="dlp-test" class="gw-btn gw-btn-ghost text-sm px-4 py-2">Test</button>
+                <button type="button" id="guardrails-test" class="gw-btn gw-btn-ghost text-sm px-4 py-2">Test</button>
             </div>
             <label class="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-t4">
                 <span>An image beside it (PNG, JPEG, WebP or GIF, up to 5 MB; the judge must read images):</span>
                 <input type="file" name="test_image" accept="image/png,image/jpeg,image/webp,image/gif" class="text-[11px] text-t3">
             </label>
-            <p id="dlp-test-result" class="text-xs font-mono mt-2"></p>
+            <p id="guardrails-test-result" class="text-xs font-mono mt-2"></p>
         </div>
     </form>
 </div>
@@ -2287,7 +2321,7 @@ function submitExportCsv() {
                 <a href="/admin/guide#overflow" class="ml-2 text-[11px] font-normal text-ab hover:underline whitespace-nowrap gw-tip" data-tip="Why this setting exists and what was traded for what">Why?</a>
             </h2>
             <p class="text-xs text-t4 gw-tip gw-tip-wide"
-               data-tip="Every {{ overflow.job.tick_s|int }} s the gateway reads each on-prem server's waiting queue. At or above the upper threshold for the set number of readings in a row, it moves the accounts using that server most to the cloud model its models name (Models → When congested, overflow to). An account is moved whole and stays at least the minimum stay, so its conversations keep their prompt cache. At or below the lower threshold, accounts are moved back one round at a time: idle ones first, then the longest on the cloud. Between the two thresholds nothing moves. A moved request is billed at the cloud model's price, counts toward the account's own daily limit, and shows on its dashboard as overflow. DLP judges it under its cloud scopes. Service accounts and accounts with Overflow turned off (Users tab) are never moved. If the cloud refuses a moved request, it is served on-prem. Monitor records who would be moved and moves nobody.">
+               data-tip="Every {{ overflow.job.tick_s|int }} s the gateway reads each on-prem server's waiting queue. At or above the upper threshold for the set number of readings in a row, it moves the accounts using that server most to the cloud model its models name (Models → When congested, overflow to). An account is moved whole and stays at least the minimum stay, so its conversations keep their prompt cache. At or below the lower threshold, accounts are moved back one round at a time: idle ones first, then the longest on the cloud. Between the two thresholds nothing moves. A moved request is billed at the cloud model's price, counts toward the account's own daily limit, and shows on its dashboard as overflow. Guardrails judges it under its cloud scopes. Service accounts and accounts with Overflow turned off (Users tab) are never moved. If the cloud refuses a moved request, it is served on-prem. Monitor records who would be moved and moves nobody.">
                 While an on-prem server is congested, serve some accounts' requests for its models from the cloud, within a daily budget.
                 Accounts are moved whole, never request by request.
             </p>
@@ -2473,7 +2507,7 @@ function submitExportCsv() {
     <div class="mb-4">
         <h2 class="gw-card-title mb-1">Weekly reports</h2>
         <p class="text-xs text-t4 gw-tip gw-tip-wide"
-           data-tip="Each report is about the last full week, Monday to Sunday (Asia/Taipei), and goes out as one mail to all its recipients within a few minutes of the time set. Token and estimated-cost figures come from the gateway's own usage record; latency, error rate and DLP verdicts are read from Langfuse, so a report can only be turned on while Langfuse monitoring is on. If the gateway was down at that time, the mail goes out when it is back, the same week. Saving a schedule after this week's time has passed does not mail at once: use Send now.">
+           data-tip="Each report is about the last full week, Monday to Sunday (Asia/Taipei), and goes out as one mail to all its recipients within a few minutes of the time set. Token and estimated-cost figures come from the gateway's own usage record; latency, error rate and Guardrails verdicts are read from Langfuse, so a report can only be turned on while Langfuse monitoring is on. If the gateway was down at that time, the mail goes out when it is back, the same week. Saving a schedule after this week's time has passed does not mail at once: use Send now.">
             Two mails about last week, each with its own day, time and recipients. Preview shows the mail in a new tab, with live data.
         </p>
         {% if weekly_reports is none %}
@@ -3723,68 +3757,95 @@ function submitExportCsv() {
         next.addEventListener('click', function() { if (page < pages) load(page + 1); });
     })();
 
-    /* ── DLP: the category editor, what each scope's settings mean now, Test ── */
+    /* ── Guardrails: the category editor, what each scope's settings mean now, Test ── */
     (function() {
-        var form = document.getElementById('dlp-form');
+        var form = document.getElementById('guardrails-form');
         if (!form) return;
-        var rows = document.getElementById('dlp-categories');
-        var template = document.getElementById('dlp-category-template');
+        var titles = {dlp: 'DLP', conduct: 'Conduct'};
         function paintRules() {
-            form.querySelectorAll('select.dlp-rule').forEach(function(sel) { sel.dataset.dlpRule = sel.value; });
+            form.querySelectorAll('select.guardrails-rule').forEach(function(sel) { sel.dataset.guardrailsRule = sel.value; });
+        }
+        // The cell of a group in a scope: its mode and failure handling.
+        function cell(group, scope) {
+            var box = form.querySelector('[data-guardrails-group="' + group + '"] [data-guardrails-cell="' + scope + '"]');
+            return {
+                box: box,
+                mode: box.querySelector('[data-guardrails-mode]').value,
+                failure: box.querySelector('[data-guardrails-failure]'),
+                note: box.querySelector('[data-guardrails-note]')
+            };
         }
         function paintScopes() {
-            form.querySelectorAll('[data-dlp-scope]').forEach(function(box) {
-                var mode = box.querySelector('[data-dlp-mode]').value;
-                var failure = box.querySelector('[data-dlp-failure]');
-                var stream = box.querySelector('[data-dlp-stream]');
-                var every = box.querySelector('[data-dlp-every]');
-                var images = box.querySelector('input[value="images"]');
-                var note = box.querySelector('[data-dlp-note]');
-                var text = '', warn = false;
-                // Only Block can refuse: under the other modes these decide nothing.
-                failure.classList.toggle('opacity-50', mode !== 'block');
-                if (stream) stream.classList.toggle('opacity-50', mode !== 'block');
-                if (every) every.classList.toggle('opacity-50', mode !== 'block' || stream.value !== 'live');
-                if (mode === 'off') {
-                    text = 'Off: nothing is judged here.';
-                } else if (mode === 'monitor') {
-                    text = 'Monitor: nothing is refused and nothing waits. A category set to block is recorded as a flag.';
-                } else {
-                    text = 'Block: every judged request waits for the judge. ';
-                    if (failure.value === 'closed') {
-                        text += 'Fails closed: while the judge does not answer, this traffic is refused with a 503.';
-                        warn = true;
+            form.querySelectorAll('[data-guardrails-scope]').forEach(function(shared) {
+                var scope = shared.dataset.guardrailsScope;
+                var cells = Object.keys(titles).map(function(group) { var c = cell(group, scope); c.group = group; return c; });
+                var blocking = cells.filter(function(c) { return c.mode === 'block'; });
+                var on = cells.filter(function(c) { return c.mode !== 'off'; });
+                cells.forEach(function(c) {
+                    var other = cells.filter(function(o) { return o !== c; })[0];
+                    var text = '', warn = false;
+                    // Only Block can refuse: under the other modes failure handling decides nothing.
+                    c.failure.classList.toggle('opacity-50', c.mode !== 'block');
+                    if (c.mode === 'off') {
+                        text = 'Off: ' + titles[c.group] + ' asks the judge nothing here.';
+                    } else if (c.mode === 'monitor') {
+                        text = 'Monitor: ' + titles[c.group] + ' refuses nothing here. A category set to block is recorded as a flag.';
+                        if (other.mode === 'block') text += ' The request still waits for the judge: ' + titles[other.group] + ' blocks here, and one call serves both.';
                     } else {
-                        text += 'Fails open: while the judge does not answer, this traffic is served unjudged.';
+                        text = 'Block: the request waits for the judge and is refused when ' + titles[c.group] + '\'s policy is broken. ';
+                        if (c.failure.value === 'closed') {
+                            text += 'Fails closed: while the judge does not answer, this traffic is refused with a 503.';
+                            warn = true;
+                        } else {
+                            text += 'Fails open: while the judge does not answer, ' + titles[c.group] + ' lets this traffic through unjudged.';
+                            if (other.mode === 'block' && other.failure.value === 'closed') text += ' ' + titles[other.group] + ' fails closed here, so it is refused all the same.';
+                        }
                     }
-                    if (stream) {
+                    c.note.textContent = text;
+                    c.note.className = 'text-[11px] mt-1 ' + (warn ? 'text-aa' : 'text-t4');
+                });
+                var stream = shared.querySelector('[data-guardrails-stream]');
+                var every = shared.querySelector('[data-guardrails-every]');
+                var images = shared.querySelector('input[value="images"]');
+                var note = shared.querySelector('[data-guardrails-scope-note]');
+                var names = on.map(function(c) { return titles[c.group] + ' (' + c.mode + ')'; }).join(' + ');
+                var text = on.length ? 'Judged here: ' + names + (on.length > 1 ? ', in one call.' : '.') : 'Off: no group is on here, nothing is judged.';
+                if (stream) {
+                    stream.classList.toggle('opacity-50', !blocking.length);
+                    every.classList.toggle('opacity-50', !blocking.length || stream.value !== 'live');
+                    if (blocking.length) {
                         text += stream.value === 'hold'
                             ? ' Streams are held: the client sees nothing until the whole answer is judged.'
                             : stream.value === 'live'
                             ? ' Streams are judged as they come, every ' + (every.value || '?') + ' chunks, and cut at the first verdict that blocks; what was sent before stays sent.'
                             : ' Streams are judged at their end: a streamed answer is never refused, only flagged.';
+                    } else if (on.length) {
+                        text += ' No group blocks here: a stream is delivered, then judged.';
                     }
                 }
-                if (mode !== 'off' && images && images.checked && !form.querySelector('[data-dlp-vision]').checked) {
+                if (on.length && images && images.checked && !form.querySelector('[data-guardrails-vision]').checked) {
                     text += ' Images are ticked, but the judge is not marked as reading images: they pass unjudged.';
                 }
                 note.textContent = text;
-                note.className = 'text-[11px] mt-1 ' + (warn ? 'text-aa' : 'text-t4');
             });
         }
         form.addEventListener('change', function(e) {
-            if (e.target.matches('select.dlp-rule')) paintRules();
-            if (e.target.closest('[data-dlp-scope]') || e.target.matches('[data-dlp-vision]')) paintScopes();
+            if (e.target.matches('select.guardrails-rule')) paintRules();
+            if (e.target.closest('[data-guardrails-scope], [data-guardrails-cell]') || e.target.matches('[data-guardrails-vision]')) paintScopes();
         });
         form.addEventListener('click', function(e) {
-            var remove = e.target.closest('[data-dlp-remove]');
-            if (remove) remove.closest('[data-dlp-cat]').remove();
-        });
-        document.getElementById('dlp-add-category').addEventListener('click', function() {
-            rows.appendChild(template.content.cloneNode(true));
-            paintRules();
-            var added = rows.querySelector('[data-dlp-cat]:last-child input[name="cat_name"]');
-            if (added) added.focus();
+            var remove = e.target.closest('[data-guardrails-remove]');
+            if (remove) remove.closest('[data-guardrails-cat]').remove();
+            var add = e.target.closest('[data-guardrails-add]');
+            if (add) {
+                // Each group has its own table and its own empty row: the row says which group it is.
+                var group = add.closest('[data-guardrails-group]');
+                var rows = group.querySelector('[data-guardrails-categories]');
+                rows.appendChild(group.querySelector('[data-guardrails-category-template]').content.cloneNode(true));
+                paintRules();
+                var added = rows.querySelector('[data-guardrails-cat]:last-child input[name="cat_name"]');
+                if (added) added.focus();
+            }
         });
         paintRules();
         paintScopes();
@@ -3803,23 +3864,26 @@ function submitExportCsv() {
                 .catch(function(err) { save.disabled = false; gwToast(err.message, 'error'); });
         });
 
-        var btn = document.getElementById('dlp-test');
-        var out = document.getElementById('dlp-test-result');
+        var btn = document.getElementById('guardrails-test');
+        var out = document.getElementById('guardrails-test-result');
         btn.addEventListener('click', function() {
             btn.disabled = true;
             // Classes, not style.color: Tailwind runs with important: true.
             out.className = 'text-xs font-mono mt-2 text-t4';
             out.textContent = 'Asking the judge…';
-            gwPost('/admin/dlp/test', new FormData(form))
+            gwPost('/admin/guardrails/test', new FormData(form))
                 .then(function(r) {
                     var cats = (r.categories || []).join(', ');
                     var does = r.failed_closed ? 'refused, 503 (fails closed)'
                         : r.action === 'block' ? 'refused, 400'
                         : r.action === 'flag' ? 'served and flagged' : 'served';
+                    // What each group decided: "DLP block, Conduct pass".
+                    var groups = Object.keys(r.groups || {}).map(function(g) { return titles[g] + ' ' + r.groups[g]; }).join(', ');
                     out.className = 'text-xs font-mono mt-2 ' + (!r.ok ? 'text-ar' : r.action === 'pass' ? 'text-ag' : 'text-aa');
                     out.textContent = (r.ok ? '' : 'No verdict — ') + r.status
                         + (cats ? ' (' + cats + ')' : '')
-                        + ' → ' + (r.mode === 'off' ? 'this scope is Off; if it were on: ' : '') + does
+                        + ' → ' + (r.mode === 'off' ? 'this scope is Off; with both groups in Block it would be: ' : '') + does
+                        + (groups && !r.failed_closed ? ' [' + groups + ']' : '')
                         + (r.reason ? ' · ' + r.reason : '')
                         + (r.detail ? ' · ' + r.detail : '')
                         + (r.reply ? ' · the reply began: ' + r.reply : '')

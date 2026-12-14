@@ -246,20 +246,20 @@ def _emit_observation(
         request_tags=request_tags(user),
         input_payload=input_payload,
         output_payload=out_payload,
-        dlp=dict(meta.get("dlp") or {}) or None,
+        guardrails=dict(meta.get("guardrails") or {}) or None,
     )
     _emit_when_settled(rec)
 
 
 def _emit_when_settled(rec: GenerationRecord) -> None:
-    """Hand ``rec`` to Langfuse once its DLP verdicts are in.
+    """Hand ``rec`` to Langfuse once its Guardrails verdicts are in.
 
     A verdict still being judged alongside the request (monitor mode), or an
     answer not judged yet, defers the emission with a callback (each is
     bounded by its judge's timeout). Never wait for one: a blocked executor
     thread would delay the usage-log writes too.
     """
-    waiting = unsettled_verdicts(rec.dlp)
+    waiting = unsettled_verdicts(rec.guardrails)
     if waiting:
         def _again(_verdict: dict) -> None:
             try:
@@ -406,7 +406,7 @@ def _log_error(
             display_name=getattr(user, "display_name", None),
             service_account=getattr(via_service_account(user), "username", None),
             request_tags=request_tags(user),
-                dlp=dict(meta.get("dlp") or {}) or None,
+                guardrails=dict(meta.get("guardrails") or {}) or None,
         )
         # Off the event loop, like a successful request's generation: with
         # the input attached the SDK JSON-encodes the whole prompt.

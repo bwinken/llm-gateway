@@ -1,5 +1,6 @@
-"""DLP (data loss prevention): a general LLM or VLM judges what is sent to a
-model and what the model answers, against a policy the admin writes.
+"""Guardrails: a general LLM or VLM judges what is sent to a model and what the
+model answers, against the policies the admin writes, in two groups set
+separately and judged in one call: DLP (the data) and Conduct (the behaviour).
 
 The judge is any model behind an OpenAI chat endpoint, never a model with a
 fixed policy of its own: it is given the admin's instructions, the policy of
@@ -8,8 +9,9 @@ reads::
 
     {"violation": true, "categories": ["credentials"], "reason": "..."}
 
-**Four scopes**, each with its own mode, policy, category rules and failure
-handling (``config.DLP_SCOPES``): a direction and a destination.
+**Four scopes** (``config.GUARDRAILS_SCOPES``): a direction and a destination.
+In each, a group (``config.GUARDRAILS_GROUPS``) has its own mode, policy and
+failure handling, and a category belongs to one group.
 
 - ``input_cloud`` / ``input_local``: the newest turn of the request (the
   user's text, tool results and images, a tool result's included; images
@@ -19,9 +21,9 @@ handling (``config.DLP_SCOPES``): a direction and a destination.
   calls, judged before the client receives it (or after, for a stream that is
   not held).
 
-Contract (docs/architecture.md#dlp-appservicesdlppy):
+Contract (docs/architecture.md#guardrails-appservicesguardrailspy):
 
-- Runs only when ``[dlp]`` is enabled AND has a base URL AND a model, for the
+- Runs only when ``[guardrails]`` is enabled AND has a base URL AND a model, for the
   endpoints and accounts selected, and only for a scope whose mode is not
   ``off``. Everything ships off.
 - ``monitor`` never refuses and never waits: the judge runs in the
@@ -39,7 +41,7 @@ Contract (docs/architecture.md#dlp-appservicesdlppy):
   call's last event and the stream's end wait for the verdict that covers
   them. What was sent before a cut stays sent. An answer cut while the model
   is still writing is closed at once, like a stream the client abandoned
-  (not billed, with a Langfuse generation of DLP's own); one cut at its end
+  (not billed, with a Langfuse generation of Guardrails' own); one cut at its end
   is billed as usual. ``after`` delivers it and judges it at its end (nothing
   can be taken back, so a would-be block is a ``flag``). ``hold`` keeps the
   whole answer back until the judge has seen it, then releases it at once or
@@ -51,8 +53,8 @@ Contract (docs/architecture.md#dlp-appservicesdlppy):
   either is asked again without it and remembered (``_ask``).
 - Never billed, and no Langfuse trace of its own: the judge's call reaches
   none of ``_log_usage``, however many a stream judged as it comes takes.
-- Every verdict lands on the request's own Langfuse generation (``dlp_*``
-  metadata, ``dlp_input`` / ``dlp_output`` scores and tags). The judged
+- Every verdict lands on the request's own Langfuse generation (``guardrails_*``
+  metadata, ``guardrails_input`` / ``guardrails_output`` scores and tags). The judged
   content is never logged; the judge's one-line reason is kept only while
   ``LANGFUSE_CAPTURE_IO`` is on (the content is in Langfuse then anyway).
 """
@@ -72,7 +74,14 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.responses import StreamingResponse
 
-from app.core.config import DLP_DEFAULT_MAX_IMAGES, DLP_DEFAULT_STREAM_EVERY, DLP_SCOPES, get_dlp_settings
+from app.core.config import (
+    GUARDRAILS_DEFAULT_MAX_IMAGES,
+    GUARDRAILS_DEFAULT_STREAM_EVERY,
+    GUARDRAILS_GROUPS,
+    GUARDRAILS_SCOPES,
+    get_guardrails_settings,
+    normalize_guardrails,
+)
 from app.core.logger import logger
 from app.core.server_state import get_judge_client
 from app.models.schema import User
@@ -83,7 +92,7 @@ from app.services.observability import (
     get_request_meta,
     record_generation,
     request_latency_ms,
-    set_dlp_result,
+    set_guardrails_result,
 )
 
 CLOUD_BACKENDS = frozenset({"azure", "bedrock"})
@@ -108,7 +117,7 @@ _MAX_OUTPUT_CHARS = 1_000_000         # of a streamed answer kept for the judge
 _MAX_REASON = 240
 _DETAIL_SNIPPET = 120
 _HOLD_BEAT_S = 10.0                   # an SSE comment this often while a stream is held
-_HOLD_BEAT = b": dlp-hold\n\n"
+_HOLD_BEAT = b": guardrails-hold\n\n"
 _CUT_GRACE_S = 1.0                    # a stream cut at its end is read on this long, so that it is billed
 
 # What the gateway says about each scope, ahead of the admin's own policy.
@@ -131,10 +140,24 @@ SCOPE_PREFACE: dict[str, str] = {
     ),
 }
 
+# What the gateway says about each group, ahead of the admin's own policy for
+# it: one judge call carries every group that asks something in the scope.
+GROUP_PREFACE: dict[str, str] = {
+    "dlp": (
+        "DLP (data protection). This policy is about the DATA: what the content holds, and where it "
+        "would go."
+    ),
+    "conduct": (
+        "Conduct (acceptable use). This policy is about the BEHAVIOUR: what is being asked for, or what "
+        "the answer or a tool call it asks for would do. Unless the policy says otherwise, text a tool "
+        "returned ([tool result]) is material the user's client read, not the user's own request."
+    ),
+}
+
 # The reply the parser reads: the gateway's, never the admin's to edit.
 REPLY_FORMAT = (
     "Reply with one JSON object and nothing else:\n"
-    '{"violation": true or false, "categories": [the names from the list above that apply], '
+    '{"violation": true or false, "categories": [the category names listed above that apply], '
     '"reason": "one short sentence that does not quote the content"}'
 )
 
@@ -161,7 +184,9 @@ class Verdict:
     scope: str
     status: str
     categories: list[str] = field(default_factory=list)
-    action: str = "pass"            # pass | flag | block
+    action: str = "pass"            # pass | flag | block: the strictest of ``groups``
+    # What each group that asked decides: {"dlp": "block", "conduct": "pass"}.
+    groups: dict[str, str] = field(default_factory=dict)
     failed_closed: bool = False     # blocked because the judge gave no verdict
     latency_ms: float | None = None
     detail: str | None = None       # error type, skip reason, why a block became a flag
@@ -190,6 +215,8 @@ class Verdict:
             "mode": scope.get("mode"),
             "on_failure": scope.get("on_failure"),
         }
+        if self.groups:
+            meta["groups"] = dict(self.groups)
         for key in ("images", "images_unjudged", "checks"):
             if getattr(self, key):
                 meta[key] = getattr(self, key)
@@ -206,27 +233,32 @@ def scope_of(direction: str, backend: str) -> str:
     return f"{direction}_{'cloud' if backend in CLOUD_BACKENDS else 'local'}"
 
 
-def listed_categories(settings: dict[str, Any], scope: str) -> dict[str, str]:
-    """``{name: description}`` of the categories this scope judges (its rule
-    is not ``ignore``)."""
+def asking_groups(settings: dict[str, Any], scope: str) -> list[str]:
+    """The groups that ask the judge something in the scope (a mode other
+    than ``off``, and a policy text or a category of their own), in the
+    order of ``GUARDRAILS_GROUPS``."""
+    return list((settings.get(scope) or {}).get("groups") or ())
+
+
+def listed_categories(settings: dict[str, Any], scope: str, group: str | None = None) -> dict[str, str]:
+    """``{name: description}`` of the categories this scope judges: its rule
+    is not ``ignore`` and its group asks here. ``group``: that group's only."""
+    groups = asking_groups(settings, scope) if group is None else [group]
     return {
         name: info.get("description", "")
         for name, info in (settings.get("categories") or {}).items()
-        if info.get(scope, "ignore") != "ignore"
+        if info.get(scope, "ignore") != "ignore" and info.get("group") in groups
     }
 
 
 def judges(settings: dict[str, Any], scope: str) -> bool:
-    """Whether the scope has anything to ask the judge: a mode other than
-    ``off`` and a policy text or a category to look for."""
-    info = settings.get(scope) or {}
-    if info.get("mode", "off") == "off":
-        return False
-    return bool(info.get("policy")) or bool(listed_categories(settings, scope))
+    """Whether the scope has anything to ask the judge: a group that is not
+    ``off`` there and has a policy text or a category to look for."""
+    return bool(asking_groups(settings, scope))
 
 
 def applies(settings: dict[str, Any], user: User, kind: str) -> bool:
-    """Whether DLP looks at this account's requests on this endpoint kind."""
+    """Whether Guardrails looks at this account's requests on this endpoint kind."""
     if not settings.get("active"):
         return False
     if kind not in settings.get("endpoints", ()):
@@ -243,32 +275,62 @@ def applies(settings: dict[str, Any], user: User, kind: str) -> bool:
     return True
 
 
-def decide(settings: dict[str, Any], scope: str, violation: bool, categories: list[str]) -> str:
-    """``pass`` / ``flag`` / ``block`` for the judge's answer under the scope.
+_ACTION_RANK = {"pass": 0, "flag": 1, "block": 2}
 
-    The strictest rule among the reported categories wins (block > flag >
-    ignore); a violation with no listed category follows
-    ``UNCATEGORIZED_RULE``. ``block`` only refuses when the scope's mode is
+
+def decide_groups(settings: dict[str, Any], scope: str, violation: bool, categories: list[str]) -> dict[str, str]:
+    """``pass`` / ``flag`` / ``block`` for the judge's answer, per group that
+    asks in the scope.
+
+    A reported category counts for its own group only, and there the
+    strictest rule wins (block > flag > ignore). A violation under no listed
+    category cannot be told apart, so it follows ``UNCATEGORIZED_RULE`` for
+    every group asking. ``block`` only refuses when that group's mode here is
     ``block``; under ``monitor`` it is recorded as ``flag``.
     """
+    asking = asking_groups(settings, scope)
+    out = {group: "pass" for group in asking}
     if not violation:
-        return "pass"
+        return out
     known = settings.get("categories") or {}
-    rules = [known[c].get(scope, "ignore") for c in categories if c in known] or [UNCATEGORIZED_RULE]
-    if "block" in rules:
-        return "block" if (settings.get(scope) or {}).get("mode") == "block" else "flag"
-    if "flag" in rules:
-        return "flag"
-    return "pass"
+    named = [c for c in categories if c in known]
+    for group in asking:
+        if named:
+            rules = [known[c].get(scope, "ignore") for c in named if known[c].get("group") == group]
+        else:
+            rules = [UNCATEGORIZED_RULE]
+        if "block" in rules:
+            out[group] = "block" if settings[group][scope]["mode"] == "block" else "flag"
+        elif "flag" in rules:
+            out[group] = "flag"
+    return out
+
+
+def strictest(actions) -> str:
+    return max(actions, key=lambda a: _ACTION_RANK.get(a, 0), default="pass")
+
+
+def decide(settings: dict[str, Any], scope: str, violation: bool, categories: list[str]) -> str:
+    """What the scope does with the judge's answer: the strictest of what its
+    groups decide (``decide_groups``)."""
+    return strictest(decide_groups(settings, scope, violation, categories).values())
 
 
 def on_no_verdict(settings: dict[str, Any], verdict: Verdict) -> Verdict:
-    """Apply the scope's failure handling to a verdict the judge did not
-    give: under ``block`` + ``closed`` it refuses, otherwise it passes."""
-    scope = settings.get(verdict.scope) or {}
-    if verdict.status in NOT_JUDGED and scope.get("mode") == "block" and scope.get("on_failure") == "closed":
+    """Apply the failure handling to a verdict the judge did not give: a
+    group in ``block`` + ``closed`` in the scope refuses, otherwise the
+    request passes. One call serves every group, so one group failing closed
+    is enough."""
+    if verdict.status not in NOT_JUDGED:
+        return verdict
+    closed = [
+        group for group in asking_groups(settings, verdict.scope)
+        if settings[group][verdict.scope]["mode"] == "block" and settings[group][verdict.scope]["on_failure"] == "closed"
+    ]
+    if closed:
         verdict.action = "block"
         verdict.failed_closed = True
+        verdict.groups = {group: "block" for group in closed}
     return verdict
 
 
@@ -278,17 +340,24 @@ def on_no_verdict(settings: dict[str, Any], verdict: Verdict) -> Verdict:
 
 def build_prompt(settings: dict[str, Any], scope: str) -> str:
     """The judge's system prompt for a scope: the admin's instructions, what
-    the scope is, the admin's policy for it, the categories it judges, and the
-    reply format."""
+    the scope is, then each group that asks here (what the group is about,
+    the admin's policy for it, its categories), and the reply format."""
     parts = [str(settings.get("instructions") or "").strip(), SCOPE_PREFACE[scope]]
-    policy = str((settings.get(scope) or {}).get("policy") or "").strip()
-    if policy:
-        parts.append("Policy for this content:\n" + policy)
-    categories = listed_categories(settings, scope)
-    if categories:
-        lines = [f"- {name}: {description}" if description else f"- {name}" for name, description in categories.items()]
-        parts.append("Categories of violation:\n" + "\n".join(lines))
-    else:
+    groups = asking_groups(settings, scope)
+    if len(groups) > 1:
+        parts.append(f"{len(groups)} policies apply to this content. It is a violation when it breaks any one of them.")
+    for group in groups:
+        section = ["Policy: " + GROUP_PREFACE[group]]
+        policy = str(settings[group][scope].get("policy") or "").strip()
+        if policy:
+            section.append(policy)
+        categories = listed_categories(settings, scope, group)
+        if categories:
+            section.append("Its categories of violation:\n" + "\n".join(
+                f"- {name}: {description}" if description else f"- {name}" for name, description in categories.items()
+            ))
+        parts.append("\n".join(section))
+    if not listed_categories(settings, scope):
         parts.append("Categories of violation: none are listed; report an empty list.")
     parts.append(REPLY_FORMAT)
     return "\n\n".join(p for p in parts if p)
@@ -303,7 +372,7 @@ def reply_schema(settings: dict[str, Any], scope: str) -> dict[str, Any]:
     ``parse_reply`` reads, with no category but the ones this scope asks
     about."""
     names = list(listed_categories(settings, scope))
-    return {"type": "json_schema", "json_schema": {"name": "dlp_verdict", "strict": True, "schema": {
+    return {"type": "json_schema", "json_schema": {"name": "guardrails_verdict", "strict": True, "schema": {
         "type": "object",
         "properties": {
             "violation": {"type": "boolean"},
@@ -466,7 +535,7 @@ def clip(text: str, max_chars: int) -> str:
 class _Collector:
     """The parts of a turn the scope asked for, in the order they came."""
 
-    def __init__(self, parts: Any, vision: bool, max_images: int = DLP_DEFAULT_MAX_IMAGES):
+    def __init__(self, parts: Any, vision: bool, max_images: int = GUARDRAILS_DEFAULT_MAX_IMAGES):
         self.parts = set(parts or ())
         self.vision = vision
         self.max_images = max(1, int(max_images))
@@ -558,7 +627,7 @@ def _responses_answer(item: dict) -> bool:
 
 
 def extract_input(
-    body: Any, kind: str, parts: Any, vision: bool, max_images: int = DLP_DEFAULT_MAX_IMAGES,
+    body: Any, kind: str, parts: Any, vision: bool, max_images: int = GUARDRAILS_DEFAULT_MAX_IMAGES,
 ) -> Content:
     """The request's newest turn as the judge sees it: the user's text, tool
     results and images, those inside a tool result included (each only when
@@ -862,7 +931,7 @@ async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s
         if retry.status_code == 200:
             _refused_fields[judge] = without
             logger.warning(
-                "DLP judge's server refused a request field of the gateway's own, asked without it from now on"
+                "Guardrails judge's server refused a request field of the gateway's own, asked without it from now on"
                 " | model={} without={}", settings["model"], ",".join(sorted(without)),
             )
             return retry
@@ -907,10 +976,11 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
         )
     known = settings.get("categories") or {}
     categories = [c for c in categories if c in known]
+    groups = decide_groups(settings, scope, violation, categories)
     return Verdict(
         scope, STATUS_VIOLATION if violation else STATUS_CLEAN,
         categories=categories if violation else [],
-        action=decide(settings, scope, violation, categories),
+        action=strictest(groups.values()), groups=groups,
         latency_ms=latency, tokens=tokens, reason=reason or None,
         detail="the reply was cut at max_tokens, after its verdict" if cut_short else None,
     )
@@ -977,7 +1047,7 @@ _tasks: set[asyncio.Task] = set()
 
 @dataclass
 class _Call:
-    """What one request's DLP needs to know about it."""
+    """What one request's Guardrails needs to know about it."""
     settings: dict[str, Any]
     user: User
     kind: str
@@ -989,7 +1059,7 @@ class _Call:
 def _log_verdict(verdict: Verdict, call: _Call) -> None:
     if verdict.status in NOT_JUDGED:
         logger.warning(
-            "DLP judge gave no verdict, request {} | user={} model={} endpoint={} scope={} "
+            "Guardrails judge gave no verdict, request {} | user={} model={} endpoint={} scope={} "
             "status={} detail={} latency_ms={}",
             "refused (fails closed)" if verdict.failed_closed else "allowed",
             call.user.username, call.model, call.endpoint, verdict.scope, verdict.status,
@@ -999,9 +1069,10 @@ def _log_verdict(verdict: Verdict, call: _Call) -> None:
     elif verdict.action in ("flag", "block"):
         logger.log(
             "WARNING" if verdict.action == "block" else "INFO",
-            "DLP {} | user={} model={} endpoint={} scope={} categories={}",
+            "Guardrails {} | user={} model={} endpoint={} scope={} groups={} categories={}",
             "blocked" if verdict.action == "block" else "flagged",
             call.user.username, call.model, call.endpoint, verdict.scope,
+            ",".join(f"{g}={a}" for g, a in verdict.groups.items() if a != "pass") or "-",
             ",".join(verdict.categories) or "-",
         )
 
@@ -1022,9 +1093,10 @@ async def _judge_into(call: _Call, scope: str, content: Content, pending: Pendin
         verdict = await _judge(call, scope, content)
         if flag_note and verdict.action == "block":
             if verdict.failed_closed:   # no verdict, and nothing left to refuse
-                verdict.action, verdict.failed_closed = "pass", False
+                verdict.action, verdict.failed_closed, verdict.groups = "pass", False, {}
             else:
                 verdict.action, verdict.detail = "flag", flag_note
+                verdict.groups = {g: "flag" if a == "block" else a for g, a in verdict.groups.items()}
         meta = verdict.as_meta(call.settings)
     except BaseException as exc:  # incl. cancellation at shutdown
         meta = Verdict(scope, STATUS_ERROR, detail=type(exc).__name__).as_meta(call.settings)
@@ -1047,10 +1119,15 @@ def _in_background(call: _Call, scope: str, content: Content, pending: Pending, 
 def _refusal(call: _Call, verdict: Verdict) -> tuple[int, str, str, str]:
     """``(status, message, error type for Anthropic, code for OpenAI)``."""
     if verdict.failed_closed:
-        return 503, call.settings["unavailable_message"], "api_error", "dlp_unavailable"
-    message = call.settings["block_message"]
-    if verdict.categories:
-        message += f" ({', '.join(verdict.categories)})"
+        return 503, call.settings["unavailable_message"], "api_error", "guardrails_unavailable"
+    # The group that blocks says so in its own words, with its own categories;
+    # when both do, the first of GUARDRAILS_GROUPS speaks.
+    blocking = [g for g in GUARDRAILS_GROUPS if verdict.groups.get(g) == "block"] or list(GUARDRAILS_GROUPS[:1])
+    message = call.settings[blocking[0]]["block_message"]
+    known = call.settings.get("categories") or {}
+    named = [c for c in verdict.categories if (known.get(c) or {}).get("group") == blocking[0]]
+    if named:
+        message += f" ({', '.join(named)})"
     return 400, message, "invalid_request_error", "content_policy_violation"
 
 
@@ -1070,7 +1147,7 @@ def _refusal_response(call: _Call, verdict: Verdict) -> JSONResponse:
     status, body = _refusal_body(call, verdict)
     return JSONResponse(
         status_code=status, content=body,
-        headers={"X-DLP": "unavailable" if verdict.failed_closed else "blocked"},
+        headers={"X-Guardrails": "unavailable" if verdict.failed_closed else "blocked"},
     )
 
 
@@ -1118,7 +1195,7 @@ def _record_refusal(
     if get_langfuse() is None:
         return
     meta = get_request_meta()
-    verdicts = {d: v for d, v in (meta.get("dlp") or {}).items() if isinstance(v, dict)}
+    verdicts = {d: v for d, v in (meta.get("guardrails") or {}).items() if isinstance(v, dict)}
     verdicts[direction] = verdict_meta
     input_payload = output_payload = None
     if capture_io_enabled():
@@ -1148,7 +1225,7 @@ def _record_refusal(
         display_name=getattr(call.user, "display_name", None),
         input_payload=input_payload,
         output_payload=output_payload,
-        dlp=verdicts,
+        guardrails=verdicts,
     ))
 
 
@@ -1169,7 +1246,7 @@ async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> J
         info = settings[scope]
         content = extract_input(
             body, call.kind, info.get("parts"), bool(settings.get("vision")),
-            int(settings.get("max_images") or DLP_DEFAULT_MAX_IMAGES),
+            int(settings.get("max_images") or GUARDRAILS_DEFAULT_MAX_IMAGES),
         )
         if content.empty():
             skipped = Verdict(
@@ -1177,35 +1254,35 @@ async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> J
                 detail="only images, and the judge is not shown them" if content.images_unjudged
                 else "nothing new to judge",
             )
-            set_dlp_result("input", skipped.as_meta(settings))
+            set_guardrails_result("input", skipped.as_meta(settings))
             return None
         if info["mode"] != "block":
             # Monitor can't change the outcome: judge alongside the model call.
             pending = Pending(settings, scope)
-            set_dlp_result("input", pending)
+            set_guardrails_result("input", pending)
             _in_background(call, scope, content, pending)
             return None
         verdict = await _judge(call, scope, content)
     except Exception as exc:
         # A fault of the gateway's own is a missing verdict like any other.
         logger.warning(
-            "DLP input check failed | user={} endpoint={} error={}",
+            "Guardrails input check failed | user={} endpoint={} error={}",
             getattr(call.user, "username", "?"), call.endpoint, type(exc).__name__,
         )
         verdict = on_no_verdict(settings, Verdict(scope, STATUS_ERROR, detail=type(exc).__name__))
     meta = verdict.as_meta(settings)
-    set_dlp_result("input", meta)
+    set_guardrails_result("input", meta)
     if verdict.action != "block":
         return None
     if not record_refusal:
         return _refusal_response(call, verdict)
     try:
-        reason = f"dlp blocked input: {verdict.status}" + (
+        reason = f"guardrails blocked input: {verdict.status}" + (
             f" ({', '.join(verdict.categories)})" if verdict.categories else ""
         )
         _record_refusal(call, "input", meta, reason, request_input=_request_input(body, call.kind))
     except Exception as exc:
-        logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
+        logger.warning("Guardrails Langfuse record failed: {}", type(exc).__name__)
     return _refusal_response(call, verdict)
 
 
@@ -1279,7 +1356,7 @@ def _screen_stream(call: _Call, scope: str, response: Response, pending: Pending
                     _in_background(call, scope, content, pending, flag_note=note)
                     handed_over = True
             except Exception as exc:
-                logger.warning("DLP output check failed | endpoint={} error={}", call.endpoint, type(exc).__name__)
+                logger.warning("Guardrails output check failed | endpoint={} error={}", call.endpoint, type(exc).__name__)
                 verdict = on_no_verdict(call.settings, Verdict(scope, STATUS_ERROR, detail=type(exc).__name__))
                 if hold:
                     pending.set(verdict.as_meta(call.settings))
@@ -1331,7 +1408,7 @@ async def _close(inner: Any) -> None:
     try:
         await aclose()
     except Exception as exc:
-        logger.warning("DLP could not close a cut stream: {}", type(exc).__name__)
+        logger.warning("Guardrails could not close a cut stream: {}", type(exc).__name__)
 
 
 async def _read_out(inner: Any) -> bool:
@@ -1351,7 +1428,7 @@ async def _read_out(inner: Any) -> bool:
     except asyncio.TimeoutError:
         return False
     except Exception as exc:
-        logger.warning("DLP could not finish reading a cut stream: {}", type(exc).__name__)
+        logger.warning("Guardrails could not finish reading a cut stream: {}", type(exc).__name__)
         return False
 
 
@@ -1373,7 +1450,7 @@ async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
     answer as usual.
     """
     settings = call.settings
-    every = max(1, int(settings[scope].get("stream_every") or DLP_DEFAULT_STREAM_EVERY))
+    every = max(1, int(settings[scope].get("stream_every") or GUARDRAILS_DEFAULT_STREAM_EVERY))
     reader = StreamOutput(call.kind)
     events = _Events()
     task: asyncio.Task | None = None   # the judge call in flight
@@ -1457,7 +1534,7 @@ async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
         meta = meta_of(cut)
         pending.set(meta)
         logger.warning(
-            "DLP cut a stream | user={} model={} endpoint={} scope={} status={} categories={} sent_chars={} checks={}",
+            "Guardrails cut a stream | user={} model={} endpoint={} scope={} status={} categories={} sent_chars={} checks={}",
             call.user.username, call.model, call.endpoint, scope, cut.status,
             ",".join(cut.categories) or "-", sent, checks,
         )
@@ -1466,12 +1543,12 @@ async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
             # pump never bills it, and this is the request's only record.
             await _close(inner)
             try:
-                reason = f"dlp cut the stream: {cut.status}" + (
+                reason = f"guardrails cut the stream: {cut.status}" + (
                     f" ({', '.join(cut.categories)})" if cut.categories else ""
                 )
                 _record_refusal(call, "output", meta, reason, answered=reader.text())
             except Exception as exc:
-                logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
+                logger.warning("Guardrails Langfuse record failed: {}", type(exc).__name__)
         yield _refusal_event(call, cut)
     finally:
         if task is not None and not task.done():
@@ -1490,17 +1567,17 @@ async def guard(
     request: Request, user: User, kind: str, endpoint: str, backend: str,
     forward: Callable[[], Awaitable[Response]], record_refusal: bool = True,
 ) -> Response:
-    """Serve one model request through DLP: judge its input for the backend
-    it goes to, call ``forward()``, and judge the answer. With DLP off (or
+    """Serve one model request through Guardrails: judge its input for the backend
+    it goes to, call ``forward()``, and judge the answer. With Guardrails off (or
     not for this account or endpoint) it is ``await forward()`` and nothing
     else. Only ``forward``'s own exceptions leave it. Peak overflow passes
     ``record_refusal=False``: a request its cloud scope refuses is served
     on-prem, so that refusal is no blocked request."""
     try:
-        settings = get_dlp_settings()
+        settings = get_guardrails_settings()
         active = applies(settings, user, kind)
     except Exception as exc:
-        logger.warning("DLP settings not read, request allowed | error={}", type(exc).__name__)
+        logger.warning("Guardrails settings not read, request allowed | error={}", type(exc).__name__)
         active = False
     if not active:
         return await forward()
@@ -1527,7 +1604,7 @@ async def guard(
     # In the request meta before the forwarder bills: the request's Langfuse
     # generation waits for this verdict.
     pending = Pending(settings, out_scope)
-    set_dlp_result("output", pending)
+    set_guardrails_result("output", pending)
     try:
         response = await forward()
     except BaseException:
@@ -1541,7 +1618,7 @@ async def guard(
             return _screen_stream(call, out_scope, response, pending)
         return await _screen_answer(call, out_scope, response, pending)
     except Exception as exc:
-        logger.warning("DLP output check failed | endpoint={} error={}", endpoint, type(exc).__name__)
+        logger.warning("Guardrails output check failed | endpoint={} error={}", endpoint, type(exc).__name__)
         verdict = on_no_verdict(settings, Verdict(out_scope, STATUS_ERROR, detail=type(exc).__name__))
         pending.set(verdict.as_meta(settings))
         if verdict.action == "block" and not _is_stream(response):
@@ -1553,15 +1630,29 @@ async def guard(
 # Admin: try the judge
 # ---------------------------------------------------------------------------
 
+def _as_if_on(settings: dict[str, Any], scope: str) -> dict[str, Any]:
+    """``settings`` with every group in ``block`` in the scope, for trying a
+    scope that is Off: what it would do if it were on."""
+    raw = dict(settings)
+    for group in GUARDRAILS_GROUPS:
+        raw[group] = {**settings[group], scope: {**settings[group][scope], "mode": "block"}}
+    return normalize_guardrails(raw)
+
+
 async def test_judge(
     settings: dict[str, Any], scope: str, text: str, images: list[str] | None = None,
 ) -> dict[str, Any]:
     """Admin *Test*: judge ``text`` (and ``images``, data URLs, for a VLM)
     under ``scope`` with ``settings`` (saved or not, enabled or not) and
-    report what the request path would do. The judge's reason is returned
-    here: the admin typed the text."""
-    if scope not in DLP_SCOPES:
-        scope = DLP_SCOPES[0]
+    report what the request path would do, per group. A scope where every
+    group is Off is tried as if they were on (``modes`` says what they
+    really are). The judge's reason is returned here: the admin typed the
+    text."""
+    if scope not in GUARDRAILS_SCOPES:
+        scope = GUARDRAILS_SCOPES[0]
+    modes = {group: settings[group][scope]["mode"] for group in GUARDRAILS_GROUPS}
+    if not judges(settings, scope):
+        settings = _as_if_on(settings, scope)
     content = Content(clip(text, settings["max_chars"]), list(images or []))
     verdict = await evaluate(settings, scope, content)
     return {
@@ -1570,6 +1661,9 @@ async def test_judge(
         "status": verdict.status,
         "categories": verdict.categories,
         "action": verdict.action,
+        # Per group: what it decides, and the mode it is really in here.
+        "groups": verdict.groups,
+        "modes": modes,
         "failed_closed": verdict.failed_closed,
         "reason": verdict.reason or "",
         "latency_ms": verdict.latency_ms,

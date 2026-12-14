@@ -280,7 +280,7 @@ One row per `(scope, rule, window_start)`: the scan upserts, so re-running a win
 |---|---|---|---|---|
 | `id` | `INTEGER` | PK, auto-increment | — | Primary key |
 | `scope` | `VARCHAR` | UNIQUE (with `rule`, `window_start`) | — | `user:<id>` for per-account rules, `model:<alias>` for model-level rules |
-| `rule` | `VARCHAR` | UNIQUE (with `scope`, `window_start`) | — | `cost_spike`, `off_hours`, `burst_rate`, `behavior_shift`, `empty_turn_rate`, `dlp_violations` (`guardrail_unsafe` on findings written before the Qwen3Guard guardrail was removed) |
+| `rule` | `VARCHAR` | UNIQUE (with `scope`, `window_start`) | — | `cost_spike`, `off_hours`, `burst_rate`, `behavior_shift`, `empty_turn_rate`, `guardrails_violations` (`guardrail_unsafe` on findings written before the Qwen3Guard guardrail was removed) |
 | `severity` | `VARCHAR` | — | `"warning"` | `info`, `warning`, `critical` |
 | `user_id` | `INTEGER` | FK → `users.id`, INDEX, NULLABLE | `None` | Denormalized copy of the user in `scope`, for joins and display |
 | `model` | `VARCHAR` | NULLABLE | `None` | Denormalized model alias |
@@ -376,7 +376,7 @@ Five tables behind the admin *Clients* tab (`app/services/client_rules.py`; see 
 
 ## ReportSchedule Model
 
-Maps to `report_schedules` table: when each weekly report mail goes out and to whom (`app/services/weekly_reports.py`). One row per report (`name` = `usage` or `dlp`, the primary key; migration `c5e8a2d47f19` renamed the earlier `guardrail` row), written by the admin's *Weekly reports* card; a report without a row is off. `enabled`, `weekday` (0 = Monday) and `send_time` (`HH:MM`), both Asia/Taipei, `recipients` (comma-separated mailboxes of the company domain), `last_period` (the Monday of the week the last report was about: the job claims a week by moving it forward with a conditional UPDATE), `last_attempt_at`, `last_status`, `last_detail`, `updated_by` (a username), `updated_at` (naive UTC). It holds when and to whom, never what a report points out.
+Maps to `report_schedules` table: when each weekly report mail goes out and to whom (`app/services/weekly_reports.py`). One row per report (`name` = `usage` or `guardrails`, the primary key; migration `c5e8a2d47f19` renamed the earlier `guardrail` row), written by the admin's *Weekly reports* card; a report without a row is off. `enabled`, `weekday` (0 = Monday) and `send_time` (`HH:MM`), both Asia/Taipei, `recipients` (comma-separated mailboxes of the company domain), `last_period` (the Monday of the week the last report was about: the job claims a week by moving it forward with a conditional UPDATE), `last_attempt_at`, `last_status`, `last_detail`, `updated_by` (a username), `updated_at` (naive UTC). It holds when and to whom, never what a report points out.
 
 ## AuditLog Model
 

@@ -1,5 +1,5 @@
 """
-Admin *Security* tab: the API IP allowlist, DLP and the audit log.
+Admin *Security* tab: the API IP allowlist, Guardrails and the audit log.
 """
 
 from __future__ import annotations
@@ -15,28 +15,29 @@ from sqlmodel import Session, select
 
 from app.core.auth import get_web_user
 from app.core.config import (
-    DLP_ACCOUNT_SCOPES,
-    DLP_BLOCK_MESSAGE_MAX,
-    DLP_CATEGORY_DESCRIPTION_MAX,
-    DLP_CATEGORY_NAME_RE,
-    DLP_CATEGORY_RULES,
-    DLP_ENDPOINTS,
-    DLP_INPUT_PARTS,
-    DLP_MAX_CATEGORIES,
-    DLP_MAX_CHARS_RANGE,
-    DLP_MAX_IMAGES_RANGE,
-    DLP_MAX_TOKENS_RANGE,
-    DLP_MODES,
-    DLP_ON_FAILURE,
-    DLP_SCOPES,
-    DLP_STREAM_EVERY_RANGE,
-    DLP_STREAM_MODES,
-    DLP_TEXT_MAX,
-    DLP_TIMEOUT_RANGE_S,
+    GUARDRAILS_ACCOUNT_SCOPES,
+    GUARDRAILS_BLOCK_MESSAGE_MAX,
+    GUARDRAILS_CATEGORY_DESCRIPTION_MAX,
+    GUARDRAILS_CATEGORY_NAME_RE,
+    GUARDRAILS_CATEGORY_RULES,
+    GUARDRAILS_ENDPOINTS,
+    GUARDRAILS_INPUT_PARTS,
+    GUARDRAILS_MAX_CATEGORIES,
+    GUARDRAILS_MAX_CHARS_RANGE,
+    GUARDRAILS_MAX_IMAGES_RANGE,
+    GUARDRAILS_MAX_TOKENS_RANGE,
+    GUARDRAILS_MODES,
+    GUARDRAILS_ON_FAILURE,
+    GUARDRAILS_GROUPS,
+    GUARDRAILS_SCOPES,
+    GUARDRAILS_STREAM_EVERY_RANGE,
+    GUARDRAILS_STREAM_MODES,
+    GUARDRAILS_TEXT_MAX,
+    GUARDRAILS_TIMEOUT_RANGE_S,
     IP_ALLOWLIST_MODES,
-    get_dlp_settings,
-    normalize_dlp,
-    set_dlp_settings,
+    get_guardrails_settings,
+    normalize_guardrails,
+    set_guardrails_settings,
     set_ip_allowlist_settings,
 )
 from app.core.database import get_session
@@ -44,7 +45,7 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import IpAllowRule, User
 from app.routers.admin.common import _local_label, _wants_json, router
-from app.services import audit, dlp, ip_allowlist
+from app.services import audit, guardrails, ip_allowlist
 
 
 # ── API IP allowlist ──
@@ -318,27 +319,36 @@ def export_audit_log_csv(
     )
 
 
-# ── DLP ──
+# ── Guardrails ──
 
-def _dlp_view() -> dict:
-    """DLP settings for the template: never the API key itself. The extra
+def _guardrails_view() -> dict:
+    """Guardrails settings for the template: never the API key itself. The extra
     request fields are shown as the JSON the admin edits; the instructions
     box is empty while the built-in ones are in use."""
-    settings = get_dlp_settings()
+    settings = get_guardrails_settings()
     view = {k: v for k, v in settings.items() if k != "api_key"}
     extra = settings.get("request_extra") or {}
     view["request_extra_json"] = json.dumps(extra, ensure_ascii=False) if extra else ""
     view["instructions_text"] = "" if settings.get("instructions_default") else settings["instructions"]
-    view["on"] = [scope for scope in DLP_SCOPES if settings["active"] and dlp.judges(settings, scope)]
+    view["on"] = [scope for scope in GUARDRAILS_SCOPES if settings["active"] and guardrails.judges(settings, scope)]
     view["blocking"] = [scope for scope in view["on"] if settings[scope]["mode"] == "block"]
+    # Per group: the scopes it asks the judge in, and those where it can refuse.
+    view["group_state"] = {
+        group: {
+            "on": [scope for scope in view["on"] if group in settings[scope]["groups"]],
+            "blocking": [scope for scope in view["on"]
+                         if group in settings[scope]["groups"] and settings[group][scope]["mode"] == "block"],
+        }
+        for group in GUARDRAILS_GROUPS
+    }
     return view
 
 
-def _dlp_from_form(form) -> dict:
-    """Validated ``[dlp]`` values from the admin card's form. A blank API key
+def _guardrails_from_form(form) -> dict:
+    """Validated ``[guardrails]`` values from the admin card's form. A blank API key
     keeps the stored one (the page never sees it); ``clear_api_key`` removes
     it. Raises 400 on anything invalid, before anything is written."""
-    current = get_dlp_settings()
+    current = get_guardrails_settings()
 
     def bad(detail: str):
         return HTTPException(status_code=400, detail=detail)
@@ -398,28 +408,32 @@ def _dlp_from_form(form) -> dict:
         return ticked(field) if form.getlist(field) else bool(current[field])
 
     names = [str(v).strip().lower() for v in form.getlist("cat_name")]
+    groups = [str(v).strip().lower() for v in form.getlist("cat_group")]
     descriptions = [str(v) for v in form.getlist("cat_description")]
-    rules = {scope: [str(v).strip().lower() for v in form.getlist(f"cat_rule:{scope}")] for scope in DLP_SCOPES}
+    rules = {scope: [str(v).strip().lower() for v in form.getlist(f"cat_rule:{scope}")] for scope in GUARDRAILS_SCOPES}
     categories: dict[str, dict[str, str]] = {}
     for i, name in enumerate(names):
         if not name:
             continue  # an empty row of the editor
-        if not DLP_CATEGORY_NAME_RE.match(name):
+        if not GUARDRAILS_CATEGORY_NAME_RE.match(name):
             raise bad(f"category name {name!r}: 2 to 40 characters, a-z, 0-9 and _, starting with a letter.")
         if name in categories:
             raise bad(f"category {name!r} is listed twice.")
         description = descriptions[i].strip() if i < len(descriptions) else ""
-        if len(description) > DLP_CATEGORY_DESCRIPTION_MAX:
-            raise bad(f"category {name!r}: the description is limited to {DLP_CATEGORY_DESCRIPTION_MAX} characters.")
-        entry = {"description": description}
-        for scope in DLP_SCOPES:
+        if len(description) > GUARDRAILS_CATEGORY_DESCRIPTION_MAX:
+            raise bad(f"category {name!r}: the description is limited to {GUARDRAILS_CATEGORY_DESCRIPTION_MAX} characters.")
+        group = groups[i] if i < len(groups) else GUARDRAILS_GROUPS[0]
+        if group not in GUARDRAILS_GROUPS:
+            raise bad(f"category {name!r}: the group must be one of: {', '.join(GUARDRAILS_GROUPS)}.")
+        entry = {"group": group, "description": description}
+        for scope in GUARDRAILS_SCOPES:
             rule = rules[scope][i] if i < len(rules[scope]) else "ignore"
-            if rule not in DLP_CATEGORY_RULES:
-                raise bad(f"category {name!r}: the rule for {scope} must be one of: {', '.join(DLP_CATEGORY_RULES)}.")
+            if rule not in GUARDRAILS_CATEGORY_RULES:
+                raise bad(f"category {name!r}: the rule for {scope} must be one of: {', '.join(GUARDRAILS_CATEGORY_RULES)}.")
             entry[scope] = rule
         categories[name] = entry
-    if len(categories) > DLP_MAX_CATEGORIES:
-        raise bad(f"At most {DLP_MAX_CATEGORIES} categories.")
+    if len(categories) > GUARDRAILS_MAX_CATEGORIES:
+        raise bad(f"At most {GUARDRAILS_MAX_CATEGORIES} categories.")
 
     exempt = []
     for part in str(form.get("exempt_users") or "").replace("\n", ",").split(","):
@@ -435,40 +449,44 @@ def _dlp_from_form(form) -> dict:
         "vision": ticked("vision"),
         "thinking": switch("thinking"),
         "structured_output": switch("structured_output"),
-        "timeout_s": number("timeout_s", DLP_TIMEOUT_RANGE_S, float, "a number of seconds"),
-        "max_chars": number("max_chars", DLP_MAX_CHARS_RANGE, int, "a whole number"),
-        "max_tokens": number("max_tokens", DLP_MAX_TOKENS_RANGE, int, "a whole number"),
-        "max_images": number("max_images", DLP_MAX_IMAGES_RANGE, int, "a whole number", current["max_images"]),
+        "timeout_s": number("timeout_s", GUARDRAILS_TIMEOUT_RANGE_S, float, "a number of seconds"),
+        "max_chars": number("max_chars", GUARDRAILS_MAX_CHARS_RANGE, int, "a whole number"),
+        "max_tokens": number("max_tokens", GUARDRAILS_MAX_TOKENS_RANGE, int, "a whole number"),
+        "max_images": number("max_images", GUARDRAILS_MAX_IMAGES_RANGE, int, "a whole number", current["max_images"]),
         "request_extra": request_extra,
-        "instructions": text("instructions", DLP_TEXT_MAX),
-        "block_message": text("block_message", DLP_BLOCK_MESSAGE_MAX),
-        "unavailable_message": text("unavailable_message", DLP_BLOCK_MESSAGE_MAX),
-        "apply_to": choice("apply_to", DLP_ACCOUNT_SCOPES),
+        "instructions": text("instructions", GUARDRAILS_TEXT_MAX),
+        "unavailable_message": text("unavailable_message", GUARDRAILS_BLOCK_MESSAGE_MAX),
+        "apply_to": choice("apply_to", GUARDRAILS_ACCOUNT_SCOPES),
         "exempt_users": exempt,
-        "endpoints": [e for e in form.getlist("endpoints") if e in DLP_ENDPOINTS],
+        "endpoints": [e for e in form.getlist("endpoints") if e in GUARDRAILS_ENDPOINTS],
         "categories": categories,
     }
-    for scope in DLP_SCOPES:
-        entry: dict = {
-            "mode": choice(f"{scope}:mode", DLP_MODES),
-            "on_failure": choice(f"{scope}:on_failure", DLP_ON_FAILURE),
-            "policy": text(f"{scope}:policy", DLP_TEXT_MAX),
-        }
+    for group in GUARDRAILS_GROUPS:
+        values[group] = {"block_message": text(f"{group}:block_message", GUARDRAILS_BLOCK_MESSAGE_MAX)}
+        for scope in GUARDRAILS_SCOPES:
+            values[group][scope] = {
+                "mode": choice(f"{group}:{scope}:mode", GUARDRAILS_MODES),
+                "on_failure": choice(f"{group}:{scope}:on_failure", GUARDRAILS_ON_FAILURE),
+                "policy": text(f"{group}:{scope}:policy", GUARDRAILS_TEXT_MAX),
+            }
+    for scope in GUARDRAILS_SCOPES:
+        entry: dict = {}
         if scope.startswith("input"):
-            entry["parts"] = [p for p in form.getlist(f"{scope}:parts") if p in DLP_INPUT_PARTS]
+            entry["parts"] = [p for p in form.getlist(f"{scope}:parts") if p in GUARDRAILS_INPUT_PARTS]
         else:
-            entry["stream"] = choice(f"{scope}:stream", DLP_STREAM_MODES)
+            entry["stream"] = choice(f"{scope}:stream", GUARDRAILS_STREAM_MODES)
             entry["stream_every"] = number(
-                f"{scope}:stream_every", DLP_STREAM_EVERY_RANGE, int, "a whole number",
+                f"{scope}:stream_every", GUARDRAILS_STREAM_EVERY_RANGE, int, "a whole number",
                 current[scope]["stream_every"],
             )
         values[scope] = entry
-    if values["enabled"] and any(values[s]["mode"] != "off" for s in DLP_SCOPES) and not (base_url and values["model"]):
+    turned_on = any(values[g][s]["mode"] != "off" for g in GUARDRAILS_GROUPS for s in GUARDRAILS_SCOPES)
+    if values["enabled"] and turned_on and not (base_url and values["model"]):
         raise bad("Set the judge's base URL and model before turning a scope on.")
     return values
 
 
-def _dlp_changes(before: dict, after: dict) -> list[str]:
+def _guardrails_changes(before: dict, after: dict) -> list[str]:
     """What a save changed, for the audit row, from the settings before and
     after as the request path reads them: a switch with its old and new
     value, a text (a policy, the instructions, a message, a category's
@@ -476,15 +494,22 @@ def _dlp_changes(before: dict, after: dict) -> list[str]:
     quoted = ("enabled", "model", "base_url", "vision", "thinking", "structured_output",
               "timeout_s", "max_chars", "max_tokens", "max_images",
               "apply_to", "endpoints", "exempt_users")
-    named = ("instructions", "block_message", "unavailable_message", "request_extra", "api_key")
+    named = ("instructions", "unavailable_message", "request_extra", "api_key")
     out = [f"{key}: {before.get(key)!r} → {after.get(key)!r}" for key in quoted if before.get(key) != after.get(key)]
     out += [key for key in named if before.get(key) != after.get(key)]
-    for scope in DLP_SCOPES:
+    for scope in GUARDRAILS_SCOPES:
         old, new = before[scope], after[scope]
         out += [f"{scope}.{key}: {old.get(key)!r} → {new[key]!r}"
-                for key in ("mode", "on_failure", "stream", "stream_every", "parts") if key in new and old.get(key) != new[key]]
-        if old["policy"] != new["policy"]:
-            out.append(f"{scope}.policy")
+                for key in ("stream", "stream_every", "parts") if key in new and old.get(key) != new[key]]
+    for group in GUARDRAILS_GROUPS:
+        if before[group]["block_message"] != after[group]["block_message"]:
+            out.append(f"{group}.block_message")
+        for scope in GUARDRAILS_SCOPES:
+            old, new = before[group][scope], after[group][scope]
+            out += [f"{group}.{scope}.{key}: {old[key]!r} → {new[key]!r}"
+                    for key in ("mode", "on_failure") if old[key] != new[key]]
+            if old["policy"] != new["policy"]:
+                out.append(f"{group}.{scope}.policy")
     old_cats, new_cats = before["categories"], after["categories"]
     for name in sorted(set(old_cats) | set(new_cats)):
         if name not in new_cats:
@@ -492,41 +517,46 @@ def _dlp_changes(before: dict, after: dict) -> list[str]:
         elif name not in old_cats:
             out.append(f"category {name}: added")
         elif old_cats[name] != new_cats[name]:
-            rules = [f"{scope} {old_cats[name][scope]} → {new_cats[name][scope]}" for scope in DLP_SCOPES
+            rules = [f"{scope} {old_cats[name][scope]} → {new_cats[name][scope]}" for scope in GUARDRAILS_SCOPES
                      if old_cats[name][scope] != new_cats[name][scope]]
+            if old_cats[name]["group"] != new_cats[name]["group"]:
+                rules.insert(0, f"group {old_cats[name]['group']} → {new_cats[name]['group']}")
             out.append(f"category {name}: " + (", ".join(rules) or "description"))
     return out
 
 
-@router.post("/dlp")
-async def update_dlp(
+@router.post("/guardrails")
+async def update_guardrails(
     request: Request,
     admin_user: User = Security(get_web_user, scopes=["admin"]),
 ):
-    """Save the ``[dlp]`` section (admin panel → DLP card). Takes effect on
+    """Save the ``[guardrails]`` section (admin panel → Guardrails card). Takes effect on
     the next request in every worker (config auto-reload)."""
-    before = get_dlp_settings()
-    values = _dlp_from_form(await request.form())
-    changes = _dlp_changes(before, normalize_dlp(values))
-    set_dlp_settings(values)
-    audit.note(dlp_changes=changes)
+    before = get_guardrails_settings()
+    values = _guardrails_from_form(await request.form())
+    changes = _guardrails_changes(before, normalize_guardrails(values))
+    set_guardrails_settings(values)
+    audit.note(guardrails_changes=changes)
     logger.info(
-        "DLP settings saved | enabled={} model={} scopes={} changed={} admin={}",
+        "Guardrails settings saved | enabled={} model={} scopes={} changed={} admin={}",
         values["enabled"], values["model"] or "(none)",
-        ",".join(f"{scope}={values[scope]['mode']}/{values[scope]['on_failure']}" for scope in DLP_SCOPES),
+        ",".join(
+            f"{group}.{scope}={values[group][scope]['mode']}/{values[group][scope]['on_failure']}"
+            for group in GUARDRAILS_GROUPS for scope in GUARDRAILS_SCOPES if values[group][scope]["mode"] != "off"
+        ) or "all off",
         len(changes), admin_user.username,
     )
     if _wants_json(request):
-        return JSONResponse({"ok": True, "dlp": _dlp_view()})
+        return JSONResponse({"ok": True, "guardrails": _guardrails_view()})
     return RedirectResponse(url="/admin", status_code=303)
 
 
-_DLP_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
-_DLP_TEST_IMAGE_MAX = 5 * 1024 * 1024
-_DLP_TEST_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+_GUARDRAILS_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
+_GUARDRAILS_TEST_IMAGE_MAX = 5 * 1024 * 1024
+_GUARDRAILS_TEST_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 
 
-async def _dlp_test_image(form, settings: dict) -> str | None:
+async def _guardrails_test_image(form, settings: dict) -> str | None:
     """The image uploaded beside the sample, as the data URL a request would
     carry; None when there is none. It is judged only as a request's image
     would be, so the form must say the judge is a VLM."""
@@ -539,33 +569,33 @@ async def _dlp_test_image(form, settings: dict) -> str | None:
             detail="Tick 'The judge reads images (VLM)' to try an image: a text-only judge is never sent one.",
         )
     media_type = str(getattr(upload, "content_type", "") or "").lower()
-    if media_type not in _DLP_TEST_IMAGE_TYPES:
+    if media_type not in _GUARDRAILS_TEST_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="The image must be a PNG, JPEG, WebP or GIF.")
-    data = await upload.read(_DLP_TEST_IMAGE_MAX + 1)
-    if len(data) > _DLP_TEST_IMAGE_MAX:
+    data = await upload.read(_GUARDRAILS_TEST_IMAGE_MAX + 1)
+    if len(data) > _GUARDRAILS_TEST_IMAGE_MAX:
         raise HTTPException(status_code=400, detail="The image is limited to 5 MB.")
     if not data:
         return None
     return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
-@router.post("/dlp/test")
-async def test_dlp(request: Request):
+@router.post("/guardrails/test")
+async def test_guardrails(request: Request):
     """Admin *Test*: judge a sample text, and an image beside it when the
     judge is a VLM, under one scope with the values currently in the form
     (saved or not; enabled or not) and return the verdict with the judge's
     reason, so the judge, a policy and the category rules can be tried before
     they are turned on."""
     form = await request.form()
-    values = _dlp_from_form(form)
+    values = _guardrails_from_form(form)
     if not values["base_url"] or not values["model"]:
         raise HTTPException(status_code=400, detail="Set the judge's base URL and model first.")
     scope = str(form.get("test_scope") or "").strip().lower()
-    if scope not in DLP_SCOPES:
-        raise HTTPException(status_code=400, detail=f"test_scope must be one of: {', '.join(DLP_SCOPES)}.")
-    settings = normalize_dlp(values)  # as the request path would read them
-    image = await _dlp_test_image(form, settings)
-    text = str(form.get("test_text") or "").strip() or ("" if image else _DLP_TEST_TEXT)
-    result = await dlp.test_judge(settings, scope, text, [image] if image else None)
+    if scope not in GUARDRAILS_SCOPES:
+        raise HTTPException(status_code=400, detail=f"test_scope must be one of: {', '.join(GUARDRAILS_SCOPES)}.")
+    settings = normalize_guardrails(values)  # as the request path would read them
+    image = await _guardrails_test_image(form, settings)
+    text = str(form.get("test_text") or "").strip() or ("" if image else _GUARDRAILS_TEST_TEXT)
+    result = await guardrails.test_judge(settings, scope, text, [image] if image else None)
     result["mode"] = settings[scope]["mode"]
     return JSONResponse(result)

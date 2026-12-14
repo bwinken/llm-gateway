@@ -1,4 +1,4 @@
-# Security and operations: allowlist, audit, DLP, anomalies, offboarding, jobs, reports.
+# Security and operations: allowlist, audit, Guardrails, anomalies, offboarding, jobs, reports.
 # Part of the gateway's ontology: open gateway.ttl (README.md says how).
 
 @prefix gw:   <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#> .
@@ -10,7 +10,7 @@
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/security-and-ops.ttl> a owl:Ontology ;
     rdfs:label "LLM Gateway: security-and-ops"@en , "LLM Gateway：安全與維運"@zh-TW ;
-    rdfs:comment "Security and operations: allowlist, audit, DLP, anomalies, offboarding, jobs, reports."@en , "安全與維運：白名單、稽核、DLP 內容檢查、異常、離職、背景工作、週報。"@zh-TW ;
+    rdfs:comment "Security and operations: allowlist, audit, Guardrails, anomalies, offboarding, jobs, reports."@en , "安全與維運：白名單、稽核、Guardrails 內容檢查、異常、離職、背景工作、週報。"@zh-TW ;
     owl:imports <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology/core.ttl> .
 
 gw:IpAllowRule a owl:Class ;
@@ -61,27 +61,29 @@ gw:Actor a owl:Class ;
                  "稽核紀錄是為了補上 ISO 27001 檢視找到的缺口而加的，每一筆都記下是誰做的。之後有兩種寫入背後沒有登入的人，actor 因此擴充：自己異動帳號的背景工作（enforce 模式的離職檢查）記為 job:<name>；API key 對自己帳號唯一的一個寫入，由 handler 指名帳號後記錄，被拒絕的 key 不寫任何紀錄。"@zh-TW ;
     gw:history "#135" , "#163" , "#181" .
 
-gw:DlpVerdict a owl:Class ;
-    rdfs:label "DLP verdict"@en , "DLP 判定"@zh-TW ;
-    skos:altLabel "data loss prevention"@en , "DLP judge"@en , "judge model"@en , "fail open"@en , "fail closed"@en ,
+gw:GuardrailsVerdict a owl:Class ;
+    rdfs:label "Guardrails verdict"@en , "Guardrails 判定"@zh-TW ;
+    skos:altLabel "data loss prevention"@en , "Guardrails judge"@en , "judge model"@en , "fail open"@en , "fail closed"@en ,
                   "cut a stream"@en , "judge images"@en , "guardrail"@en , "Guardrail verdict"@en , "content screening"@en , "Qwen3Guard"@en ,
                   "context window"@en , "max chars"@en , "parse error"@en ,
+                  "DLP"@en , "Conduct"@en , "policy group"@en , "user behaviour"@en , "acceptable use"@en , "jailbreak"@en ,
+                  "政策分組"@zh-TW , "使用者行為"@zh-TW , "行為政策"@zh-TW , "越獄"@zh-TW ,
                   "內容審查"@zh-TW , "內容審查結果"@zh-TW , "內容檢查"@zh-TW , "資料外洩防護"@zh-TW , "資料防護"@zh-TW , "裁判模型"@zh-TW , "危險指令"@zh-TW , "截斷串流"@zh-TW , "圖片判斷"@zh-TW ;
-    rdfs:comment "A general LLM or VLM's judgement of one request's newest turn, or of the answer and its tool calls, against the policy an admin wrote for that scope (input or output, cloud or on-prem): clean or a violation with categories, and what the scope did with it (pass, flag, block). Kept in Langfuse only."@en ,
-                 "一個通用 LLM 或 VLM，依管理者為該範圍（輸入或輸出、雲端或地端）寫的政策，對一個請求最新一輪、或對回覆及其 tool call 的判斷：clean 或違規並附類別，以及該範圍對它做了什麼（pass、flag、block）。只存在 Langfuse。"@zh-TW ;
+    rdfs:comment "A general LLM or VLM's judgement of one request's newest turn, or of the answer and its tool calls, against the policies an admin wrote for that scope (input or output, cloud or on-prem): clean or a violation with categories, and what each of the two policy groups did with it (pass, flag, block): DLP, about the data, and Conduct, about the behaviour, set separately and judged in one call. Kept in Langfuse only."@en ,
+                 "一個通用 LLM 或 VLM，依管理者為該範圍（輸入或輸出、雲端或地端）寫的政策，對一個請求最新一輪、或對回覆及其 tool call 的判斷：clean 或違規並附類別，以及兩個政策分組各自對它做了什麼（pass、flag、block）：DLP 管資料、Conduct 管行為，分開設定、同一次請求判斷。只存在 Langfuse。"@zh-TW ;
     gw:area "security-and-ops" ;
-    gw:code "app/services/dlp.py" , "app/services/langfuse_reader.py" ;
-    gw:doc "docs/architecture.md#dlp-appservicesdlppy" ;
-    gw:test "tests/test_dlp.py" ;
-    gw:setting "[dlp].enabled" , "[dlp].vision" , "[dlp].max_images" , "[dlp].thinking" , "[dlp].structured_output" , "[dlp].max_chars" , "[dlp].max_tokens" , "[dlp.input_cloud].on_failure" , "[dlp.output_cloud].stream" , "[dlp.output_cloud].stream_every" ;
-    gw:route "POST /admin/dlp" , "POST /admin/dlp/test" ;
-    gw:caution "Ships off. Each of the four scopes has its own mode and its own fail-open or fail-closed; only a scope in block ever refuses. The judge reads what it judges, so it must be a model inside the company. A stream is judged as it comes and cut at the first violation: what was sent before the cut stays sent, and one judged at its end was already delivered. Images are judged only by a judge that reads them, and the ones it was not shown are counted. The judge is never billed; the judged text is never logged. A reply the gateway cannot read is no verdict, never a guess: the scope's failure handling decides, and the cause is recorded, not the reply. One check carries at most max_chars of text, its first and last half; the middle of longer content is not judged. It is the only content check: the Qwen3Guard guardrail it replaced was removed on 2026-12-14."@en ,
-               "預設關閉。四個範圍各有自己的模式與 fail-open / fail-closed；只有設為 block 的範圍會拒絕。裁判模型會讀到它判斷的內容，所以必須是公司內的模型。串流是邊送邊判斷、一有違規就截斷：截斷前已送出的內容收不回來，在結尾才判斷的串流則已經全部送出。圖片只有看得懂圖片的裁判才會判斷，沒給它看的張數會記下來。裁判的用量不計費；被判斷的文字從不寫進 log。裁判的回覆讀不懂時就是沒有判定，不會用猜的：由該範圍的失敗處理決定，紀錄的是原因而不是回覆。一次檢查最多送 max_chars 個字元，取前半與後半；更長的內容中間那段不判斷。它是唯一的內容檢查：它取代的 Qwen3Guard guardrail 已於 2026-12-14 移除。"@zh-TW .
+    gw:code "app/services/guardrails.py" , "app/services/langfuse_reader.py" ;
+    gw:doc "docs/architecture.md#guardrails-appservicesguardrailspy" ;
+    gw:test "tests/test_guardrails.py" ;
+    gw:setting "[guardrails].enabled" , "[guardrails].vision" , "[guardrails].max_images" , "[guardrails].thinking" , "[guardrails].structured_output" , "[guardrails].max_chars" , "[guardrails].max_tokens" , "[guardrails.dlp.input_cloud].mode" , "[guardrails.dlp.input_cloud].on_failure" , "[guardrails.conduct.input_cloud].mode" , "[guardrails.conduct.input_cloud].on_failure" , "[guardrails.dlp].block_message" , "[guardrails.conduct].block_message" , "[guardrails.input_cloud].parts" , "[guardrails.output_cloud].stream" , "[guardrails.output_cloud].stream_every" ;
+    gw:route "POST /admin/guardrails" , "POST /admin/guardrails/test" ;
+    gw:caution "Ships off. Two groups, DLP and Conduct, each with its own mode and its own fail-open or fail-closed in each of the four scopes, and one judge call for both: a request waits where either group blocks, and one group failing closed refuses for both. A mode is a group's, never a scope's: the scope's is worked out from its groups. Only a group in block ever refuses, in its own words. The judge reads what it judges, so it must be a model inside the company. A stream is judged as it comes and cut at the first violation: what was sent before the cut stays sent, and one judged at its end was already delivered. Images are judged only by a judge that reads them, and the ones it was not shown are counted. The judge is never billed; the judged text is never logged. A reply the gateway cannot read is no verdict, never a guess: the scope's failure handling decides, and the cause is recorded, not the reply. One check carries at most max_chars of text, its first and last half; the middle of longer content is not judged. It is the only content check: the Qwen3Guard guardrail it replaced was removed on 2026-12-14."@en ,
+               "預設關閉。分 DLP 與 Conduct 兩組，每組在四個範圍各有自己的模式與 fail-open / fail-closed，兩組共用同一次裁判請求：任一組設為 block 請求就要等判定，任一組 fail closed 就整個拒絕。模式屬於分組、不屬於範圍：範圍的模式是由各組推算出來的。只有設為 block 的那一組會拒絕，用它自己的訊息。裁判模型會讀到它判斷的內容，所以必須是公司內的模型。串流是邊送邊判斷、一有違規就截斷：截斷前已送出的內容收不回來，在結尾才判斷的串流則已經全部送出。圖片只有看得懂圖片的裁判才會判斷，沒給它看的張數會記下來。裁判的用量不計費；被判斷的文字從不寫進 log。裁判的回覆讀不懂時就是沒有判定，不會用猜的：由該範圍的失敗處理決定，紀錄的是原因而不是回覆。一次檢查最多送 max_chars 個字元，取前半與後半；更長的內容中間那段不判斷。它是唯一的內容檢查：它取代的 Qwen3Guard guardrail 已於 2026-12-14 移除。"@zh-TW .
 
 gw:LangfuseGeneration a owl:Class ;
     rdfs:label "Langfuse generation"@en , "Langfuse 紀錄"@zh-TW ;
     skos:altLabel "trace"@en , "observability"@en ;
-    rdfs:comment "What Langfuse keeps of one request, when it is configured: tokens, cost, latency phases, the application that sent it (the generation's version), DLP's verdicts, the application's X-Gateway-Tags (tag_<key>), and the input and output only with I/O capture on."@en ,
+    rdfs:comment "What Langfuse keeps of one request, when it is configured: tokens, cost, latency phases, the application that sent it (the generation's version), Guardrails' verdicts, the application's X-Gateway-Tags (tag_<key>), and the input and output only with I/O capture on."@en ,
                  "設定了 Langfuse 時，它為一個請求保存的內容：token、費用、各階段延遲、送出請求的應用（generation 的 version）、內容審查結果、應用自帶的 X-Gateway-Tags（tag_<key>），以及只有在打開 I/O capture 時才有的輸入和輸出。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:setting "LANGFUSE_SAMPLE_RATE" , "LANGFUSE_CAPTURE_IO" ;
@@ -180,15 +182,15 @@ gw:StatusCheck a owl:Class ;
 
 gw:WeeklyReport a owl:Class ;
     rdfs:label "Weekly report"@en , "週報"@zh-TW ;
-    rdfs:comment "One of two mails (usage, DLP) about the last local week: tokens and cost from the usage record, latency, errors and verdicts from Langfuse."@en ,
-                 "兩封週報之一（用量、DLP），內容是上一個本地週：token 和費用來自用量紀錄，延遲、錯誤和 DLP 判定來自 Langfuse。"@zh-TW ;
+    rdfs:comment "One of two mails (usage, Guardrails) about the last local week: tokens and cost from the usage record, latency, errors and verdicts from Langfuse."@en ,
+                 "兩封週報之一（用量、Guardrails），內容是上一個本地週：token 和費用來自用量紀錄，延遲、錯誤和 Guardrails 判定來自 Langfuse。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "report_schedules" ;
     gw:code "app/services/weekly_reports.py" , "app/services/report_content.py" , "app/services/report_charts.py" , "scripts/weekly_report.py" ;
     gw:doc "docs/architecture.md#weekly-reports-appservicesweekly_reportspy" ;
     gw:test "tests/test_weekly_reports.py" ;
-    gw:rationale "Tokens, requests and cost in a report come from the gateway's own usage record, while latency, failures and DLP's verdicts exist only in Langfuse, so those are read from its Public API. Because a report is built on what Langfuse records, it can only be turned on while Langfuse monitoring is on, and a failed read costs its section, never the mail."@en ,
-                 "報告裡的 token、請求數與成本來自 gateway 自己的用量紀錄；延遲、失敗與 DLP 判定只存在 Langfuse，所以這些從它的 Public API 讀。報告是建立在 Langfuse 記錄的資料上，因此只有 Langfuse 監控開著時才能開啟；一次讀取失敗只少掉那一節，不會讓整封信寄不出去。"@zh-TW ;
+    gw:rationale "Tokens, requests and cost in a report come from the gateway's own usage record, while latency, failures and Guardrails' verdicts exist only in Langfuse, so those are read from its Public API. Because a report is built on what Langfuse records, it can only be turned on while Langfuse monitoring is on, and a failed read costs its section, never the mail."@en ,
+                 "報告裡的 token、請求數與成本來自 gateway 自己的用量紀錄；延遲、失敗與 Guardrails 判定只存在 Langfuse，所以這些從它的 Public API 讀。報告是建立在 Langfuse 記錄的資料上，因此只有 Langfuse 監控開著時才能開啟；一次讀取失敗只少掉那一節，不會讓整封信寄不出去。"@zh-TW ;
     gw:history "#153" , "5cfee17" .
 
 gw:AnomalyRule a owl:Class ;

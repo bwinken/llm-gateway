@@ -11,10 +11,10 @@
 | 項目 | 狀態 | 結論 | 待辦 |
 |---|---|---|---|
 | [LLM01 Prompt Injection](#llm012025-prompt-injection) | 🟡 | 直接攻擊在地端有偵測；間接注入沒有 | GRD-4、GRD-3 |
-| [LLM02 Sensitive Information Disclosure](#llm022025-sensitive-information-disclosure) | 🟡 | gateway 自己不洩漏；使用者送出的內容由 DLP 判斷（程式已完成，預設關閉） | GRD-1、GRD-2 |
+| [LLM02 Sensitive Information Disclosure](#llm022025-sensitive-information-disclosure) | 🟡 | gateway 自己不洩漏；使用者送出的內容由 Guardrails 判斷（程式已完成，預設關閉） | GRD-1、GRD-2 |
 | [LLM03 Supply Chain](#llm032025-supply-chain) | 🟡 | Python 套件有掃描；模型來源、授權、映像沒有 | AUD-4、AUD-5、CMP-9 |
 | [LLM04 Data and Model Poisoning](#llm042025-data-and-model-poisoning) | ➖ | 不訓練、不微調 | AUD-5 |
-| [LLM05 Improper Output Handling](#llm052025-improper-output-handling) | 🟡 | gateway 不執行輸出；輸出由 DLP 檢查（程式已完成，預設關閉） | GRD-5 |
+| [LLM05 Improper Output Handling](#llm052025-improper-output-handling) | 🟡 | gateway 不執行輸出；輸出由 Guardrails 檢查（程式已完成，預設關閉） | GRD-5 |
 | [LLM06 Excessive Agency](#llm062025-excessive-agency) | 🏢 | 工具都在 client 端 | client rules |
 | [LLM07 System Prompt Leakage](#llm072025-system-prompt-leakage) | ➖ | gateway 不注入 system prompt | |
 | [LLM08 Vector and Embedding Weaknesses](#llm082025-vector-and-embedding-weaknesses) | ➖ | 沒有向量資料庫 | |
@@ -35,7 +35,7 @@
 |---|---|---|
 | 1. Constrain model behavior | 🏢 | system prompt 由 client 決定，gateway 不注入。gateway 只保證中途的 system 訊息不會被提升到最前面 |
 | 2. Define and validate expected output formats | 🏢 | client 端 |
-| 3. Implement input and output filtering | 🟡 | DLP（`dlp.py`，預設關閉）：裁判模型依 admin 的政策判斷**輸入**（最新一輪的文字、tool result、圖片；雲端與地端各一個範圍）與**輸出**（回覆文字與 tool call）。內建類別針對資料外洩與危險指令，沒有 jailbreak / 注入類別（Qwen3Guard guardrail 已移除），要由 admin 自行加 |
+| 3. Implement input and output filtering | 🟡 | Guardrails（`guardrails.py`，預設關閉）：裁判模型依 admin 的政策判斷**輸入**（最新一輪的文字、tool result、圖片；雲端與地端各一個範圍）與**輸出**（回覆文字與 tool call）。政策分兩組：DLP 的內建類別針對資料外洩，Conduct 的內建類別是 `jailbreak`、`harmful_content` 與危險指令（Qwen3Guard guardrail 已移除）；間接注入（tool result 裡的指令）沒有內建類別，要由 admin 自行加 |
 | 4. Enforce privilege control and least privilege access | 🏢 | 工具權限在 client 端。gateway 這邊：每個帳號只能用被授權的模型與後端 |
 | 5. Require human approval for high-risk actions | 🏢 | Claude Code 的權限模式。client rules 的 CC001 會提醒 auto mode 的安全檢查要在 client 端設定 |
 | 6. Segregate and identify external content | 🏢 | client 端組訊息時的責任 |
@@ -51,12 +51,12 @@
 >
 > Consumers should be aware of how to interact safely with LLMs. They need to understand the risks of unintentionally providing sensitive data, which may later be disclosed in the model's output.
 
-**對 gateway 的意思**：兩個方向。一是 gateway 自己會不會洩漏（log、錯誤訊息、API key）：這部分做得完整。二是使用者把敏感資料送進模型，尤其是送往雲端：DLP（2026-12-14）可以判斷，但預設關閉，正式環境開啟之前仍是最大的缺口。
+**對 gateway 的意思**：兩個方向。一是 gateway 自己會不會洩漏（log、錯誤訊息、API key）：這部分做得完整。二是使用者把敏感資料送進模型，尤其是送往雲端：Guardrails（2026-12-14）可以判斷，但預設關閉，正式環境開啟之前仍是最大的缺口。
 
 | OWASP 緩解措施 | 狀態 | Gateway 現況 |
 |---|---|---|
 | Sanitization：Integrate Data Sanitization Techniques | ➖ | 指的是訓練資料；gateway 不訓練模型。供應商會不會拿去訓練 → AUD-4 |
-| Sanitization：Robust Input Validation | 🟡 | DLP 的輸入範圍：裁判模型依 admin 的政策判斷最新一輪，可只記錄或拒絕；預設關閉，待正式環境開啟 |
+| Sanitization：Robust Input Validation | 🟡 | Guardrails 的輸入範圍：裁判模型依 admin 的政策判斷最新一輪，可只記錄或拒絕；預設關閉，待正式環境開啟 |
 | Access Controls：Enforce Strict Access Controls | ✅ | 每人一把 key、雲端權限逐帳號開啟、帳號端點只回自己的資料、service account 的 key 只有擁有者看得到 |
 | Access Controls：Restrict Data Sources | ➖ | gateway 不替模型取資料 |
 | Federated Learning、Differential Privacy | ➖ | 訓練技術 |
@@ -129,9 +129,9 @@
 | 4. Context-aware output encoding | 🏢 | client 端 |
 | 5. Parameterized queries for all database operations involving LLM output | ✅ | 模型輸出不會進任何 SQL；資料庫只存 token 數、費用等數值 |
 | 6. Strict Content Security Policies | 🟡 | nginx 範例有 `X-Frame-Options`、`X-Content-Type-Options`；沒有 CSP。因為頁面不顯示模型輸出，影響低 |
-| 7. Robust logging and monitoring to detect unusual patterns in LLM outputs | 🟡 | DLP 的輸出範圍檢查回覆文字與 tool call（資料外傳、危險指令），判定進 Langfuse；預設關閉，待正式環境開啟 |
+| 7. Robust logging and monitoring to detect unusual patterns in LLM outputs | 🟡 | Guardrails 的輸出範圍檢查回覆文字與 tool call（資料外傳、危險指令），判定進 Langfuse；預設關閉，待正式環境開啟 |
 
-**缺口**：在正式環境開啟 DLP 的輸出範圍 → GRD-5。提醒使用者輸出要當成不可信資料處理 → `docs/client-guide.md`。
+**缺口**：在正式環境開啟 Guardrails 的輸出範圍 → GRD-5。提醒使用者輸出要當成不可信資料處理 → `docs/client-guide.md`。
 
 ---
 
@@ -159,13 +159,13 @@
 
 > It's important to understand that the system prompt should not be considered a secret, nor should it be used as a security control. Accordingly, sensitive data such as credentials, connection strings, etc. should not be contained within the system prompt language.
 
-**對 gateway 的意思**：gateway 不注入 system prompt，所以沒有東西可洩漏。它會回給使用者的固定文字（client rules 的提醒、DLP 的拒絕訊息）是 admin 寫的公開訊息。
+**對 gateway 的意思**：gateway 不注入 system prompt，所以沒有東西可洩漏。它會回給使用者的固定文字（client rules 的提醒、Guardrails 的拒絕訊息）是 admin 寫的公開訊息。
 
 | OWASP 緩解措施 | 狀態 | Gateway 現況 |
 |---|---|---|
 | 1. Separate Sensitive Data from System Prompts | 🏢 | client 端。GRD-2 上線後能偵測到 system prompt 裡的金鑰 |
-| 2. Avoid Reliance on System Prompts for Strict Behavior Control | ✅ | gateway 的所有管控（預算、權限、DLP）都在模型之外執行 |
-| 3. Implement Guardrails | 🟡 | 獨立於模型的檢查有：DLP 的輸入與輸出範圍（另一個裁判模型，預設關閉） |
+| 2. Avoid Reliance on System Prompts for Strict Behavior Control | ✅ | gateway 的所有管控（預算、權限、Guardrails）都在模型之外執行 |
+| 3. Implement Guardrails | 🟡 | 獨立於模型的檢查有：Guardrails 的輸入與輸出範圍（另一個裁判模型，預設關閉） |
 | 4. Ensure that security controls are enforced independently from the LLM | ✅ | 認證、授權、額度都是程式判斷，不經過模型 |
 
 **缺口**：無。

@@ -13,7 +13,7 @@ Five clients:
                         HTTP proxy when AZURE_HTTP_PROXY is set.
   - `_bedrock_client` — used for AWS Bedrock; same convention with
                         BEDROCK_HTTP_PROXY / BEDROCK_INSECURE.
-  - `_judge_client`   — DLP's judge model (app/services/dlp.py).
+  - `_judge_client`   — Guardrails' judge model (app/services/guardrails.py).
                         Deliberately WITHOUT the phase-timing event hooks: a
                         judge call is not the request's downstream, so it
                         must not stamp `upstream_*` marks. Its time shows up
@@ -133,15 +133,15 @@ async def init_client() -> None:
         os.getenv("BEDROCK_HTTP_PROXY", "").strip(), _env_flag("BEDROCK_INSECURE"),
     )
 
-    # DLP's judge client: per-call deadlines come from [dlp].timeout_s
-    # (dlp.py); the client-level timeout is only a backstop. No event hooks
+    # Guardrails' judge client: per-call deadlines come from [guardrails].timeout_s
+    # (guardrails.py); the client-level timeout is only a backstop. No event hooks
     # (see the module docstring).
     _judge_client = httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, connect=5.0),
         transport=httpx.AsyncHTTPTransport(
             retries=1,
             limits=httpx.Limits(
-                max_connections=_env_int("DLP_MAX_CONNECTIONS", 200),
+                max_connections=_env_int("GUARDRAILS_MAX_CONNECTIONS", 200),
                 max_keepalive_connections=50,
             ),
         ),
@@ -223,7 +223,7 @@ def get_bedrock_client() -> httpx.AsyncClient:
 
 
 def get_judge_client() -> httpx.AsyncClient:
-    """Return the client DLP's judge is called with. Falls back to the health
+    """Return the client Guardrails' judge is called with. Falls back to the health
     client (also hook-free) when uninitialised; tests patch this getter."""
     if _judge_client is not None:
         return _judge_client

@@ -11,8 +11,8 @@ anywhere, no inference is run, no mail is sent, nobody is signed in):
                  is Keycloak. No credential is sent, so Keycloak records no
                  login for it.
     langfuse     the project the key pair belongs to (``langfuse_reader.reachable``)
-    dlp          the model list of DLP's judge server, as a model's *Test connection*
-                 reads it (while DLP judges anything)
+    guardrails          the model list of Guardrails' judge server, as a model's *Test connection*
+                 reads it (while Guardrails judges anything)
     azure:<host> each Azure endpoint's model list (not billed)
     mcp:<id>     each MCP server registered behind the MCP gateway, while
                  that is on: one request with no token, and only its status
@@ -73,7 +73,7 @@ _STALE_SLACK_S = 900.0
 
 KEYCLOAK = "keycloak"
 LANGFUSE = "langfuse"
-DLP_JUDGE = "dlp"
+GUARDRAILS_JUDGE = "guardrails"
 AZURE_PREFIX = "azure:"
 MCP_PREFIX = "mcp:"
 
@@ -120,7 +120,7 @@ def _keycloak() -> Outcome:
     return True, f"{len(keys)} signing key{'' if len(keys) == 1 else 's'} read from the realm"
 
 
-def _dlp_judge(settings: dict[str, Any]) -> Outcome:
+def _guardrails_judge(settings: dict[str, Any]) -> Outcome:
     headers = {"Authorization": f"Bearer {settings['api_key']}"} if settings.get("api_key") else {}
     with _http() as client:
         resp = client.get(f"{settings['base_url']}/models", headers=headers)
@@ -214,9 +214,9 @@ def targets() -> dict[str, Check]:
     add(lambda: {LANGFUSE: langfuse_reader.reachable} if langfuse_reader.is_configured() else {})
 
     def judge() -> dict[str, Check]:
-        settings = config.get_dlp_settings()
-        judging = settings.get("active") and any(settings[scope]["mode"] != "off" for scope in config.DLP_SCOPES)
-        return {DLP_JUDGE: lambda: _dlp_judge(settings)} if judging else {}
+        settings = config.get_guardrails_settings()
+        judging = settings.get("active") and any(settings[scope]["mode"] != "off" for scope in config.GUARDRAILS_SCOPES)
+        return {GUARDRAILS_JUDGE: lambda: _guardrails_judge(settings)} if judging else {}
 
     add(judge)
     add(_azure_targets)
