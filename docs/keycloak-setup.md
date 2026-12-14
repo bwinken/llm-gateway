@@ -465,3 +465,24 @@ Things to know:
 - **What it does not prove.** Keycloak confirms the name is one of the company's people; it cannot confirm that person is the one using the application. With this on, whoever holds a service account's key can spend the daily limit of **anyone** who may use the gateway, not only of the people who already signed in. Give the application's server an IP allowlist rule.
 - **The role is checked when the account is made, not again.** A person whose role is removed later keeps their account until an admin disables it. A person whose sign-in is disabled is caught by the leaver check (step 8).
 - To switch it off, remove `ON_BEHALF_LOOKUP_ENABLED` and restart. Accounts already made stay.
+
+## 13. Accounts for everyone at once (optional)
+
+An account is made when a person first signs in. To give everyone who may use the gateway an account now (so an application can name them, or an admin can set their limits before they arrive), import them from the groups of step 3:
+
+```bash
+uv run python scripts/keycloak_import.py            # reads and prints, writes nothing
+uv run python scripts/keycloak_import.py --apply    # makes the accounts
+```
+
+It reads the members of every group that holds a role of `llm_gateway` from the three lists of step 3 (groups below such a group included), and makes the account a first sign-in would make for each **enabled** member who has none: default daily limit, no cloud access, the department from the attribute of step 4 when `OFFBOARDING_KEYCLOAK_ORG_ATTR` names it.
+
+**In Keycloak:** nothing new. The checking client of step 6 does the reading, with `view-users` and `view-clients`.
+
+Things to know:
+
+- Read the printed list before `--apply`: the groups found, who would be added, and who would not and why (disabled, a service account's name here, a name that differs from an account only in capitals).
+- It only adds. A person who has an account is not changed, and nobody is disabled or removed for being in no group; a person who left is the leaver check's (step 8). Run it again whenever you like: it adds whoever joined a group since.
+- A person who holds the role directly, in no group, is not found; their first sign-in makes the account as before.
+- Every account made is in the audit log (`job:keycloak_import`).
+- An application that acts for its users (step 12) can name any imported person from then on.

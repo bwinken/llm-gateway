@@ -668,6 +668,20 @@ The gateway checks a sign-in token offline and an API key against its own `users
 
 `tests/test_offboarding.py`.
 
+## Keycloak import (`app/services/keycloak_import.py`)
+
+An account is made when a person first signs in, or when an application names them and Keycloak confirms the name ([Acting for a user](#acting-for-a-user-x-on-behalf-of)). `scripts/keycloak_import.py` is that confirmation for everyone at once, run by hand: after a switch of sign-in to Keycloak, or before an application that acts for its users goes live, so nobody has to open the dashboard first.
+
+- **Who is read.** For each role of the three lists (`KEYCLOAK_USER_ROLES`, `KEYCLOAK_SUBSIDIARY_ROLES`, `KEYCLOAK_ADMIN_ROLES`; `keycloak.role_settings`): `GET /clients/{id}/roles/{role}/groups`, the groups below each (`/groups/{id}/children`; a Keycloak before 23 nests them in the group), and each group's `/members`. A subgroup's members inherit the role, so they are read too. A listed role the client does not have is a note; none of them existing is a failure, not "nobody to add".
+- **Who gets an account.** Of each member the effective roles are asked (`/users/{id}/role-mappings/clients/{id}/composite`, what a token of theirs would carry) and `keycloak.access_of` decides, as at a sign-in; it also gives the affiliation. Enabled users only; a client's own service-account user is skipped; a name that is a service account here, or that differs from an account only in capitals, is refused and listed.
+- **What is written.** `auth._sync_user` makes the account (default daily limit, no cloud access, a key nobody has seen yet), and each gets an audit row (`job:keycloak_import`, the groups it was found in). A person who has an account is not touched. Nobody is disabled, deleted or changed for being in no group, so a second run only adds whoever joined since.
+- **Not found by it:** a person who holds the role directly and is in no such group, and a group that has the role only through a composite role. Their first sign-in makes the account, as before.
+- **The client** is the read-only directory client of the leaver check (`OFFBOARDING_KEYCLOAK_*`; `view-users` for groups and members, `view-clients` for the roles), whatever `OFFBOARDING_MODE` is. One call per group and one per member: a realm of a few thousand people takes minutes.
+- **By hand only.** Print only unless `--apply`; nothing in the gateway imports the module. Keeping accounts in step afterwards (people who join or leave a group) is not built: see `docs/roadmap.md`.
+- **Know before `--apply`:** an account that exists can be named by an application that acts for its users, so its key can then spend the daily limit of everyone imported (as with the on-behalf lookup on); and where `UNUSED_KEY_MODE=enforce`, the key of an imported person who never uses it is replaced after `UNUSED_KEY_DAYS` like anyone's.
+
+`tests/test_keycloak_import.py`.
+
 ## Unused API keys (`app/services/unused_keys.py`)
 
 A key has no expiry and auth is an exact lookup, so a key nobody uses any more is still a working credential wherever a copy of it was left: a settings file on a laptop that was handed on, a script, a shell history. `unused_keys.JOB` looks once a day (`UNUSED_KEY_INTERVAL_S`, 86400) for the keys of **people** that have gone `UNUSED_KEY_DAYS` (90; fewer than 30 is refused and reads as 90) without a use.

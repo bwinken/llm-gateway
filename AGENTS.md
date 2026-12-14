@@ -87,7 +87,7 @@ Every route also exists without the `/v1` prefix, except the account endpoints o
 | [`sign-in.md`](.claude/rules/sign-in.md) | *API tokens* | `app/core/auth.py`, `app/core/keycloak.py`, `app/core/api_token.py`, `app/core/deps.py` |
 | [`mcp-gateway.md`](.claude/rules/mcp-gateway.md) | *MCP gateway (beta)* | `app/services/mcp_*.py`, `app/routers/mcp_api.py`, `app/routers/admin/mcp_panel.py`, `app/templates/admin_mcp.html` |
 | [`ip-allowlist.md`](.claude/rules/ip-allowlist.md) | *IP allowlist* | `app/services/ip_allowlist.py`, `app/core/deps.py`, `app/routers/admin/security.py` |
-| [`offboarding.md`](.claude/rules/offboarding.md) | *People who left or moved (offboarding)* | `app/services/offboarding.py`, `scripts/offboarding_check.py` |
+| [`offboarding.md`](.claude/rules/offboarding.md) | *People who left or moved (offboarding)*, *Keycloak import* | `app/services/offboarding.py`, `scripts/offboarding_check.py`, `app/services/keycloak_import.py`, `scripts/keycloak_import.py` |
 | [`unused-keys.md`](.claude/rules/unused-keys.md) | *Unused API keys* | `app/services/unused_keys.py` |
 | [`keycloak-preflight.md`](.claude/rules/keycloak-preflight.md) | *Keycloak preflight* | `app/services/sso_preflight.py`, `scripts/keycloak_preflight.py`, `docs/keycloak-setup.md` |
 | [`status-tab.md`](.claude/rules/status-tab.md) | *Admin Status tab and the MCP panel's status* | `app/services/system_status.py`, `app/services/status_probe.py`, `app/routers/admin/overview.py`, `app/routers/admin/mcp_panel.py` |
