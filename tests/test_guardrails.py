@@ -504,7 +504,7 @@ class TestParse:
 
     def test_the_reason_is_bounded(self):
         from app.services.guardrails import parse_reply
-        assert len(parse_reply(json.dumps({"violation": True, "reason": "x" * 5000}))[2]) == 240
+        assert len(parse_reply(json.dumps({"violation": True, "reason": "x" * 5000}))[2]) == 120
 
 
 class TestDecide:

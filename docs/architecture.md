@@ -630,7 +630,7 @@ The destination is the backend that serves the request (`scope_of`): a cloud ali
 **The judge** is any model behind an OpenAI-compatible chat endpoint (`{base_url}/chat/completions`, `temperature 0`, `max_tokens` from the settings, what the two switches below add, plus the admin's `request_extra` fields). It is called through an httpx client of its own (`server_state.get_judge_client`, no phase-timing hooks; pool size `GUARDRAILS_MAX_CONNECTIONS`, default 200). **It reads what it judges**, so it must be a model inside the company: a judge at an outside provider would itself be the leak (the card says so). The system prompt is `build_prompt`: the admin's `instructions` (or the built-in `config.GUARDRAILS_DEFAULT_INSTRUCTIONS`), then what the gateway says about the scope (`SCOPE_PREFACE`: whether the content leaves the company, or is an answer the client may act on), then one section per group asking there (what the group is about, `GROUP_PREFACE`; the admin's `policy` for it; its categories), and the reply format, which is the gateway's and not editable. With both groups asking, a line says that two policies apply and breaking either is a violation. The reply is one object for both groups; the category names say whose finding it is:
 
 ```json
-{"violation": true, "categories": ["credentials"], "reason": "one short sentence"}
+{"violation": true, "categories": ["credentials"], "reason": "a few words, at most 12"}
 ```
 
 `parse_reply` reads the first JSON object of the reply and tolerates a `<think>` block, a code fence and prose around it. A category the admin never listed is dropped.

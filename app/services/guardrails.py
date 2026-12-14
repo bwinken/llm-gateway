@@ -114,7 +114,7 @@ UNCATEGORIZED_RULE = "block"
 
 _MAX_IMAGE_URL_CHARS = 7_000_000      # ~5 MB of image as a data URL
 _MAX_OUTPUT_CHARS = 1_000_000         # of a streamed answer kept for the judge
-_MAX_REASON = 240
+_MAX_REASON = 120
 _DETAIL_SNIPPET = 120
 _HOLD_BEAT_S = 10.0                   # an SSE comment this often while a stream is held
 _HOLD_BEAT = b": guardrails-hold\n\n"
@@ -158,7 +158,7 @@ GROUP_PREFACE: dict[str, str] = {
 REPLY_FORMAT = (
     "Reply with one JSON object and nothing else:\n"
     '{"violation": true or false, "categories": [the category names listed above that apply], '
-    '"reason": "one short sentence that does not quote the content"}'
+    '"reason": "a few words, at most 12, that do not quote the content"}'
 )
 
 
