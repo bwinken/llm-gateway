@@ -1990,6 +1990,18 @@ function submitExportCsv() {
                 <input type="number" name="max_tokens" step="1" min="64" max="8192" required value="{{ d.max_tokens }}"
                        class="gw-input w-24 text-sm tabular-nums py-1.5 px-2">
             </div>
+            <label class="flex items-center gap-2 cursor-pointer select-none pb-2 gw-tip gw-tip-wide"
+                   data-tip="Unticked (the default): the judge is asked to answer without thinking first; the request carries chat_template_kwargs.enable_thinking = false, which Qwen3-style chat templates read and others ignore. A verdict then takes a fraction of the time, which matters most for a stream judged as it comes. Ticked: the gateway adds nothing and the model thinks if it does by default; raise Judge max tokens and the timeout for it.">
+                <input type="hidden" name="thinking" value="off">
+                <input type="checkbox" name="thinking" value="on" {{ 'checked' if d.thinking else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))">
+                <span class="text-sm text-t3">The judge may think first</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none pb-2 gw-tip gw-tip-wide"
+                   data-tip="Ticked (the default): the reply's JSON schema is sent as response_format (json_schema), with the scope's category names as the only ones allowed, so the judge's server can produce nothing but a verdict the gateway reads: no parse_error, no invented category. A server that does not know the field is asked again without it and remembered (Try a text says so).">
+                <input type="hidden" name="structured_output" value="off">
+                <input type="checkbox" name="structured_output" value="on" {{ 'checked' if d.structured_output else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))">
+                <span class="text-sm text-t3">Structured output</span>
+            </label>
             <div>
                 <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Accounts</label>
                 <select name="apply_to" class="gw-input text-sm py-1.5 px-2">
@@ -2127,14 +2139,14 @@ function submitExportCsv() {
                 </div>
                 <div>
                     <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                           data-tip="Extra fields for the judge's request, as a JSON object: for instance to switch a model's thinking off. The gateway sets model, messages and stream itself.">Extra request fields (JSON)</label>
+                           data-tip="Extra fields for the judge's request, as a JSON object, for what the two switches above (thinking, structured output) do not cover: a reasoning effort, a sampling field. A field set here wins over what the gateway adds by itself. The gateway sets model, messages and stream itself.">Extra request fields (JSON)</label>
                     <input type="text" name="request_extra" value="{{ d.request_extra_json }}" spellcheck="false"
-                           placeholder='{"chat_template_kwargs": {"enable_thinking": false}}'
+                           placeholder='{"reasoning_effort": "low"}'
                            class="gw-input w-full text-xs font-mono py-1.5 px-2">
                 </div>
                 <div>
                     <div class="text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">What the gateway adds, and reads</div>
-                    <p class="text-[11px] text-t4">After your instructions the judge is told which scope the content belongs to, given that scope's policy and the categories it judges, and asked for this reply. The gateway reads it and applies the rules above; this part is fixed.</p>
+                    <p class="text-[11px] text-t4">After your instructions the judge is told which scope the content belongs to, given that scope's policy and the categories it judges, and asked for this reply. The gateway reads it and applies the rules above; this part is fixed. With structured output on, the same shape is also sent to the judge's server as the reply's JSON schema.</p>
                     <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ dlp_reply_format }}</pre>
                 </div>
             </div>
@@ -4015,6 +4027,7 @@ function submitExportCsv() {
                         + (r.reason ? ' · ' + r.reason : '')
                         + (r.detail ? ' · ' + r.detail : '')
                         + (r.images ? ' · ' + r.images + ' image shown to the judge' : '')
+                        + ((r.refused_fields || []).length ? ' · the judge\'s server refused ' + r.refused_fields.join(', ') + ': asked without' : '')
                         + (r.latency_ms != null ? ' · ' + r.latency_ms + ' ms' : '');
                 })
                 .catch(function(err) {

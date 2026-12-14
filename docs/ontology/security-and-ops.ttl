@@ -85,7 +85,7 @@ gw:DlpVerdict a owl:Class ;
     gw:code "app/services/dlp.py" ;
     gw:doc "docs/architecture.md#dlp-appservicesdlppy" ;
     gw:test "tests/test_dlp.py" ;
-    gw:setting "[dlp].enabled" , "[dlp].vision" , "[dlp].max_images" , "[dlp.input_cloud].on_failure" , "[dlp.output_cloud].stream" , "[dlp.output_cloud].stream_every" ;
+    gw:setting "[dlp].enabled" , "[dlp].vision" , "[dlp].max_images" , "[dlp].thinking" , "[dlp].structured_output" , "[dlp.input_cloud].on_failure" , "[dlp.output_cloud].stream" , "[dlp.output_cloud].stream_every" ;
     gw:route "POST /admin/dlp" , "POST /admin/dlp/test" ;
     gw:caution "Ships off. Each of the four scopes has its own mode and its own fail-open or fail-closed; only a scope in block ever refuses. The judge reads what it judges, so it must be a model inside the company. A stream is judged as it comes and cut at the first violation: what was sent before the cut stays sent, and one judged at its end was already delivered. Images are judged only by a judge that reads them, and the ones it was not shown are counted. The judge is never billed; the judged text is never logged."@en ,
                "預設關閉。四個範圍各有自己的模式與 fail-open / fail-closed；只有設為 block 的範圍會拒絕。裁判模型會讀到它判斷的內容，所以必須是公司內的模型。串流是邊送邊判斷、一有違規就截斷：截斷前已送出的內容收不回來，在結尾才判斷的串流則已經全部送出。圖片只有看得懂圖片的裁判才會判斷，沒給它看的張數會記下來。裁判的用量不計費；被判斷的文字從不寫進 log。"@zh-TW ;

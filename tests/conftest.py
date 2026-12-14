@@ -554,6 +554,8 @@ def _patch_all():
     mcp_downstream.reset()  # what a worker keeps of each (tokens, catalogues, failures)
     mcp_gateway._exchange_pending = 0  # and how many token exchanges are under way
     auth_throttle.reset()  # so are failed-auth counts and locks
+    import app.services.dlp as dlp
+    dlp.reset()  # and which request fields each DLP judge's server took or refused
     from app.core.deps import reset_key_use_cache
     reset_key_use_cache()  # and which users' key use was stamped recently
     from app.services.stats import reset_rank_cache

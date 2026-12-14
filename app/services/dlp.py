@@ -44,7 +44,13 @@ Contract (docs/architecture.md#dlp-appservicesdlppy):
   can be taken back, so a would-be block is a ``flag``). ``hold`` keeps the
   whole answer back until the judge has seen it, then releases it at once or
   sends the refusal as the stream's error event.
-- Never billed: the judge's call reaches none of ``_log_usage``.
+- The judge is asked for speed and for a reply that parses: unless
+  ``thinking`` is on, its request carries ``chat_template_kwargs``'
+  ``enable_thinking = false``; unless ``structured_output`` is off, the
+  reply's JSON schema is sent as ``response_format``. A server that refuses
+  either is asked again without it and remembered (``_ask``).
+- Never billed, and no Langfuse trace of its own: the judge's call reaches
+  none of ``_log_usage``, however many a stream judged as it comes takes.
 - Every verdict lands on the request's own Langfuse generation (``dlp_*``
   metadata, ``dlp_input`` / ``dlp_output`` scores and tags). The judged
   content is never logged; the judge's one-line reason is kept only while
@@ -288,7 +294,51 @@ def build_prompt(settings: dict[str, Any], scope: str) -> str:
 _PROTECTED_REQUEST_KEYS = frozenset({"model", "messages", "stream"})
 
 
-def build_request(settings: dict[str, Any], scope: str, content: Content) -> dict[str, Any]:
+def reply_schema(settings: dict[str, Any], scope: str) -> dict[str, Any]:
+    """``REPLY_FORMAT`` as the ``response_format`` of the judge's request
+    (structured output): the judge's server then produces only a reply
+    ``parse_reply`` reads, with no category but the ones this scope asks
+    about."""
+    names = list(listed_categories(settings, scope))
+    return {"type": "json_schema", "json_schema": {"name": "dlp_verdict", "strict": True, "schema": {
+        "type": "object",
+        "properties": {
+            "violation": {"type": "boolean"},
+            "categories": {"type": "array", "items": {"type": "string", "enum": names} if names else {"type": "string"}},
+            "reason": {"type": "string"},
+        },
+        "required": ["violation", "categories", "reason"],
+        "additionalProperties": False,
+    }}}
+
+
+# The fields the gateway adds to the judge's request by itself, in the order
+# they are given up when a judge's server refuses the request (``_ask``).
+OWN_FIELDS: tuple[str, ...] = ("response_format", "chat_template_kwargs")
+
+
+def own_fields(settings: dict[str, Any], scope: str) -> dict[str, Any]:
+    """What the two switches add to the judge's request: the reply's schema
+    (``structured_output``, on unless switched off) and, unless ``thinking``
+    is on, the chat template's ``enable_thinking = false``. A field the admin
+    set in ``request_extra`` is theirs: the gateway does not add its own."""
+    extra = settings.get("request_extra") or {}
+    own: dict[str, Any] = {}
+    if settings.get("structured_output", True) and "response_format" not in extra:
+        own["response_format"] = reply_schema(settings, scope)
+    if not settings.get("thinking"):
+        kwargs = extra.get("chat_template_kwargs")
+        kwargs = kwargs if isinstance(kwargs, dict) else {}
+        if "enable_thinking" not in kwargs:
+            own["chat_template_kwargs"] = {**kwargs, "enable_thinking": False}
+    return own
+
+
+def build_request(
+    settings: dict[str, Any], scope: str, content: Content, without: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """The judge's request. ``without``: the gateway's own fields
+    (``OWN_FIELDS``) to leave out, for a judge whose server refused them."""
     text = (
         "Content to review, between the markers:\n<<<CONTENT\n" + content.text + "\nCONTENT>>>"
         + ("\nThe attached images are part of the content." if content.images else "")
@@ -304,6 +354,9 @@ def build_request(settings: dict[str, Any], scope: str, content: Content) -> dic
     }
     for key, value in (settings.get("request_extra") or {}).items():
         if key not in _PROTECTED_REQUEST_KEYS:
+            body[key] = value
+    for key, value in own_fields(settings, scope).items():
+        if key not in without:
             body[key] = value
     body.update(
         model=settings["model"],
@@ -722,10 +775,73 @@ def last_call() -> dict[str, Any]:
             "status": last[1], "detail": last[2]}
 
 
-async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> Verdict:
+# Per worker, by judge (base URL, model): the gateway's own fields its server
+# refused, which are no longer sent to it, and the ones it has answered,
+# after which a 400 is never put down to them.
+_refused_fields: dict[tuple[str, str], frozenset[str]] = {}
+_proven_fields: set[tuple[str, str, str]] = set()
+_NOT_UNDERSTOOD = (400, 422)
+
+
+def reset() -> None:
+    """Forget what each judge's server accepted and refused (tests; a judge
+    replaced under the same URL and model name is asked afresh at restart)."""
+    _refused_fields.clear()
+    _proven_fields.clear()
+
+
+def refused_fields(settings: dict[str, Any]) -> list[str]:
+    """The gateway's own request fields this worker has stopped sending to
+    the settings' judge, because its server refused them."""
+    return sorted(_refused_fields.get((settings["base_url"], settings["model"]), ()))
+
+
+async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s: float) -> httpx.Response:
+    """Post the judge's request. A server that does not know a field the
+    gateway added by itself (``own_fields``) answers 400 / 422: it is asked
+    again without them, one more at a time, and what made it answer is
+    remembered, so that a default of the gateway's never costs a judge that
+    would answer without it. A field the server has answered before is never
+    given up: its 400 is about something else."""
     headers = {"Content-Type": "application/json"}
     if settings.get("api_key"):
         headers["Authorization"] = f"Bearer {settings['api_key']}"
+    judge = (settings["base_url"], settings["model"])
+
+    async def post(without: frozenset[str]) -> httpx.Response:
+        return await get_guardrail_client().post(
+            f"{settings['base_url']}/chat/completions",
+            json=build_request(settings, scope, content, without),
+            headers=headers,
+            timeout=timeout_s,
+        )
+
+    without = _refused_fields.get(judge, frozenset())
+    sent = [name for name in OWN_FIELDS if name in own_fields(settings, scope) and name not in without]
+    resp = await post(without)
+    if resp.status_code == 200:
+        _proven_fields.update((*judge, name) for name in sent)
+        return resp
+    if resp.status_code not in _NOT_UNDERSTOOD:
+        return resp
+    for name in sent:
+        if (*judge, name) in _proven_fields:
+            continue
+        without = without | {name}
+        retry = await post(without)
+        if retry.status_code == 200:
+            _refused_fields[judge] = without
+            logger.warning(
+                "DLP judge's server refused a request field of the gateway's own, asked without it from now on"
+                " | model={} without={}", settings["model"], ",".join(sorted(without)),
+            )
+            return retry
+        if retry.status_code not in _NOT_UNDERSTOOD:
+            return retry
+    return resp
+
+
+async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> Verdict:
     timeout_s = float(settings["timeout_s"])
     t0 = time.monotonic()
 
@@ -733,15 +849,7 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
         return round((time.monotonic() - t0) * 1000.0, 1)
 
     try:
-        resp = await asyncio.wait_for(
-            get_guardrail_client().post(
-                f"{settings['base_url']}/chat/completions",
-                json=build_request(settings, scope, content),
-                headers=headers,
-                timeout=timeout_s,
-            ),
-            timeout=timeout_s,
-        )
+        resp = await asyncio.wait_for(_ask(settings, scope, content, timeout_s), timeout=timeout_s)
     except (asyncio.TimeoutError, httpx.TimeoutException):
         return Verdict(scope, STATUS_TIMEOUT, latency_ms=elapsed(), detail=f"no verdict within {timeout_s:g}s")
     except Exception as exc:
@@ -1392,4 +1500,6 @@ async def test_judge(
         "detail": verdict.detail,
         "tokens": verdict.tokens,
         "images": len(content.images),
+        # Fields of the gateway's own this judge's server refused (asked without them).
+        "refused_fields": refused_fields(settings),
     }

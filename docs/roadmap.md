@@ -54,7 +54,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 DLP 後端直接用一般�
 | GRD-3 | 雲端內容過濾用供應商原生功能；不把 Qwen3Guard 加到雲端路徑 | Qwen3Guard 仍然不上雲端路徑（規則不變）。gateway 現在可以用 DLP 的 `input_cloud` / `output_cloud` 範圍自己判斷雲端流量；供應商原生過濾仍可另外開，兩者不衝突 |
 | GRD-8 | Guardrail 維持 fail-open | Qwen3Guard guardrail 維持 fail-open（不變）。DLP 的每個範圍各自設定 `on_failure`：`open`（預設）或 `closed`（裁判沒有回應時以 503 拒絕）。設成 `closed` 的範圍，裁判模型就成了那段流量的相依服務，沒有 HA 時要算進風險（AUD-3） |
 
-同一天稍後 owner 補充的兩點也已完成：(1) streaming 的輸出每 N 個 chunk 判定一次、每次把之前的內容一起送給裁判（context 一直累加）、有問題立刻截斷（`stream = "live"`，block 模式下的預設）；(2) 輸入支援圖片：使用者貼的圖與 tool result 裡的圖（例如截圖），在裁判是 VLM（`vision`）時和文字一起送給裁判，最多 `max_images` 張（預設 4），沒送給裁判看的張數記在判定上（`images_unjudged`）；卡片的 *Try a text* 也可以附一張圖。
+同一天稍後 owner 補充的兩點也已完成：(1) streaming 的輸出每 N 個 chunk 判定一次、每次把之前的內容一起送給裁判（context 一直累加）、有問題立刻截斷（`stream = "live"`，block 模式下的預設）；(2) 輸入支援圖片：使用者貼的圖與 tool result 裡的圖（例如截圖），在裁判是 VLM（`vision`）時和文字一起送給裁判，最多 `max_images` 張（預設 4），沒送給裁判看的張數記在判定上（`images_unjudged`）；卡片的 *Try a text* 也可以附一張圖。(3) 裁判模型的請求預設關閉 thinking（`thinking = false`，送 `chat_template_kwargs.enable_thinking = false`）並使用 structured output（`structured_output = true`，把回覆的 JSON schema 當 `response_format` 送出，類別只能是該範圍列出的名稱）；裁判的 server 不認得這些欄位時會自動拿掉重問並記住。(4) Owner 確認：裁判模型的呼叫不計費、也不在 Langfuse 留自己的 trace；中途截斷的串流不計費。
 
 還沒做、或還要決定的：正式環境用哪個模型當裁判（要在公司內：它會讀到被判斷的內容）、各範圍的政策文字與啟用順序；DLP 的每週報告與「同一帳號一再違規」的異常偵測（現在只有 Langfuse 的 score 與 tag）；遮罩（`mask`）沒有做，只有 `flag` / `block`。
 

@@ -136,6 +136,7 @@ class TestSettings:
         assert (s["output_cloud"]["stream"], s["output_cloud"]["stream_every"]) == ("live", 40)
         assert s["input_cloud"]["parts"] == ["user_text", "tool_results", "images"] and s["max_images"] == 4
         assert "stream" not in s["input_cloud"] and "parts" not in s["output_cloud"]
+        assert s["thinking"] is False and s["structured_output"] is True      # a fast judge, a reply that parses
 
     def test_active_needs_a_base_url_and_a_model(self):
         assert dlp_settings(enabled=True)["active"] is False
@@ -235,6 +236,44 @@ class TestPrompt:
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
         assert body["messages"][0]["role"] == "system"
         assert "<<<CONTENT\n[user]\nhello\nCONTENT>>>" in body["messages"][1]["content"]
+
+    def test_by_default_the_judge_does_not_think_and_answers_in_the_replys_schema(self):
+        from app.services.dlp import Content, build_request, listed_categories, parse_reply
+        s = _settings(input_cloud={"mode": "block"})
+        body = build_request(s, "input_cloud", Content("[user]\nhello"))
+        assert body["chat_template_kwargs"] == {"enable_thinking": False}
+        assert body["response_format"]["type"] == "json_schema" and body["response_format"]["json_schema"]["strict"] is True
+        schema = body["response_format"]["json_schema"]["schema"]
+        assert schema["required"] == ["violation", "categories", "reason"] and schema["additionalProperties"] is False
+        assert schema["properties"]["violation"] == {"type": "boolean"}
+        # Only the categories this scope asks the judge about can be named.
+        names = schema["properties"]["categories"]["items"]["enum"]
+        assert names == list(listed_categories(s, "input_cloud")) and "credentials" in names
+        assert "dangerous_command" not in names
+        # What a server produces under that schema is what the gateway reads.
+        assert parse_reply(json.dumps({"violation": True, "categories": [names[0]], "reason": "r"})) == (True, [names[0]], "r")
+        # A scope judged by its policy alone has no name to offer.
+        bare = _settings(categories={}, input_cloud={"mode": "block", "policy": "no contracts"})
+        items = build_request(bare, "input_cloud", Content("x"))["response_format"]["json_schema"]["schema"]["properties"]["categories"]["items"]
+        assert items == {"type": "string"}
+
+    def test_the_two_switches_and_a_field_the_admin_set_themselves(self):
+        from app.services.dlp import Content, build_request
+        ask = lambda **raw: build_request(_settings(**raw), "input_cloud", Content("x"))  # noqa: E731
+        assert "chat_template_kwargs" not in ask(thinking=True) and "response_format" in ask(thinking=True)
+        assert "response_format" not in ask(structured_output=False)
+        assert ask(structured_output=False)["chat_template_kwargs"] == {"enable_thinking": False}
+        # The admin's own field is theirs: merged where it can be, never overwritten.
+        merged = ask(request_extra={"chat_template_kwargs": {"add_generation_prompt": True}})
+        assert merged["chat_template_kwargs"] == {"add_generation_prompt": True, "enable_thinking": False}
+        assert ask(request_extra={"chat_template_kwargs": {"enable_thinking": True}})["chat_template_kwargs"] == {
+            "enable_thinking": True}
+        assert ask(request_extra={"response_format": {"type": "json_object"}})["response_format"] == {"type": "json_object"}
+        # Left out for a judge whose server refused them; the admin's own stays.
+        without = build_request(
+            _settings(request_extra={"chat_template_kwargs": {"add_generation_prompt": True}}), "input_cloud", Content("x"),
+            frozenset({"response_format", "chat_template_kwargs"}))
+        assert "response_format" not in without and without["chat_template_kwargs"] == {"add_generation_prompt": True}
 
     def test_a_vlm_gets_the_images_beside_the_text(self):
         from app.services.dlp import Content, build_request
@@ -582,6 +621,41 @@ class TestEvaluate:
         # Monitor never refuses, so it has nothing to fail closed.
         watched = self._run(_settings(input_cloud={"mode": "monitor", "on_failure": "closed"}), judge())
         assert (watched.action, watched.failed_closed) == ("pass", False)
+
+    def test_a_server_that_refuses_a_field_of_the_gateways_own_is_asked_without_it(self):
+        from app.services.dlp import refused_fields
+        s = _settings(input_cloud={"mode": "block", "on_failure": "closed"})
+        unknown = make_httpx_response(400, {"error": "Unrecognized request argument"})
+        judge = _judge(side_effect=lambda *a, **k: unknown if "response_format" in k["json"] else _LEAK)
+        first = self._run(s, judge)
+        assert first.status == "violation" and first.action == "block" and judge.post.call_count == 2
+        assert "response_format" not in _asked(judge, 1) and _asked(judge, 1)["chat_template_kwargs"] == {"enable_thinking": False}
+        assert refused_fields(s) == ["response_format"]
+        self._run(s, judge)                                               # remembered: asked once from now on
+        assert judge.post.call_count == 3 and "response_format" not in _asked(judge, 2)
+
+    def test_a_server_that_knows_neither_field(self):
+        from app.services.dlp import refused_fields
+        s = _settings(input_cloud={"mode": "block"})
+        strict = _judge(side_effect=lambda *a, **k: _CLEAN if not {"response_format", "chat_template_kwargs"} & set(k["json"])
+                        else make_httpx_response(422, {"error": "extra fields"}))
+        assert self._run(s, strict).status == "clean" and strict.post.call_count == 3
+        assert refused_fields(s) == ["chat_template_kwargs", "response_format"]
+        assert self._run(s, strict).status == "clean" and strict.post.call_count == 4
+
+    def test_a_400_that_is_not_about_those_fields_is_a_missing_verdict(self):
+        from app.services.dlp import refused_fields
+        s = _settings(input_cloud={"mode": "block"})
+        broken = _judge(make_httpx_response(400, {"error": "context length exceeded"}))
+        verdict = self._run(s, broken)
+        assert (verdict.status, verdict.detail) == ("error", "HTTP 400") and refused_fields(s) == []
+        assert broken.post.call_count == 3                                # with them, without one, without both
+        # A server that has answered with the fields is never asked without them again.
+        replies = iter([_CLEAN, make_httpx_response(400, {"error": "context length exceeded"})])
+        known = _judge(side_effect=lambda *a, **k: next(replies))
+        other = _settings(model="judge-b", input_cloud={"mode": "block"})
+        assert self._run(other, known).status == "clean"
+        assert self._run(other, known).detail == "HTTP 400" and known.post.call_count == 2
 
     def test_a_slow_judge_hits_the_deadline(self):
         async def slow(*a, **k):
@@ -1479,7 +1553,7 @@ class TestLangfuse:
 def _form(**over) -> dict:
     form = {
         "enabled": ["off", "on"], "base_url": "http://judge:8000/v1/", "api_key": "", "model": "judge-llm",
-        "vision": ["off"], "max_images": "6", "timeout_s": "8", "max_chars": "6000", "max_tokens": "1024",
+        "vision": ["off"], "thinking": ["off", "on"], "structured_output": ["off"], "max_images": "6", "timeout_s": "8", "max_chars": "6000", "max_tokens": "1024",
         "request_extra": '{"chat_template_kwargs": {"enable_thinking": false}}',
         "instructions": "", "block_message": "Blocked.", "unavailable_message": "",
         "apply_to": "users", "endpoints": ["chat_completions", "messages"], "exempt_users": "app_a, bob\napp_a",
@@ -1516,7 +1590,8 @@ class TestAdmin:
         for needle in ('name="input_cloud:mode"', 'name="output_local:stream"', 'name="input_local:on_failure"',
                        'value="dangerous_command"', "/admin/guide#dlp", "Fail closed — refuse (503)",
                        "Hold until judged", 'id="dlp-category-template"', "Judge as it comes",
-                       'name="output_cloud:stream_every"', 'name="max_images"', 'type="file" name="test_image"'):
+                       'name="output_cloud:stream_every"', 'name="max_images"', 'type="file" name="test_image"',
+                       'type="checkbox" name="thinking"', 'type="checkbox" name="structured_output" value="on" checked'):
             assert needle in body, needle
 
     def test_the_card_never_shows_the_judges_key(self, client, admin_user):
@@ -1530,6 +1605,7 @@ class TestAdmin:
         assert resp.status_code == 200, resp.text
         v = save.call_args.args[0]
         assert v["enabled"] is True and v["vision"] is False and v["api_key"] == "old-key"   # blank keeps the stored key
+        assert v["thinking"] is True and v["structured_output"] is False
         assert v["base_url"] == "http://judge:8000/v1" and v["model"] == "judge-llm"
         assert (v["timeout_s"], v["max_chars"], v["max_tokens"], v["max_images"]) == (8.0, 6000, 1024, 6)
         assert v["request_extra"] == {"chat_template_kwargs": {"enable_thinking": False}}
@@ -1556,7 +1632,19 @@ class TestAdmin:
         read = config.normalize_dlp(written["dlp"])
         assert read["active"] and read["input_cloud"]["on_failure"] == "closed" and read["output_local"]["stream"] == "hold"
         assert (read["output_local"]["stream_every"], read["max_images"]) == (25, 6)
+        assert read["thinking"] is True and read["structured_output"] is False
         assert read["block_message"] == "Blocked." and read["instructions_default"]
+
+    def test_a_form_without_the_two_switches_keeps_what_is_stored(self, client, admin_user):
+        form = {k: v for k, v in _form().items() if k not in ("thinking", "structured_output")}
+        stored = _settings(thinking=True, structured_output=False)
+        with patch("app.routers.admin.security.get_dlp_settings", return_value=stored), \
+             patch("app.routers.admin.security.set_dlp_settings") as save:
+            resp = client.post("/admin/dlp", data=form, headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+        assert resp.status_code == 200, resp.text
+        assert save.call_args.args[0]["thinking"] is True and save.call_args.args[0]["structured_output"] is False
+        defaults, save = self._post(client, thinking=["off"], structured_output=["off", "on"])
+        assert save.call_args.args[0]["thinking"] is False and save.call_args.args[0]["structured_output"] is True
 
     def test_unticked_and_a_cleared_key(self, client, admin_user):
         resp, save = self._post(client, stored=_settings(api_key="old-key"), enabled=["off"], clear_api_key="on")
@@ -1588,6 +1676,7 @@ class TestAdmin:
         assert "input_cloud.mode: 'off' → 'block'" in changes and "input_cloud.on_failure: 'open' → 'closed'" in changes
         assert "input_cloud.policy" in changes and "output_local.stream: 'live' → 'hold'" in changes
         assert "output_local.stream_every: 40 → 25" in changes and "max_images: 4 → 6" in changes
+        assert "thinking: False → True" in changes and "structured_output: True → False" in changes
         assert "category project_falcon: added" in changes and "category personal_data: removed" in changes
         assert any(c.startswith("category credentials: ") for c in changes)
         assert "api_key" not in changes
@@ -1647,6 +1736,13 @@ class TestAdmin:
             assert post(vision=["off", "on"]).status_code == 400
         assert judge.post.call_count == 2
 
+    def test_try_a_text_says_which_field_the_judges_server_refused(self, client, admin_user):
+        unknown = make_httpx_response(400, {"error": "Unrecognized request argument"})
+        judge = _judge(side_effect=lambda *a, **k: unknown if "response_format" in k["json"] else _CLEAN)
+        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+            resp, _ = self._post(client, "/admin/dlp/test", test_scope="input_cloud", structured_output=["off", "on"])
+        assert resp.status_code == 200 and resp.json()["ok"] and resp.json()["refused_fields"] == ["response_format"]
+
     def test_try_a_text_needs_a_scope(self, client, admin_user):
         resp, _ = self._post(client, "/admin/dlp/test", test_scope="everything")
         assert resp.status_code == 400
@@ -1667,6 +1763,7 @@ class TestAdmin:
             body = client.get("/admin/guide", headers=web_auth_header(**_ADMIN)).text
         assert 'id="dlp"' in body and 'id="dlp-on-failure"' in body and 'id="dlp-streams"' in body
         assert "input_cloud block" in body and "input_cloud closed" in body
+        assert 'id="dlp-judge-request"' in body and "thinking off · structured output on" in body
         assert 'id="dlp-images"' in body and "output_cloud live every 40 · output_local live every 40" in body
         assert "judge does not read images · up to 4 · input_cloud on · input_local on" in body
 

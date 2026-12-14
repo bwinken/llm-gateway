@@ -93,7 +93,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | **Client rules** | Clients | 內建檢查（`client_checks.py`，CC001…）的設定與違規名單、Claude Code 版本分布、*Mail everyone* 與 *Test the combined mail*（所有開啟中的規則列在同一封信、附一份合併 patch）、寄信紀錄（每一封嘗試寄出的信：收件地址、規則、原因、成功或失敗；可篩選、搜尋、分頁）、淘汰中／已退役規則；見 `docs/architecture.md` 的 Client rules。 |
 | **IP Allowlist** | Security | API IP 白名單的模式與規則；見 `docs/architecture.md`。 |
 | **Guardrail** | Security | Qwen3Guard-Gen 提示詞檢查的設定與測試連線；見 `docs/architecture.md`。 |
-| **DLP** | Security | 裁判模型（一般的 LLM 或 VLM）與它的政策：四個範圍（輸入 / 輸出 × 雲端 / 地端）各自的模式、fail open / closed、串流處理（每 N 個 chunk 邊送邊判斷並截斷、結束後判斷、或整段扣住）與政策文字；裁判是否看圖片、最多幾張；類別與各範圍的規則；裁判怎麼被問；*Try a text or an image*。就地儲存；見 `docs/architecture.md`。 |
+| **DLP** | Security | 裁判模型（一般的 LLM 或 VLM）與它的政策：四個範圍（輸入 / 輸出 × 雲端 / 地端）各自的模式、fail open / closed、串流處理（每 N 個 chunk 邊送邊判斷並截斷、結束後判斷、或整段扣住）與政策文字；裁判是否看圖片、最多幾張，是否先 thinking、回覆是否用 structured output；類別與各範圍的規則；裁判怎麼被問；*Try a text or an image*。就地儲存；見 `docs/architecture.md`。 |
 | **Audit Log** | Security | `audit_log` 最新 20 筆（Asia/Taipei 時間、誰從哪個位址、method + route、狀態碼、對象與送出欄位的一行摘要），以及 **Download CSV (last 365 days)**（`GET /admin/api/export/audit-log.csv`）。`/admin`、`/dashboard` 的每一個寫入、每次顯示完整 key、每次匯出都會記錄；密鑰一律遮蔽 |
 
 ### Actions 欄

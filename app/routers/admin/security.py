@@ -524,6 +524,10 @@ def _dlp_from_form(form) -> dict:
         if any(key in ("model", "messages", "stream") for key in request_extra):
             raise bad("request_extra cannot set model, messages or stream: the gateway sets those.")
 
+    def switch(field: str) -> bool:
+        # A form that does not carry the box (an older page) keeps what is stored.
+        return ticked(field) if form.getlist(field) else bool(current[field])
+
     names = [str(v).strip().lower() for v in form.getlist("cat_name")]
     descriptions = [str(v) for v in form.getlist("cat_description")]
     rules = {scope: [str(v).strip().lower() for v in form.getlist(f"cat_rule:{scope}")] for scope in DLP_SCOPES}
@@ -560,6 +564,8 @@ def _dlp_from_form(form) -> dict:
         "api_key": api_key,
         "model": str(form.get("model") or "").strip(),
         "vision": ticked("vision"),
+        "thinking": switch("thinking"),
+        "structured_output": switch("structured_output"),
         "timeout_s": number("timeout_s", DLP_TIMEOUT_RANGE_S, float, "a number of seconds"),
         "max_chars": number("max_chars", DLP_MAX_CHARS_RANGE, int, "a whole number"),
         "max_tokens": number("max_tokens", DLP_MAX_TOKENS_RANGE, int, "a whole number"),
@@ -598,7 +604,8 @@ def _dlp_changes(before: dict, after: dict) -> list[str]:
     after as the request path reads them: a switch with its old and new
     value, a text (a policy, the instructions, a message, a category's
     description) by name only. A policy may itself name what is confidential."""
-    quoted = ("enabled", "model", "base_url", "vision", "timeout_s", "max_chars", "max_tokens", "max_images",
+    quoted = ("enabled", "model", "base_url", "vision", "thinking", "structured_output",
+              "timeout_s", "max_chars", "max_tokens", "max_images",
               "apply_to", "endpoints", "exempt_users")
     named = ("instructions", "block_message", "unavailable_message", "request_extra", "api_key")
     out = [f"{key}: {before.get(key)!r} → {after.get(key)!r}" for key in quoted if before.get(key) != after.get(key)]

@@ -139,6 +139,10 @@ base_url = ""                       # e.g. "http://judge-host:8000/v1"
 api_key = ""                        # optional, sent as Bearer
 model = ""                          # served model name
 vision = false                      # true when the judge reads images (a VLM)
+thinking = false                    # false: the judge is asked not to think before it answers (the request
+                                    # carries chat_template_kwargs.enable_thinking = false); true: it may
+structured_output = true            # the reply's JSON schema is sent as response_format, so the judge's server
+                                    # can only produce a verdict the gateway reads
 timeout_s = 10.0
 max_chars = 12000                   # longer content is cut to its head and tail
 max_tokens = 512                    # the judge's own output limit
@@ -150,9 +154,10 @@ instructions = ""                   # the judge's standing instructions; empty =
 block_message = "This request was blocked by the gateway's data protection policy."
 unavailable_message = "The gateway's data protection check is unavailable; the request was not served. Try again shortly."
 
-# Extra fields for the judge's request, e.g. to switch a model's thinking off.
+# Extra fields for the judge's request, for what the two switches above do not
+# cover. A field set here wins over what the gateway adds.
 [dlp.request_extra]
-# chat_template_kwargs = { enable_thinking = false }
+# reasoning_effort = "low"
 
 # Four scopes: a direction (input / output) and a destination (cloud = Azure
 # and AWS, local = the on-prem servers). Each:

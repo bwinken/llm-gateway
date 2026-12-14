@@ -711,6 +711,22 @@ SECTIONS: tuple[Section, ...] = (
                 decided="The owner chose a general LLM / VLM as the judge, rather than patterns or a fixed guard model, for input and output and for cloud as well as on-prem traffic, with the policy and the rules edited here (2026-12-14).",
             ),
             Entry(
+                id="dlp-judge-request",
+                name="DLP: how the judge is asked (thinking, structured output)",
+                keys=("[dlp].thinking", "[dlp].structured_output", "[dlp.request_extra]"),
+                default="thinking off · structured output on",
+                what="Two switches on the judge's request. Thinking off: the request carries chat_template_kwargs.enable_thinking = false, so a model that can skip its thinking pass does. Structured output on: the reply's JSON schema is sent as response_format, with the scope's category names as the only ones allowed, so the judge's server produces nothing but a verdict the gateway reads.",
+                why="A verdict is a yes or no with a category. Under Block every judged request waits for it, and a stream judged as it comes waits at every tool call and at its end, so the judge's answer time is latency the user feels. A reply that is not the expected JSON is no verdict at all (parse_error), which a scope failing closed turns into a refusal.",
+                tradeoffs=(
+                    "Without thinking, a hard case (a long policy, content that only looks like a secret) is judged less carefully. Tick thinking for such a policy and raise Judge max tokens and the timeout; the reason the judge gives is then written after it has thought.",
+                    "enable_thinking is the Qwen3-style switch: a model whose template does not know it thinks or not as it always does, and one that cannot stop thinking still works (its thinking is skipped when the reply is read).",
+                    "Structured output needs a server that implements response_format with a JSON schema (vLLM does). One that refuses the field is asked again without it and remembered, so nothing breaks; Try a text says when that happened.",
+                    "The schema keeps the reply's shape, not its judgement: a verdict can be well-formed and wrong.",
+                    "Extra request fields are for what the two switches do not cover (a reasoning effort, a sampling field); a field set there wins over what the gateway adds.",
+                ),
+                decided="The owner raised both on 2026-12-14 (thinking off by default, a structured reply); they have been the defaults since.",
+            ),
+            Entry(
                 id="dlp-on-failure",
                 name="DLP: when the judge gives no verdict",
                 keys=("[dlp].<scope>.on_failure",),

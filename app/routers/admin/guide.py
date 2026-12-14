@@ -106,6 +106,9 @@ def _other() -> dict[str, str]:
             f"{scope} {judge[scope]['stream']}" + (
                 f" every {judge[scope]['stream_every']}" if judge[scope]["stream"] == "live" else "")
             for scope in DLP_SCOPES if scope.startswith("output")),
+        "dlp-judge-request": (
+            f"thinking {'on' if judge.get('thinking') else 'off'} · "
+            f"structured output {'on' if judge.get('structured_output') else 'off'}"),
         "dlp-images": (
             f"judge {'reads' if judge.get('vision') else 'does not read'} images · up to {judge['max_images']} · "
             + " · ".join(
