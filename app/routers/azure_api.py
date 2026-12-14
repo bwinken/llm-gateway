@@ -20,7 +20,7 @@ from app.core import api_docs
 from app.core.config import _MODEL_METADATA_KEYS, get_azure_models_snapshot, listed_in_api
 from app.core.deps import limited_azure_access, require_azure_access
 from app.models.schema import User
-from app.services import client_rules
+from app.services import client_rules, guardrails
 from app.services.azure_proxy import (
     azure_forward_chat_completions,
     azure_forward_count_tokens,
@@ -109,7 +109,7 @@ async def list_azure_models(user: User = Depends(require_azure_access)):
     return {"object": "list", "data": models}
 
 
-_CHAT = {**api_docs.upstream(api_docs.OPENAI_CHAT), **_BUSY}
+_CHAT = api_docs.with_guardrails({**api_docs.upstream(api_docs.OPENAI_CHAT), **_BUSY})
 
 
 @router.post("/azure/v1/chat/completions", summary="Chat completion on Azure (OpenAI format)", responses=_CHAT)
@@ -144,21 +144,31 @@ async def azure_chat_completions(
       and the other sampling fields are not sent on, and an output limit under 16 tokens is raised to 16.
     - Holds one of the account's concurrent cloud-request slots until the response, a stream included,
       has been sent.
-    - Not screened by the guardrail, which is for on-prem prompts.
+    - What the request sends, and the model's answer with its tool calls, are judged by the data
+      protection check (Guardrails) when an admin turned it on for cloud models: set to monitor it only records;
+      set to block it answers 400, also in place of an answer already generated (which is billed). A
+      stream is then, as the admin chose, judged as it comes and cut at the first violation (what was sent
+      before stays sent, and the stream ends with an error event), judged after it was sent, or held back
+      whole until it is judged.
     - A non-streamed answer, or a stream's first event, has to arrive within 280 seconds.
 
     **Errors**
 
     | Status | When |
     |---|---|
+    | 400 | The content check (Guardrails) refused the request or the answer (`X-Guardrails: blocked`) |
     | 403 | The account has no Azure access |
     | 429 | The cloud cap or today's budget is spent, or the account's cloud requests in flight are at their limit (`Retry-After: 5`) |
     | 502 | Azure failed or could not be reached |
+    | 503 | The content check (Guardrails) could not judge it, and an admin set that traffic to be refused then (`X-Guardrails: unavailable`) |
     """
-    return await azure_forward_chat_completions(request, user)
+    return await guardrails.guard(
+        request, user, "chat_completions", "/azure/v1/chat/completions", "azure",
+        lambda: azure_forward_chat_completions(request, user),
+    )
 
 
-_RESPONSES = {**api_docs.upstream(api_docs.OPENAI_RESPONSES), **_BUSY}
+_RESPONSES = api_docs.with_guardrails({**api_docs.upstream(api_docs.OPENAI_RESPONSES), **_BUSY})
 
 
 @router.post("/azure/v1/responses", summary="Response on Azure (OpenAI Responses format)", responses=_RESPONSES)
@@ -194,20 +204,30 @@ async def azure_responses(
       `/azure/v1/chat/completions`; for one that speaks Anthropic's Messages, `/azure/v1/messages`.
     - Holds one of the account's concurrent cloud-request slots until the response, a stream included,
       has been sent.
-    - Not screened by the guardrail, which is for on-prem prompts.
+    - What the request sends, and the model's answer with its tool calls, are judged by the data
+      protection check (Guardrails) when an admin turned it on for cloud models: set to monitor it only records;
+      set to block it answers 400, also in place of an answer already generated (which is billed). A
+      stream is then, as the admin chose, judged as it comes and cut at the first violation (what was sent
+      before stays sent, and the stream ends with an error event), judged after it was sent, or held back
+      whole until it is judged.
 
     **Errors**
 
     | Status | When |
     |---|---|
+    | 400 | The content check (Guardrails) refused the request or the answer (`X-Guardrails: blocked`) |
     | 403 | The account has no Azure access |
     | 429 | The cloud cap or today's budget is spent, the account's cloud requests in flight are at their limit, or Azure limits the rate and no other model could take the request |
     | 502 | Azure failed or could not be reached |
+    | 503 | The content check (Guardrails) could not judge it, and an admin set that traffic to be refused then (`X-Guardrails: unavailable`) |
     """
-    return await azure_forward_responses(request, user)
+    return await guardrails.guard(
+        request, user, "responses", "/azure/v1/responses", "azure",
+        lambda: azure_forward_responses(request, user),
+    )
 
 
-_MESSAGES = {**api_docs.upstream(api_docs.ANTHROPIC_MESSAGES), **_REMINDER, **_BUSY}
+_MESSAGES = api_docs.with_guardrails({**api_docs.upstream(api_docs.ANTHROPIC_MESSAGES), **_REMINDER, **_BUSY})
 
 
 @router.post("/azure/v1/messages", summary="Message on Azure (Anthropic format)", responses=_MESSAGES)
@@ -242,7 +262,12 @@ async def azure_messages(
       has no counterpart for is dropped. `temperature` and the other sampling fields are not sent on.
     - Holds one of the account's concurrent cloud-request slots until the response, a stream included,
       has been sent.
-    - Not screened by the guardrail, which is for on-prem prompts.
+    - What the request sends, and the model's answer with its tool calls, are judged by the data
+      protection check (Guardrails) when an admin turned it on for cloud models: set to monitor it only records;
+      set to block it answers 400, also in place of an answer already generated (which is billed). A
+      stream is then, as the admin chose, judged as it comes and cut at the first violation (what was sent
+      before stays sent, and the stream ends with an error event), judged after it was sent, or held back
+      whole until it is judged.
     - While the model is silent the stream carries a `ping` event every 10 seconds. A stream that ends
       without a stop reason is closed with an `overloaded_error` event, which Claude Code retries.
     - Claude Code's version and setup are read from these requests for the account's notices.
@@ -251,15 +276,19 @@ async def azure_messages(
 
     | Status | When |
     |---|---|
-    | 400 | A reminder that this client needs a setting changed, on the day's first such request, when an admin set that check to remind |
+    | 400 | A reminder that this client needs a setting changed, on the day's first such request, when an admin set that check to remind; or the content check (Guardrails) refused the request or the answer (`X-Guardrails: blocked`) |
     | 403 | The account has no Azure access |
     | 429 | The cloud cap or today's budget is spent, or the account's cloud requests in flight are at their limit (`Retry-After: 5`) |
     | 502 | Azure failed or could not be reached |
+    | 503 | The content check (Guardrails) could not judge it, and an admin set that traffic to be refused then (`X-Guardrails: unavailable`) |
     """
     reminder = await client_rules.observe_request(request, user)
     if reminder is not None:
         return reminder
-    return await azure_forward_messages(request, user)
+    return await guardrails.guard(
+        request, user, "messages", "/azure/v1/messages", "azure",
+        lambda: azure_forward_messages(request, user),
+    )
 
 
 @router.post(

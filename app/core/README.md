@@ -81,6 +81,7 @@ Aliases must be unique across `[models.*]`, `[azure_models.*]` and `[bedrock_mod
 | `get_concurrency_settings()` / `set_concurrency_settings(mode, limit)` | `(mode, limit)` from `[app].concurrency_limit_mode` / `concurrency_limit`; invalid values fall back to `("off", 8)`. The setter raises `ValueError` on a bad mode or `limit < 1` |
 | `get_ip_allowlist_settings()` / `set_ip_allowlist_settings(mode)` | `{mode}` from `[app].ip_allowlist_mode`; an invalid value falls back to `off`. The setter raises `ValueError` on a bad mode. The rules live in the `ip_allow_rules` table, not here |
 | `get_site_links()` / `set_site_links(support_bot_url, install_guide_url)` | Admin-editable web-UI links in `[app]`; empty string hides the element |
+| `get_guardrails_settings()` / `set_guardrails_settings(values)` | Guardrails' settings, from their own file `guardrails.toml` beside `config.toml` (`GUARDRAILS_PATH`; one `[guardrails]` table, normalized by `normalize_guardrails`). No fallback: no file is every default (off), and `guardrails.toml.example` is read by nobody. Read again when the file's time or size changes; a file that does not parse keeps the settings read before and is named by `guardrails_file_problem()`. The setter replaces that file alone (`0600`, temp file + `os.replace`), never `config.toml`, and raises `GuardrailsFileError` rather than overwrite a file it cannot read |
 
 ---
 

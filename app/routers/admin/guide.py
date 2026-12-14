@@ -21,7 +21,10 @@ from app.core.config import (
     get_concurrency_offpeak,
     get_concurrency_settings,
     get_default_daily_limit,
-    get_guardrail_settings,
+    GUARDRAILS_SCOPES,
+    GUARDRAILS_GROUP_TITLES,
+    GUARDRAILS_GROUPS,
+    get_guardrails_settings,
     get_ip_allowlist_settings,
 )
 from app.core.logger import logger
@@ -91,11 +94,43 @@ def _overflow() -> dict[str, str]:
     }
 
 
+def _guardrails_groups(judge: dict, key: str, only: tuple[str, ...] = ()) -> str:
+    """``DLP: input_cloud block, output_cloud block · Conduct: Off``: each
+    group's ``key`` in the scopes where it is not Off (``only``: and has one
+    of these values)."""
+    out = []
+    for group in GUARDRAILS_GROUPS:
+        values = [
+            f"{scope} {judge[group][scope][key]}" for scope in GUARDRAILS_SCOPES
+            if judge[group][scope]["mode"] != "off" and (not only or judge[group][scope][key] in only)
+        ]
+        out.append(f"{GUARDRAILS_GROUP_TITLES[group]}: " + (", ".join(values) or "Off"))
+    return " · ".join(out)
+
+
 def _other() -> dict[str, str]:
-    guard = get_guardrail_settings()
+    judge = get_guardrails_settings()
     return {
         "ip-allowlist-mode": get_ip_allowlist_settings()["mode"],
-        "guardrail-action": f"{'on' if guard.get('enabled') else 'off'} · {guard.get('action', 'monitor')}",
+        "guardrails": "off" if not judge.get("active") else _guardrails_groups(judge, "mode"),
+        "guardrails-groups": " · ".join(
+            f"{GUARDRAILS_GROUP_TITLES[group]}: "
+            + (", ".join(name for name, info in judge["categories"].items() if info["group"] == group) or "no category")
+            for group in GUARDRAILS_GROUPS),
+        "guardrails-on-failure": _guardrails_groups(judge, "on_failure", only=("closed",)).replace("Off", "open"),
+        "guardrails-context": f"{judge['max_chars']} characters · {judge['max_tokens']} tokens",
+        "guardrails-streams": " · ".join(
+            f"{scope} {judge[scope]['stream']}" + (
+                f" every {judge[scope]['stream_every']}" if judge[scope]["stream"] == "live" else "")
+            for scope in GUARDRAILS_SCOPES if scope.startswith("output")),
+        "guardrails-judge-request": (
+            f"thinking {'on' if judge.get('thinking') else 'off'} · "
+            f"structured output {'on' if judge.get('structured_output') else 'off'}"),
+        "guardrails-images": (
+            f"judge {'reads' if judge.get('vision') else 'does not read'} images · up to {judge['max_images']} · "
+            + " · ".join(
+                f"{scope} {'on' if 'images' in judge[scope]['parts'] else 'off'}"
+                for scope in GUARDRAILS_SCOPES if scope.startswith("input"))),
         "client-monthly-mail": "on" if get_client_monthly_mail() else "off",
         "account-sso-disabled": offboarding.settings()["mode"],
         "account-unused-key": (

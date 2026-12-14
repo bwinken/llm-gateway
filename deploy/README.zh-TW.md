@@ -61,7 +61,7 @@ bash deploy/setup.sh
 
 最後顯示**部署狀態摘要**：各服務狀態與待辦事項。
 
-> 已存在的 `deploy/.env`、`config.toml`、`.env`、`keys/public.pem` 會原樣保留、不會被覆蓋，所以在檢查點停下後再重新執行腳本是安全的。
+> 已存在的 `deploy/.env`、`config.toml`、`guardrails.toml`、`.env`、`keys/public.pem` 會原樣保留、不會被覆蓋，所以在檢查點停下後再重新執行腳本是安全的。
 
 如需設定 proxy：
 
@@ -84,7 +84,7 @@ bash deploy/setup.sh      # 保留既有設定；更新程式碼 + 依賴、遷�
 ```bash
 git pull
 rsync -a --exclude='.git' --exclude='.venv' --exclude='__pycache__' \
-    --exclude='config.toml' --exclude='.env' --exclude='keys/' --exclude='.cache/' \
+    --exclude='config.toml' --exclude='guardrails.toml' --exclude='.env' --exclude='keys/' --exclude='.cache/' \
     ./ ~/opt/llm-gateway/
 (cd ~/opt/llm-gateway && uv run alembic upgrade head)   # 重啟前一定要先遷移
 systemctl --user restart llm-gateway
@@ -92,7 +92,7 @@ systemctl --user restart llm-gateway
 
 > 不需要 build：網頁的樣式表、Chart.js 和字型都已 commit 在 `app/static/`，會跟著一起複製。只有改了模板的人要在 commit 前重新產生樣式表（[docs/frontend-build.md](../docs/frontend-build.md)）。`setup.sh` 的 Step 1 也會問要不要重新 build，預設不要。
 >
-> `config.toml`、`.env`、`keys/`、`deploy/.env` 不會被覆蓋。若 `deploy/` 下的 systemd unit 或 timer 有變動，請改跑 `setup.sh`，它會重新安裝。
+> `config.toml`、`guardrails.toml`、`.env`、`keys/`、`deploy/.env` 不會被覆蓋。若 `deploy/` 下的 systemd unit 或 timer 有變動，請改跑 `setup.sh`，它會重新安裝。
 
 ## 服務管理
 
@@ -492,6 +492,7 @@ docker compose -f deploy/docker-compose.yml up -d
 ├── scripts/                  # 異常掃描、usage log 清理、一次性工具
 ├── .venv/                    # uv 管理的虛擬環境
 ├── config.toml               # 模型路由設定
+├── guardrails.toml           # Guardrails 的設定（admin 頁面存檔後才有）
 ├── .env                      # 應用環境變數
 ├── keys/public.pem           # AuthCenter 公鑰
 ├── logs/                     # 應用程式日誌，每個 worker 一個檔（LOG_DIR）
@@ -516,6 +517,7 @@ docker compose -f deploy/docker-compose.yml up -d
 | `deploy/.env` | Docker 服務設定：PG 帳密/port/`PGDATA_DIR`、OIDC issuer、oauth2-proxy client、redirect URL、cookie |
 | `.env` | Gateway 應用環境變數，見下方 |
 | `config.toml` | 模型路由（vLLM、Azure、Bedrock）、定價、fallback、`[app]` 執行期設定 |
+| `guardrails.toml` | Guardrails 的設定：裁判模型、兩組政策（DLP、Conduct）、類別。由管理面板的 *Guardrails* 卡片寫入，和 `config.toml` 放在同一個目錄；沒有這個檔時 Guardrails 是關閉的。和 `config.toml` 一起備份：裡面有裁判模型的 API key 與政策內容。每個欄位的說明在 [`guardrails.toml.example`](../guardrails.toml.example) |
 
 `.env` 由 systemd unit 讀入（`EnvironmentFile`），修改後要重啟 gateway。[`.env.example`](../.env.example) 說明了每個變數，根目錄 [README](../README.zh-TW.md) 的環境變數表列有預設值。摘要如下：
 

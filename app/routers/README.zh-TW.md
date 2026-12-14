@@ -280,9 +280,9 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `POST` | `/admin/site-links` | 表單 `support_bot_url`、`install_guide_url` → `[app]`；只接受 `http(s)://` 或站內相對路徑（否則 400）；空白則隱藏該元素 |
 | `GET` | `/admin/models` | 模型設定頁面（SPA，透過 API 載入資料） |
 
-### Users 面板、client rules、IP allowlist、guardrail
+### Users 面板、client rules、IP allowlist、Guardrails
 
-行為說明見 [docs/architecture.md](../../docs/architecture.md)（Admin Users tab、Client rules、API IP allowlist、Guardrail）。表單端點帶 `Accept: application/json` 時回 JSON。
+行為說明見 [docs/architecture.md](../../docs/architecture.md)（Admin Users tab、Client rules、API IP allowlist、Guardrails）。表單端點帶 `Accept: application/json` 時回 JSON。
 
 | Method | Path | 說明 |
 |---|---|---|
@@ -303,8 +303,8 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `POST` | `/admin/ip-allowlist/rules` | 新增規則：位址或 CIDR、對象（`usernames`、`org_codes`；都空 = 所有人）、可選的開始與結束時間 |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/who` | 修改規則適用的對象 |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | 立即結束規則 |
-| `POST` | `/admin/guardrail` | 儲存 `[guardrail]` 區段 |
-| `POST` | `/admin/guardrail/test` | 測試與 guard 模型的連線（唯讀探測，不記入 audit） |
+| `POST` | `/admin/guardrails` | 把 Guardrails 的設定存到 `guardrails.toml`（裁判模型、四個範圍共用的設定、DLP 與 Conduct 兩組、類別）；磁碟上的檔案讀不懂時回 400 |
+| `POST` | `/admin/guardrails/test` | 用表單上的值，請 Guardrails 裁判模型在某個範圍下判斷一段文字（裁判是 VLM 時可以附一張圖）（唯讀探測，不記入 audit） |
 | `POST` | `/admin/api/test-model` | Model Config 的 *Test connection*：`GET base_url/models` 並確認有提供 `real_model`（不記入 audit） |
 
 ### Admin REST API（JWT 認證，需 admin scope）

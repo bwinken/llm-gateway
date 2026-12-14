@@ -281,9 +281,9 @@ Limits are validated by `_limit_usd`: a finite number ≥ 0, where `0` is a $0 b
 | `POST` | `/admin/site-links` | Form `support_bot_url`, `install_guide_url` → `[app]`; only `http(s)://` or site-relative URLs (else 400); empty hides the element |
 | `GET` | `/admin/models` | Model config page (SPA, loads data via API) |
 
-### Users panel, client rules, IP allowlist, guardrail
+### Users panel, client rules, IP allowlist, Guardrails
 
-Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Admin Users tab, Client rules, API IP allowlist, Guardrail). Form endpoints reply with JSON when sent `Accept: application/json`.
+Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Admin Users tab, Client rules, API IP allowlist, Guardrails). Form endpoints reply with JSON when sent `Accept: application/json`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -304,8 +304,8 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | `POST` | `/admin/ip-allowlist/rules` | Add a rule: address or CIDR, who (`usernames`, `org_codes`; both empty = everyone), optional start and end |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/who` | Change who a rule admits |
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | End a rule now |
-| `POST` | `/admin/guardrail` | Save the `[guardrail]` section |
-| `POST` | `/admin/guardrail/test` | Test the connection to the guard model (not audited: a read-only probe) |
+| `POST` | `/admin/guardrails` | Save Guardrails' settings to `guardrails.toml` (the judge, what the four scopes share, the two groups DLP and Conduct, the categories); 400 while the file on disk cannot be read |
+| `POST` | `/admin/guardrails/test` | Have the Guardrails judge read a sample text, and an image beside it for a VLM, under one scope, with the form's values (not audited: a read-only probe) |
 | `POST` | `/admin/api/test-model` | Model Config's *Test connection*: `GET base_url/models` and check `real_model` is served (not audited) |
 
 ### Admin REST API (JWT auth, requires admin scope)

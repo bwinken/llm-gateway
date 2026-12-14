@@ -16,7 +16,7 @@
 
 這個資料夾以外有兩處相關的修改，預設行為都不變：
 
-- `CONFIG_DIR`（程式）：指定 `config.toml` 所在的目錄（admin 存過 *Client setup* 卡片後，`client_settings.json` 也在這裡；MCP gateway 後面有登記下游時，`mcp_servers.toml` 也在這裡）。沒設時和以前一樣在專案根目錄。
+- `CONFIG_DIR`（程式）：指定 `config.toml` 所在的目錄（admin 存過 *Guardrails* 卡片後，`guardrails.toml` 也在這裡；存過 *Client setup* 卡片後，`client_settings.json` 也在這裡；MCP gateway 後面有登記下游時，`mcp_servers.toml` 也在這裡）。沒設時和以前一樣在專案根目錄。
 - `deploy/backup-db.sh`：設了公鑰才會加密備份。沒設時和以前一樣（見 [deploy/README](../README.zh-TW.md#加密)）。
 
 ## 檔案
@@ -112,7 +112,8 @@ bash deploy/migration/compose.sh up -d
 systemctl --user stop llm-gateway            # 1. 從這裡開始請求失敗；不再有新的寫入
 bash deploy/backup-db.sh                     # 2. 最後一次備份
 # 把最新的備份檔和 config.toml（admin 可能改過）複製到新主機；
-# 同一個目錄裡若有 client_settings.json 也一起複製（沒有的話會提供內建的範例）；
+# 同一個目錄裡若有 guardrails.toml 也一起複製（Guardrails 的設定；沒有的話 Guardrails 是關閉的），
+# client_settings.json 也是（沒有的話會提供內建的範例）；
 # MCP gateway 後面有登記下游的話，mcp_servers.toml 也一起複製（沒有就是沒有下游）
 
 # 新主機
@@ -184,7 +185,7 @@ BACKUP_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
 
 | # | 在哪裡 | 指令 | 做什麼 | 通過的標準 |
 |---|---|---|---|---|
-| 1 | 正式主機 | `bash deploy/migration/1-bundle.sh` | 線上備份資料庫；打包 `config.toml`、公鑰、清理過的 `.env`；記下快照 | 產生加密的演練包 |
+| 1 | 正式主機 | `bash deploy/migration/1-bundle.sh` | 線上備份資料庫；打包 `config.toml`（和 `guardrails.toml`）、公鑰、清理過的 `.env`；記下快照 | 產生加密的演練包 |
 | 2 | 演練機器 | `bash deploy/migration/2-restore-test.sh` | 核對檔案雜湊；把備份還原到一次性容器並檢查 | 還原成功，筆數與觸發器都在 |
 | 3 | 演練機器 | `bash deploy/migration/3-image.sh` | 建 gateway 映像（或載入別處建好的） | 映像能載入程式、列得出 migration |
 | 4 | 演練機器 | `bash deploy/migration/4-up.sh` | **先把容器開好**：解開設定 → 啟動 PostgreSQL → 在空資料庫上建 schema → 啟動 gateway 容器 | gateway 就緒，資料庫是空的 |
@@ -207,7 +208,7 @@ BACKUP_GPG_RECIPIENT_FILE=~/opt/llm-gateway/keys/backup.pub.asc bash deploy/migr
 | 檔案 | 內容 |
 |---|---|
 | `llm-gateway-<時間>.dump.gpg` | 資料庫備份（`deploy/backup-db.sh` 產生，同時也是一份正常的每日備份） |
-| `state.tar.gz.gpg` | `config.toml`、`keys/public.pem`、清理過的 `.env` |
+| `state.tar.gz.gpg` | `config.toml`、`guardrails.toml`（有的話）、`keys/public.pem`、清理過的 `.env` |
 | `snapshot.env` | 備份當下的快照：各表筆數、schema 版本、PostgreSQL 版本、`config.toml` 的雜湊。沒有密鑰 |
 | `SHA256SUMS` | 讓演練機器確認檔案沒有在搬運途中損毀 |
 
@@ -319,6 +320,7 @@ bash deploy/migration/7-teardown.sh
 cd ~/opt/llm-gateway
 bash deploy/backup-db.sh                                   # 1. 先備份
 mkdir -p config && mv config.toml config/                  # 2. config 移進自己的目錄
+if [ -f guardrails.toml ]; then mv guardrails.toml config/; fi   # Guardrails 的設定（有的話）也一起
 echo "CONFIG_DIR=$HOME/opt/llm-gateway/config" >> .env     #    systemd 也從這裡讀（回退時用）
 cat deploy/migration/gateway.env.example >> deploy/.env    # 3. 再把 GATEWAY_UID / GATEWAY_GID 改成 id -u / id -g
 bash deploy/migration/compose.sh build gateway             # 4. 建映像（或 docker load）

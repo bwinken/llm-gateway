@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-11，共 **151** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-14，共 **151** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -10,8 +10,8 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 
 | 類別 | 條數 | 處理 |
 |---|---|---|
-| 已刪除 | 10 | `GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 12 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身） |
+| 已刪除 | 12 | `POST /admin/guardrail`、`POST /admin/guardrail/test`（Qwen3Guard guardrail 移除，由 Guardrails 取代）、`GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
+| 新增 | 14 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字） |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -26,6 +26,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | `GET /v1/model-changes` | 內容已經在 `GET /v1/notices` 的 `model_changes` 區塊裡，問一個地方就好。**還在讀這一條的工具會收到 404，要改讀 `/v1/notices`** |
 | `GET /dashboard/client-notices` | 只回傳通知面板的 HTML 片段，只有 dashboard 頁面在按下 *I've applied it* 後用它重畫。頁面改成整頁重新載入 |
 | `GET /dashboard/model-changes` | 同上，模型汰換面板的 HTML 片段（按下 *I've switched* 之後）。`/dashboard/model-changes/patch.{bat,sh}` 與 `.../applied` 不受影響 |
+| `POST /admin/guardrail`、`POST /admin/guardrail/test` | Qwen3Guard guardrail 整個移除（2026-12-14，owner 決定），內容檢查只剩 Guardrails：設定與試跑是 `POST /admin/guardrails`、`POST /admin/guardrails/test`。只有 admin 頁面的 Guardrail 卡片呼叫過這兩條，卡片也一起拿掉 |
 | `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` | 和同名的帳號端點（`GET /v1/me` ...）回一樣的內容，只是登入方式不同。帳號端點現在兩種登入都收（API key 或 SSO），所以只留 `/v1` 那一條；登入者原本多看到的部分也搬過去：遮罩的 key、`site`、service account 的 `id` 等兩種登入都給，只有 admin 的 `is_admin` 和 `sent_for` 只給 SSO 登入。刪的時候還沒有任何頁面或前端在用這五條 |
 
 ### 決定保留（2026-12-03）
@@ -314,8 +315,8 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 | `POST /admin/ip-allowlist/rules` | `admin.security.add_ip_allow_rule` |
 | `POST /admin/ip-allowlist/rules/{rule_id}/who` | `admin.security.set_ip_allow_rule_who` |
 | `POST /admin/ip-allowlist/rules/{rule_id}/end` | `admin.security.end_ip_allow_rule` |
-| `POST /admin/guardrail` | `admin.security.update_guardrail` |
-| `POST /admin/guardrail/test` | `admin.security.test_guardrail` |
+| `POST /admin/guardrails` | `admin.security.update_guardrails` |
+| `POST /admin/guardrails/test` | `admin.security.test_guardrails` |
 | `GET /admin/api/export/audit-log.csv` | `admin.security.export_audit_log_csv` |
 
 ### Limits 與 Settings

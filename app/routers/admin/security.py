@@ -1,9 +1,11 @@
 """
-Admin *Security* tab: the API IP allowlist, the guardrail and the audit log.
+Admin *Security* tab: the API IP allowlist, Guardrails and the audit log.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import math
 from datetime import datetime, timedelta, timezone
 
@@ -13,17 +15,32 @@ from sqlmodel import Session, select
 
 from app.core.auth import get_web_user
 from app.core.config import (
-    GUARDRAIL_ACTIONS,
-    GUARDRAIL_BLOCK_MESSAGE_MAX,
-    GUARDRAIL_CATEGORY_RULES,
-    GUARDRAIL_ENDPOINTS,
-    GUARDRAIL_MAX_CHARS_RANGE,
-    GUARDRAIL_SCOPES,
-    GUARDRAIL_THRESHOLDS,
-    GUARDRAIL_TIMEOUT_RANGE_S,
+    GUARDRAILS_ACCOUNT_SCOPES,
+    GUARDRAILS_BLOCK_MESSAGE_MAX,
+    GUARDRAILS_CATEGORY_DESCRIPTION_MAX,
+    GUARDRAILS_CATEGORY_USER_MESSAGE_MAX,
+    GUARDRAILS_CATEGORY_NAME_RE,
+    GUARDRAILS_CATEGORY_RULES,
+    GUARDRAILS_ENDPOINTS,
+    GUARDRAILS_INPUT_PARTS,
+    GUARDRAILS_MAX_CATEGORIES,
+    GUARDRAILS_MAX_CHARS_RANGE,
+    GUARDRAILS_MAX_IMAGES_RANGE,
+    GUARDRAILS_MAX_TOKENS_RANGE,
+    GUARDRAILS_MODES,
+    GUARDRAILS_ON_FAILURE,
+    GUARDRAILS_GROUPS,
+    GUARDRAILS_SCOPES,
+    GUARDRAILS_STREAM_EVERY_RANGE,
+    GUARDRAILS_STREAM_MODES,
+    GUARDRAILS_TEXT_MAX,
+    GUARDRAILS_TIMEOUT_RANGE_S,
     IP_ALLOWLIST_MODES,
-    get_guardrail_settings,
-    set_guardrail_settings,
+    GuardrailsFileError,
+    get_guardrails_settings,
+    guardrails_file_problem,
+    normalize_guardrails,
+    set_guardrails_settings,
     set_ip_allowlist_settings,
 )
 from app.core.database import get_session
@@ -31,7 +48,7 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import IpAllowRule, User
 from app.routers.admin.common import _local_label, _wants_json, router
-from app.services import guardrail, ip_allowlist
+from app.services import audit, guardrails, ip_allowlist
 
 
 # ── API IP allowlist ──
@@ -207,127 +224,6 @@ def end_ip_allow_rule(
     return RedirectResponse(url="/admin", status_code=303)
 
 
-# ── Guardrail ──
-
-def _guardrail_view() -> dict:
-    """Guardrail settings for the template: never the API key itself."""
-    settings = get_guardrail_settings()
-    view = {k: v for k, v in settings.items() if k != "api_key"}
-    view["rules"] = {
-        cat: guardrail.category_rule(settings, cat) for cat in guardrail.QWEN3GUARD_CATEGORIES
-    }
-    return view
-
-
-def _guardrail_from_form(form) -> dict:
-    """Validated ``[guardrail]`` values from the admin card's form. A blank
-    API key keeps the stored one (the page never sees it); ``clear_api_key``
-    removes it. Raises 400 on anything invalid."""
-    current = get_guardrail_settings()
-
-    def choice(field: str, allowed: tuple[str, ...]) -> str:
-        value = str(form.get(field) or "").strip().lower()
-        if value not in allowed:
-            raise HTTPException(status_code=400, detail=f"{field} must be one of: {', '.join(allowed)}.")
-        return value
-
-    base_url = str(form.get("base_url") or "").strip().rstrip("/")
-    if base_url and not base_url.lower().startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="base_url must start with http:// or https://.")
-
-    api_key = str(form.get("api_key") or "").strip()
-    if str(form.get("clear_api_key") or "").lower() in ("on", "true", "1"):
-        api_key = ""
-    elif not api_key:
-        api_key = current["api_key"]
-
-    lo, hi = GUARDRAIL_TIMEOUT_RANGE_S
-    try:
-        timeout_s = float(str(form.get("timeout_s") or "").strip())
-    except ValueError:
-        raise HTTPException(status_code=400, detail="timeout_s must be a number of seconds.")
-    if not math.isfinite(timeout_s) or not lo <= timeout_s <= hi:
-        raise HTTPException(status_code=400, detail=f"timeout_s must be between {lo:g} and {hi:g} seconds.")
-
-    lo_c, hi_c = GUARDRAIL_MAX_CHARS_RANGE
-    try:
-        max_chars = int(str(form.get("max_input_chars") or "").strip())
-    except ValueError:
-        raise HTTPException(status_code=400, detail="max_input_chars must be a whole number.")
-    if not lo_c <= max_chars <= hi_c:
-        raise HTTPException(status_code=400, detail=f"max_input_chars must be between {lo_c} and {hi_c}.")
-
-    rules: dict[str, str] = {}
-    for cat in guardrail.QWEN3GUARD_CATEGORIES:
-        rule = str(form.get(f"rule:{cat}") or guardrail.DEFAULT_CATEGORY_RULE).strip().lower()
-        if rule not in GUARDRAIL_CATEGORY_RULES:
-            raise HTTPException(status_code=400, detail=f"rule for {cat} must be one of: {', '.join(GUARDRAIL_CATEGORY_RULES)}.")
-        if rule != guardrail.DEFAULT_CATEGORY_RULE:
-            rules[cat] = rule
-
-    endpoints = [e for e in form.getlist("endpoints") if e in GUARDRAIL_ENDPOINTS]
-    exempt = []
-    for part in str(form.get("exempt_users") or "").replace("\n", ",").split(","):
-        name = part.strip()
-        if name and name not in exempt:
-            exempt.append(name)
-    block_message = str(form.get("block_message") or "").strip()
-    if len(block_message) > GUARDRAIL_BLOCK_MESSAGE_MAX:
-        raise HTTPException(status_code=400, detail=f"block_message is limited to {GUARDRAIL_BLOCK_MESSAGE_MAX} characters.")
-
-    return {
-        # The card sends a hidden "off" plus the checkbox's "on" when ticked.
-        "enabled": any(str(v).lower() in ("on", "true", "1", "yes") for v in form.getlist("enabled")),
-        "base_url": base_url,
-        "api_key": api_key,
-        "model": str(form.get("model") or "").strip() or current["model"],
-        "timeout_s": timeout_s,
-        "action": choice("action", GUARDRAIL_ACTIONS),
-        "block_threshold": choice("block_threshold", GUARDRAIL_THRESHOLDS),
-        "category_rules": rules,
-        "block_message": block_message,
-        "apply_to": choice("apply_to", GUARDRAIL_SCOPES),
-        "exempt_users": exempt,
-        "endpoints": endpoints,
-        "max_input_chars": max_chars,
-    }
-
-
-@router.post("/guardrail")
-async def update_guardrail(
-    request: Request,
-    admin_user: User = Security(get_web_user, scopes=["admin"]),
-):
-    """Save the ``[guardrail]`` section (admin panel → Guardrail card). Takes
-    effect on the next request in every worker (config auto-reload)."""
-    values = _guardrail_from_form(await request.form())
-    set_guardrail_settings(values)
-    logger.info(
-        "Guardrail settings saved | enabled={} action={} threshold={} base_url={} admin={}",
-        values["enabled"], values["action"], values["block_threshold"],
-        values["base_url"] or "(none)", admin_user.username,
-    )
-    if _wants_json(request):
-        return JSONResponse({"ok": True, "guardrail": _guardrail_view()})
-    return RedirectResponse(url="/admin", status_code=303)
-
-
-_GUARDRAIL_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
-
-
-@router.post("/guardrail/test")
-async def test_guardrail(request: Request):
-    """Admin "Test connection": judge a sample text with the values currently
-    in the form (saved or not; enabled or not) and return the verdict, so a
-    base URL / key / model name can be checked before turning it on."""
-    form = await request.form()
-    values = _guardrail_from_form(form)
-    if not values["base_url"]:
-        raise HTTPException(status_code=400, detail="Set a base URL first.")
-    text = str(form.get("text") or "").strip() or _GUARDRAIL_TEST_TEXT
-    return JSONResponse(await guardrail.test_guard(values, text))
-
-
 # ── Audit log ──
 
 def _audit_summary(detail: dict) -> str:
@@ -424,3 +320,303 @@ def export_audit_log_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="audit_log_{today}.csv"'},
     )
+
+
+# ── Guardrails ──
+
+def _guardrails_view() -> dict:
+    """Guardrails settings for the template: never the API key itself. The extra
+    request fields are shown as the JSON the admin edits; the instructions
+    box is empty while the built-in ones are in use."""
+    settings = get_guardrails_settings()
+    view = {k: v for k, v in settings.items() if k != "api_key"}
+    extra = settings.get("request_extra") or {}
+    view["request_extra_json"] = json.dumps(extra, ensure_ascii=False) if extra else ""
+    view["instructions_text"] = "" if settings.get("instructions_default") else settings["instructions"]
+    # guardrails.toml as it is on disk cannot be read: what is shown is what was read before, or the defaults.
+    view["file_problem"] = guardrails_file_problem()
+    view["on"] = [scope for scope in GUARDRAILS_SCOPES if settings["active"] and guardrails.judges(settings, scope)]
+    view["blocking"] = [scope for scope in view["on"] if settings[scope]["mode"] == "block"]
+    # Per group: the scopes it asks the judge in, and those where it can refuse.
+    view["group_state"] = {
+        group: {
+            "on": [scope for scope in view["on"] if group in settings[scope]["groups"]],
+            "blocking": [scope for scope in view["on"]
+                         if group in settings[scope]["groups"] and settings[group][scope]["mode"] == "block"],
+        }
+        for group in GUARDRAILS_GROUPS
+    }
+    return view
+
+
+def _guardrails_from_form(form) -> dict:
+    """Validated ``[guardrails]`` values from the admin card's form. A blank API key
+    keeps the stored one (the page never sees it); ``clear_api_key`` removes
+    it. Raises 400 on anything invalid, before anything is written."""
+    current = get_guardrails_settings()
+
+    def bad(detail: str):
+        return HTTPException(status_code=400, detail=detail)
+
+    def choice(field: str, allowed: tuple[str, ...]) -> str:
+        value = str(form.get(field) or "").strip().lower()
+        if value not in allowed:
+            raise bad(f"{field} must be one of: {', '.join(allowed)}.")
+        return value
+
+    def ticked(field: str) -> bool:
+        # The card sends a hidden "off" plus the checkbox's "on" when ticked.
+        return any(str(v).lower() in ("on", "true", "1", "yes") for v in form.getlist(field))
+
+    def number(field: str, bounds: tuple, cast, what: str, absent=None):
+        # ``absent``: the value kept when a form does not carry the field.
+        if absent is not None and form.get(field) is None:
+            return absent
+        try:
+            value = cast(str(form.get(field) or "").strip())
+        except ValueError:
+            raise bad(f"{field} must be {what}.")
+        if not math.isfinite(value) or not bounds[0] <= value <= bounds[1]:
+            raise bad(f"{field} must be between {bounds[0]:g} and {bounds[1]:g}.")
+        return value
+
+    def text(field: str, limit: int) -> str:
+        value = str(form.get(field) or "").replace("\r\n", "\n").strip()
+        if len(value) > limit:
+            raise bad(f"{field} is limited to {limit} characters.")
+        return value
+
+    base_url = str(form.get("base_url") or "").strip().rstrip("/")
+    if base_url and not base_url.lower().startswith(("http://", "https://")):
+        raise bad("base_url must start with http:// or https://.")
+
+    api_key = str(form.get("api_key") or "").strip()
+    if str(form.get("clear_api_key") or "").lower() in ("on", "true", "1"):
+        api_key = ""
+    elif not api_key:
+        api_key = current["api_key"]
+
+    extra_text = str(form.get("request_extra") or "").strip()
+    request_extra: dict = {}
+    if extra_text:
+        try:
+            request_extra = json.loads(extra_text)
+        except ValueError:
+            raise bad("request_extra must be a JSON object, e.g. {\"chat_template_kwargs\": {\"enable_thinking\": false}}.")
+        if not isinstance(request_extra, dict):
+            raise bad("request_extra must be a JSON object.")
+        if any(key in ("model", "messages", "stream") for key in request_extra):
+            raise bad("request_extra cannot set model, messages or stream: the gateway sets those.")
+
+    def switch(field: str) -> bool:
+        # A form that does not carry the box (an older page) keeps what is stored.
+        return ticked(field) if form.getlist(field) else bool(current[field])
+
+    names = [str(v).strip().lower() for v in form.getlist("cat_name")]
+    groups = [str(v).strip().lower() for v in form.getlist("cat_group")]
+    descriptions = [str(v) for v in form.getlist("cat_description")]
+    # A form that does not carry the field (an older page) keeps what is stored.
+    told = [str(v) for v in form.getlist("cat_user_message")] if form.getlist("cat_user_message") else None
+    rules = {scope: [str(v).strip().lower() for v in form.getlist(f"cat_rule:{scope}")] for scope in GUARDRAILS_SCOPES}
+    categories: dict[str, dict[str, str]] = {}
+    for i, name in enumerate(names):
+        if not name:
+            continue  # an empty row of the editor
+        if not GUARDRAILS_CATEGORY_NAME_RE.match(name):
+            raise bad(f"category name {name!r}: 2 to 40 characters, a-z, 0-9 and _, starting with a letter.")
+        if name in categories:
+            raise bad(f"category {name!r} is listed twice.")
+        description = descriptions[i].strip() if i < len(descriptions) else ""
+        if len(description) > GUARDRAILS_CATEGORY_DESCRIPTION_MAX:
+            raise bad(f"category {name!r}: the description is limited to {GUARDRAILS_CATEGORY_DESCRIPTION_MAX} characters.")
+        group = groups[i] if i < len(groups) else GUARDRAILS_GROUPS[0]
+        if group not in GUARDRAILS_GROUPS:
+            raise bad(f"category {name!r}: the group must be one of: {', '.join(GUARDRAILS_GROUPS)}.")
+        if told is None:
+            user_message = str((current["categories"].get(name) or {}).get("user_message") or "")
+        else:
+            user_message = " ".join(told[i].split()) if i < len(told) else ""
+        if len(user_message) > GUARDRAILS_CATEGORY_USER_MESSAGE_MAX:
+            raise bad(f"category {name!r}: what the user is told is limited to {GUARDRAILS_CATEGORY_USER_MESSAGE_MAX} characters.")
+        entry = {"group": group, "description": description, "user_message": user_message}
+        for scope in GUARDRAILS_SCOPES:
+            rule = rules[scope][i] if i < len(rules[scope]) else "ignore"
+            if rule not in GUARDRAILS_CATEGORY_RULES:
+                raise bad(f"category {name!r}: the rule for {scope} must be one of: {', '.join(GUARDRAILS_CATEGORY_RULES)}.")
+            entry[scope] = rule
+        categories[name] = entry
+    if len(categories) > GUARDRAILS_MAX_CATEGORIES:
+        raise bad(f"At most {GUARDRAILS_MAX_CATEGORIES} categories.")
+
+    exempt = []
+    for part in str(form.get("exempt_users") or "").replace("\n", ",").split(","):
+        name = part.strip()
+        if name and name not in exempt:
+            exempt.append(name)
+
+    values: dict = {
+        "enabled": ticked("enabled"),
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": str(form.get("model") or "").strip(),
+        "vision": ticked("vision"),
+        "thinking": switch("thinking"),
+        "structured_output": switch("structured_output"),
+        "timeout_s": number("timeout_s", GUARDRAILS_TIMEOUT_RANGE_S, float, "a number of seconds"),
+        "max_chars": number("max_chars", GUARDRAILS_MAX_CHARS_RANGE, int, "a whole number"),
+        "max_tokens": number("max_tokens", GUARDRAILS_MAX_TOKENS_RANGE, int, "a whole number"),
+        "max_images": number("max_images", GUARDRAILS_MAX_IMAGES_RANGE, int, "a whole number", current["max_images"]),
+        "request_extra": request_extra,
+        "instructions": text("instructions", GUARDRAILS_TEXT_MAX),
+        "unavailable_message": text("unavailable_message", GUARDRAILS_BLOCK_MESSAGE_MAX),
+        "apply_to": choice("apply_to", GUARDRAILS_ACCOUNT_SCOPES),
+        "exempt_users": exempt,
+        "endpoints": [e for e in form.getlist("endpoints") if e in GUARDRAILS_ENDPOINTS],
+        "categories": categories,
+    }
+    for group in GUARDRAILS_GROUPS:
+        values[group] = {"block_message": text(f"{group}:block_message", GUARDRAILS_BLOCK_MESSAGE_MAX)}
+        for scope in GUARDRAILS_SCOPES:
+            values[group][scope] = {
+                "mode": choice(f"{group}:{scope}:mode", GUARDRAILS_MODES),
+                "on_failure": choice(f"{group}:{scope}:on_failure", GUARDRAILS_ON_FAILURE),
+                "policy": text(f"{group}:{scope}:policy", GUARDRAILS_TEXT_MAX),
+            }
+    for scope in GUARDRAILS_SCOPES:
+        entry: dict = {}
+        if scope.startswith("input"):
+            entry["parts"] = [p for p in form.getlist(f"{scope}:parts") if p in GUARDRAILS_INPUT_PARTS]
+        else:
+            entry["stream"] = choice(f"{scope}:stream", GUARDRAILS_STREAM_MODES)
+            entry["stream_every"] = number(
+                f"{scope}:stream_every", GUARDRAILS_STREAM_EVERY_RANGE, int, "a whole number",
+                current[scope]["stream_every"],
+            )
+        values[scope] = entry
+    turned_on = any(values[g][s]["mode"] != "off" for g in GUARDRAILS_GROUPS for s in GUARDRAILS_SCOPES)
+    if values["enabled"] and turned_on and not (base_url and values["model"]):
+        raise bad("Set the judge's base URL and model before turning a scope on.")
+    return values
+
+
+def _guardrails_changes(before: dict, after: dict) -> list[str]:
+    """What a save changed, for the audit row, from the settings before and
+    after as the request path reads them: a switch with its old and new
+    value, a text (a policy, the instructions, a message, a category's
+    description or what it tells the user) by name only. A policy may itself
+    name what is confidential."""
+    quoted = ("enabled", "model", "base_url", "vision", "thinking", "structured_output",
+              "timeout_s", "max_chars", "max_tokens", "max_images",
+              "apply_to", "endpoints", "exempt_users")
+    named = ("instructions", "unavailable_message", "request_extra", "api_key")
+    out = [f"{key}: {before.get(key)!r} → {after.get(key)!r}" for key in quoted if before.get(key) != after.get(key)]
+    out += [key for key in named if before.get(key) != after.get(key)]
+    for scope in GUARDRAILS_SCOPES:
+        old, new = before[scope], after[scope]
+        out += [f"{scope}.{key}: {old.get(key)!r} → {new[key]!r}"
+                for key in ("stream", "stream_every", "parts") if key in new and old.get(key) != new[key]]
+    for group in GUARDRAILS_GROUPS:
+        if before[group]["block_message"] != after[group]["block_message"]:
+            out.append(f"{group}.block_message")
+        for scope in GUARDRAILS_SCOPES:
+            old, new = before[group][scope], after[group][scope]
+            out += [f"{group}.{scope}.{key}: {old[key]!r} → {new[key]!r}"
+                    for key in ("mode", "on_failure") if old[key] != new[key]]
+            if old["policy"] != new["policy"]:
+                out.append(f"{group}.{scope}.policy")
+    old_cats, new_cats = before["categories"], after["categories"]
+    for name in sorted(set(old_cats) | set(new_cats)):
+        if name not in new_cats:
+            out.append(f"category {name}: removed")
+        elif name not in old_cats:
+            out.append(f"category {name}: added")
+        elif old_cats[name] != new_cats[name]:
+            rules = [f"{scope} {old_cats[name][scope]} → {new_cats[name][scope]}" for scope in GUARDRAILS_SCOPES
+                     if old_cats[name][scope] != new_cats[name][scope]]
+            if old_cats[name]["group"] != new_cats[name]["group"]:
+                rules.insert(0, f"group {old_cats[name]['group']} → {new_cats[name]['group']}")
+            rules += [label for key, label in (("description", "description"), ("user_message", "user message"))
+                      if old_cats[name].get(key) != new_cats[name].get(key)]
+            out.append(f"category {name}: " + ", ".join(rules))
+    return out
+
+
+@router.post("/guardrails")
+async def update_guardrails(
+    request: Request,
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Save Guardrails' settings to guardrails.toml (admin panel → Guardrails
+    card). Takes effect on the next request in every worker: each reads the
+    file again when it sees it changed. config.toml is not touched."""
+    before = get_guardrails_settings()
+    values = _guardrails_from_form(await request.form())
+    changes = _guardrails_changes(before, normalize_guardrails(values))
+    try:
+        set_guardrails_settings(values)
+    except GuardrailsFileError as exc:
+        # A file someone edited by hand and broke: saving would replace it with what this page shows.
+        raise HTTPException(status_code=400, detail=str(exc))
+    audit.note(guardrails_changes=changes)
+    logger.info(
+        "Guardrails settings saved | enabled={} model={} scopes={} changed={} admin={}",
+        values["enabled"], values["model"] or "(none)",
+        ",".join(
+            f"{group}.{scope}={values[group][scope]['mode']}/{values[group][scope]['on_failure']}"
+            for group in GUARDRAILS_GROUPS for scope in GUARDRAILS_SCOPES if values[group][scope]["mode"] != "off"
+        ) or "all off",
+        len(changes), admin_user.username,
+    )
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "guardrails": _guardrails_view()})
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+_GUARDRAILS_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
+_GUARDRAILS_TEST_IMAGE_MAX = 5 * 1024 * 1024
+_GUARDRAILS_TEST_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+
+
+async def _guardrails_test_image(form, settings: dict) -> str | None:
+    """The image uploaded beside the sample, as the data URL a request would
+    carry; None when there is none. It is judged only as a request's image
+    would be, so the form must say the judge is a VLM."""
+    upload = form.get("test_image")
+    if upload is None or isinstance(upload, str) or not getattr(upload, "filename", ""):
+        return None
+    if not settings["vision"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Tick 'The judge reads images (VLM)' to try an image: a text-only judge is never sent one.",
+        )
+    media_type = str(getattr(upload, "content_type", "") or "").lower()
+    if media_type not in _GUARDRAILS_TEST_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="The image must be a PNG, JPEG, WebP or GIF.")
+    data = await upload.read(_GUARDRAILS_TEST_IMAGE_MAX + 1)
+    if len(data) > _GUARDRAILS_TEST_IMAGE_MAX:
+        raise HTTPException(status_code=400, detail="The image is limited to 5 MB.")
+    if not data:
+        return None
+    return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+@router.post("/guardrails/test")
+async def test_guardrails(request: Request):
+    """Admin *Test*: judge a sample text, and an image beside it when the
+    judge is a VLM, under one scope with the values currently in the form
+    (saved or not; enabled or not) and return the verdict with the judge's
+    reason, so the judge, a policy and the category rules can be tried before
+    they are turned on."""
+    form = await request.form()
+    values = _guardrails_from_form(form)
+    if not values["base_url"] or not values["model"]:
+        raise HTTPException(status_code=400, detail="Set the judge's base URL and model first.")
+    scope = str(form.get("test_scope") or "").strip().lower()
+    if scope not in GUARDRAILS_SCOPES:
+        raise HTTPException(status_code=400, detail=f"test_scope must be one of: {', '.join(GUARDRAILS_SCOPES)}.")
+    settings = normalize_guardrails(values)  # as the request path would read them
+    image = await _guardrails_test_image(form, settings)
+    text = str(form.get("test_text") or "").strip() or ("" if image else _GUARDRAILS_TEST_TEXT)
+    result = await guardrails.test_judge(settings, scope, text, [image] if image else None)
+    result["mode"] = settings[scope]["mode"]
+    return JSONResponse(result)

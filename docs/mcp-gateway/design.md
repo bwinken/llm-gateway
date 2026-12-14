@@ -150,7 +150,7 @@ flowchart TB
 | **工具說明裡的 prompt injection**（tool poisoning） | 下游只能由管理者登記；工具說明上線前要看過；前綴讓模型分得出工具來自哪個下游。工具的說明只在搜尋結果裡出現。client 的 `tools/list` 與 `initialize` 裡除了 gateway 自己的文字，還有每個資料來源的一行（[D16](#決策紀錄)）：預設是下游回報的，所以它截到一行的量、只給有角色的人、管理者看得到實際送出的文字，覺得不妥就在登記表覆寫 |
 | **一次同意就全部放行**：client 的權限提示只看得到 `gateway__call_tool` | 使用者按一次「永遠允許」，之後任何下游的任何工具都不再詢問。唯讀的資料查詢可以接受；有寫入型的工具時要分開（[Q12](#未決問題)） |
 | **用搜尋打聽有哪些系統** | 搜尋、`list_sources`、說明文字的範圍都先用這個人的角色篩過；沒有權限的下游不會以任何形式出現 |
-| **工具結果裡的 prompt injection** | gateway 不檢查內容（guardrail 只看地端的模型流量）。靠 client 的權限設定與下游的資料品質；之後視需要再評估 |
+| **工具結果裡的 prompt injection** | gateway 不檢查內容（Guardrails 只判斷模型 API 的請求與回覆，不看 MCP 的工具結果）。靠 client 的權限設定與下游的資料品質；之後視需要再評估 |
 | **撞名 / 冒名**：兩個下游有同名工具 | 一律加前綴；`gateway__` 保留給 gateway 自己 |
 | **SSRF**：讓 gateway 去連任意位址 | 下游位址只來自管理者的登記表（主機上的檔案），不來自請求；gateway 不跟下游回的轉址，所以下游也不能把它導到別處 |
 | **confused deputy**（OAuth proxy 的經典問題） | gateway 不是 OAuth proxy：它不代 client 向 Keycloak 註冊、不轉送授權碼。同意與轉址檢查都是 Keycloak 自己做 |

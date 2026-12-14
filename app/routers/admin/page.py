@@ -15,8 +15,13 @@ from app.core.auth import get_web_user
 from app.core.config import (
     APP_TITLE,
     CONCURRENCY_MODES,
-    GUARDRAIL_CATEGORY_RULES,
-    GUARDRAIL_ENDPOINTS,
+    GUARDRAILS_DEFAULT_INSTRUCTIONS,
+    GUARDRAILS_ENDPOINTS,
+    GUARDRAILS_MAX_IMAGES_RANGE,
+    GUARDRAILS_GROUPS,
+    GUARDRAILS_GROUP_TITLES,
+    GUARDRAILS_SCOPES,
+    GUARDRAILS_STREAM_EVERY_RANGE,
     get_cloud_budget_fallback,
     get_cloud_daily_limit,
     get_concurrency_cloud_limit,
@@ -33,7 +38,7 @@ from app.core.timeutil import local_month_start
 from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
-from app.routers.admin.security import _audit_rows, _guardrail_view, _ip_allowlist_view
+from app.routers.admin.security import _audit_rows, _guardrails_view, _ip_allowlist_view
 from app.routers.admin.mcp_panel import mcp_attention
 from app.routers.admin.settings import _weekly_reports_view
 from app.routers.admin.users import (
@@ -49,7 +54,7 @@ from app.routers.admin.users import (
     _table_state,
     _user_table,
 )
-from app.services import client_rules, client_settings, concurrency, guardrail, offboarding, overflow, unused_keys
+from app.services import client_rules, client_settings, concurrency, guardrails, offboarding, overflow, unused_keys
 from app.services import system_status as status_view
 from app.services.stats import (
     get_budget_pressure,
@@ -298,7 +303,15 @@ def admin_page(
             "concurrency_offpeak_now": concurrency.is_offpeak(),
             "site_links": get_site_links(),
             "audit_recent": _audit_rows(session, limit=20),
-            "guardrail": _guardrail_view(),
+            "guardrails": _guardrails_view(),
+            "guardrails_default_instructions": GUARDRAILS_DEFAULT_INSTRUCTIONS,
+            "guardrails_scopes": GUARDRAILS_SCOPES,
+            "guardrails_groups": GUARDRAILS_GROUPS,
+            "guardrails_group_titles": GUARDRAILS_GROUP_TITLES,
+            "guardrails_endpoints": GUARDRAILS_ENDPOINTS,
+            "guardrails_max_images_range": GUARDRAILS_MAX_IMAGES_RANGE,
+            "guardrails_stream_every_range": GUARDRAILS_STREAM_EVERY_RANGE,
+            "guardrails_reply_format": guardrails.REPLY_FORMAT,
             "health": health,
             "ip_allowlist": ip_allowlist_view,
             "weekly_reports": weekly_reports_view,
@@ -306,10 +319,6 @@ def admin_page(
             "overflow": overflow_view,
             "overflow_local": _local_label,
             "special_access": _special_access_summary(session),
-            "guardrail_categories": guardrail.QWEN3GUARD_CATEGORIES,
-            "guardrail_model_family": guardrail.GUARD_MODEL_FAMILY,
-            "guardrail_endpoints": GUARDRAIL_ENDPOINTS,
-            "guardrail_rules": GUARDRAIL_CATEGORY_RULES,
             "user_total": users_table["total"],
             "app_total": apps_table["total"],
         },

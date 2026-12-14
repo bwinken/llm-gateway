@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .env
 config.toml
+guardrails.toml
 client_settings.json
 mcp_servers.toml
 /config/

@@ -5,7 +5,7 @@
 #   bash deploy/migration/4-up.sh [演練包目錄]
 #
 # 對應正式搬遷的「事前準備」：新主機上的容器先開好、確認沒問題，資料最後才搬（步驟 5）。
-#   1. 解開設定：config/config.toml、keys/public.pem、.env（DATABASE_URL 指向演練資料庫）
+#   1. 解開設定：config/config.toml（和 guardrails.toml，有的話）、keys/public.pem、.env（DATABASE_URL 指向演練資料庫）
 #   2. 啟動 PostgreSQL（和正式環境同一份 deploy/docker-compose.yml，project 名稱 llmgw-drill）
 #   3. 在空的資料庫上跑 migration（compose 的 migrate 服務），建立 schema
 #   4. 啟動 gateway 容器，等到就緒
@@ -53,6 +53,7 @@ CLEANUPS+=('rm -rf "$work"')
 plain_stream "$BUNDLE_STATE" | tar -xzf - -C "$work" || die "無法解開 $(basename "$BUNDLE_STATE")（沒有私鑰？設 DRILL_GPG_KEY）"
 [ -f "$work/config.toml" ] || die "演練包的設定裡沒有 config.toml"
 cp "$work/config.toml" "$REPO_ROOT/config/config.toml"
+if [ -f "$work/guardrails.toml" ]; then cp "$work/guardrails.toml" "$REPO_ROOT/config/guardrails.toml"; fi
 [ -f "$work/public.pem" ] && cp "$work/public.pem" "$REPO_ROOT/keys/public.pem"
 chmod 644 "$REPO_ROOT/keys/public.pem" 2>/dev/null || true
 chmod 755 "$REPO_ROOT/keys"

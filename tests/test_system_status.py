@@ -2,14 +2,14 @@
 the gateway depends on and whether each looks right, and the two things a
 worker remembers for it besides Keycloak's (``tests/test_keycloak_status.py``):
 how its last request to each backend went (``billing.outcomes``) and its last
-call to the guard model (``guardrail.last_call``).
+call to Guardrails' judge (``guardrails.last_call``; its row is tested with Guardrails, in
+``tests/test_guardrails.py::TestStatusRow``).
 
 The tab shows what the gateway already knows. Opening it asks no downstream
 anything."""
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import json
 import pkgutil
@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import text
 
 from app.models.schema import ClientMailLog, ScheduledJob, StatusProbe, UsageLog
-from app.services import billing, guardrail, system_status
+from app.services import billing, guardrails, system_status
 from app.services.scheduler import Job
 from tests.conftest import auth_header, earlier_today, make_httpx_response, web_auth_header
 
@@ -34,7 +34,7 @@ def _utcnow() -> datetime:
 def _nothing_seen_yet(monkeypatch):
     """What a worker remembers is per process: every test starts with none."""
     billing.reset_outcomes()
-    monkeypatch.setattr(guardrail, "_last_call", None)
+    monkeypatch.setattr(guardrails, "_last_call", None)
     yield
     billing.reset_outcomes()
 
@@ -108,49 +108,6 @@ class TestOutcomes:
                            json={"model": "test-llm", "messages": [{"role": "user", "content": "hi"}]})
         assert resp.status_code == 200
         assert billing.outcomes()["vllm"]["served_s_ago"] is not None
-
-
-def _guard(reply=None, side_effect=None) -> AsyncMock:
-    guard = AsyncMock(spec=httpx.AsyncClient)
-    guard.post = AsyncMock(side_effect=side_effect) if side_effect is not None else AsyncMock(return_value=reply)
-    return guard
-
-
-def _guard_settings() -> dict:
-    return {
-        "enabled": True, "active": True, "base_url": "http://guard:8000/v1", "model": "guard-4b", "api_key": "gk-secret",
-        "action": "monitor", "timeout_s": 2.0, "threshold": "unsafe", "categories": {},
-    }
-
-
-def _guard_call(guard) -> None:
-    with patch("app.services.guardrail.get_guardrail_client", return_value=guard):
-        asyncio.run(guardrail.evaluate(_guard_settings(), "the screened text"))
-
-
-class TestGuardCall:
-    def test_none_yet(self):
-        assert guardrail.last_call() == {"s_ago": None, "judged": False, "status": "", "detail": ""}
-
-    def test_a_verdict(self):
-        _guard_call(_guard(make_httpx_response(200, {
-            "choices": [{"message": {"role": "assistant", "content": "Safety: Safe\nCategories: None"}}],
-            "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
-        })))
-        last = guardrail.last_call()
-        assert last["judged"] is True and last["s_ago"] is not None and last["detail"] == ""
-
-    def test_a_guard_that_is_not_reached(self):
-        _guard_call(_guard(side_effect=httpx.ConnectError("no route to guard.internal.example")))
-        last = guardrail.last_call()
-        assert last["judged"] is False and last["status"] == "error" and last["detail"] == "ConnectError"
-
-    def test_a_reply_that_is_no_verdict_keeps_none_of_its_text(self):
-        _guard_call(_guard(make_httpx_response(200, {
-            "choices": [{"message": {"role": "assistant", "content": "I refuse: the screened text was about X"}}],
-        })))
-        last = guardrail.last_call()
-        assert last["judged"] is False and last["status"] == "parse_error" and last["detail"] == ""
 
 
 # ---------------------------------------------------------------------------
@@ -522,35 +479,6 @@ class TestServices:
     def test_several_in_a_row_are(self, db_session):
         row = self._mail(db_session, None, (False, "TransportError"), (False, "TransportError"), (False, "TransportError"))
         assert row["state"] == "attention" and row["problems"] == ["The last 3 mails were not sent: see Clients → Mail log"]
-
-    def test_guardrail(self):
-        with patch.object(system_status.config, "get_guardrail_settings", return_value={"enabled": False, "active": False}):
-            assert system_status._guardrail_row()["state"] == "off"
-        on = {"enabled": True, "active": True, "action": "monitor", "model": "guard-4b", "api_key": "gk-secret"}
-        with patch.object(system_status.config, "get_guardrail_settings", return_value=on):
-            assert system_status._guardrail_row()["state"] == "idle"
-            _guard_call(_guard(side_effect=httpx.ConnectError("x")))
-            row = system_status._guardrail_row()
-            assert row["state"] == "attention" and "error: ConnectError" in row["lines"][-1] and "fails open" in row["lines"][-1]
-            assert "gk-secret" not in json.dumps(row)
-            _guard_call(_guard(make_httpx_response(200, {
-                "choices": [{"message": {"role": "assistant", "content": "Safety: Unsafe\nCategories: Violent"}}],
-            })))
-            # An unsafe verdict is the guard working.
-            assert system_status._guardrail_row()["state"] == "ok"
-
-    def test_the_guard_model_by_the_status_check(self):
-        on = {"enabled": True, "active": True, "action": "monitor", "model": "guard-4b"}
-        with patch.object(system_status.config, "get_guardrail_settings", return_value=on):
-            # This worker has screened nothing yet, and the guard is known to be there.
-            row = system_status._guardrail_row(_probe(True, "answered, and serves the guard model"))
-            assert row["state"] == "ok" and row["label"] == "Answering"
-            row = system_status._guardrail_row(_probe(False, "not reached (ConnectError)"))
-            assert row["state"] == "attention" and len(row["problems"]) == 1 and "fails open" in " ".join(row["lines"])
-            # This worker's own call that got no verdict stays its own news.
-            _guard_call(_guard(side_effect=httpx.ReadTimeout("")))
-            row = system_status._guardrail_row(_probe(True, "answered, and serves the guard model"))
-            assert row["state"] == "attention" and row["label"] == "Guard not judging" and row["problems"] == []
 
     def test_the_config_file(self, tmp_path):
         real = tmp_path / "config.toml"

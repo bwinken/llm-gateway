@@ -185,7 +185,9 @@ def request_timing(output_tokens: int = 0) -> dict[str, Any]:
     phases that were observed are included (a non-stream call has no TTFT).
 
       gateway_overhead_ms  request entry → first downstream send (auth, DB,
-                           concurrency lease, body parse and translation)
+                           concurrency lease, body parse and translation,
+                           and the wait for Guardrails' judge where an input
+                           scope is in block)
       upstream_attempts    downstream calls made (> 1: failover or fallback)
       retry_ms             first → last send, time lost to earlier attempts
       upstream_ttfb_ms     last send → its response headers
@@ -231,15 +233,15 @@ def request_timing(output_tokens: int = 0) -> dict[str, Any]:
     return out
 
 
-def set_guardrail_result(result: Any) -> None:
-    """Stash the guardrail verdict for this request (app/services/guardrail.py):
-    a dict, or a ``PendingVerdict`` (monitor mode, still being judged) that
-    ``record_generation`` resolves. Read at the `_log_usage` / `_log_error`
-    seams so the request's own generation carries it. No-op outside a
-    request."""
+def set_guardrails_result(direction: str, result: Any) -> None:
+    """Stash a Guardrails verdict for this request (app/services/guardrails.py) under its
+    direction, ``input`` or ``output``: a dict, or a ``guardrails.Pending`` (still
+    being judged) that ``record_generation`` resolves. Read at the
+    ``_log_usage`` / ``_log_error`` seams so the request's own generation
+    carries it. No-op outside a request."""
     meta = _live_meta()
     if meta is not None:
-        meta["guardrail"] = result
+        meta.setdefault("guardrails", {})[direction] = result
 
 
 def set_io_input(payload: Any) -> None:
@@ -462,60 +464,149 @@ def build_scores(
     return scores
 
 
-def resolve_guardrail(guardrail: Any) -> dict | None:
-    """The verdict dict; an unsettled ``PendingVerdict`` resolves to
+def resolve_verdict(verdict: Any) -> dict | None:
+    """The verdict dict; a ``guardrails.Pending`` not settled yet resolves to
     ``pending`` (it never blocks). Never raises."""
-    if guardrail is None or isinstance(guardrail, dict):
-        return guardrail
+    if verdict is None or isinstance(verdict, dict):
+        return verdict
     try:
-        return guardrail.resolve()
+        return verdict.resolve()
     except Exception:
         return None
 
 
-def build_guardrail_scores(guardrail: dict | None) -> list[dict]:
-    """Categorical scores for the guardrail verdict, so its distribution can
-    be charted per model / endpoint / user:
-
-      guardrail         safe | controversial | unsafe | skipped
-                        | timeout | error | parse_error
-      guardrail_action  pass | flag | block   (flag = would be blocked by
-                        the current policy, but the action is "monitor")
-      guardrail_category  one score per category the guard reported
-                        (Violent, PII, Jailbreak, ...); none on a safe,
-                        skipped or failed verdict
-    """
-    if not guardrail:
-        return []
-    scores = [
-        {"name": "guardrail", "value": str(guardrail.get("status")), "data_type": "CATEGORICAL"},
-        {"name": "guardrail_action", "value": str(guardrail.get("action")), "data_type": "CATEGORICAL"},
-    ]
-    scores += [
-        {"name": "guardrail_category", "value": c, "data_type": "CATEGORICAL"}
-        for c in guardrail_categories(guardrail)
-    ]
-    return scores
-
-
-def guardrail_categories(guardrail: dict | None) -> list[str]:
+def verdict_categories(verdict: dict | None) -> list[str]:
     """The categories of a verdict, as strings (the parser already bounds
     their number and length)."""
-    cats = (guardrail or {}).get("categories")
+    cats = (verdict or {}).get("categories")
     if not isinstance(cats, (list, tuple)):
         return []
     return [str(c) for c in cats if c]
 
 
-def guardrail_metadata(guardrail: dict | None) -> dict[str, Any]:
-    """The verdict as flat ``guardrail_*`` metadata keys (filterable)."""
-    if not guardrail:
-        return {}
+GUARDRAILS_DIRECTIONS: tuple[str, ...] = ("input", "output")
+_GUARDRAILS_ACTION_RANK = {"pass": 0, "flag": 1, "block": 2}
+
+
+def resolve_guardrails(guardrails: Any) -> dict[str, dict] | None:
+    """``{direction: verdict dict}`` of a request's Guardrails verdicts; one still
+    being judged resolves to ``pending`` (it never blocks). Never raises."""
+    if not isinstance(guardrails, dict):
+        return None
+    out: dict[str, dict] = {}
+    for direction in GUARDRAILS_DIRECTIONS:
+        verdict = resolve_verdict(guardrails.get(direction))
+        if isinstance(verdict, dict):
+            out[direction] = verdict
+    return out or None
+
+
+def unsettled_verdicts(guardrails: Any) -> list[Any]:
+    """The Guardrails verdicts of a request that are still being judged: what its
+    Langfuse generation waits for."""
+    found = list(guardrails.values()) if isinstance(guardrails, dict) else []
+    return [v for v in found if v is not None and not isinstance(v, dict) and not v.done()]
+
+
+def build_guardrails_scores(guardrails: dict[str, dict] | None) -> list[dict]:
+    """Categorical scores for the Guardrails verdicts:
+
+      guardrails_input / guardrails_output  clean | violation | skipped | timeout | error
+                              | parse_error | pending
+      guardrails_verdict             "<scope>:<status>", one per direction judged
+                              (input_cloud:violation, output_local:clean,
+                              ...): the score list groups by a name and a
+                              value only, and this is what lets a report
+                              count each of the four scopes
+      guardrails_action              pass | flag | block: the stricter of the two
+                              (flag = the policy would block, but the scope is
+                              on monitor or the stream was already delivered)
+      guardrails_group               "<group>:<action>", one per group that asked
+                              (dlp:block, conduct:pass): what each of the two
+                              policy groups decided, the stricter of the two
+                              directions
+      guardrails_category            one score per category the judge reported
+
+    and, when the judge was called, two NUMERIC ones (chartable; the
+    per-direction figures are metadata, which only filters):
+
+      guardrails_judge_ms            the judge's own time, both directions
+                              together (a stream judged as it came: all its
+                              calls)
+      guardrails_wait_ms             how long the request and its answer were
+                              held for a verdict: what Guardrails added to the
+                              request's latency. 0 under monitor, where the
+                              judge runs alongside
+    """
+    if not guardrails:
+        return []
+    scores = [
+        {"name": f"guardrails_{direction}", "value": str(verdict.get("status")), "data_type": "CATEGORICAL"}
+        for direction, verdict in guardrails.items()
+    ]
+    scores += [
+        {"name": "guardrails_verdict", "value": f"{verdict['scope']}:{verdict.get('status')}", "data_type": "CATEGORICAL"}
+        for verdict in guardrails.values() if verdict.get("scope")
+    ]
+    action = max((str(v.get("action")) for v in guardrails.values()), key=lambda a: _GUARDRAILS_ACTION_RANK.get(a, 0))
+    scores.append({"name": "guardrails_action", "value": action, "data_type": "CATEGORICAL"})
+    scores += [
+        {"name": "guardrails_group", "value": f"{group}:{decided}", "data_type": "CATEGORICAL"}
+        for group, decided in guardrails_groups(guardrails).items()
+    ]
+    scores += [{"name": "guardrails_category", "value": c, "data_type": "CATEGORICAL"} for c in guardrails_categories(guardrails)]
+    judged = _guardrails_ms(guardrails, "latency_ms")
+    if judged is not None:
+        scores.append({"name": "guardrails_judge_ms", "value": judged, "data_type": "NUMERIC"})
+        scores.append({"name": "guardrails_wait_ms", "value": _guardrails_ms(guardrails, "waited_ms") or 0.0, "data_type": "NUMERIC"})
+    return scores
+
+
+def _guardrails_ms(guardrails: dict[str, dict], key: str) -> float | None:
+    """A duration of the verdicts, both directions together; None when
+    neither has it (the judge was not called)."""
+    found = [v.get(key) for v in guardrails.values()]
+    found = [v for v in found if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return round(float(sum(found)), 1) if found else None
+
+
+def guardrails_groups(guardrails: dict[str, dict] | None) -> dict[str, str]:
+    """``{group: action}`` over both verdicts: what each policy group that
+    asked decided, the stricter of the two directions."""
+    out: dict[str, str] = {}
+    for verdict in (guardrails or {}).values():
+        groups = verdict.get("groups")
+        for group, decided in (groups.items() if isinstance(groups, dict) else ()):
+            decided = str(decided)
+            if group not in out or _GUARDRAILS_ACTION_RANK.get(decided, 0) > _GUARDRAILS_ACTION_RANK.get(out[group], 0):
+                out[str(group)] = decided
+    return out
+
+
+def guardrails_categories(guardrails: dict[str, dict] | None) -> list[str]:
+    """The categories of both verdicts, once each (admin-given names)."""
+    out: list[str] = []
+    for verdict in (guardrails or {}).values():
+        for c in verdict_categories(verdict):
+            if c not in out:
+                out.append(c)
+    return out
+
+
+def guardrails_metadata(guardrails: dict[str, dict] | None) -> dict[str, Any]:
+    """The verdicts as flat ``guardrails_<direction>_*`` metadata keys (filterable)."""
     out: dict[str, Any] = {}
-    for key in ("status", "action", "categories", "latency_ms", "detail", "model", "policy", "tokens"):
-        value = guardrail.get(key)
-        if value is not None and value != []:
-            out[f"guardrail_{key}"] = value
+    for direction, verdict in (guardrails or {}).items():
+        for key in ("scope", "status", "action", "categories", "latency_ms", "waited_ms", "detail", "reason",
+                    "mode", "on_failure", "tokens", "images", "images_unjudged", "checks"):
+            value = verdict.get(key)
+            if value is not None and value != []:
+                out[f"guardrails_{direction}_{key}"] = value
+        groups = verdict.get("groups")
+        for group, decided in (groups.items() if isinstance(groups, dict) else ()):
+            out[f"guardrails_{direction}_{group}"] = decided
+        if verdict.get("model"):
+            out["guardrails_model"] = verdict["model"]
     return out
 
 
@@ -632,8 +723,8 @@ class GenerationRecord:
     is_error: bool = False              # failed request → level=ERROR + request_error score
     input_payload: Any = None           # Phase 2 (LANGFUSE_CAPTURE_IO)
     output_payload: Any = None          # Phase 2
-    guardrail: Any = None               # verdict dict or PendingVerdict (guardrail.py)
-    blocked: bool = False               # refused by the guardrail → level=WARNING
+    guardrails: Any = None                     # {"input" / "output": verdict dict or guardrails.Pending}
+    blocked: bool = False               # refused, or its stream cut, by Guardrails → level=WARNING
 
 
 _client = None
@@ -933,7 +1024,7 @@ def record_generation(rec: GenerationRecord) -> None:
         # it). Only a path that matched a route gets this far, and none of
         # those routes has a parameter, so the set of names is the routes'.
         name = rec.request_path or rec.endpoint
-        rec.guardrail = resolve_guardrail(rec.guardrail)
+        rec.guardrails = resolve_guardrails(rec.guardrails)
         # The client label goes out three times, because each place answers
         # a different question and none answers all of them:
         #   version (below)  the one a report groups by. The Metrics API
@@ -947,9 +1038,11 @@ def record_generation(rec: GenerationRecord) -> None:
         # Metadata can be filtered by but never grouped by, so the label is
         # not put there.
         tags = [f"backend:{rec.backend}", f"type:{rec.model_type}", f"client:{client_label}"]
-        if rec.guardrail and rec.guardrail.get("status"):
-            tags.append(f"guardrail:{rec.guardrail['status']}")
-            tags += [f"guardrail_category:{c}" for c in guardrail_categories(rec.guardrail)]
+        for direction, verdict in (rec.guardrails or {}).items():
+            if verdict.get("status"):
+                tags.append(f"guardrails_{direction}:{verdict['status']}")
+        tags += [f"guardrails_group:{g}" for g, decided in guardrails_groups(rec.guardrails).items() if decided != "pass"]
+        tags += [f"guardrails_category:{c}" for c in guardrails_categories(rec.guardrails)]
 
         metadata: dict[str, Any] = {
             "user_id": rec.user_id,
@@ -978,7 +1071,7 @@ def record_generation(rec: GenerationRecord) -> None:
         if rec.req_shape:
             for k, v in rec.req_shape.items():
                 metadata[f"req_{k}"] = v
-        metadata.update(guardrail_metadata(rec.guardrail))
+        metadata.update(guardrails_metadata(rec.guardrails))
 
         # The span starts "now" (see the end_time comment below), so the
         # completion start is placed ttft after now: Langfuse's TTFT
@@ -1061,7 +1154,7 @@ def record_generation(rec: GenerationRecord) -> None:
                     is_error=rec.is_error,
                     timing=rec.timing,
                 )
-            scores += build_guardrail_scores(rec.guardrail)
+            scores += build_guardrails_scores(rec.guardrails)
             for s in scores:
                 gen.score(name=s["name"], value=s["value"], data_type=s["data_type"])
     except Exception as exc:  # never break the proxy

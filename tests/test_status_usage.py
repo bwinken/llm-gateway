@@ -147,7 +147,7 @@ class TestDocsGroups:
         assert "in flight" in paths["/v1/chat/completions"]["post"]["responses"]["429"]["description"]
         assert "in flight" not in paths["/v1/embeddings"]["post"]["responses"]["429"]["description"]
         assert "access" in paths["/azure/v1/chat/completions"]["post"]["responses"]["403"]["description"]
-        assert "X-Guardrail" in paths["/v1/messages"]["post"]["responses"]["400"]["description"]
+        assert "X-Guardrails" in paths["/v1/messages"]["post"]["responses"]["400"]["description"]
         # A body in someone else's format has no schema of the gateway's own.
         ok = paths["/v1/chat/completions"]["post"]["responses"]["200"]
         assert "OpenAI Chat Completions" in ok["description"]

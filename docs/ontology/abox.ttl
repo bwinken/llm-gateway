@@ -514,17 +514,17 @@
     gw:path "/admin/default-limit" ;
     rdfs:label "POST /admin/default-limit" .
 
-<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrail/test> a gw:Route , owl:NamedIndividual ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails/test> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.security ;
     gw:onSurface gw:AdminPanel ;
-    gw:path "/admin/guardrail/test" ;
-    rdfs:label "POST /admin/guardrail/test" .
+    gw:path "/admin/guardrails/test" ;
+    rdfs:label "POST /admin/guardrails/test" .
 
-<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrail> a gw:Route , owl:NamedIndividual ;
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.security ;
     gw:onSurface gw:AdminPanel ;
-    gw:path "/admin/guardrail" ;
-    rdfs:label "POST /admin/guardrail" .
+    gw:path "/admin/guardrails" ;
+    rdfs:label "POST /admin/guardrails" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/ip-allowlist/rules/%7Brule_id%7D/end> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.security ;
@@ -1120,7 +1120,8 @@ gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azu
 
 gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
 
-gw:GuardrailVerdict gw:implementedIn gw:mod.app.services.guardrail , gw:mod.app.services.langfuse_reader .
+gw:GuardrailsVerdict gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails> ;
+    gw:implementedIn gw:mod.app.services.guardrails , gw:mod.app.services.langfuse_reader .
 
 gw:HealthAndVersion gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/healthz> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/readyz> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/version> ;
     gw:implementedIn gw:mod.app.core.api_versions , gw:mod.app.routers.health_api , gw:mod.app.services.metrics .
@@ -1751,10 +1752,10 @@ gw:mod.app.services.downstream a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/downstream.py" ;
     rdfs:label "app/services/downstream.py" .
 
-gw:mod.app.services.guardrail a gw:Module , owl:NamedIndividual ;
+gw:mod.app.services.guardrails a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
-    gw:path "app/services/guardrail.py" ;
-    rdfs:label "app/services/guardrail.py" .
+    gw:path "app/services/guardrails.py" ;
+    rdfs:label "app/services/guardrails.py" .
 
 gw:mod.app.services.health a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
@@ -2009,9 +2010,9 @@ gw:rule.empty_turn_rate a gw:AnomalyRule , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
     rdfs:label "empty_turn_rate" .
 
-gw:rule.guardrail_unsafe a gw:AnomalyRule , owl:NamedIndividual ;
+gw:rule.guardrails_violations a gw:AnomalyRule , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
-    rdfs:label "guardrail_unsafe" .
+    rdfs:label "guardrails_violations" .
 
 gw:rule.off_hours a gw:AnomalyRule , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
