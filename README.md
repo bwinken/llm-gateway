@@ -362,7 +362,7 @@ All have a working default; set one only to change the behaviour.
 | `AUTH_LOCKOUT_S` | `900` | How long the address is refused |
 | `DOWNSTREAM_MAX_CONNECTIONS`, `DOWNSTREAM_MAX_KEEPALIVE_CONNECTIONS` | `1000`, `100` | Connection pool to the vLLM servers |
 | `CLOUD_MAX_CONNECTIONS`, `CLOUD_MAX_KEEPALIVE_CONNECTIONS`, `CLOUD_KEEPALIVE_EXPIRY_S` | `200`, `100`, `30` | Connection pools to Azure and Bedrock |
-| `DLP_MAX_CONNECTIONS` | `200` | Connection pool to the server of DLP's judge model (`GUARDRAIL_MAX_CONNECTIONS`, its earlier name, is still read) |
+| `DLP_MAX_CONNECTIONS` | `200` | Connection pool to the server of DLP's judge model |
 | `USAGE_ROLLUP_INTERVAL_S` | `600` | Seconds between runs of the daily usage rollup (`0` = off; reports stay correct, slower) |
 | `ANOMALY_SCAN_INTERVAL_S` | `3600` | Seconds between usage-anomaly scans (`0` = off) |
 | `STATUS_PROBE_INTERVAL_S` | `300` | Seconds between status checks of the outside services (Keycloak's public keys, Langfuse, the guard server, each Azure endpoint; reads only) for the lights on **Admin → Status** (`0` = off) |

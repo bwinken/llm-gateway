@@ -135,14 +135,13 @@ async def init_client() -> None:
 
     # DLP's judge client: per-call deadlines come from [dlp].timeout_s
     # (dlp.py); the client-level timeout is only a backstop. No event hooks
-    # (see the module docstring). GUARDRAIL_MAX_CONNECTIONS is the setting's
-    # name from before the judge was DLP's: still read, so a tuned pool stays.
+    # (see the module docstring).
     _judge_client = httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, connect=5.0),
         transport=httpx.AsyncHTTPTransport(
             retries=1,
             limits=httpx.Limits(
-                max_connections=_env_int("DLP_MAX_CONNECTIONS", _env_int("GUARDRAIL_MAX_CONNECTIONS", 200)),
+                max_connections=_env_int("DLP_MAX_CONNECTIONS", 200),
                 max_keepalive_connections=50,
             ),
         ),

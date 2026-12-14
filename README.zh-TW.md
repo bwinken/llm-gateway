@@ -346,7 +346,7 @@ Gateway 會讀取的所有變數，分成三組：一定要設的、某個功能
 | `AUTH_LOCKOUT_S` | `900` | 封鎖多久 |
 | `DOWNSTREAM_MAX_CONNECTIONS`、`DOWNSTREAM_MAX_KEEPALIVE_CONNECTIONS` | `1000`、`100` | 連 vLLM 伺服器的連線池 |
 | `CLOUD_MAX_CONNECTIONS`、`CLOUD_MAX_KEEPALIVE_CONNECTIONS`、`CLOUD_KEEPALIVE_EXPIRY_S` | `200`、`100`、`30` | 連 Azure 與 Bedrock 的連線池 |
-| `DLP_MAX_CONNECTIONS` | `200` | 連 DLP 裁判模型伺服器的連線池（舊名 `GUARDRAIL_MAX_CONNECTIONS` 仍然會讀） |
+| `DLP_MAX_CONNECTIONS` | `200` | 連 DLP 裁判模型伺服器的連線池 |
 | `USAGE_ROLLUP_INTERVAL_S` | `600` | 每日用量 rollup 的執行間隔秒數（`0` = 關閉；報表數字仍正確，只是變慢） |
 | `ANOMALY_SCAN_INTERVAL_S` | `3600` | 用量異常掃描的間隔秒數（`0` = 關閉） |
 | `LOG_DIR`、`LOG_LEVEL`、`LOG_ROTATION`、`LOG_RETENTION` | `./logs`、`WARNING`、`100 MB`、`14 days` | Log 檔（每個 worker 一份） |

@@ -47,8 +47,7 @@ Rules (thresholds are module constants, tune freely):
                   reads them there (counts and category names, never the
                   judged content): it is off while DLP or Langfuse monitoring
                   is, and under a LANGFUSE_SAMPLE_RATE below 1 its counts are
-                  a sample. (Until the Qwen3Guard-Gen guardrail was removed
-                  this was ``guardrail_unsafe``: older findings keep that name.)
+                  a sample.
 
 cost_spike, behavior_shift and dlp_violations cover service accounts too
 (a leaked service key shows as a spend spike); off_hours and burst_rate are people only, since

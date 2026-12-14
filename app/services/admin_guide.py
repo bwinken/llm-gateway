@@ -687,7 +687,7 @@ SECTIONS: tuple[Section, ...] = (
                     "Peak overflow asks the cloud scope before it moves a request: one that scope refuses is served on-prem instead of being refused.",
                     "Only the newest turn is judged. A conversation that began on an on-prem model and moves to a cloud one takes its earlier turns with it, unjudged by the cloud scope.",
                 ),
-                decided="The owner chose a general LLM / VLM as the judge, rather than patterns or a fixed guard model, for input and output and for cloud as well as on-prem traffic, with the policy and the rules edited here (2026-12-14). It is the only content check: the Qwen3Guard guardrail that screened on-prem prompts before it was removed the same day, and a [guardrail] section left in config.toml is not read.",
+                decided="The owner chose a general LLM / VLM as the judge, rather than patterns or a fixed guard model, for input and output and for cloud as well as on-prem traffic, with the policy and the rules edited here (2026-12-14).",
             ),
             Entry(
                 id="dlp-judge-request",

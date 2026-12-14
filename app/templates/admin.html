@@ -38,9 +38,9 @@
     .gw-chtab { padding: 4px 12px; font-size: 12px; font-weight: 500; border-radius: 7px; color: rgb(var(--gw-t3)); cursor: pointer; border: none; background: none; }
     .gw-chtab-on { background: rgb(var(--gw-n3)); color: rgb(var(--gw-t1)); box-shadow: var(--gw-shadow); }
     /* DLP category rules: the colour says what the rule does. */
-    .gr-rule[data-gr-rule="block"] { color: rgb(var(--gw-ar)); border-color: rgb(var(--gw-ar) / 0.3); }
-    .gr-rule[data-gr-rule="flag"] { color: rgb(var(--gw-aa)); }
-    .gr-rule[data-gr-rule="ignore"] { color: rgb(var(--gw-t3)); }
+    .dlp-rule[data-dlp-rule="block"] { color: rgb(var(--gw-ar)); border-color: rgb(var(--gw-ar) / 0.3); }
+    .dlp-rule[data-dlp-rule="flag"] { color: rgb(var(--gw-aa)); }
+    .dlp-rule[data-dlp-rule="ignore"] { color: rgb(var(--gw-t3)); }
     /* Account drawer (GET /admin/users/{id}/detail). */
     #udBackdrop { position: fixed; inset: 0; z-index: 70; background: var(--gw-overlay); }
     #udDrawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 71; width: min(34rem, 100vw); overflow-y: auto;
@@ -1740,7 +1740,7 @@ function submitExportCsv() {
     'output_local': 'The answer of an on-prem model: its text and the tool calls it asks the client to run.',
 } %}
 {% macro dlp_rule(scope, value) %}
-<select name="cat_rule:{{ scope }}" class="gw-input text-xs py-1 px-1.5 gr-rule" data-gr-rule="{{ value }}">
+<select name="cat_rule:{{ scope }}" class="gw-input text-xs py-1 px-1.5 dlp-rule" data-dlp-rule="{{ value }}">
     {% for r in ('block', 'flag', 'ignore') %}<option value="{{ r }}" {{ 'selected' if value == r else '' }}>{{ r }}</option>{% endfor %}
 </select>
 {% endmacro %}
@@ -3730,7 +3730,7 @@ function submitExportCsv() {
         var rows = document.getElementById('dlp-categories');
         var template = document.getElementById('dlp-category-template');
         function paintRules() {
-            form.querySelectorAll('select.gr-rule').forEach(function(sel) { sel.dataset.grRule = sel.value; });
+            form.querySelectorAll('select.dlp-rule').forEach(function(sel) { sel.dataset.dlpRule = sel.value; });
         }
         function paintScopes() {
             form.querySelectorAll('[data-dlp-scope]').forEach(function(box) {
@@ -3773,7 +3773,7 @@ function submitExportCsv() {
             });
         }
         form.addEventListener('change', function(e) {
-            if (e.target.matches('select.gr-rule')) paintRules();
+            if (e.target.matches('select.dlp-rule')) paintRules();
             if (e.target.closest('[data-dlp-scope]') || e.target.matches('[data-dlp-vision]')) paintScopes();
         });
         form.addEventListener('click', function(e) {

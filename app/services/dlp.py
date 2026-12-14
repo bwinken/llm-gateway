@@ -1,9 +1,8 @@
 """DLP (data loss prevention): a general LLM or VLM judges what is sent to a
 model and what the model answers, against a policy the admin writes.
 
-The judge is any model behind an OpenAI chat endpoint, never a fixed guard
-model with a policy of its own (the Qwen3Guard-Gen guardrail this replaced
-was one, and is gone): it is given the admin's instructions, the policy of
+The judge is any model behind an OpenAI chat endpoint, never a model with a
+fixed policy of its own: it is given the admin's instructions, the policy of
 the scope and the content, and answers one JSON object that ``parse_reply``
 reads::
 

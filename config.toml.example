@@ -104,8 +104,7 @@ ip_allowlist_mode = "off"
 # before the client gets it, by the policy written here. Runs only when
 # enabled AND base_url AND model are set, and only for a scope whose mode is
 # not "off". The judge's tokens are not billed. The judge sees what it judges:
-# use a model inside the company. (A [guardrail] section from before DLP, the
-# Qwen3Guard-Gen screening, is no longer read: delete it.)
+# use a model inside the company.
 [dlp]
 enabled = false
 base_url = ""                       # e.g. "http://judge-host:8000/v1"

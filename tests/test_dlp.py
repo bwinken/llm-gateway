@@ -1650,7 +1650,6 @@ class TestAdmin:
         body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
         at = body.index('id="dlp" data-section')
         assert body.index('data-panel="security"') < at < body.index('data-panel="limits"')
-        assert 'id="guardrail"' not in body and ">Guardrail</h2>" not in body   # the Qwen3Guard-Gen card is gone
         for needle in ('name="input_cloud:mode"', 'name="output_local:stream"', 'name="input_local:on_failure"',
                        'value="dangerous_command"', "/admin/guide#dlp", "Fail closed — refuse (503)",
                        "Hold until judged", 'id="dlp-category-template"', "Judge as it comes",
