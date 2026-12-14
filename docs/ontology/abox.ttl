@@ -1131,8 +1131,6 @@ gw:IpAllowRule gw:implementedIn gw:mod.app.services.ip_allowlist ;
 gw:KeyForToken gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/auth/api-key> ;
     gw:implementedIn gw:mod.app.routers.auth_api .
 
-gw:KeycloakImport gw:implementedIn gw:mod.app.services.keycloak_import .
-
 gw:LangfuseGeneration gw:implementedIn gw:mod.app.services.billing , gw:mod.app.services.langfuse_reader , gw:mod.app.services.observability .
 
 gw:LocalDay gw:implementedIn gw:mod.app.core.timeutil .
@@ -1767,11 +1765,6 @@ gw:mod.app.services.ip_allowlist a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/ip_allowlist.py" ;
     rdfs:label "app/services/ip_allowlist.py" .
-
-gw:mod.app.services.keycloak_import a gw:Module , owl:NamedIndividual ;
-    gw:inPackage gw:pkg.app.services ;
-    gw:path "app/services/keycloak_import.py" ;
-    rdfs:label "app/services/keycloak_import.py" .
 
 gw:mod.app.services.langfuse_reader a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

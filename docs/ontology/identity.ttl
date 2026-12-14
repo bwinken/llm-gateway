@@ -119,18 +119,6 @@ gw:OnBehalfLookup a owl:Class ;
                  "沒有這項功能時，應用程式指名的人必須已經有帳號，因為 owner 決定不能只憑應用程式的一句話建立帳號。這項查詢維持這一點：只有 Keycloak 確認是名稱完全相同、啟用中、有角色的使用者才建立帳號，問不到 Keycloak 時絕不建立。它在每個 worker 有上限，因為這是請求路徑上唯一會讀 Keycloak Admin API 的地方。"@zh-TW ;
     gw:history "#170" , "#203" .
 
-gw:KeycloakImport a owl:Class ;
-    rdfs:label "Keycloak import"@en , "Keycloak 匯入"@zh-TW ;
-    skos:altLabel "import users from Keycloak groups"@en , "從 Keycloak 群組匯入使用者"@zh-TW , "一次建立所有人的帳號"@zh-TW ;
-    rdfs:comment "A script run by hand that gives every enabled member of the Keycloak groups holding a role of the gateway's client the account a first sign-in would make. It only adds: nobody who has an account is changed, and nobody is removed."@en ,
-                 "手動執行的腳本：Keycloak 裡持有 gateway client 角色的群組，其每個啟用中的成員都會得到和第一次登入一樣的帳號。只會新增：已有帳號的人不會被更動，也不會移除任何人。"@zh-TW ;
-    gw:area "identity" ;
-    gw:code "app/services/keycloak_import.py" , "scripts/keycloak_import.py" ;
-    gw:doc "docs/architecture.md#keycloak-import-appserviceskeycloak_importpy" ;
-    gw:test "tests/test_keycloak_import.py" ;
-    gw:caution "Print only unless --apply. A person who holds the role directly and is in no group is not found. Once imported, an application that acts for its users can name the person. It never disables or deletes: leaving a group is not leaving the company."@en ,
-               "沒有 --apply 就只列印。直接被指派角色、不在任何群組裡的人不會被找到。匯入之後，代替使用者送請求的應用程式就可以指名這個人。它絕不停用或刪除帳號：離開群組不等於離職。"@zh-TW .
-
 gw:Credential a owl:Class ;
     rdfs:label "Credential"@en , "憑證"@zh-TW ;
     rdfs:comment "What a request proves who it is with: an API key, an API token in its place, or an SSO sign-in."@en ,

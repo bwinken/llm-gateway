@@ -249,12 +249,3 @@ gw:cq.security.token-exchange a owl:NamedIndividual , gw:CompetencyQuestion ;
     gw:expects "exchanged from exactly 1 SSO sign-in" ;
     gw:caution "The person's own token, at Keycloak, as the gateway's client with its secret: the secret alone names no person. The person's token is never the one an application is sent, and neither token is logged or returned."@en ,
         "用這個人自己的 token，在 Keycloak，以 gateway 的 client 和它的密鑰去換：光有密鑰指定不了任何人。送給應用程式的絕不是這個人自己的那張，兩張 token 都不寫進 log、也不回傳。"@zh-TW .
-
-gw:q.security.keycloak-import a owl:NamedIndividual , gw:Concern ;
-    gw:askedBy gw:role.security ;
-    rdfs:label "Who gets an account without ever signing in, when people are imported from Keycloak?"@en ,
-        "從 Keycloak 匯入時，哪些人會在沒登入過的情況下得到帳號？"@zh-TW ;
-    gw:involves gw:KeycloakImport , gw:PersonalAccount ;
-    gw:answeredBy "scripts/keycloak_import.py" ;
-    gw:caution "Only when someone runs the script with --apply: the enabled members of the Keycloak groups that hold a role of the gateway's client, each with the account a first sign-in makes. Without --apply it prints who they would be. Each account made is in the audit log as job:keycloak_import. It never changes, disables or deletes an account."@en ,
-        "只有在有人用 --apply 執行腳本時：Keycloak 裡持有 gateway client 角色的群組的啟用中成員，各得到和第一次登入一樣的帳號。沒有 --apply 時只印出會是哪些人。每個建立的帳號都以 job:keycloak_import 記在稽核紀錄裡。它絕不更動、停用或刪除帳號。"@zh-TW .
