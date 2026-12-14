@@ -306,7 +306,7 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `POST` | `/admin/guardrail` | 儲存 `[guardrail]` 區段 |
 | `POST` | `/admin/guardrail/test` | 測試與 guard 模型的連線（唯讀探測，不記入 audit） |
 | `POST` | `/admin/dlp` | 儲存 `[dlp]` 區段（裁判模型、四個範圍、類別） |
-| `POST` | `/admin/dlp/test` | 用表單上的值，請 DLP 裁判模型在某個範圍下判斷一段文字（唯讀探測，不記入 audit） |
+| `POST` | `/admin/dlp/test` | 用表單上的值，請 DLP 裁判模型在某個範圍下判斷一段文字（裁判是 VLM 時可以附一張圖）（唯讀探測，不記入 audit） |
 | `POST` | `/admin/api/test-model` | Model Config 的 *Test connection*：`GET base_url/models` 並確認有提供 `real_model`（不記入 audit） |
 
 ### Admin REST API（JWT 認證，需 admin scope）

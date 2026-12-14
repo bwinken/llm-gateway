@@ -12,8 +12,9 @@ scope and the content, and answers one JSON object that ``parse_reply`` reads::
 handling (``config.DLP_SCOPES``): a direction and a destination.
 
 - ``input_cloud`` / ``input_local``: the newest turn of the request (the
-  user's text, tool results and, for a VLM, images), judged before it is sent
-  to Azure / AWS, or to an on-prem server.
+  user's text, tool results and images, a tool result's included; images
+  only when the judge is a VLM), judged before it is sent to Azure / AWS, or
+  to an on-prem server.
 - ``output_cloud`` / ``output_local``: the model's answer, text and tool
   calls, judged before the client receives it (or after, for a stream that is
   not held).
@@ -31,11 +32,18 @@ Contract (docs/architecture.md#dlp-appservicesdlppy):
   gives no verdict (timeout, HTTP / connection error, a reply that does not
   parse), ``open`` serves the request unjudged and ``closed`` refuses it with
   a 503. Only ``block`` can refuse, so only ``block`` fails closed.
-- A streamed answer under ``block`` follows the scope's ``stream``: ``after``
-  delivers it as it comes and judges it at its end (nothing can be taken back,
-  so a would-be block is a ``flag``); ``hold`` keeps the whole answer back
-  until the judge has seen it, then releases it at once or sends the refusal
-  as the stream's error event.
+- A streamed answer under ``block`` follows the scope's ``stream``. ``live``
+  judges it as it comes: every ``stream_every`` content chunks the judge is
+  shown everything read so far (one call at a time), and a verdict that
+  blocks cuts the stream there with the refusal as its error event; a tool
+  call's last event and the stream's end wait for the verdict that covers
+  them. What was sent before a cut stays sent. An answer cut while the model
+  is still writing is closed at once, like a stream the client abandoned
+  (not billed, with a Langfuse generation of DLP's own); one cut at its end
+  is billed as usual. ``after`` delivers it and judges it at its end (nothing
+  can be taken back, so a would-be block is a ``flag``). ``hold`` keeps the
+  whole answer back until the judge has seen it, then releases it at once or
+  sends the refusal as the stream's error event.
 - Never billed: the judge's call reaches none of ``_log_usage``.
 - Every verdict lands on the request's own Langfuse generation (``dlp_*``
   metadata, ``dlp_input`` / ``dlp_output`` scores and tags). The judged
@@ -58,7 +66,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.responses import StreamingResponse
 
-from app.core.config import DLP_SCOPES, get_dlp_settings
+from app.core.config import DLP_DEFAULT_MAX_IMAGES, DLP_DEFAULT_STREAM_EVERY, DLP_SCOPES, get_dlp_settings
 from app.core.logger import logger
 from app.core.server_state import get_guardrail_client
 from app.models.schema import User
@@ -89,13 +97,13 @@ NOT_JUDGED = frozenset({STATUS_TIMEOUT, STATUS_ERROR, STATUS_PARSE_ERROR})
 # rule: the policy text was broken, so it counts in full.
 UNCATEGORIZED_RULE = "block"
 
-_MAX_IMAGES = 4
 _MAX_IMAGE_URL_CHARS = 7_000_000      # ~5 MB of image as a data URL
 _MAX_OUTPUT_CHARS = 1_000_000         # of a streamed answer kept for the judge
 _MAX_REASON = 240
 _DETAIL_SNIPPET = 120
 _HOLD_BEAT_S = 10.0                   # an SSE comment this often while a stream is held
 _HOLD_BEAT = b": dlp-hold\n\n"
+_CUT_GRACE_S = 1.0                    # a stream cut at its end is read on this long, so that it is billed
 
 # What the gateway says about each scope, ahead of the admin's own policy.
 SCOPE_PREFACE: dict[str, str] = {
@@ -134,6 +142,9 @@ class Content:
     """What the judge is shown: text, and for a VLM the images beside it."""
     text: str = ""
     images: list[str] = field(default_factory=list)
+    # Images of the turn the judge is NOT shown: it is no VLM, the scope does
+    # not read images, they are over the limit, or one cannot be sent.
+    images_unjudged: int = 0
 
     def empty(self) -> bool:
         return not self.text.strip() and not self.images
@@ -150,6 +161,9 @@ class Verdict:
     detail: str | None = None       # error type, skip reason, why a block became a flag
     reason: str | None = None       # the judge's own sentence
     tokens: int | None = None       # judge tokens (informational, never billed)
+    images: int | None = None           # images the judge was shown
+    images_unjudged: int | None = None  # images of the turn it was not shown
+    checks: int | None = None           # judge calls, for a stream judged as it came
 
     def as_meta(self, settings: dict[str, Any]) -> dict[str, Any]:
         """The verdict as it goes to Langfuse. The judge's reason may repeat
@@ -167,6 +181,9 @@ class Verdict:
             "mode": scope.get("mode"),
             "on_failure": scope.get("on_failure"),
         }
+        for key in ("images", "images_unjudged", "checks"):
+            if getattr(self, key):
+                meta[key] = getattr(self, key)
         if self.reason and capture_io_enabled():
             meta["reason"] = self.reason
         return meta
@@ -365,11 +382,13 @@ def clip(text: str, max_chars: int) -> str:
 class _Collector:
     """The parts of a turn the scope asked for, in the order they came."""
 
-    def __init__(self, parts: Any, vision: bool):
+    def __init__(self, parts: Any, vision: bool, max_images: int = DLP_DEFAULT_MAX_IMAGES):
         self.parts = set(parts or ())
         self.vision = vision
+        self.max_images = max(1, int(max_images))
         self.chunks: list[str] = []
         self.images: list[str] = []
+        self.images_seen = 0
 
     def user(self, text: Any) -> None:
         if "user_text" in self.parts and isinstance(text, str) and text.strip():
@@ -380,12 +399,16 @@ class _Collector:
             self.chunks.append("[tool result]\n" + text)
 
     def image(self, url: Any) -> None:
+        # Every image of the turn counts, shown to the judge or not: what
+        # passes unjudged is recorded with the verdict.
+        self.images_seen += 1
         if "images" in self.parts and self.vision and isinstance(url, str) and url \
                 and len(url) <= _MAX_IMAGE_URL_CHARS:
             self.images.append(url)
 
     def content(self) -> Content:
-        return Content("\n\n".join(self.chunks), self.images[-_MAX_IMAGES:])
+        shown = self.images[-self.max_images:]
+        return Content("\n\n".join(self.chunks), shown, self.images_seen - len(shown))
 
 
 def _image_url(part: dict[str, Any]) -> str | None:
@@ -450,11 +473,15 @@ def _responses_answer(item: dict) -> bool:
     return item.get("role") == "assistant" or itype == "reasoning" or itype.endswith("_call")
 
 
-def extract_input(body: Any, kind: str, parts: Any, vision: bool) -> Content:
+def extract_input(
+    body: Any, kind: str, parts: Any, vision: bool, max_images: int = DLP_DEFAULT_MAX_IMAGES,
+) -> Content:
     """The request's newest turn as the judge sees it: the user's text, tool
-    results and images (each only when the scope's ``parts`` names it, images
-    only for a VLM). System prompts and earlier turns are never sent."""
-    col = _Collector(parts, vision)
+    results and images, those inside a tool result included (each only when
+    the scope's ``parts`` names it, images only for a VLM and at most
+    ``max_images``, the newest). System prompts and earlier turns are never
+    sent. ``images_unjudged`` counts the turn's images the judge is not shown."""
+    col = _Collector(parts, vision, max_images)
     if not isinstance(body, dict):
         return col.content()
     if kind == "responses":
@@ -550,6 +577,11 @@ class StreamOutput:
         self._texts: list[str] = []
         self._chars = 0
         self._tools: dict[Any, list[str]] = {}   # key → [name, arguments]
+        # For a stream judged as it comes (``_relay_live``):
+        self.marks = 0        # content chunks read: text and tool-call deltas
+        self.chars = 0        # their length
+        self.gate = False     # the event just read completes a tool call or ends the answer
+        self.ended = False    # the answer's end has been read
 
     def feed(self, chunk: Any) -> None:
         try:
@@ -559,7 +591,9 @@ class StreamOutput:
             while "\n" in self._buf:
                 line, self._buf = self._buf.split("\n", 1)
                 line = line.strip()
-                if line.startswith("data:") and line != "data: [DONE]":
+                if line == "data: [DONE]":
+                    self.gate = self.ended = True
+                elif line.startswith("data:"):
                     self._event(line[5:].strip())
         except Exception:
             pass
@@ -568,9 +602,12 @@ class StreamOutput:
         if isinstance(value, str) and value and self._chars < _MAX_OUTPUT_CHARS:
             self._texts.append(value)
             self._chars += len(value)
+            self.marks += 1
+            self.chars += len(value)
 
     def _tool(self, key: Any, name: Any = None, arguments: Any = None, replace: bool = False) -> None:
         entry = self._tools.setdefault(key, ["", ""])
+        before = (entry[0], entry[1])
         if isinstance(name, str) and name:
             entry[0] = name
         if isinstance(arguments, str) and arguments:
@@ -578,6 +615,15 @@ class StreamOutput:
                 entry[1] = arguments
             elif len(entry[1]) < _MAX_OUTPUT_CHARS:
                 entry[1] += arguments
+        if (entry[0], entry[1]) != before:
+            self.marks += 1
+            self.chars += max(0, len(entry[1]) - len(before[1]))
+
+    def _ends(self, ended: bool = True) -> None:
+        """The event completes a tool call (the client may run it from here
+        on) or, with ``ended``, the answer: it waits for its verdict."""
+        self.gate = True
+        self.ended = self.ended or ended
 
     def _event(self, payload: str) -> None:
         if not payload.startswith("{"):
@@ -599,6 +645,11 @@ class StreamOutput:
                     self._text(delta.get("text"))
                 elif delta.get("type") == "input_json_delta":
                     self._tool(event.get("index"), arguments=delta.get("partial_json"))
+            elif etype == "content_block_stop":
+                if event.get("index") in self._tools:
+                    self._ends(ended=False)
+            elif etype in ("message_delta", "message_stop"):
+                self._ends()
         elif self.kind == "responses":
             etype = event.get("type")
             if etype == "response.output_text.delta":
@@ -612,12 +663,20 @@ class StreamOutput:
                     )
             elif etype == "response.function_call_arguments.delta":
                 self._tool(event.get("output_index"), arguments=event.get("delta"))
+            if etype in ("response.function_call_arguments.done", "response.output_item.done"):
+                if event.get("output_index") in self._tools:
+                    self._ends(ended=False)
+            elif etype in ("response.completed", "response.incomplete", "response.failed"):
+                self._ends()
         else:
-            delta = ((event.get("choices") or [{}])[0] or {}).get("delta") or {}
+            choice = (event.get("choices") or [{}])[0] or {}
+            delta = choice.get("delta") or {}
             self._text(delta.get("content"))
             for call in delta.get("tool_calls") or []:
                 fn = (call or {}).get("function") or {}
                 self._tool(call.get("index", 0), name=fn.get("name"), arguments=fn.get("arguments"))
+            if choice.get("finish_reason"):
+                self._ends()
 
     def text(self) -> str:
         return _render_output(self._texts, [(name, arguments) for name, arguments in self._tools.values()])
@@ -796,6 +855,7 @@ def _log_verdict(verdict: Verdict, call: _Call) -> None:
 async def _judge(call: _Call, scope: str, content: Content) -> Verdict:
     content.text = clip(content.text, call.settings["max_chars"])
     verdict = await evaluate(call.settings, scope, content)
+    verdict.images, verdict.images_unjudged = len(content.images), content.images_unjudged
     _log_verdict(verdict, call)
     return verdict
 
@@ -873,12 +933,16 @@ def _refusal_event(call: _Call, verdict: Verdict) -> bytes:
     return f"data: {json.dumps(body)}\n\ndata: [DONE]\n\n".encode()
 
 
-def _record_blocked_input(call: _Call, verdict_meta: dict, reason: str) -> None:
-    """A Langfuse generation for a request refused before any model saw it
-    (it never reaches ``_log_usage``). Zero usage and cost."""
+def _record_refusal(call: _Call, direction: str, verdict_meta: dict, reason: str) -> None:
+    """A Langfuse generation for a request that never reaches ``_log_usage``:
+    an input refused before any model saw it, or a stream cut while the model
+    was still answering (its pump is closed like one the client abandoned).
+    Zero usage and cost."""
     if get_langfuse() is None:
         return
     meta = get_request_meta()
+    verdicts = {d: v for d, v in (meta.get("dlp") or {}).items() if isinstance(v, dict)}
+    verdicts[direction] = verdict_meta
     record_generation(GenerationRecord(
         username=call.user.username,
         user_id=str(call.user.id),
@@ -900,7 +964,7 @@ def _record_blocked_input(call: _Call, verdict_meta: dict, reason: str) -> None:
         session_id=meta.get("session_id"),
         display_name=getattr(call.user, "display_name", None),
         guardrail=meta.get("guardrail"),
-        dlp={"input": verdict_meta},
+        dlp=verdicts,
     ))
 
 
@@ -919,9 +983,17 @@ async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> J
         if not judges(settings, scope):
             return None
         info = settings[scope]
-        content = extract_input(body, call.kind, info.get("parts"), bool(settings.get("vision")))
+        content = extract_input(
+            body, call.kind, info.get("parts"), bool(settings.get("vision")),
+            int(settings.get("max_images") or DLP_DEFAULT_MAX_IMAGES),
+        )
         if content.empty():
-            set_dlp_result("input", Verdict(scope, STATUS_SKIPPED, detail="nothing new to judge").as_meta(settings))
+            skipped = Verdict(
+                scope, STATUS_SKIPPED, images_unjudged=content.images_unjudged,
+                detail="only images, and the judge is not shown them" if content.images_unjudged
+                else "nothing new to judge",
+            )
+            set_dlp_result("input", skipped.as_meta(settings))
             return None
         if info["mode"] != "block":
             # Monitor can't change the outcome: judge alongside the model call.
@@ -947,7 +1019,7 @@ async def screen_input(call: _Call, body: Any, record_refusal: bool = True) -> J
         reason = f"dlp blocked input: {verdict.status}" + (
             f" ({', '.join(verdict.categories)})" if verdict.categories else ""
         )
-        _record_blocked_input(call, meta, reason)
+        _record_refusal(call, "input", meta, reason)
     except Exception as exc:
         logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
     return _refusal_response(call, verdict)
@@ -979,11 +1051,17 @@ async def _screen_answer(call: _Call, scope: str, response: Response, pending: P
 
 
 def _screen_stream(call: _Call, scope: str, response: Response, pending: Pending) -> Response:
-    """Read a streamed answer as it passes and judge it at its end; under
-    ``block`` + ``hold``, keep it back until then."""
+    """Read a streamed answer as it passes. Under ``block`` the scope's
+    ``stream`` decides: ``live`` judges it as it comes and cuts it
+    (``_relay_live``), ``hold`` keeps it back until it is judged, ``after``
+    (and ``monitor``, always) judges it at its end."""
     info = call.settings[scope]
-    hold = info["mode"] == "block" and info.get("stream") == "hold"
+    style = info.get("stream") if info["mode"] == "block" else "after"
     inner = response.body_iterator
+    if style == "live":
+        response.body_iterator = _relay_live(call, scope, inner, pending)
+        return response
+    hold = style == "hold"
     reader = StreamOutput(call.kind)
 
     async def relay():
@@ -1036,6 +1114,192 @@ def _screen_stream(call: _Call, scope: str, response: Response, pending: Pending
 
     response.body_iterator = relay()
     return response
+
+
+class _Events:
+    """Cuts a stream's chunks into whole SSE events, byte for byte: a stream
+    judged as it comes is held back, or cut, only between two events."""
+
+    def __init__(self) -> None:
+        self._buf = b""
+
+    def feed(self, chunk: Any) -> list[bytes]:
+        self._buf += chunk.encode("utf-8") if isinstance(chunk, str) else bytes(chunk)
+        out: list[bytes] = []
+        while True:
+            ends = [i + n for i, n in ((self._buf.find(b"\n\n"), 2), (self._buf.find(b"\r\n\r\n"), 4)) if i >= 0]
+            if not ends:
+                return out
+            out.append(self._buf[:min(ends)])
+            self._buf = self._buf[min(ends):]
+
+    def rest(self) -> bytes:
+        rest, self._buf = self._buf, b""
+        return rest
+
+
+async def _close(inner: Any) -> None:
+    """Close the model's stream under a relay: the pump stops reading and
+    releases its connection, as for a client that went away."""
+    aclose = getattr(inner, "aclose", None)
+    if aclose is None:
+        return
+    try:
+        await aclose()
+    except Exception as exc:
+        logger.warning("DLP could not close a cut stream: {}", type(exc).__name__)
+
+
+async def _read_out(inner: Any) -> bool:
+    """Read what is left of a stream cut at a tool call's last event or at
+    its end, and drop it, for at most ``_CUT_GRACE_S``. True when the stream
+    ended by itself in that time: the model had finished, so the pump has
+    billed the answer and recorded it. False when it was still going (another
+    tool call, more text): the read is cancelled, which the pump takes as a
+    client that went away."""
+    async def drain() -> None:
+        async for _ in inner:
+            pass
+
+    try:
+        await asyncio.wait_for(drain(), _CUT_GRACE_S)
+        return True
+    except asyncio.TimeoutError:
+        return False
+    except Exception as exc:
+        logger.warning("DLP could not finish reading a cut stream: {}", type(exc).__name__)
+        return False
+
+
+async def _relay_live(call: _Call, scope: str, inner: Any, pending: Pending):
+    """A streamed answer judged as it comes (``block`` + ``live``).
+
+    Events pass straight through. Every ``stream_every`` content chunks the
+    judge is shown everything read so far, one call at a time: a judge slower
+    than that is asked again when it has answered, with all that came
+    meanwhile. An event that completes a tool call, and the one that ends the
+    answer, wait for a verdict that covers everything before them, so a tool
+    call is never complete on the client while unjudged. A verdict that
+    blocks (a scope failing closed included) cuts the stream at the next
+    event: nothing more of the answer is sent, and the refusal follows as the
+    stream's error event. Cut while the model is still writing, its stream is
+    closed at once, like one the client abandoned. Cut at a tool call's last
+    event or at the answer's end, the model was probably finishing: its
+    stream is read on for a moment (``_read_out``) so that the pump bills the
+    answer as usual.
+    """
+    settings = call.settings
+    every = max(1, int(settings[scope].get("stream_every") or DLP_DEFAULT_STREAM_EVERY))
+    reader = StreamOutput(call.kind)
+    events = _Events()
+    task: asyncio.Task | None = None   # the judge call in flight
+    asked = 0                          # reader.marks when the newest call started
+    checks = tokens = 0
+    last: Verdict | None = None
+    cut: Verdict | None = None
+    cut_at_gate = False                # the cut fell on a tool call's last event or the answer's end
+    exhausted = handed_over = False
+    sent = 0                           # characters of the answer the client has
+
+    def ask() -> asyncio.Task:
+        nonlocal asked, checks
+        asked, checks = reader.marks, checks + 1
+        started = asyncio.create_task(_judge(call, scope, Content(reader.text())))
+        _tasks.add(started)
+        started.add_done_callback(_tasks.discard)
+        return started
+
+    async def answer(running: asyncio.Task) -> Verdict:
+        nonlocal last, tokens
+        try:
+            verdict = await running
+        except Exception as exc:
+            verdict = on_no_verdict(settings, Verdict(scope, STATUS_ERROR, detail=type(exc).__name__))
+        last, tokens = verdict, tokens + (verdict.tokens or 0)
+        return verdict
+
+    def meta_of(verdict: Verdict) -> dict[str, Any]:
+        verdict.checks, verdict.tokens = checks, tokens or None
+        return verdict.as_meta(settings)
+
+    try:
+        async for chunk in inner:
+            for event in events.feed(chunk):
+                reader.feed(event)
+                gate, reader.gate = reader.gate, False
+                if task is not None and (gate or task.done()):
+                    running, task = task, None
+                    if (await answer(running)).action == "block":
+                        cut, cut_at_gate = last, gate
+                        break
+                if gate and reader.marks > asked:
+                    if (await answer(ask())).action == "block":
+                        cut, cut_at_gate = last, True
+                        break
+                yield event
+                sent = reader.chars
+                if task is None and reader.marks - asked >= every:
+                    task = ask()
+            if cut is not None:
+                break
+        else:
+            exhausted = True
+        if task is not None:
+            # The stream ended with no ending the reader knows, a judge call
+            # still out. Everything was sent; a refusal can still follow it.
+            running, task = task, None
+            if (await answer(running)).action == "block":
+                cut = last
+        if cut is None:
+            rest = events.rest()
+            if rest:
+                yield rest
+            if reader.marks > asked:
+                handed_over = True
+                _in_background(
+                    call, scope, Content(reader.text()), pending,
+                    flag_note="the stream ended before the verdict",
+                )
+            elif last is None:
+                pending.skip("no text or tool call in the answer")
+            else:
+                pending.set(meta_of(last))
+            return
+
+        # Cut. What was sent stays sent; nothing more of the answer follows.
+        cut.detail = "; ".join(filter(None, [
+            cut.detail, f"the stream was cut after {sent} characters of the answer",
+        ]))
+        meta = meta_of(cut)
+        pending.set(meta)
+        logger.warning(
+            "DLP cut a stream | user={} model={} endpoint={} scope={} status={} categories={} sent_chars={} checks={}",
+            call.user.username, call.model, call.endpoint, scope, cut.status,
+            ",".join(cut.categories) or "-", sent, checks,
+        )
+        if not exhausted and not (cut_at_gate and await _read_out(inner)):
+            # The model was still answering: its stream is closed at once, the
+            # pump never bills it, and this is the request's only record.
+            await _close(inner)
+            try:
+                reason = f"dlp cut the stream: {cut.status}" + (
+                    f" ({', '.join(cut.categories)})" if cut.categories else ""
+                )
+                _record_refusal(call, "output", meta, reason)
+            except Exception as exc:
+                logger.warning("DLP Langfuse record failed: {}", type(exc).__name__)
+        yield _refusal_event(call, cut)
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+        # A client that went away, a pump that raised: the request's Langfuse
+        # generation must not wait for ever.
+        if not handed_over:
+            pending.skip("the stream did not finish")
+        if not exhausted:
+            # Left while waiting for the judge, the pump is parked at a
+            # ``yield``: close it, or its connection waits for the collector.
+            await _close(inner)
 
 
 async def guard(
@@ -1105,13 +1369,17 @@ async def guard(
 # Admin: try the judge
 # ---------------------------------------------------------------------------
 
-async def test_judge(settings: dict[str, Any], scope: str, text: str) -> dict[str, Any]:
-    """Admin *Test*: judge ``text`` under ``scope`` with ``settings`` (saved
-    or not, enabled or not) and report what the request path would do. The
-    judge's reason is returned here: the admin typed the text."""
+async def test_judge(
+    settings: dict[str, Any], scope: str, text: str, images: list[str] | None = None,
+) -> dict[str, Any]:
+    """Admin *Test*: judge ``text`` (and ``images``, data URLs, for a VLM)
+    under ``scope`` with ``settings`` (saved or not, enabled or not) and
+    report what the request path would do. The judge's reason is returned
+    here: the admin typed the text."""
     if scope not in DLP_SCOPES:
         scope = DLP_SCOPES[0]
-    verdict = await evaluate(settings, scope, Content(clip(text, settings["max_chars"])))
+    content = Content(clip(text, settings["max_chars"]), list(images or []))
+    verdict = await evaluate(settings, scope, content)
     return {
         "ok": verdict.status not in NOT_JUDGED,
         "scope": scope,
@@ -1123,4 +1391,5 @@ async def test_judge(settings: dict[str, Any], scope: str, text: str) -> dict[st
         "latency_ms": verdict.latency_ms,
         "detail": verdict.detail,
         "tokens": verdict.tokens,
+        "images": len(content.images),
     }

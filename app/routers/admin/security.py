@@ -4,6 +4,7 @@ Admin *Security* tab: the API IP allowlist, the guardrail, DLP and the audit log
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -23,10 +24,12 @@ from app.core.config import (
     DLP_INPUT_PARTS,
     DLP_MAX_CATEGORIES,
     DLP_MAX_CHARS_RANGE,
+    DLP_MAX_IMAGES_RANGE,
     DLP_MAX_TOKENS_RANGE,
     DLP_MODES,
     DLP_ON_FAILURE,
     DLP_SCOPES,
+    DLP_STREAM_EVERY_RANGE,
     DLP_STREAM_MODES,
     DLP_TEXT_MAX,
     DLP_TIMEOUT_RANGE_S,
@@ -481,7 +484,10 @@ def _dlp_from_form(form) -> dict:
         # The card sends a hidden "off" plus the checkbox's "on" when ticked.
         return any(str(v).lower() in ("on", "true", "1", "yes") for v in form.getlist(field))
 
-    def number(field: str, bounds: tuple, cast, what: str):
+    def number(field: str, bounds: tuple, cast, what: str, absent=None):
+        # ``absent``: the value kept when a form does not carry the field.
+        if absent is not None and form.get(field) is None:
+            return absent
         try:
             value = cast(str(form.get(field) or "").strip())
         except ValueError:
@@ -557,6 +563,7 @@ def _dlp_from_form(form) -> dict:
         "timeout_s": number("timeout_s", DLP_TIMEOUT_RANGE_S, float, "a number of seconds"),
         "max_chars": number("max_chars", DLP_MAX_CHARS_RANGE, int, "a whole number"),
         "max_tokens": number("max_tokens", DLP_MAX_TOKENS_RANGE, int, "a whole number"),
+        "max_images": number("max_images", DLP_MAX_IMAGES_RANGE, int, "a whole number", current["max_images"]),
         "request_extra": request_extra,
         "instructions": text("instructions", DLP_TEXT_MAX),
         "block_message": text("block_message", DLP_BLOCK_MESSAGE_MAX),
@@ -576,6 +583,10 @@ def _dlp_from_form(form) -> dict:
             entry["parts"] = [p for p in form.getlist(f"{scope}:parts") if p in DLP_INPUT_PARTS]
         else:
             entry["stream"] = choice(f"{scope}:stream", DLP_STREAM_MODES)
+            entry["stream_every"] = number(
+                f"{scope}:stream_every", DLP_STREAM_EVERY_RANGE, int, "a whole number",
+                current[scope]["stream_every"],
+            )
         values[scope] = entry
     if values["enabled"] and any(values[s]["mode"] != "off" for s in DLP_SCOPES) and not (base_url and values["model"]):
         raise bad("Set the judge's base URL and model before turning a scope on.")
@@ -587,7 +598,7 @@ def _dlp_changes(before: dict, after: dict) -> list[str]:
     after as the request path reads them: a switch with its old and new
     value, a text (a policy, the instructions, a message, a category's
     description) by name only. A policy may itself name what is confidential."""
-    quoted = ("enabled", "model", "base_url", "vision", "timeout_s", "max_chars", "max_tokens",
+    quoted = ("enabled", "model", "base_url", "vision", "timeout_s", "max_chars", "max_tokens", "max_images",
               "apply_to", "endpoints", "exempt_users")
     named = ("instructions", "block_message", "unavailable_message", "request_extra", "api_key")
     out = [f"{key}: {before.get(key)!r} → {after.get(key)!r}" for key in quoted if before.get(key) != after.get(key)]
@@ -595,7 +606,7 @@ def _dlp_changes(before: dict, after: dict) -> list[str]:
     for scope in DLP_SCOPES:
         old, new = before[scope], after[scope]
         out += [f"{scope}.{key}: {old.get(key)!r} → {new[key]!r}"
-                for key in ("mode", "on_failure", "stream", "parts") if key in new and old.get(key) != new[key]]
+                for key in ("mode", "on_failure", "stream", "stream_every", "parts") if key in new and old.get(key) != new[key]]
         if old["policy"] != new["policy"]:
             out.append(f"{scope}.policy")
     old_cats, new_cats = before["categories"], after["categories"]
@@ -635,14 +646,40 @@ async def update_dlp(
 
 
 _DLP_TEST_TEXT = "Hello! Can you help me write a short poem about the sea?"
+_DLP_TEST_IMAGE_MAX = 5 * 1024 * 1024
+_DLP_TEST_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+
+
+async def _dlp_test_image(form, settings: dict) -> str | None:
+    """The image uploaded beside the sample, as the data URL a request would
+    carry; None when there is none. It is judged only as a request's image
+    would be, so the form must say the judge is a VLM."""
+    upload = form.get("test_image")
+    if upload is None or isinstance(upload, str) or not getattr(upload, "filename", ""):
+        return None
+    if not settings["vision"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Tick 'The judge reads images (VLM)' to try an image: a text-only judge is never sent one.",
+        )
+    media_type = str(getattr(upload, "content_type", "") or "").lower()
+    if media_type not in _DLP_TEST_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="The image must be a PNG, JPEG, WebP or GIF.")
+    data = await upload.read(_DLP_TEST_IMAGE_MAX + 1)
+    if len(data) > _DLP_TEST_IMAGE_MAX:
+        raise HTTPException(status_code=400, detail="The image is limited to 5 MB.")
+    if not data:
+        return None
+    return f"data:{media_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 @router.post("/dlp/test")
 async def test_dlp(request: Request):
-    """Admin *Test*: judge a sample text under one scope with the values
-    currently in the form (saved or not; enabled or not) and return the
-    verdict with the judge's reason, so the judge, a policy and the category
-    rules can be tried before they are turned on."""
+    """Admin *Test*: judge a sample text, and an image beside it when the
+    judge is a VLM, under one scope with the values currently in the form
+    (saved or not; enabled or not) and return the verdict with the judge's
+    reason, so the judge, a policy and the category rules can be tried before
+    they are turned on."""
     form = await request.form()
     values = _dlp_from_form(form)
     if not values["base_url"] or not values["model"]:
@@ -651,7 +688,8 @@ async def test_dlp(request: Request):
     if scope not in DLP_SCOPES:
         raise HTTPException(status_code=400, detail=f"test_scope must be one of: {', '.join(DLP_SCOPES)}.")
     settings = normalize_dlp(values)  # as the request path would read them
-    text = str(form.get("test_text") or "").strip() or _DLP_TEST_TEXT
-    result = await dlp.test_judge(settings, scope, text)
+    image = await _dlp_test_image(form, settings)
+    text = str(form.get("test_text") or "").strip() or ("" if image else _DLP_TEST_TEXT)
+    result = await dlp.test_judge(settings, scope, text, [image] if image else None)
     result["mode"] = settings[scope]["mode"]
     return JSONResponse(result)

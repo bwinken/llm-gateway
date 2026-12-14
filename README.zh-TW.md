@@ -247,7 +247,7 @@ Gateway 的所有功能、在哪裡開啟，以及在 `.env` 需要設什麼。�
 |---|---|---|
 | API 的 IP allowlist（monitor 或 enforce） | **Admin → Security**；預設關閉 | – |
 | 地端流量的 prompt guardrail（Qwen3Guard-Gen） | **Admin → Security**；預設關閉；需要一台 guard 模型伺服器 | 選用 `GUARDRAIL_MAX_CONNECTIONS` |
-| DLP：由一般的 LLM 或 VLM 依 admin panel 上寫的政策，判斷請求送出的內容（送往雲端的，以及地端另一套標準）與模型的回覆（文字與 tool call）；各範圍可選 monitor 或 block、fail open 或 fail closed | **Admin → Security → DLP**；預設關閉；需要一個**公司內**的裁判模型（它會讀到被判斷的內容） | – |
+| DLP：由一般的 LLM 或 VLM 依 admin panel 上寫的政策，判斷請求送出的內容（送往雲端的，以及地端另一套標準）與模型的回覆（文字與 tool call）；各範圍可選 monitor 或 block、fail open 或 fail closed。裁判是 VLM 時也判斷圖片；串流的回覆邊送邊判斷，一有違規就截斷 | **Admin → Security → DLP**；預設關閉；需要一個**公司內**的裁判模型（它會讀到被判斷的內容） | – |
 | 同一位址送出多把不同的無效 API key 後暫時封鎖 | 預設開啟 | 選用 `AUTH_FAIL_DISTINCT_KEYS`、`AUTH_FAIL_WINDOW_S`、`AUTH_LOCKOUT_S` |
 | 記錄每個管理與儀表板操作的稽核紀錄 | 一律開啟 | – |
 | 離職者的帳號：依 Keycloak 的停用名單列給 admin（`monitor`）或直接停用（`enforce`） | 預設關閉；需要一個唯讀的 Keycloak client | `OFFBOARDING_MODE`、`OFFBOARDING_KEYCLOAK_*` |

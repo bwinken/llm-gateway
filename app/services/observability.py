@@ -590,7 +590,7 @@ def dlp_metadata(dlp: dict[str, dict] | None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for direction, verdict in (dlp or {}).items():
         for key in ("scope", "status", "action", "categories", "latency_ms", "detail", "reason",
-                    "mode", "on_failure", "tokens"):
+                    "mode", "on_failure", "tokens", "images", "images_unjudged", "checks"):
             value = verdict.get(key)
             if value is not None and value != []:
                 out[f"dlp_{direction}_{key}"] = value

@@ -527,8 +527,10 @@ async def chat_completions(request: Request, user: User = Depends(limited_v1_use
     - What the request sends, and the model's answer with its tool calls, are judged by the data
       protection check (DLP) when an admin turned it on, by one policy for cloud models and another for
       on-prem ones. By default it is off; set to monitor it only records; set to block it answers 400,
-      also in place of an answer already generated (which is billed). A stream is then either judged
-      after it was sent, or held back whole until it is judged, as the admin chose.
+      also in place of an answer already generated (which is billed). A stream is then, as the admin
+      chose, judged as it comes and cut at the first violation (what was sent before stays sent, and
+      the stream ends with an error event), judged after it was sent, or held back whole until it is
+      judged.
     - A non-streamed answer, or a stream's first event, has to arrive within 280 seconds; a stream that
       then says nothing for 300 seconds is ended.
     - On an Azure model `temperature` and the other sampling fields are not sent on, and an output limit
@@ -954,8 +956,10 @@ async def responses(request: Request, user: User = Depends(limited_v1_responses_
     - What the request sends, and the model's answer with its tool calls, are judged by the data
       protection check (DLP) when an admin turned it on, by one policy for cloud models and another for
       on-prem ones. By default it is off; set to monitor it only records; set to block it answers 400,
-      also in place of an answer already generated (which is billed). A stream is then either judged
-      after it was sent, or held back whole until it is judged, as the admin chose.
+      also in place of an answer already generated (which is billed). A stream is then, as the admin
+      chose, judged as it comes and cut at the first violation (what was sent before stays sent, and
+      the stream ends with an error event), judged after it was sent, or held back whole until it is
+      judged.
     - A non-streamed answer, or a stream's first event, has to arrive within 280 seconds; a stream that
       then says nothing for 300 seconds is ended.
     - State the Responses API keeps on the server (`previous_response_id`, `store`) lives on the backend
@@ -1041,8 +1045,10 @@ async def messages(request: Request, user: User = Depends(limited_v1_user)):
     - What the request sends, and the model's answer with its tool calls, are judged by the data
       protection check (DLP) when an admin turned it on, by one policy for cloud models and another for
       on-prem ones. By default it is off; set to monitor it only records; set to block it answers 400,
-      also in place of an answer already generated (which is billed). A stream is then either judged
-      after it was sent, or held back whole until it is judged, as the admin chose.
+      also in place of an answer already generated (which is billed). A stream is then, as the admin
+      chose, judged as it comes and cut at the first violation (what was sent before stays sent, and
+      the stream ends with an error event), judged after it was sent, or held back whole until it is
+      judged.
     - A non-streamed answer, or a stream's first event, has to arrive within 280 seconds; a stream that
       then says nothing for 300 seconds is ended.
     - For most models the gateway translates the request to the backend's own format and the answer

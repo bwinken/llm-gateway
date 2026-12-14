@@ -1959,11 +1959,17 @@ function submitExportCsv() {
                 <input type="text" name="model" value="{{ d.model }}" placeholder="served-model-name" class="gw-input w-60 text-sm font-mono py-1.5 px-2">
             </div>
             <label class="flex items-center gap-2 cursor-pointer select-none pb-2 gw-tip gw-tip-wide"
-                   data-tip="Tick when the judge is a vision model: the images of a request (up to 4, newest first) are then sent to it where a scope's Images box is ticked. A text-only model would refuse them.">
+                   data-tip="Tick when the judge is a vision model: the images of a request's newest turn (pasted by the user, or returned by a tool) are then sent to it beside the text, where a scope's Images box is ticked. A text-only model would refuse them, so without this tick no image is sent and images pass unjudged (counted on the verdict as images_unjudged).">
                 <input type="hidden" name="vision" value="off">
-                <input type="checkbox" name="vision" value="on" {{ 'checked' if d.vision else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))">
+                <input type="checkbox" name="vision" value="on" {{ 'checked' if d.vision else '' }} class="w-4 h-4" style="accent-color:rgb(var(--gw-aa))" data-dlp-vision>
                 <span class="text-sm text-t3">The judge reads images (VLM)</span>
             </label>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="The most images of one request shown to the judge: the newest ones. More images make the judge slower and its prompt larger; the ones left out are counted on the verdict (images_unjudged).">Max images</label>
+                <input type="number" name="max_images" step="1" min="{{ dlp_max_images_range[0] }}" max="{{ dlp_max_images_range[1] }}" required value="{{ d.max_images }}"
+                       class="gw-input w-20 text-sm tabular-nums py-1.5 px-2">
+            </div>
         </div>
         <div class="flex flex-wrap items-end gap-4">
             <div>
@@ -2041,7 +2047,7 @@ function submitExportCsv() {
                         {% if scope.startswith('input') %}
                         <div>
                             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="What of the request's newest turn the judge is shown. Tool results are where file contents arrive in an agent's loop, and they make it a judge call per step. Images need a judge that reads them. System prompts and earlier turns are never sent.">Judge</label>
+                                   data-tip="What of the request's newest turn the judge is shown. Tool results are where file contents arrive in an agent's loop, and they make it a judge call per step. Images (the user's, and those a tool returned, such as a screenshot) need a judge that reads them: tick 'The judge reads images (VLM)' above. System prompts and earlier turns are never sent.">Judge</label>
                             <div class="flex items-center gap-3 py-1.5">
                                 {% for part, label in (('user_text', 'user text'), ('tool_results', 'tool results'), ('images', 'images')) %}
                                 <label class="flex items-center gap-1.5 text-xs text-t3">
@@ -2054,11 +2060,18 @@ function submitExportCsv() {
                         {% else %}
                         <div>
                             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
-                                   data-tip="A streamed answer under Block. Judge at its end: the client gets it as it comes and it is judged afterwards; nothing can be taken back, so what would be blocked is recorded as a flag. Hold: the whole answer is kept back until the judge has seen it, then sent at once or refused; the client sees nothing until then.">Streams</label>
+                                   data-tip="A streamed answer under Block. Judge as it comes: the client gets it as it comes, the judge is shown everything so far every N chunks, and the stream is cut at the first verdict that blocks; a tool call's last event and the end of the answer wait for their verdict. What was sent before a cut stays sent. Judge at its end: delivered whole and judged afterwards; nothing can be taken back, so what would be blocked is recorded as a flag. Hold: the whole answer is kept back until the judge has seen it, then sent at once or refused; the client sees nothing until then.">Streams</label>
                             <select name="{{ scope }}:stream" class="gw-input text-sm py-1.5 px-2" data-dlp-stream>
-                                <option value="after" {{ 'selected' if sc.stream == 'after' else '' }}>Judge at the end — never held</option>
+                                <option value="live" {{ 'selected' if sc.stream == 'live' else '' }}>Judge as it comes — cut on a violation</option>
+                                <option value="after" {{ 'selected' if sc.stream == 'after' else '' }}>Judge at the end — never cut</option>
                                 <option value="hold" {{ 'selected' if sc.stream == 'hold' else '' }}>Hold until judged</option>
                             </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1 gw-tip gw-tip-wide"
+                                   data-tip="For 'Judge as it comes': the judge is asked after every this many chunks of the answer (a chunk is one piece of text or of a tool call's arguments, usually a token or a few), each time with the whole answer so far. One call runs at a time: a judge slower than this is asked again as soon as it has answered. Smaller cuts sooner and calls the judge more often.">Every N chunks</label>
+                            <input type="number" name="{{ scope }}:stream_every" step="1" min="{{ dlp_stream_every_range[0] }}" max="{{ dlp_stream_every_range[1] }}" required value="{{ sc.stream_every }}"
+                                   class="gw-input w-20 text-sm tabular-nums py-1.5 px-2" data-dlp-every>
                         </div>
                         {% endif %}
                     </div>
@@ -2149,7 +2162,7 @@ function submitExportCsv() {
         {# Try the judge with the values in the form #}
         <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)">
             <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
-                   data-tip="Sends your text to the judge under the scope chosen, with the values in this form (saved or not, enabled or not), and shows the verdict, what the scope would do, and the judge's reason. Nothing is recorded.">Try a text</label>
+                   data-tip="Sends your text, and an image when the judge is a VLM, to the judge under the scope chosen, with the values in this form (saved or not, enabled or not), and shows the verdict, what the scope would do, and the judge's reason. Nothing is recorded.">Try a text or an image</label>
             <div class="flex flex-wrap items-start gap-3">
                 <select name="test_scope" class="gw-input text-sm py-1.5 px-2">
                     {% for scope in dlp_scopes %}<option value="{{ scope }}">{{ dlp_scope_titles[scope] }}</option>{% endfor %}
@@ -2158,6 +2171,10 @@ function submitExportCsv() {
                           class="gw-input flex-1 text-xs font-mono py-1.5 px-2" style="min-width:16rem"></textarea>
                 <button type="button" id="dlp-test" class="gw-btn gw-btn-ghost text-sm px-4 py-2">Test</button>
             </div>
+            <label class="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-t4">
+                <span>An image beside it (PNG, JPEG, WebP or GIF, up to 5 MB; the judge must read images):</span>
+                <input type="file" name="test_image" accept="image/png,image/jpeg,image/webp,image/gif" class="text-[11px] text-t3">
+            </label>
             <p id="dlp-test-result" class="text-xs font-mono mt-2"></p>
         </div>
     </form>
@@ -3912,11 +3929,14 @@ function submitExportCsv() {
                 var mode = box.querySelector('[data-dlp-mode]').value;
                 var failure = box.querySelector('[data-dlp-failure]');
                 var stream = box.querySelector('[data-dlp-stream]');
+                var every = box.querySelector('[data-dlp-every]');
+                var images = box.querySelector('input[value="images"]');
                 var note = box.querySelector('[data-dlp-note]');
                 var text = '', warn = false;
-                // Only Block can refuse: under the other modes these two decide nothing.
+                // Only Block can refuse: under the other modes these decide nothing.
                 failure.classList.toggle('opacity-50', mode !== 'block');
                 if (stream) stream.classList.toggle('opacity-50', mode !== 'block');
+                if (every) every.classList.toggle('opacity-50', mode !== 'block' || stream.value !== 'live');
                 if (mode === 'off') {
                     text = 'Off: nothing is judged here.';
                 } else if (mode === 'monitor') {
@@ -3932,8 +3952,13 @@ function submitExportCsv() {
                     if (stream) {
                         text += stream.value === 'hold'
                             ? ' Streams are held: the client sees nothing until the whole answer is judged.'
+                            : stream.value === 'live'
+                            ? ' Streams are judged as they come, every ' + (every.value || '?') + ' chunks, and cut at the first verdict that blocks; what was sent before stays sent.'
                             : ' Streams are judged at their end: a streamed answer is never refused, only flagged.';
                     }
+                }
+                if (mode !== 'off' && images && images.checked && !form.querySelector('[data-dlp-vision]').checked) {
+                    text += ' Images are ticked, but the judge is not marked as reading images: they pass unjudged.';
                 }
                 note.textContent = text;
                 note.className = 'text-[11px] mt-1 ' + (warn ? 'text-aa' : 'text-t4');
@@ -3941,7 +3966,7 @@ function submitExportCsv() {
         }
         form.addEventListener('change', function(e) {
             if (e.target.matches('select.gr-rule')) paintRules();
-            if (e.target.closest('[data-dlp-scope]')) paintScopes();
+            if (e.target.closest('[data-dlp-scope]') || e.target.matches('[data-dlp-vision]')) paintScopes();
         });
         form.addEventListener('click', function(e) {
             var remove = e.target.closest('[data-dlp-remove]');
@@ -3962,7 +3987,10 @@ function submitExportCsv() {
             e.preventDefault();
             var save = form.querySelector('button[type="submit"]');
             save.disabled = true;
-            gwPost(form.action, new FormData(form))
+            var values = new FormData(form);
+            // The sample is for Test only: an image is not uploaded to save the settings.
+            ['test_scope', 'test_text', 'test_image'].forEach(function(name) { values.delete(name); });
+            gwPost(form.action, values)
                 .then(function() { saveAdminScroll(); location.reload(); })
                 .catch(function(err) { save.disabled = false; gwToast(err.message, 'error'); });
         });
@@ -3986,6 +4014,7 @@ function submitExportCsv() {
                         + ' → ' + (r.mode === 'off' ? 'this scope is Off; if it were on: ' : '') + does
                         + (r.reason ? ' · ' + r.reason : '')
                         + (r.detail ? ' · ' + r.detail : '')
+                        + (r.images ? ' · ' + r.images + ' image shown to the judge' : '')
                         + (r.latency_ms != null ? ' · ' + r.latency_ms + ' ms' : '');
                 })
                 .catch(function(err) {

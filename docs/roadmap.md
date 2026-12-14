@@ -54,6 +54,8 @@ Owner 的方向（2026-12-14）：guardrail 之後的 DLP 後端直接用一般�
 | GRD-3 | 雲端內容過濾用供應商原生功能；不把 Qwen3Guard 加到雲端路徑 | Qwen3Guard 仍然不上雲端路徑（規則不變）。gateway 現在可以用 DLP 的 `input_cloud` / `output_cloud` 範圍自己判斷雲端流量；供應商原生過濾仍可另外開，兩者不衝突 |
 | GRD-8 | Guardrail 維持 fail-open | Qwen3Guard guardrail 維持 fail-open（不變）。DLP 的每個範圍各自設定 `on_failure`：`open`（預設）或 `closed`（裁判沒有回應時以 503 拒絕）。設成 `closed` 的範圍，裁判模型就成了那段流量的相依服務，沒有 HA 時要算進風險（AUD-3） |
 
+同一天稍後 owner 補充的兩點也已完成：(1) streaming 的輸出每 N 個 chunk 判定一次、每次把之前的內容一起送給裁判（context 一直累加）、有問題立刻截斷（`stream = "live"`，block 模式下的預設）；(2) 輸入支援圖片：使用者貼的圖與 tool result 裡的圖（例如截圖），在裁判是 VLM（`vision`）時和文字一起送給裁判，最多 `max_images` 張（預設 4），沒送給裁判看的張數記在判定上（`images_unjudged`）；卡片的 *Try a text* 也可以附一張圖。
+
 還沒做、或還要決定的：正式環境用哪個模型當裁判（要在公司內：它會讀到被判斷的內容）、各範圍的政策文字與啟用順序；DLP 的每週報告與「同一帳號一再違規」的異常偵測（現在只有 Langfuse 的 score 與 tag）；遮罩（`mask`）沒有做，只有 `flag` / `block`。
 
 ## 執行順序
@@ -500,7 +502,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 DLP 後端直接用一般�
 
 ### GRD-5　輸出內容檢查 — 等待（GPU 與人力） · 進行中（程式已完成，待開啟）
 
-- **更新（2026-12-14）**：DLP 的 `output_cloud` / `output_local` 範圍檢查模型的回覆文字與 tool call（`data_exfiltration`、`dangerous_command` 類別）。`monitor` 在背景判定，Langfuse generation 等判定完成；`block` 對非 streaming 請求以 400 取代回覆；streaming 有兩種：`after`（照常送出、結束後判定，只能標記）或 `hold`（整段扣住、判定後才放行或送出錯誤事件，client 要等模型全部產生完才看到第一個字）。沒有做「中途截斷」。
+- **更新（2026-12-14）**：DLP 的 `output_cloud` / `output_local` 範圍檢查模型的回覆文字與 tool call（`data_exfiltration`、`dangerous_command` 類別）。`monitor` 在背景判定，Langfuse generation 等判定完成；`block` 對非 streaming 請求以 400 取代回覆；streaming 有三種：`live`（預設：邊送邊判定，每 `stream_every` 個 chunk（預設 40）把**到目前為止的全部內容**送給裁判一次，一判定違規就在下一個事件截斷並送出錯誤事件；tool call 的最後一個事件與回覆的結尾會等到涵蓋它的判定）、`after`（照常送出、結束後判定，只能標記）或 `hold`（整段扣住、判定後才放行或送出錯誤事件，client 要等模型全部產生完才看到第一個字）。「中途截斷」已做（owner 的要求，2026-12-14）：截斷前已送出的內容收不回來；截斷時模型還在產生的請求，上游串流會立刻被關閉、不計費（和 client 中途離開的串流一樣），由 DLP 自己在 Langfuse 留一筆紀錄；在結尾（tool call 的最後一個事件、回覆的結尾）才截斷的，模型已經產生完，照常計費。
 - **現況（2026-11-14）**：只檢查 prompt，不檢查模型輸出。
 - **方向**：`monitor` 模式在回應結束後於背景判定完整輸出（和現有的 `PendingVerdict` 機制同一套，Langfuse generation 等判定完成再送出）；`block` 模式只在非 streaming 請求可行；streaming 已送到 client 的內容收不回來，只能中途截斷，要另外設計並先評估對 client（Claude Code 的重試行為）的影響。
 

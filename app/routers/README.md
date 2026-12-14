@@ -307,7 +307,7 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | `POST` | `/admin/guardrail` | Save the `[guardrail]` section |
 | `POST` | `/admin/guardrail/test` | Test the connection to the guard model (not audited: a read-only probe) |
 | `POST` | `/admin/dlp` | Save the `[dlp]` section (the judge, the four scopes, the categories) |
-| `POST` | `/admin/dlp/test` | Have the DLP judge read a sample under one scope, with the form's values (not audited: a read-only probe) |
+| `POST` | `/admin/dlp/test` | Have the DLP judge read a sample text, and an image beside it for a VLM, under one scope, with the form's values (not audited: a read-only probe) |
 | `POST` | `/admin/api/test-model` | Model Config's *Test connection*: `GET base_url/models` and check `real_model` is served (not audited) |
 
 ### Admin REST API (JWT auth, requires admin scope)

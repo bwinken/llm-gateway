@@ -256,7 +256,7 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 |---|---|---|
 | API IP allowlist (monitor or enforce) | **Admin → Security**; off by default | – |
 | Prompt guardrail (Qwen3Guard-Gen) on local traffic | **Admin → Security**; off by default; needs a guard model server | optional `GUARDRAIL_MAX_CONNECTIONS` |
-| DLP: a general LLM or VLM judges what a request sends (to the cloud, and on-prem by its own standard) and what the model answers (text and tool calls), by a policy written in the admin panel; monitor or block, fail open or fail closed, per scope | **Admin → Security → DLP**; off by default; needs a judge model **inside the company** (it reads what it judges) | – |
+| DLP: a general LLM or VLM judges what a request sends (to the cloud, and on-prem by its own standard) and what the model answers (text and tool calls), by a policy written in the admin panel; monitor or block, fail open or fail closed, per scope. Images are judged when the judge is a VLM; a streamed answer is judged as it comes and cut at the first violation | **Admin → Security → DLP**; off by default; needs a judge model **inside the company** (it reads what it judges) | – |
 | Lockout after many different invalid API keys from one address | On by default | optional `AUTH_FAIL_DISTINCT_KEYS`, `AUTH_FAIL_WINDOW_S`, `AUTH_LOCKOUT_S` |
 | Audit log of every admin and dashboard change | Always on | – |
 | Accounts of people who left: listed for the admin (`monitor`) or disabled (`enforce`), from Keycloak's disabled users | Off by default; needs a read-only Keycloak client | `OFFBOARDING_MODE`, `OFFBOARDING_KEYCLOAK_*` |

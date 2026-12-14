@@ -103,7 +103,14 @@ def _other() -> dict[str, str]:
             f"{scope} {judge[scope]['mode']}" for scope in DLP_SCOPES)),
         "dlp-on-failure": " · ".join(f"{scope} {judge[scope]['on_failure']}" for scope in DLP_SCOPES),
         "dlp-streams": " · ".join(
-            f"{scope} {judge[scope]['stream']}" for scope in DLP_SCOPES if scope.startswith("output")),
+            f"{scope} {judge[scope]['stream']}" + (
+                f" every {judge[scope]['stream_every']}" if judge[scope]["stream"] == "live" else "")
+            for scope in DLP_SCOPES if scope.startswith("output")),
+        "dlp-images": (
+            f"judge {'reads' if judge.get('vision') else 'does not read'} images · up to {judge['max_images']} · "
+            + " · ".join(
+                f"{scope} {'on' if 'images' in judge[scope]['parts'] else 'off'}"
+                for scope in DLP_SCOPES if scope.startswith("input"))),
         "client-monthly-mail": "on" if get_client_monthly_mail() else "off",
         "account-sso-disabled": offboarding.settings()["mode"],
         "account-unused-key": (

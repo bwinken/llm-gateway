@@ -142,6 +142,7 @@ vision = false                      # true when the judge reads images (a VLM)
 timeout_s = 10.0
 max_chars = 12000                   # longer content is cut to its head and tail
 max_tokens = 512                    # the judge's own output limit
+max_images = 4                      # images of the newest turn sent to a VLM judge (1-16), the newest kept
 apply_to = "all"                    # "all" | "users" | "apps"
 exempt_users = []
 endpoints = ["chat_completions", "responses", "messages"]
@@ -160,32 +161,41 @@ unavailable_message = "The gateway's data protection check is unavailable; the r
 #               "open" (serve the request unjudged) | "closed" (refuse it, 503)
 #   policy      your own words to the judge for this scope
 #   parts       input scopes: what of the newest turn is judged
-#               ("user_text", "tool_results", "images"; images need vision = true)
+#               ("user_text", "tool_results", "images"). Images, a tool result's
+#               included, are sent only while vision = true: a text-only judge
+#               cannot read them, and they then pass unjudged (counted in Langfuse)
 #   stream      output scopes, a streamed answer under "block":
+#               "live" (judged as it comes, every stream_every chunks, each time
+#               with everything read so far; cut when a verdict blocks; a tool call
+#               and the stream's end wait for their verdict) |
 #               "after" (delivered, judged at its end: only ever flagged) |
 #               "hold" (kept back until judged, then sent at once or refused)
+#   stream_every  "live": content chunks between two judgements (1-2000). One
+#               judge call runs per stream at a time
 [dlp.input_cloud]
 mode = "off"
 on_failure = "open"
-parts = ["user_text", "tool_results"]
+parts = ["user_text", "tool_results", "images"]
 policy = ""
 
 [dlp.input_local]
 mode = "off"
 on_failure = "open"
-parts = ["user_text", "tool_results"]
+parts = ["user_text", "tool_results", "images"]
 policy = ""
 
 [dlp.output_cloud]
 mode = "off"
 on_failure = "open"
-stream = "after"
+stream = "live"
+stream_every = 40
 policy = ""
 
 [dlp.output_local]
 mode = "off"
 on_failure = "open"
-stream = "after"
+stream = "live"
+stream_every = 40
 policy = ""
 
 # What the judge files a violation under, and each scope's rule for it:

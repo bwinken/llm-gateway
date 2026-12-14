@@ -1465,10 +1465,12 @@ DLP_MODES: tuple[str, ...] = ("off", "monitor", "block")
 # error, a reply that does not parse): "open" serves the request unjudged,
 # "closed" refuses it. Monitor never refuses, so it has no failure handling.
 DLP_ON_FAILURE: tuple[str, ...] = ("open", "closed")
-# A streamed answer under "block": "after" delivers it as it comes and judges
-# it once it ended (what would be blocked is recorded as a flag), "hold" keeps
-# the whole answer back until the judge has seen it.
-DLP_STREAM_MODES: tuple[str, ...] = ("after", "hold")
+# A streamed answer under "block": "live" judges it as it comes, every
+# ``stream_every`` chunks, each time with everything read so far, and cuts the
+# stream when a verdict blocks; "after" delivers it and judges it once it
+# ended (what would be blocked is recorded as a flag); "hold" keeps the whole
+# answer back until the judge has seen it.
+DLP_STREAM_MODES: tuple[str, ...] = ("live", "after", "hold")
 # The parts of a request's newest turn the input scopes send to the judge.
 DLP_INPUT_PARTS: tuple[str, ...] = ("user_text", "tool_results", "images")
 DLP_CATEGORY_RULES: tuple[str, ...] = ("block", "flag", "ignore")
@@ -1480,6 +1482,14 @@ DLP_DEFAULT_MAX_CHARS = 12000
 DLP_MAX_CHARS_RANGE: tuple[int, int] = (500, 200_000)
 DLP_DEFAULT_MAX_TOKENS = 512
 DLP_MAX_TOKENS_RANGE: tuple[int, int] = (64, 8192)
+# Images of a request's newest turn sent to a VLM judge, the newest kept.
+DLP_DEFAULT_MAX_IMAGES = 4
+DLP_MAX_IMAGES_RANGE: tuple[int, int] = (1, 16)
+# "live" streams: content chunks (text or tool-argument deltas) between two
+# judgements. At most one judge call runs per stream at a time, so a judge
+# slower than this many chunks is asked again as soon as it has answered.
+DLP_DEFAULT_STREAM_EVERY = 40
+DLP_STREAM_EVERY_RANGE: tuple[int, int] = (1, 2000)
 DLP_TEXT_MAX = 8000                 # instructions, and each scope's policy
 DLP_BLOCK_MESSAGE_MAX = 500
 DLP_MAX_CATEGORIES = 24
@@ -1506,7 +1516,7 @@ DLP_DEFAULT_INSTRUCTIONS = (
 )
 _DLP_DEFAULT_MODE = "off"
 _DLP_DEFAULT_ON_FAILURE = "open"
-_DLP_DEFAULT_STREAM = "after"
+_DLP_DEFAULT_STREAM = "live"
 # Used when [dlp.categories] is absent. Each: what the judge looks for, and the
 # rule per scope (a scope not named is "ignore": the category is not judged there).
 DLP_DEFAULT_CATEGORIES: dict[str, dict[str, str]] = {
@@ -1585,9 +1595,12 @@ def _dlp_scope(scope: str, val: Any) -> dict[str, Any]:
         if "parts" in raw:
             out["parts"] = [p for p in _str_list(raw.get("parts")) if p in DLP_INPUT_PARTS]
         else:
-            out["parts"] = ["user_text", "tool_results"]
+            out["parts"] = list(DLP_INPUT_PARTS)
     else:
         out["stream"] = _dlp_choice(raw.get("stream"), DLP_STREAM_MODES, _DLP_DEFAULT_STREAM)
+        out["stream_every"] = _dlp_number(
+            raw.get("stream_every", DLP_DEFAULT_STREAM_EVERY), DLP_DEFAULT_STREAM_EVERY, DLP_STREAM_EVERY_RANGE, int,
+        )
     return out
 
 
@@ -1629,6 +1642,7 @@ def normalize_dlp(raw: dict[str, Any]) -> dict[str, Any]:
         "timeout_s": _dlp_number(raw.get("timeout_s", DLP_DEFAULT_TIMEOUT_S), DLP_DEFAULT_TIMEOUT_S, DLP_TIMEOUT_RANGE_S),
         "max_chars": _dlp_number(raw.get("max_chars", DLP_DEFAULT_MAX_CHARS), DLP_DEFAULT_MAX_CHARS, DLP_MAX_CHARS_RANGE, int),
         "max_tokens": _dlp_number(raw.get("max_tokens", DLP_DEFAULT_MAX_TOKENS), DLP_DEFAULT_MAX_TOKENS, DLP_MAX_TOKENS_RANGE, int),
+        "max_images": _dlp_number(raw.get("max_images", DLP_DEFAULT_MAX_IMAGES), DLP_DEFAULT_MAX_IMAGES, DLP_MAX_IMAGES_RANGE, int),
         "request_extra": dict(extra) if isinstance(extra, dict) else {},
         "instructions": str(raw.get("instructions") or "").strip()[:DLP_TEXT_MAX] or DLP_DEFAULT_INSTRUCTIONS,
         "instructions_default": not str(raw.get("instructions") or "").strip(),
@@ -1678,6 +1692,7 @@ def set_dlp_settings(values: dict[str, Any]) -> None:
         "timeout_s": float(values["timeout_s"]),
         "max_chars": int(values["max_chars"]),
         "max_tokens": int(values["max_tokens"]),
+        "max_images": int(values.get("max_images", DLP_DEFAULT_MAX_IMAGES)),
         "request_extra": dict(values.get("request_extra") or {}),
         "instructions": str(values.get("instructions") or "")[:DLP_TEXT_MAX],
         "block_message": str(values.get("block_message") or "")[:DLP_BLOCK_MESSAGE_MAX],
@@ -1697,6 +1712,10 @@ def set_dlp_settings(values: dict[str, Any]) -> None:
             entry["parts"] = [p for p in (info.get("parts") or []) if p in DLP_INPUT_PARTS]
         else:
             entry["stream"] = _dlp_choice(info.get("stream"), DLP_STREAM_MODES, _DLP_DEFAULT_STREAM)
+            entry["stream_every"] = _dlp_number(
+                info.get("stream_every", DLP_DEFAULT_STREAM_EVERY), DLP_DEFAULT_STREAM_EVERY,
+                DLP_STREAM_EVERY_RANGE, int,
+            )
         section[scope] = entry
     section["categories"] = categories
     raw = _load_toml()

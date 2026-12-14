@@ -102,8 +102,8 @@ gw:q.security.dlp a owl:NamedIndividual , gw:Concern ;
         "什麼可以送到雲端模型？回覆或 tool call 可以做什麼？DLP 裁判模型沒有回應時會怎樣？"@zh-TW ;
     gw:involves gw:DlpVerdict ;
     gw:answeredAt "POST /admin/dlp" , "POST /admin/dlp/test" ;
-    gw:caution "Four scopes (input or output, cloud or on-prem), each with its own policy, mode and fail-open or fail-closed. It ships off, and only a scope set to block refuses. Only the newest turn is judged; a stream judged at its end was already delivered."@en ,
-        "四個範圍（輸入或輸出、雲端或地端），各有自己的政策、模式與 fail-open / fail-closed。預設關閉，只有設為 block 的範圍會拒絕。只判斷最新一輪；在結尾才判斷的串流已經送出。"@zh-TW .
+    gw:caution "Four scopes (input or output, cloud or on-prem), each with its own policy, mode and fail-open or fail-closed. It ships off, and only a scope set to block refuses. Only the newest turn is judged, its images only by a judge that reads images. A streamed answer is judged as it comes and cut at the first violation; what was sent before the cut stays sent."@en ,
+        "四個範圍（輸入或輸出、雲端或地端），各有自己的政策、模式與 fail-open / fail-closed。預設關閉，只有設為 block 的範圍會拒絕。只判斷最新一輪，其中的圖片只有看得懂圖片的裁判才會判斷。串流的回覆邊送邊判斷，一有違規就截斷；截斷前已送出的內容收不回來。"@zh-TW .
 
 gw:q.security.acts-for a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;

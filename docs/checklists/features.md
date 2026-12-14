@@ -45,9 +45,9 @@
 | 判定紀錄與每週報告 | ✅ | Langfuse 分數；guardrail 週報（類別、每日數量、要注意的帳號） | |
 | Admin 測試連線 | ✅ | *Guardrail* 卡片 | |
 | 雲端流量的內容過濾 | 🟡 | 刻意不用 Qwen3Guard 篩雲端。DLP 的 `input_cloud` / `output_cloud` 範圍由一般的 LLM / VLM 依 admin 的政策判斷（程式已完成，預設關閉） | 開啟 DLP；GRD-3（供應商原生過濾並記錄結果） |
-| 圖片、檔案內容的篩檢 | 🟡 | Guardrail 只看文字。DLP 的裁判是 VLM 時可以看最新一輪的圖片（最多 4 張）與 tool result；檔案附件不看 | 開啟 DLP |
+| 圖片、檔案內容的篩檢 | 🟡 | Guardrail 只看文字。DLP 的裁判是 VLM 時會看最新一輪的圖片（使用者貼的與 tool result 裡的，最多 `max_images` 張，預設 4；沒給裁判看的張數記在判定上）與 tool result；檔案附件（PDF 等）不看 | 開啟 DLP |
 | 歷史訊息、system prompt 的篩檢 | ➖ | 刻意只看最新一輪（舊的當時已經看過） | |
-| 輸出內容檢查 | 🟡 | DLP 的 `output_cloud` / `output_local` 範圍：回覆文字與 tool call（資料外傳、危險指令）；streaming 可選結束後判定或整段扣住（程式已完成，預設關閉） | 開啟 DLP（GRD-5） |
+| 輸出內容檢查 | 🟡 | DLP 的 `output_cloud` / `output_local` 範圍：回覆文字與 tool call（資料外傳、危險指令）；streaming 預設邊送邊判定（每 N 個 chunk 把累積的內容送給裁判，違規就截斷），也可選結束後判定或整段扣住（程式已完成，預設關閉） | 開啟 DLP（GRD-5） |
 | 公司自訂政策（關鍵字、主題） | 🟡 | Qwen3Guard 的政策是固定的。DLP 的政策文字與類別由 admin 在卡片上寫（各範圍一份）；沒有關鍵字 / regex 清單 | 開啟 DLP；GRD-6 |
 | 誤判申訴 | ⬜ | | GRD-7、CMP-11 |
 | Guard 模型不可用時的處置 | ✅ | fail-open（已決定維持，風險接受） | AUD-3 |

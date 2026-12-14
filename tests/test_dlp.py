@@ -1,7 +1,8 @@
 """DLP (app/services/dlp.py): a general LLM / VLM judges what is sent to a
 model and what it answers. The four scopes and their policy, what the judge
 is shown and asked, failure handling (open / closed), streamed answers
-(judged at the end, or held), peak overflow, the Langfuse fields, the admin
+(judged as they come and cut, judged at the end, or held), images, peak
+overflow, the Langfuse fields, the admin
 card and its routes."""
 
 from __future__ import annotations
@@ -132,8 +133,9 @@ class TestSettings:
         assert s["enabled"] is False and s["active"] is False
         for scope in ("input_cloud", "input_local", "output_cloud", "output_local"):
             assert s[scope]["mode"] == "off" and s[scope]["on_failure"] == "open"
-        assert s["output_cloud"]["stream"] == "after"
-        assert s["input_cloud"]["parts"] == ["user_text", "tool_results"]
+        assert (s["output_cloud"]["stream"], s["output_cloud"]["stream_every"]) == ("live", 40)
+        assert s["input_cloud"]["parts"] == ["user_text", "tool_results", "images"] and s["max_images"] == 4
+        assert "stream" not in s["input_cloud"] and "parts" not in s["output_cloud"]
 
     def test_active_needs_a_base_url_and_a_model(self):
         assert dlp_settings(enabled=True)["active"] is False
@@ -386,11 +388,30 @@ class TestInput:
         content = extract_input(body, "responses", _ALL, vision=True)
         assert content.text == "[tool result]\n42 rows\n\n[user]\nand now?" and content.images == ["http://x/a.png"]
 
-    def test_at_most_four_images_the_newest(self):
+    def test_at_most_max_images_the_newest_and_the_rest_are_counted(self):
         from app.services.dlp import extract_input
         parts = [{"type": "image_url", "image_url": {"url": f"u{i}"}} for i in range(6)]
-        content = extract_input({"messages": [{"role": "user", "content": parts}]}, "chat_completions", _ALL, True)
-        assert content.images == ["u2", "u3", "u4", "u5"]
+        body = {"messages": [{"role": "user", "content": parts}]}
+        content = extract_input(body, "chat_completions", _ALL, True)
+        assert content.images == ["u2", "u3", "u4", "u5"] and content.images_unjudged == 2
+        more = extract_input(body, "chat_completions", _ALL, True, max_images=6)
+        assert len(more.images) == 6 and more.images_unjudged == 0
+        # No VLM, or a scope that does not read images: none is shown, all are counted.
+        assert extract_input(body, "chat_completions", _ALL, False).images_unjudged == 6
+        assert extract_input(body, "chat_completions", ("user_text",), True).images_unjudged == 6
+
+    def test_an_image_a_tool_returned_is_an_image_of_the_turn(self):
+        from app.services.dlp import extract_input
+        shot = {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
+        chat = {"messages": [
+            {"role": "user", "content": "take a screenshot"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "done"}, shot]},
+        ]}
+        content = extract_input(chat, "chat_completions", _ALL, True)
+        assert content.text == "[tool result]\ndone" and content.images == ["data:image/png;base64,QUJD"]
+        an_image_only = extract_input({"messages": [{"role": "user", "content": [shot]}]}, "chat_completions", _ALL, True)
+        assert not an_image_only.empty() and an_image_only.text == ""
 
     @pytest.mark.parametrize("body", [None, [], {}, {"messages": "x"}, {"messages": [None, 3]}, {"input": 5}])
     def test_a_body_it_cannot_read_gives_nothing(self, body):
@@ -475,6 +496,55 @@ class TestOutput:
 # ---------------------------------------------------------------------------
 # The judge call
 # ---------------------------------------------------------------------------
+
+class TestStreamGates:
+    """What a stream judged as it comes counts, and where it waits."""
+
+    def test_a_chat_stream(self):
+        from app.services.dlp import StreamOutput
+        reader = StreamOutput("chat_completions")
+        reader.feed(_SSE[0] + "\n\n")
+        assert (reader.marks, reader.chars, reader.gate, reader.ended) == (1, 7, False, False)
+        reader.feed(_SSE[1] + "\n\n" + _SSE[2] + "\n\n")
+        assert (reader.marks, reader.chars, reader.gate, reader.ended) == (2, 15, True, True)
+
+    def test_an_anthropic_tool_call_waits_at_its_last_event(self):
+        from app.services.dlp import StreamOutput
+        reader = StreamOutput("messages")
+        for event in _ANTHROPIC_TOOL[:4]:
+            reader.feed(event)
+        assert reader.marks == 3 and not reader.gate            # its name, then two pieces of its input
+        reader.feed(_ANTHROPIC_TOOL[4])                          # content_block_stop
+        assert reader.gate and not reader.ended
+        reader.gate = False
+        reader.feed('event: content_block_stop\ndata: {"type":"content_block_stop","index":7}\n\n')
+        assert not reader.gate                                   # a text block's end is no gate
+        reader.feed(_ANTHROPIC_TOOL[5])
+        assert reader.gate and reader.ended
+
+    def test_a_responses_tool_call_and_the_end(self):
+        from app.services.dlp import StreamOutput
+        reader = StreamOutput("responses")
+        reader.feed('data: {"type":"response.output_text.delta","delta":"hi"}\n\n')
+        reader.feed('data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"Bash","arguments":""}}\n\n')
+        reader.feed('data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{}"}\n\n')
+        assert reader.marks == 3 and not reader.gate
+        reader.feed('data: {"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}\n\n')
+        assert reader.gate and not reader.ended
+        reader.feed('data: {"type":"response.completed","response":{}}\n\n')
+        assert reader.ended
+
+    def test_events_are_cut_whole_whatever_the_chunking(self):
+        from app.services.dlp import _Events
+        stream = b"data: one\n\nevent: x\r\ndata: two\r\n\r\n: ping\n\ndata: tail"
+        for size in (1, 3, 7, len(stream)):
+            events, out = _Events(), []
+            for i in range(0, len(stream), size):
+                out += events.feed(stream[i:i + size])
+            assert out == [b"data: one\n\n", b"event: x\r\ndata: two\r\n\r\n", b": ping\n\n"], size
+            assert events.rest() == b"data: tail" and events.rest() == b""
+        assert _Events().feed("data: text\n\n") == [b"data: text\n\n"]
+
 
 class TestEvaluate:
 
@@ -655,6 +725,36 @@ class TestInputScopes:
             assert client.post("/v1/chat/completions", headers=auth_header(), json=body).status_code == 200  # flag on-prem
         shown = _asked(judge)["messages"][1]["content"]
         assert "[tool result]\nAWS_SECRET=abc" in shown and "run it" not in shown
+
+    def test_an_image_is_shown_to_a_judge_that_reads_images(self, client):
+        judge, seen = _judge(_verdict(True)), _Seen()
+        picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
+        body = {"model": "test-llm", "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "what does this slide say?"}, picture]}]}
+        with _on(_settings(vision=True, input_local={"mode": "block"}), judge), _downstream(client) as model, \
+             patch("app.services.dlp.set_dlp_result", seen):
+            resp = client.post("/v1/chat/completions", headers=auth_header(), json=body)
+        assert resp.status_code == 400 and model.urls == []
+        shown = _asked(judge)["messages"][1]["content"]
+        assert shown[-1] == picture and "what does this slide say?" in shown[0]["text"]
+        assert seen.settled("input")["images"] == 1 and "images_unjudged" not in seen.settled("input")
+
+    def test_images_a_text_only_judge_is_not_shown_are_on_the_verdict(self, client):
+        picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
+        judge, seen = _judge(_CLEAN), _Seen()
+        with _on(_settings(input_local={"mode": "block"}), judge), _downstream(client), \
+             patch("app.services.dlp.set_dlp_result", seen):
+            both = client.post("/v1/chat/completions", headers=auth_header(), json={
+                "model": "test-llm", "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}, picture]}]})
+            with_text = seen.settled("input")
+            alone = client.post("/v1/chat/completions", headers=auth_header(), json={
+                "model": "test-llm", "messages": [{"role": "user", "content": [picture]}]})
+            image_only = seen.settled("input")
+        assert both.status_code == 200 and alone.status_code == 200
+        assert judge.post.call_count == 1 and isinstance(_asked(judge)["messages"][1]["content"], str)
+        assert with_text["status"] == "clean" and with_text["images_unjudged"] == 1
+        assert image_only["status"] == "skipped" and image_only["images_unjudged"] == 1
+        assert image_only["detail"] == "only images, and the judge is not shown them"
 
     def test_long_content_is_cut_to_head_and_tail(self, client):
         judge = _judge(_CLEAN)
@@ -911,6 +1011,247 @@ class TestStreams:
         assert pending.done() and pending.resolve()["status"] == "skipped"
 
 
+def _delta(text: str) -> str:
+    return "data: " + json.dumps({"id": "c", "object": "chat.completion.chunk", "choices": [
+        {"index": 0, "delta": {"content": text}, "finish_reason": None}]}) + "\n\n"
+
+
+_WORDS = ["one ", "two ", "three ", "four ", "five "]
+_END = [_SSE[2] + "\n\n", "data: [DONE]\n\n"]
+_FINISH = '"finish_reason":"stop"'
+_EXFIL = _verdict(True, ["data_exfiltration"], "it uploads the file to another site")
+
+_ANTHROPIC_TOOL = [
+    'event: message_start\ndata: {"type":"message_start","message":{"id":"m","role":"assistant","content":[]}}\n\n',
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"Bash","input":{}}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"command\\": "}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\"rm -rf ~\\"}"}}\n\n',
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}\n\n',
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+]
+
+
+class _Model:
+    """The model's stream under ``_relay_live``. After each event the loop
+    turns a few times, so a judge call that was just started has answered
+    before the next event; ``stalls_after`` events it writes no more."""
+
+    def __init__(self, events, stalls_after=None, breaks_after=None):
+        self.events, self.stalls_after, self.breaks_after = list(events), stalls_after, breaks_after
+        self.read, self.finished, self.closed = 0, False, False
+
+    async def stream(self):
+        try:
+            for event in self.events:
+                if self.read == self.stalls_after:
+                    await asyncio.sleep(3600)
+                if self.read == self.breaks_after:
+                    raise RuntimeError("upstream died")
+                self.read += 1
+                yield event
+                for _ in range(20):
+                    await asyncio.sleep(0)
+            self.finished = True
+        finally:
+            self.closed = not self.finished
+
+
+def _live(model, judge, user, every=2, kind="chat_completions", **scope):
+    """Run ``model`` through a stream judged as it comes: what the client
+    got, and the verdict the request is left with."""
+    from app.services.dlp import Pending, _Call, _relay_live
+    s = _settings(output_local={"mode": "block", "stream": "live", "stream_every": every, **scope})
+    pending = Pending(s, "output_local")
+    call = _Call(s, user, kind, "/v1/chat/completions", "vllm", "test-llm")
+
+    async def run():
+        return [event async for event in _relay_live(call, "output_local", model.stream(), pending)]
+
+    with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+        out = asyncio.run(run())
+    assert pending.done()
+    return b"".join(out).decode(), pending.resolve()
+
+
+def _judged(judge) -> list[str]:
+    """The answer as each judge call was shown it."""
+    return [call.kwargs["json"]["messages"][1]["content"].split("<<<CONTENT\n", 1)[1].split("\nCONTENT>>>", 1)[0]
+            for call in judge.post.call_args_list]
+
+
+class TestLiveStreams:
+    """``stream = "live"``: judged every N chunks with everything so far, cut
+    at the first verdict that blocks."""
+
+    def test_it_is_judged_every_n_chunks_with_everything_so_far(self, test_user):
+        judge = _judge(_CLEAN)
+        model = _Model([_delta(w) for w in _WORDS] + _END)
+        text, verdict = _live(model, judge, test_user, every=2)
+        assert text == "".join(model.events)                               # a clean stream is not touched
+        assert _judged(judge) == [
+            "[assistant]\none two", "[assistant]\none two three four", "[assistant]\none two three four five"]
+        assert (verdict["status"], verdict["action"], verdict["checks"], verdict["tokens"]) == ("clean", "pass", 3, 960)
+        assert model.finished
+
+    def test_a_violation_cuts_it_there(self, test_user):
+        judge = _judge(side_effect=[_CLEAN, _EXFIL])
+        model = _Model([_delta(w) for w in _WORDS] + _END)
+        text, verdict = _live(model, judge, test_user, every=2)
+        sent, _, refusal = text.partition('data: {"error"')
+        assert sent == "".join(_delta(w) for w in _WORDS[:4])              # "five " was read and never sent
+        assert json.loads('{"error"' + refusal.split("\n\n")[0])["error"]["code"] == "content_policy_violation"
+        assert text.endswith("data: [DONE]\n\n") and _FINISH not in text
+        assert verdict["action"] == "block" and verdict["categories"] == ["data_exfiltration"] and verdict["checks"] == 2
+        assert verdict["detail"] == "the stream was cut after 19 characters of the answer"
+        assert model.closed and model.read == 5                            # still writing: closed at once, not read on
+
+    def test_one_call_at_a_time_and_a_slow_judge_is_asked_about_all_that_came_meanwhile(self, test_user):
+        running = most = 0
+
+        async def slow(*a, **k):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            for _ in range(70):
+                await asyncio.sleep(0)
+            running -= 1
+            return _CLEAN
+
+        judge = _judge(side_effect=slow)
+        words = [f"w{i} " for i in range(12)]
+        text, verdict = _live(_Model([_delta(w) for w in words] + _END), judge, test_user, every=1)
+        asked = _judged(judge)
+        assert most == 1 and 2 <= len(asked) < len(words)
+        assert all(later.startswith(earlier) and len(later) > len(earlier) for earlier, later in zip(asked, asked[1:]))
+        assert asked[-1] == "[assistant]\n" + "".join(words).strip() and verdict["checks"] == len(asked)
+        assert "".join(words[-1:]) in text and _FINISH in text
+
+    def test_the_end_waits_for_a_verdict_on_all_of_it(self, test_user):
+        # Fewer chunks than N: nothing is asked until the answer ends, and it does not end unjudged.
+        model = _Model([_delta(w) for w in _WORDS] + _END)
+        judge = _judge(_EXFIL)
+        text, verdict = _live(model, judge, test_user, every=40)
+        assert _judged(judge) == ["[assistant]\none two three four five"]
+        assert _FINISH not in text and '"code": "content_policy_violation"' in text
+        assert verdict["action"] == "block" and verdict["checks"] == 1
+        assert model.finished and not model.closed                         # it had ended: read out, so billed
+
+    def test_a_tool_call_is_never_complete_on_the_client_unjudged(self, test_user):
+        model = _Model(_ANTHROPIC_TOOL, stalls_after=5)
+        judge = _judge(_DANGER)
+        with patch("app.services.dlp._CUT_GRACE_S", 0.05):
+            text, verdict = _live(model, judge, test_user, every=40, kind="messages")
+        assert _judged(judge) == ['[tool call: Bash]\n{"command": "rm -rf ~"}']
+        assert "content_block_stop" not in text and "message_stop" not in text
+        assert text.endswith('event: error\ndata: {"type": "error", "error": {"type": "invalid_request_error", '
+                             '"message": "' + _settings()["block_message"] + ' (dangerous_command)"}}\n\n')
+        assert verdict["action"] == "block" and model.closed
+
+    def test_a_clean_tool_call_goes_through(self, test_user):
+        model = _Model(_ANTHROPIC_TOOL)
+        text, verdict = _live(model, _judge(_CLEAN), test_user, every=40, kind="messages")
+        assert text == "".join(_ANTHROPIC_TOOL) and verdict["checks"] == 1 and verdict["action"] == "pass"
+
+    def test_a_cut_answer_that_was_ending_is_read_out(self, test_user):
+        # Cut at the tool call's last event, and the model's own end follows at once: the pump gets to bill it.
+        # (In the test above the model wrote no more in time, and its stream was closed.)
+        model = _Model(_ANTHROPIC_TOOL)
+        text, verdict = _live(model, _judge(_DANGER), test_user, every=40, kind="messages")
+        assert "content_block_stop" not in text and verdict["action"] == "block"
+        assert model.finished and not model.closed and model.read == len(_ANTHROPIC_TOOL)
+
+    def test_a_cut_answer_still_being_written_gets_a_generation_of_its_own(self, test_user):
+        recs = []
+        model = _Model([_delta(w) for w in _WORDS] + _END)
+        with patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.dlp.record_generation", recs.append):
+            _live(model, _judge(_EXFIL), test_user, every=2)
+        assert model.closed and len(recs) == 1
+        assert recs[0].blocked and recs[0].error == "dlp cut the stream: violation (data_exfiltration)"
+        assert recs[0].dlp["output"]["action"] == "block" and recs[0].usage["total"] == 0
+        # Cut at its end and read out, the pump records it: no second generation.
+        recs.clear()
+        ended = _Model([_delta(w) for w in _WORDS] + _END)
+        with patch("app.services.dlp.get_langfuse", return_value=MagicMock()), \
+             patch("app.services.dlp.record_generation", recs.append):
+            _live(ended, _judge(_EXFIL), test_user, every=40)
+        assert ended.finished and recs == []
+
+    def test_no_verdict_follows_the_scopes_failure_handling(self, test_user):
+        dead = _judge(side_effect=httpx.ConnectError("refused"))
+        events = [_delta(w) for w in _WORDS] + _END
+        text, verdict = _live(_Model(events), dead, test_user, every=2)
+        assert text == "".join(events) and verdict["status"] == "error" and verdict["action"] == "pass"
+        text, verdict = _live(_Model(events), dead, test_user, every=2, on_failure="closed")
+        assert text.startswith(_delta("one ") + _delta("two ") + 'data: {"error"') and '"code": "dlp_unavailable"' in text
+        assert _delta("three ") not in text and verdict["action"] == "block" and verdict["status"] == "error"
+
+    def test_a_stream_with_nothing_to_judge(self, test_user):
+        judge = _judge(_EXFIL)
+        text, verdict = _live(_Model([": ping\n\n"] + _END), judge, test_user)
+        assert text == ": ping\n\n" + "".join(_END) and judge.post.call_count == 0
+        assert verdict["status"] == "skipped" and verdict["detail"] == "no text or tool call in the answer"
+
+    def test_a_stream_that_breaks_still_settles_its_verdict(self, test_user):
+        model = _Model([_delta(w) for w in _WORDS] + _END, breaks_after=3)
+        with pytest.raises(RuntimeError):
+            _live(model, _judge(_CLEAN), test_user, every=40)
+
+    def test_a_stream_that_stops_without_an_end_is_judged_once_more(self, test_user):
+        from app.services.dlp import Pending, _Call, _relay_live
+        s = _settings(output_local={"mode": "block", "stream": "live", "stream_every": 40})
+        pending, judge = Pending(s, "output_local"), _judge(_EXFIL)
+        call = _Call(s, test_user, "chat_completions", "/v1/chat/completions", "vllm", "test-llm")
+
+        async def run():
+            out = [e async for e in _relay_live(call, "output_local", _Model([_delta("one "), "data: {"]).stream(), pending)]
+            while not pending.done():
+                await asyncio.sleep(0)
+            return out
+
+        with patch("app.services.dlp.get_guardrail_client", return_value=judge):
+            out = asyncio.run(run())
+        assert b"".join(out) == (_delta("one ") + "data: {").encode()
+        verdict = pending.resolve()
+        assert verdict["action"] == "flag" and verdict["detail"] == "the stream ended before the verdict"
+
+    def test_through_the_gateway_a_cut_stream(self, client, db_session):
+        from app.models.schema import UsageLog
+        from sqlmodel import select
+        seen = _Seen()
+        lines = [_delta(w).strip() for w in _WORDS] + _SSE[2:]
+        with _on(_settings(output_local={"mode": "block"}), _judge(_EXFIL)), \
+             patch("app.services.dlp.set_dlp_result", seen), _stream(client, lines):
+            resp = _chat(client, stream=True)
+        assert resp.status_code == 200 and '"content": "one "' in resp.text and _FINISH not in resp.text
+        events = [line[6:] for line in resp.text.splitlines() if line.startswith("data: ")]
+        assert json.loads(events[-2])["error"]["code"] == "content_policy_violation" and events[-1] == "[DONE]"
+        verdict = seen.settled("output")
+        assert verdict["action"] == "block" and "the stream was cut after" in verdict["detail"]
+        # Shorter than stream_every: cut at its end, so the answer was read out and is billed.
+        assert len(db_session.exec(select(UsageLog)).all()) == 1
+
+    def test_through_the_gateway_a_clean_stream_is_the_same_bytes(self, client):
+        lines = [_delta(w).strip() for w in _WORDS] + _SSE[2:]
+        judge = _judge(_CLEAN)
+        with _on(_settings(output_local={"mode": "block", "stream_every": 2}), judge), _stream(client, lines):
+            live = _chat(client, stream=True).text
+        with _stream(client, lines):
+            plain = _chat(client, stream=True).text
+        assert live == plain and judge.post.call_count >= 1
+        assert _judged(judge)[-1] == "[assistant]\none two three four five"
+
+    def test_live_is_what_block_does_unless_told_otherwise_and_monitor_never_cuts(self, client):
+        assert _settings(output_local={"mode": "block"})["output_local"]["stream"] == "live"
+        seen = _Seen()
+        with _on(_settings(output_local={"mode": "monitor", "stream_every": 1}), _judge(_EXFIL)), \
+             patch("app.services.dlp.set_dlp_result", seen), _stream(client):
+            resp = _chat(client, stream=True)
+            verdict = seen.settled("output")
+        assert "it there" in resp.text and "data: [DONE]" in resp.text and verdict["action"] == "flag"
+
+
 # ---------------------------------------------------------------------------
 # Every way to a model goes through it
 # ---------------------------------------------------------------------------
@@ -1057,6 +1398,9 @@ class TestLangfuse:
         assert meta["dlp_input_scope"] == "input_cloud" and meta["dlp_output_on_failure"] == "closed"
         assert meta["dlp_output_reason"] == "it deletes things" and meta["dlp_model"] == "judge-llm"
         assert "dlp_input_detail" not in meta and "dlp_input_reason" not in meta
+        assert "dlp_output_checks" not in meta and "dlp_input_images" not in meta
+        more = dlp_metadata({"input": dict(self._IN, images=2, images_unjudged=3), "output": dict(self._OUT, checks=5)})
+        assert (more["dlp_input_images"], more["dlp_input_images_unjudged"], more["dlp_output_checks"]) == (2, 3, 5)
         assert build_dlp_scores(None) == [] and dlp_metadata(None) == {}
 
     def test_a_verdict_not_in_yet_reads_pending(self):
@@ -1135,7 +1479,7 @@ class TestLangfuse:
 def _form(**over) -> dict:
     form = {
         "enabled": ["off", "on"], "base_url": "http://judge:8000/v1/", "api_key": "", "model": "judge-llm",
-        "vision": ["off"], "timeout_s": "8", "max_chars": "6000", "max_tokens": "1024",
+        "vision": ["off"], "max_images": "6", "timeout_s": "8", "max_chars": "6000", "max_tokens": "1024",
         "request_extra": '{"chat_template_kwargs": {"enable_thinking": false}}',
         "instructions": "", "block_message": "Blocked.", "unavailable_message": "",
         "apply_to": "users", "endpoints": ["chat_completions", "messages"], "exempt_users": "app_a, bob\napp_a",
@@ -1143,7 +1487,9 @@ def _form(**over) -> dict:
         "input_cloud:parts": ["user_text", "tool_results", "images"],
         "input_local:mode": "off", "input_local:on_failure": "open", "input_local:policy": "",
         "output_cloud:mode": "monitor", "output_cloud:on_failure": "open", "output_cloud:policy": "", "output_cloud:stream": "after",
+        "output_cloud:stream_every": "40",
         "output_local:mode": "block", "output_local:on_failure": "open", "output_local:policy": "No rm -rf.", "output_local:stream": "hold",
+        "output_local:stream_every": "25",
         "cat_name": ["credentials", "", "project_falcon"],
         "cat_description": ["Keys and passwords.", "an empty row", "Anything naming project Falcon."],
         "cat_rule:input_cloud": ["block", "block", "block"], "cat_rule:input_local": ["flag", "block", "ignore"],
@@ -1169,7 +1515,8 @@ class TestAdmin:
         assert body.index('id="guardrail"') < at
         for needle in ('name="input_cloud:mode"', 'name="output_local:stream"', 'name="input_local:on_failure"',
                        'value="dangerous_command"', "/admin/guide#dlp", "Fail closed — refuse (503)",
-                       "Hold until judged", 'id="dlp-category-template"'):
+                       "Hold until judged", 'id="dlp-category-template"', "Judge as it comes",
+                       'name="output_cloud:stream_every"', 'name="max_images"', 'type="file" name="test_image"'):
             assert needle in body, needle
 
     def test_the_card_never_shows_the_judges_key(self, client, admin_user):
@@ -1184,14 +1531,15 @@ class TestAdmin:
         v = save.call_args.args[0]
         assert v["enabled"] is True and v["vision"] is False and v["api_key"] == "old-key"   # blank keeps the stored key
         assert v["base_url"] == "http://judge:8000/v1" and v["model"] == "judge-llm"
-        assert (v["timeout_s"], v["max_chars"], v["max_tokens"]) == (8.0, 6000, 1024)
+        assert (v["timeout_s"], v["max_chars"], v["max_tokens"], v["max_images"]) == (8.0, 6000, 1024, 6)
         assert v["request_extra"] == {"chat_template_kwargs": {"enable_thinking": False}}
         assert v["apply_to"] == "users" and v["exempt_users"] == ["app_a", "bob"]
         assert v["endpoints"] == ["chat_completions", "messages"]
         assert v["input_cloud"] == {"mode": "block", "on_failure": "closed", "policy": "No contracts.\nNo designs.",
                                     "parts": ["user_text", "tool_results", "images"]}
         assert v["input_local"] == {"mode": "off", "on_failure": "open", "policy": "", "parts": []}
-        assert v["output_local"] == {"mode": "block", "on_failure": "open", "policy": "No rm -rf.", "stream": "hold"}
+        assert v["output_local"] == {"mode": "block", "on_failure": "open", "policy": "No rm -rf.", "stream": "hold",
+                                     "stream_every": 25}
         assert list(v["categories"]) == ["credentials", "project_falcon"]                   # the empty row is dropped
         assert v["categories"]["project_falcon"] == {
             "description": "Anything naming project Falcon.", "input_cloud": "block", "input_local": "ignore",
@@ -1207,6 +1555,7 @@ class TestAdmin:
             config.set_dlp_settings(save.call_args.args[0])
         read = config.normalize_dlp(written["dlp"])
         assert read["active"] and read["input_cloud"]["on_failure"] == "closed" and read["output_local"]["stream"] == "hold"
+        assert (read["output_local"]["stream_every"], read["max_images"]) == (25, 6)
         assert read["block_message"] == "Blocked." and read["instructions_default"]
 
     def test_unticked_and_a_cleared_key(self, client, admin_user):
@@ -1218,6 +1567,8 @@ class TestAdmin:
         {"base_url": "javascript:alert(1)"}, {"timeout_s": "0"}, {"timeout_s": "nan"}, {"max_chars": "5"},
         {"max_tokens": "many"}, {"apply_to": "nobody"}, {"input_cloud:mode": "nuke"},
         {"output_local:on_failure": "ajar"}, {"output_cloud:stream": "sometimes"},
+        {"output_cloud:stream_every": "0"}, {"output_local:stream_every": "2001"}, {"output_local:stream_every": "often"},
+        {"max_images": "0"}, {"max_images": "17"},
         {"request_extra": "[1]"}, {"request_extra": "{oops"}, {"request_extra": '{"model": "other"}'},
         {"cat_name": ["Bad Name", "", "x"]}, {"cat_name": ["dup", "", "dup"]},
         {"cat_rule:input_cloud": ["explode", "block", "block"]},
@@ -1235,7 +1586,8 @@ class TestAdmin:
             self._post(client)
         changes = notes["dlp_changes"]
         assert "input_cloud.mode: 'off' → 'block'" in changes and "input_cloud.on_failure: 'open' → 'closed'" in changes
-        assert "input_cloud.policy" in changes and "output_local.stream: 'after' → 'hold'" in changes
+        assert "input_cloud.policy" in changes and "output_local.stream: 'live' → 'hold'" in changes
+        assert "output_local.stream_every: 40 → 25" in changes and "max_images: 4 → 6" in changes
         assert "category project_falcon: added" in changes and "category personal_data: removed" in changes
         assert any(c.startswith("category credentials: ") for c in changes)
         assert "api_key" not in changes
@@ -1264,6 +1616,37 @@ class TestAdmin:
         assert (closed.json()["ok"], closed.json()["failed_closed"], closed.json()["detail"]) == (False, True, "ConnectError")
         assert (opened.json()["ok"], opened.json()["failed_closed"], opened.json()["action"]) == (False, False, "pass")
 
+    def test_try_an_image(self, client, admin_user):
+        import base64
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+        judge = _judge(_verdict(True, ["credentials"], "the screenshot shows a key"))
+
+        def post(image=("slide.png", png, "image/png"), **over):
+            with patch("app.routers.admin.security.get_dlp_settings", return_value=dlp_settings()), \
+                 patch("app.routers.admin.security.set_dlp_settings") as save, \
+                 patch("app.services.dlp.get_guardrail_client", return_value=judge):
+                resp = client.post(
+                    "/admin/dlp/test", data=_form(test_scope="input_cloud", **over), files={"test_image": image},
+                    headers={**web_auth_header(**_ADMIN), "Accept": "application/json"})
+            save.assert_not_called()
+            return resp
+
+        refused = post()                                           # the form says the judge reads no images
+        assert refused.status_code == 400 and "VLM" in refused.json()["detail"] and judge.post.call_count == 0
+        resp = post(vision=["off", "on"], test_text="what is on this slide?")
+        assert resp.status_code == 200, resp.text
+        assert (resp.json()["images"], resp.json()["status"], resp.json()["action"]) == (1, "violation", "block")
+        shown = _asked(judge)["messages"][1]["content"]
+        assert shown[-1] == {"type": "image_url", "image_url": {
+            "url": "data:image/png;base64," + base64.b64encode(png).decode()}}
+        assert "what is on this slide?" in shown[0]["text"]
+        alone = post(vision=["off", "on"])                         # an image and no text: the sample is not added
+        assert alone.status_code == 200 and "poem" not in json.dumps(_asked(judge, 1))
+        assert post(("notes.txt", b"hello", "text/plain"), vision=["off", "on"]).status_code == 400
+        with patch("app.routers.admin.security._DLP_TEST_IMAGE_MAX", 16):
+            assert post(vision=["off", "on"]).status_code == 400
+        assert judge.post.call_count == 2
+
     def test_try_a_text_needs_a_scope(self, client, admin_user):
         resp, _ = self._post(client, "/admin/dlp/test", test_scope="everything")
         assert resp.status_code == 400
@@ -1284,6 +1667,8 @@ class TestAdmin:
             body = client.get("/admin/guide", headers=web_auth_header(**_ADMIN)).text
         assert 'id="dlp"' in body and 'id="dlp-on-failure"' in body and 'id="dlp-streams"' in body
         assert "input_cloud block" in body and "input_cloud closed" in body
+        assert 'id="dlp-images"' in body and "output_cloud live every 40 · output_local live every 40" in body
+        assert "judge does not read images · up to 4 · input_cloud on · input_local on" in body
 
 
 class TestStatusRow:
