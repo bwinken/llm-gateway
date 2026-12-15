@@ -858,6 +858,14 @@ class TestOauth2Proxy:
         assert "      OAUTH2_PROXY_PROVIDER_CA_FILES:\n" in text
         assert "${OAUTH2_PROXY_PROVIDER_CA_FILES:-/dev/null}:${OAUTH2_PROXY_PROVIDER_CA_FILES:-/tmp/no-provider-ca}:ro" in text
 
+    def test_the_compose_file_keeps_the_cookie_a_week_unless_the_env_says(self):
+        # 168h is oauth2-proxy's own default, so an unset variable changes
+        # nothing for an existing deployment.
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parent.parent / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+        assert '      OAUTH2_PROXY_COOKIE_EXPIRE: "${OAUTH2_COOKIE_EXPIRE:-168h}"\n' in text
+
     def test_the_env_file(self, tmp_path):
         f = tmp_path / ".env"
         f.write_text("# a comment\nOIDC_ISSUER_URL=https://x/realms/y\nexport OAUTH2_CLIENT_ID='abc'\n\nbroken line\n")

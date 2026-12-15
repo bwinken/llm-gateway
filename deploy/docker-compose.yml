@@ -67,6 +67,11 @@ services:
       # 過期的 token 送到 Gateway 會是 401。AuthCenter 用預設的 1h；Keycloak 的
       # access token 預設只有 5 分鐘，要在 deploy/.env 設 OAUTH2_COOKIE_REFRESH=4m。
       OAUTH2_PROXY_COOKIE_REFRESH: "${OAUTH2_COOKIE_REFRESH:-1h}"
+      # 登入 cookie 的有效期：過了就要重新登入。預設 168h（7 天），和 oauth2-proxy
+      # 自己的預設相同，所以沒設定時行為和原本一樣。要改就在 deploy/.env 設
+      # OAUTH2_COOKIE_EXPIRE（例如 24h）；必須長於上面的 OAUTH2_COOKIE_REFRESH，
+      # 否則 oauth2-proxy 起不來。SSO 那邊的 session 先到期的話，還是以它為準。
+      OAUTH2_PROXY_COOKIE_EXPIRE: "${OAUTH2_COOKIE_EXPIRE:-168h}"
 
       # ─── 監聽 ───
       OAUTH2_PROXY_HTTP_ADDRESS: "0.0.0.0:4180"
