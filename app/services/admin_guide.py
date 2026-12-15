@@ -716,7 +716,8 @@ SECTIONS: tuple[Section, ...] = (
                 tradeoffs=(
                     "Without thinking, a hard case (a long policy, content that only looks like a secret) is judged less carefully. Tick thinking for such a policy and raise Judge max tokens and the timeout; the reason the judge gives is then written after it has thought.",
                     "enable_thinking is the Qwen3-style switch: a model whose template does not know it thinks or not as it always does, and one that cannot stop thinking still works (its thinking is skipped when the reply is read).",
-                    "Structured output needs a server that implements response_format with a JSON schema (vLLM does). One that refuses the field is asked again without it and remembered, so nothing breaks; Try a text says when that happened.",
+                    "A model that thinks all the same spends Judge max tokens on its thinking first: a reply cut there has no verdict (parse_error), and Try a text says the model was still thinking. Either turn its thinking off with its server's own switch in Extra request fields, or leave room for it: a larger Judge max tokens and timeout, which every judged request then waits for under Block.",
+                    "Structured output needs a server that implements response_format with a JSON schema (vLLM does). One that refuses a field of the two is asked again without that one and remembered, so nothing breaks; Try a text says which was refused.",
                     "The schema keeps the reply's shape, not its judgement: a verdict can be well-formed and wrong.",
                     "Extra request fields are for what the two switches do not cover (a reasoning effort, a sampling field); a field set there wins over what the gateway adds.",
                 ),
