@@ -855,13 +855,14 @@ class StreamOutput:
 _last_call: tuple[float, str, str] | None = None
 
 
-async def evaluate(settings: dict[str, Any], scope: str, content: Content) -> Verdict:
+async def evaluate(settings: dict[str, Any], scope: str, content: Content, heard: list[str] | None = None) -> Verdict:
     """Ask the judge about ``content`` under ``scope``. Never raises: a
     timeout, an HTTP failure or an unparsable reply comes back as a verdict
-    the scope's failure handling has been applied to."""
+    the scope's failure handling has been applied to. ``heard``: see
+    ``_ask`` (*Try a text* only)."""
     global _last_call
     try:
-        verdict = await _evaluate(settings, scope, content)
+        verdict = await _evaluate(settings, scope, content, heard)
     except Exception as exc:
         verdict = Verdict(scope, STATUS_ERROR, detail=type(exc).__name__)
     verdict = on_no_verdict(settings, verdict)
@@ -905,7 +906,34 @@ def refused_fields(settings: dict[str, Any]) -> list[str]:
     return sorted(_refused_fields.get((settings["base_url"], settings["model"]), ()))
 
 
-async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s: float) -> httpx.Response:
+_SERVER_SAID_MAX = 240
+_SERVER_SAID_KEPT = 3
+
+
+def _hear(heard: list[str] | None, resp: httpx.Response, sent: list[str]) -> None:
+    """Note what the judge's server answered when it refused a request, for
+    the admin's own *Try a text* (``heard`` is None everywhere else: the
+    text may repeat the request, so the request path never keeps it). Its
+    own message when the body has one, in one line, and each message once."""
+    if heard is None or len(heard) >= _SERVER_SAID_KEPT:
+        return
+    try:
+        body: Any = resp.json()
+        error = body.get("error", body) if isinstance(body, dict) else body
+        said = (error.get("message") or error.get("detail") or error) if isinstance(error, dict) else error
+        text = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False, default=str)
+    except Exception:
+        text = resp.text or ""
+    text = " ".join(str(text).split())[:_SERVER_SAID_MAX]
+    if not text or any(text in line for line in heard):
+        return
+    fields = f" with {', '.join(sent)}" if sent else ""
+    heard.append(f"HTTP {resp.status_code}{fields}: {text}")
+
+
+async def _ask(
+    settings: dict[str, Any], scope: str, content: Content, timeout_s: float, heard: list[str] | None = None,
+) -> httpx.Response:
     """Post the judge's request. A server that does not know a field the
     gateway added by itself (``own_fields``) answers 400 / 422: it is asked
     again without one of them, each in turn, and only then without several,
@@ -913,7 +941,12 @@ async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s
     switch keeps the reply's schema). What made it answer is remembered, so
     that a default of the gateway's never costs a judge that would answer
     without it. A field the server has answered before is never given up:
-    its 400 is about something else."""
+    its 400 is about something else.
+
+    ``heard`` (a list, from *Try a text* only): the server is asked afresh,
+    with every field of the gateway's own whatever was remembered, so that
+    what it says about each is heard again and a server that takes them now
+    is sent them again; each refusal's own words are appended to it."""
     headers = {"Content-Type": "application/json"}
     if settings.get("api_key"):
         headers["Authorization"] = f"Bearer {settings['api_key']}"
@@ -927,12 +960,16 @@ async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s
             timeout=timeout_s,
         )
 
-    without = _refused_fields.get(judge, frozenset())
+    afresh = heard is not None
+    without = frozenset() if afresh else _refused_fields.get(judge, frozenset())
     sent = [name for name in OWN_FIELDS if name in own_fields(settings, scope) and name not in without]
     resp = await post(without)
     if resp.status_code == 200:
         _proven_fields.update((*judge, name) for name in sent)
+        if afresh:
+            _refused_fields.pop(judge, None)
         return resp
+    _hear(heard, resp, sent)
     if resp.status_code not in _NOT_UNDERSTOOD:
         return resp
     doubted = [name for name in sent if (*judge, name) not in _proven_fields]
@@ -948,12 +985,13 @@ async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s
                     " | model={} without={}", settings["model"], ",".join(sorted(trial)),
                 )
                 return retry
+            _hear(heard, retry, [name for name in sent if name not in trial])
             if retry.status_code not in _NOT_UNDERSTOOD:
                 return retry
     return resp
 
 
-async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> Verdict:
+async def _evaluate(settings: dict[str, Any], scope: str, content: Content, heard: list[str] | None = None) -> Verdict:
     timeout_s = float(settings["timeout_s"])
     t0 = time.monotonic()
 
@@ -961,7 +999,7 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
         return round((time.monotonic() - t0) * 1000.0, 1)
 
     try:
-        resp = await asyncio.wait_for(_ask(settings, scope, content, timeout_s), timeout=timeout_s)
+        resp = await asyncio.wait_for(_ask(settings, scope, content, timeout_s, heard), timeout=timeout_s)
     except (asyncio.TimeoutError, httpx.TimeoutException):
         return Verdict(scope, STATUS_TIMEOUT, latency_ms=elapsed(), detail=f"no verdict within {timeout_s:g}s")
     except Exception as exc:
@@ -1723,7 +1761,9 @@ async def test_judge(
     if not judges(settings, scope):
         settings = _as_if_on(settings, scope)
     content = Content(clip(text, settings["max_chars"]), list(images or []))
-    verdict = await evaluate(settings, scope, content)
+    # What the judge's server says when it refuses: the admin typed the text.
+    heard: list[str] = []
+    verdict = await evaluate(settings, scope, content, heard)
     return {
         "ok": verdict.status not in NOT_JUDGED,
         "scope": scope,
@@ -1745,6 +1785,8 @@ async def test_judge(
         "images": len(content.images),
         # Fields of the gateway's own this judge's server refused (asked without them).
         "refused_fields": refused_fields(settings),
+        # In its own words, why it refused a request (those fields, or the whole of it).
+        "server_said": heard,
         # Whether the model thought before it answered, and whether the card asked it to.
         "thought": verdict.thought,
         "thinking_asked": bool(settings.get("thinking")),
