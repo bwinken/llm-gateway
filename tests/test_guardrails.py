@@ -1121,6 +1121,68 @@ class TestEvaluate:
         assert self._run(other, known).status == "clean"
         assert self._run(other, known).detail == "HTTP 400" and known.post.call_count == 2
 
+    def test_try_a_text_hears_what_the_server_said_and_the_request_path_does_not(self, caplog):
+        """`HTTP 400` alone leaves the admin guessing which field: the page
+        that tries a text gets the server's own sentence, cut and once each.
+        It may repeat the request, so nothing else keeps it."""
+        from app.services.guardrails import test_judge
+        s = _settings(input_cloud={"mode": "block"}, request_extra={"reasoning_effort": "off"})
+        said = "1 validation error: reasoning_effort: Input should be 'low', 'medium' or 'high'  " + "x" * 400
+        refusing = _judge(make_httpx_response(400, {"error": {"message": said, "type": "BadRequestError", "code": 400}}))
+        with patch("app.services.guardrails.get_judge_client", return_value=refusing):
+            out = asyncio.run(test_judge(s, "input_cloud", "my key is sk-your-api-key"))
+        assert (out["status"], out["detail"]) == ("error", "HTTP 400") and refusing.post.call_count == 4
+        (line,) = out["server_said"]                                      # the same sentence four times is said once
+        assert line.startswith("HTTP 400 with response_format, chat_template_kwargs: 1 validation error: reasoning_effort")
+        assert "  " not in line and len(line) < 300
+        # The request path: the same server, and its words are in no verdict and no log line.
+        with caplog.at_level("DEBUG"):
+            verdict = self._run(s, refusing)
+        assert verdict.detail == "HTTP 400"
+        assert "validation error" not in json.dumps(verdict.as_meta(s)) and "validation error" not in caplog.text
+
+    def test_each_refusal_is_heard_with_the_fields_it_was_sent(self):
+        from app.services.guardrails import test_judge
+        s = _settings(input_cloud={"mode": "block"})
+
+        def reply(*a, **k):
+            if "chat_template_kwargs" in k["json"]:
+                return make_httpx_response(400, {"detail": "Extra inputs are not permitted: chat_template_kwargs"})
+            return make_httpx_response(500, text="upstream broke") if "response_format" in k["json"] else _CLEAN
+        with patch("app.services.guardrails.get_judge_client", return_value=_judge(side_effect=reply)):
+            out = asyncio.run(test_judge(s, "input_cloud", "hello"))
+        # With both: refused. Without the schema: the same words, not repeated.
+        # Without the thinking switch: another answer, which ends the asking.
+        assert out["server_said"] == [
+            "HTTP 400 with response_format, chat_template_kwargs: Extra inputs are not permitted: chat_template_kwargs",
+            "HTTP 500 with response_format: upstream broke",
+        ]
+        assert out["detail"] == "HTTP 500"
+        with patch("app.services.guardrails.get_judge_client", return_value=_judge(_CLEAN)):
+            assert asyncio.run(test_judge(s, "input_cloud", "hello"))["server_said"] == []
+
+    def test_try_a_text_asks_the_server_afresh(self):
+        """What a worker remembers of a server is from its first refusal: a
+        server that was upgraded since is sent the fields again once the
+        admin tries a text, and the request path follows."""
+        from app.services.guardrails import refused_fields, test_judge
+        s = _settings(model="judge-c", input_cloud={"mode": "block"})
+        old = _judge(side_effect=lambda *a, **k: make_httpx_response(400, {"error": "unknown argument"})
+                     if "chat_template_kwargs" in k["json"] else _CLEAN)
+        self._run(s, old)
+        assert refused_fields(s) == ["chat_template_kwargs"]
+        # Still refusing: tried afresh, heard, and remembered as before.
+        with patch("app.services.guardrails.get_judge_client", return_value=old):
+            out = asyncio.run(test_judge(s, "input_cloud", "hello"))
+        assert out["status"] == "clean" and out["refused_fields"] == ["chat_template_kwargs"]
+        assert out["server_said"] == ["HTTP 400 with response_format, chat_template_kwargs: unknown argument"]
+        new = _judge(_CLEAN)
+        with patch("app.services.guardrails.get_judge_client", return_value=new):
+            out = asyncio.run(test_judge(s, "input_cloud", "hello"))
+        assert out["refused_fields"] == [] and out["server_said"] == [] and "chat_template_kwargs" in _asked(new)
+        self._run(s, new)
+        assert "chat_template_kwargs" in _asked(new, 1)
+
     def test_a_slow_judge_hits_the_deadline(self):
         async def slow(*a, **k):
             await asyncio.sleep(5)
@@ -2348,6 +2410,15 @@ class TestAdmin:
         assert resp.json()["ok"] and resp.json()["thought"] is True and resp.json()["thinking_asked"] is False
         body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
         assert "the model thought before it answered" in body and "the switch did not reach it" in body
+
+    def test_try_a_text_shows_what_the_judges_server_said(self, client, admin_user):
+        refusing = _judge(make_httpx_response(400, {"error": {"message": "reasoning_effort: Input should be 'low'"}}))
+        with patch("app.services.guardrails.get_judge_client", return_value=refusing):
+            resp, _ = self._post(client, "/admin/guardrails/test", test_scope="input_cloud")
+        assert resp.json()["detail"] == "HTTP 400"
+        (line,) = resp.json()["server_said"]
+        assert line.startswith("HTTP 400") and line.endswith(": reasoning_effort: Input should be 'low'")
+        assert "the judge\\'s server said: " in client.get("/admin", headers=web_auth_header(**_ADMIN)).text
 
     def test_try_a_text_needs_a_scope(self, client, admin_user):
         resp, _ = self._post(client, "/admin/guardrails/test", test_scope="everything")
