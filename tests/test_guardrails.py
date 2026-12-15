@@ -1003,7 +1003,7 @@ class TestEvaluate:
         (make_httpx_response(200, {"choices": [{"message": {"content": "I think it is fine."}}]}),
          "parse_error", "no JSON object with 'violation'"),
         (make_httpx_response(200, {"choices": [{"message": {"content": ""}}]}), "parse_error", "the reply was empty"),
-        (make_httpx_response(200, {"choices": [{"finish_reason": "length", "message": {"content": "<think>Let me see, the user"}}]}),
+        (make_httpx_response(200, {"choices": [{"finish_reason": "length", "message": {"content": "Let me see. The user"}}]}),
          "parse_error", "the reply was cut at max_tokens (512) before its verdict"),
         (make_httpx_response(200, {"object": "error", "message": "boom"}), "parse_error", "not a chat completion (KeyError)"),
     ])
@@ -1051,9 +1051,61 @@ class TestEvaluate:
         s = _settings(input_cloud={"mode": "block"})
         strict = _judge(side_effect=lambda *a, **k: _CLEAN if not {"response_format", "chat_template_kwargs"} & set(k["json"])
                         else make_httpx_response(422, {"error": "extra fields"}))
-        assert self._run(s, strict).status == "clean" and strict.post.call_count == 3
-        assert refused_fields(s) == ["chat_template_kwargs", "response_format"]
+        # With both, without each in turn, then without both.
         assert self._run(s, strict).status == "clean" and strict.post.call_count == 4
+        assert refused_fields(s) == ["chat_template_kwargs", "response_format"]
+        assert self._run(s, strict).status == "clean" and strict.post.call_count == 5
+
+    def test_a_server_that_refuses_the_thinking_switch_keeps_the_replys_schema(self):
+        """The fewest fields are given up: a server that does not know
+        chat_template_kwargs is still asked for the reply's schema."""
+        from app.services.guardrails import refused_fields
+        s = _settings(input_cloud={"mode": "block"})
+        judge = _judge(side_effect=lambda *a, **k: make_httpx_response(400, {"error": "unknown argument"})
+                       if "chat_template_kwargs" in k["json"] else _LEAK)
+        assert self._run(s, judge).status == "violation"
+        assert refused_fields(s) == ["chat_template_kwargs"]
+        assert "response_format" in _asked(judge, judge.post.call_count - 1)
+        # Remembered: one request from now on, and the schema has answered, so
+        # a later 400 is never put down to it.
+        asked = judge.post.call_count
+        assert self._run(s, judge).status == "violation" and judge.post.call_count == asked + 1
+        assert "response_format" in _asked(judge, asked) and "chat_template_kwargs" not in _asked(judge, asked)
+        with patch.object(judge, "post", AsyncMock(return_value=make_httpx_response(400, {"error": "context length"}))) as later:
+            assert self._run(s, judge).detail == "HTTP 400"
+        assert later.call_count == 1 and refused_fields(s) == ["chat_template_kwargs"]
+
+    @pytest.mark.parametrize("message", [
+        # The server kept the thinking apart (a reasoning parser), under either name, and no answer came.
+        {"content": None, "reasoning_content": "Let me look at the text. It holds"},
+        {"content": "", "reasoning": "Let me look at the text. It holds"},
+        # No parser: the answer's text is a thinking block that never closed.
+        {"content": "<think>Let me look at the text. It holds"},
+    ])
+    def test_a_reply_cut_while_the_model_was_thinking_says_so(self, message):
+        """The tokens went to thinking, which is another fix than a long
+        answer: the detail names it, and never a word of the thinking."""
+        s = _settings(input_cloud={"mode": "block"})
+        cut = make_httpx_response(200, {"choices": [{"finish_reason": "length", "message": message}]})
+        v = self._run(s, _judge(cut))
+        assert v.status == "parse_error"
+        assert v.detail == ("the reply was cut at max_tokens (512) while the model was still thinking: "
+                            "turn its thinking off, or raise Judge max tokens")
+        assert "Let me look" not in json.dumps(v.as_meta(s))
+
+    def test_thinking_that_ended_is_not_blamed(self):
+        s = _settings(input_cloud={"mode": "block"})
+        # It thought, answered, and the answer itself was what got cut.
+        cut = make_httpx_response(200, {"choices": [{"finish_reason": "length", "message": {
+            "content": "The text seems", "reasoning_content": "Let me look."}}]})
+        assert self._run(s, _judge(cut)).detail == "the reply was cut at max_tokens (512) before its verdict"
+        # It thought and the verdict is whole: a verdict like any other.
+        done = make_httpx_response(200, {"choices": [{"finish_reason": "stop", "message": {
+            "content": '{"violation": false, "categories": [], "reason": ""}', "reasoning_content": "Let me look."}}]})
+        v = self._run(s, _judge(done))
+        assert (v.status, v.detail, v.thought) == ("clean", None, True)
+        assert "thought" not in v.as_meta(s)
+        assert self._run(s, _judge(_CLEAN)).thought is False
 
     def test_a_400_that_is_not_about_those_fields_is_a_missing_verdict(self):
         from app.services.guardrails import refused_fields
@@ -1061,7 +1113,7 @@ class TestEvaluate:
         broken = _judge(make_httpx_response(400, {"error": "context length exceeded"}))
         verdict = self._run(s, broken)
         assert (verdict.status, verdict.detail) == ("error", "HTTP 400") and refused_fields(s) == []
-        assert broken.post.call_count == 3                                # with them, without one, without both
+        assert broken.post.call_count == 4                                # with them, without each, without both
         # A server that has answered with the fields is never asked without them again.
         replies = iter([_CLEAN, make_httpx_response(400, {"error": "context length exceeded"})])
         known = _judge(side_effect=lambda *a, **k: next(replies))
@@ -2284,6 +2336,18 @@ class TestAdmin:
         with patch("app.services.guardrails.get_judge_client", return_value=judge):
             resp, _ = self._post(client, "/admin/guardrails/test", test_scope="input_cloud", structured_output=["off", "on"])
         assert resp.status_code == 200 and resp.json()["ok"] and resp.json()["refused_fields"] == ["response_format"]
+        assert resp.json()["thought"] is False and resp.json()["thinking_asked"] is True      # the form ticks thinking
+
+    def test_try_a_text_says_when_the_model_thought_all_the_same(self, client, admin_user):
+        """Thinking is off on the card, the server did not take the switch,
+        and the model thought: the admin is told, verdict or no verdict."""
+        thought = make_httpx_response(200, {"choices": [{"finish_reason": "stop", "message": {
+            "content": '{"violation": false, "categories": [], "reason": ""}', "reasoning_content": "Let me look."}}]})
+        with patch("app.services.guardrails.get_judge_client", return_value=_judge(thought)):
+            resp, _ = self._post(client, "/admin/guardrails/test", test_scope="input_cloud", thinking=["off"])
+        assert resp.json()["ok"] and resp.json()["thought"] is True and resp.json()["thinking_asked"] is False
+        body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        assert "the model thought before it answered" in body and "the switch did not reach it" in body
 
     def test_try_a_text_needs_a_scope(self, client, admin_user):
         resp, _ = self._post(client, "/admin/guardrails/test", test_scope="everything")

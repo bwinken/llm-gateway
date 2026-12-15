@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import itertools
 import json
 import re
 import time
@@ -201,6 +202,10 @@ class Verdict:
     # The start of a reply that could not be read, for the admin's own *Try a
     # text* only: it may repeat what was judged, so it is never in ``as_meta``.
     reply: str | None = None
+    # The model thought before it answered (its server said so, or the reply
+    # holds a thinking block): for *Try a text*, which says whether the
+    # thinking switch reached the model.
+    thought: bool = False
 
     def as_meta(self, settings: dict[str, Any]) -> dict[str, Any]:
         """The verdict as it goes to Langfuse. The judge's reason may repeat
@@ -389,8 +394,8 @@ def reply_schema(settings: dict[str, Any], scope: str) -> dict[str, Any]:
     }}}
 
 
-# The fields the gateway adds to the judge's request by itself, in the order
-# they are given up when a judge's server refuses the request (``_ask``).
+# The fields the gateway adds to the judge's request by itself: the ones a
+# judge's server may refuse, and is then asked without (``_ask``).
 OWN_FIELDS: tuple[str, ...] = ("response_format", "chat_template_kwargs")
 
 
@@ -903,10 +908,12 @@ def refused_fields(settings: dict[str, Any]) -> list[str]:
 async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s: float) -> httpx.Response:
     """Post the judge's request. A server that does not know a field the
     gateway added by itself (``own_fields``) answers 400 / 422: it is asked
-    again without them, one more at a time, and what made it answer is
-    remembered, so that a default of the gateway's never costs a judge that
-    would answer without it. A field the server has answered before is never
-    given up: its 400 is about something else."""
+    again without one of them, each in turn, and only then without several,
+    so that the fewest are given up (a server that refuses the thinking
+    switch keeps the reply's schema). What made it answer is remembered, so
+    that a default of the gateway's never costs a judge that would answer
+    without it. A field the server has answered before is never given up:
+    its 400 is about something else."""
     headers = {"Content-Type": "application/json"}
     if settings.get("api_key"):
         headers["Authorization"] = f"Bearer {settings['api_key']}"
@@ -928,20 +935,21 @@ async def _ask(settings: dict[str, Any], scope: str, content: Content, timeout_s
         return resp
     if resp.status_code not in _NOT_UNDERSTOOD:
         return resp
-    for name in sent:
-        if (*judge, name) in _proven_fields:
-            continue
-        without = without | {name}
-        retry = await post(without)
-        if retry.status_code == 200:
-            _refused_fields[judge] = without
-            logger.warning(
-                "Guardrails judge's server refused a request field of the gateway's own, asked without it from now on"
-                " | model={} without={}", settings["model"], ",".join(sorted(without)),
-            )
-            return retry
-        if retry.status_code not in _NOT_UNDERSTOOD:
-            return retry
+    doubted = [name for name in sent if (*judge, name) not in _proven_fields]
+    for size in range(1, len(doubted) + 1):
+        for given_up in itertools.combinations(doubted, size):
+            trial = without | frozenset(given_up)
+            retry = await post(trial)
+            if retry.status_code == 200:
+                _refused_fields[judge] = trial
+                _proven_fields.update((*judge, name) for name in sent if name not in trial)
+                logger.warning(
+                    "Guardrails judge's server refused a request field of the gateway's own, asked without it from now on"
+                    " | model={} without={}", settings["model"], ",".join(sorted(trial)),
+                )
+                return retry
+            if retry.status_code not in _NOT_UNDERSTOOD:
+                return retry
     return resp
 
 
@@ -964,6 +972,7 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
     reply: Any = None
     tokens = None
     cut_short = False
+    thought = False
     try:
         data = resp.json()
         usage = data.get("usage") or {}
@@ -971,13 +980,18 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
             tokens = usage["total_tokens"]
         choice = data["choices"][0]
         cut_short = choice.get("finish_reason") == "length"
-        reply = choice["message"]["content"]
+        message = choice["message"]
+        reply = message["content"]
+        # The server kept the model's thinking apart from its answer.
+        thought = bool(message.get("reasoning_content") or message.get("reasoning"))
+        thought = thought or (isinstance(reply, str) and "<think>" in reply.lower())
         violation, categories, reason = parse_reply(reply)
     except Exception as exc:
         return Verdict(
             scope, STATUS_PARSE_ERROR, latency_ms=latency, tokens=tokens,
-            detail=_unread_because(settings, reply, cut_short, exc),
+            detail=_unread_because(settings, reply, cut_short, exc, thought),
             reply=reply[:_DETAIL_SNIPPET] if isinstance(reply, str) and reply.strip() else None,
+            thought=thought,
         )
     known = settings.get("categories") or {}
     categories = [c for c in categories if c in known]
@@ -988,12 +1002,29 @@ async def _evaluate(settings: dict[str, Any], scope: str, content: Content) -> V
         action=strictest(groups.values()), groups=groups,
         latency_ms=latency, tokens=tokens, reason=reason or None,
         detail="the reply was cut at max_tokens, after its verdict" if cut_short else None,
+        thought=thought,
     )
 
 
-def _unread_because(settings: dict[str, Any], reply: Any, cut_short: bool, exc: Exception) -> str:
+def _still_thinking(reply: Any, thought: bool) -> bool:
+    """Whether a reply that was cut short had not begun its answer: the
+    server reported thinking and no answer, or the answer's text is a
+    thinking block that never closed."""
+    if not isinstance(reply, str) or not reply.strip():
+        return thought
+    lowered = reply.lower()
+    return "<think>" in lowered and "</think>" not in lowered
+
+
+def _unread_because(settings: dict[str, Any], reply: Any, cut_short: bool, exc: Exception, thought: bool = False) -> str:
     """Why a reply gave no verdict, in words that are safe anywhere: the cause,
     never a piece of the reply (which may repeat what was judged)."""
+    if cut_short and _still_thinking(reply, thought):
+        # Not the same advice as a long answer: the tokens went to thinking.
+        return (
+            f"the reply was cut at max_tokens ({settings.get('max_tokens')}) while the model was still thinking: "
+            "turn its thinking off, or raise Judge max tokens"
+        )
     if cut_short:
         return f"the reply was cut at max_tokens ({settings.get('max_tokens')}) before its verdict"
     if not isinstance(exc, JudgeParseError):
@@ -1714,4 +1745,7 @@ async def test_judge(
         "images": len(content.images),
         # Fields of the gateway's own this judge's server refused (asked without them).
         "refused_fields": refused_fields(settings),
+        # Whether the model thought before it answered, and whether the card asked it to.
+        "thought": verdict.thought,
+        "thinking_asked": bool(settings.get("thinking")),
     }

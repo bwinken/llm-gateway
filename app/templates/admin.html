@@ -3897,6 +3897,8 @@ function submitExportCsv() {
                         + (r.reply ? ' · the reply began: ' + r.reply : '')
                         + (r.images ? ' · ' + r.images + ' image shown to the judge' : '')
                         + ((r.refused_fields || []).length ? ' · the judge\'s server refused ' + r.refused_fields.join(', ') + ': asked without' : '')
+                        + (r.thought ? ' · the model thought before it answered'
+                            + (r.thinking_asked ? '' : ', though thinking is off here: the switch did not reach it (set its server\'s own in Extra request fields, or leave room in Judge max tokens)') : '')
                         + (r.latency_ms != null ? ' · ' + r.latency_ms + ' ms' : '');
                 })
                 .catch(function(err) {
