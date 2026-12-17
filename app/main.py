@@ -3,7 +3,7 @@ FastAPI application entry point.
 
 Lifespan: DB init, global httpx client, background health checks.
 Middleware: CORS + cross-site request guard (app/core/browser_security.py).
-Router mounting: health_api, web_ui, dashboard, auth_api, v1_api, account_api, azure_api, aws_api, mcp_api, admin.
+Router mounting: health_api, web_ui, dashboard, auth_api, v1_api, account_api, azure_api, aws_api, mcp_api, webhooks_api, admin.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from app.core.logger import logger
 from app.core.server_state import close_client, init_client
 from app.core import static_assets
 from app.routers import (
-    account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui,
+    account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui, webhooks_api,
 )
 from app.services import mcp_gateway, metrics, on_behalf_lookup
 from app.services.health import health_check_loop
@@ -52,6 +52,10 @@ async def lifespan(app: FastAPI):
     api_token.log_status()
     # A user an application names who has no account yet, asked at Keycloak: the same.
     on_behalf_lookup.log_status()
+    # Changes in the directory, posted by its change detector: the same.
+    from app.services import ad_detector, ad_detector_roles
+    ad_detector.log_status()
+    ad_detector_roles.log_status()
     init_db()
     await init_client()
 
@@ -83,7 +87,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(job_loop(job))
         for job in (
             SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
-            status_probe.JOB,
+            status_probe.JOB, ad_detector_roles.JOB,
         )
     ]
 
@@ -151,6 +155,9 @@ OPENAPI_TAGS = [
     {"name": "mcp", "description": "The MCP gateway (beta): one MCP endpoint (`POST /mcp`) for coding agents and "
      "desktop apps, in front of the MCP servers of other applications. Signs in with a Keycloak access token issued "
      "for the gateway's own client, the one the web sign-in takes; no API key opens it. Off unless `MCP_GATEWAY_ENABLED` is on."},
+    {"name": "webhooks", "description": "What other services post to the gateway (`/v1/webhooks/<sender>`): today the "
+     "directory's change detector. No key and no token: the sender signs the body. Each is off unless its module "
+     "is switched on."},
     {"name": "health", "description": "Liveness, readiness and metrics, and the API versions the gateway serves "
      "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway), and where "
      "an MCP client signs in."},
@@ -230,6 +237,7 @@ app.include_router(account_api.router)
 app.include_router(azure_api.router)
 app.include_router(aws_api.router)
 app.include_router(mcp_api.router)
+app.include_router(webhooks_api.router)
 app.include_router(admin.router)
 # The pages' stylesheet, Chart.js and fonts (app/core/static_assets.py).
 static_assets.mount(app)

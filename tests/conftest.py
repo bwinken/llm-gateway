@@ -36,6 +36,9 @@ os.environ["API_KEYCLOAK_TOKEN_ENABLED"] = ""
 # before it existed, unless a test turns it on. And the role lists are the
 # defaults (read / admin), whatever a developer's .env names.
 os.environ["ON_BEHALF_LOOKUP_ENABLED"] = ""
+# The AD detector's webhook too: a 404, and nothing of it on the admin page,
+# unless a test turns it on.
+os.environ["AD_DETECTOR_ENABLED"] = ""
 os.environ["KEYCLOAK_ADMIN_ROLES"] = ""
 os.environ["KEYCLOAK_USER_ROLES"] = ""
 os.environ["KEYCLOAK_SUBSIDIARY_ROLES"] = ""
@@ -438,6 +441,7 @@ def _build_test_app() -> FastAPI:
     ):
         from app.routers import (
             account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui,
+            webhooks_api,
         )
 
     test_app = FastAPI(lifespan=_noop_lifespan)
@@ -463,6 +467,7 @@ def _build_test_app() -> FastAPI:
     test_app.include_router(azure_api.router)
     test_app.include_router(aws_api.router)
     test_app.include_router(mcp_api.router)
+    test_app.include_router(webhooks_api.router)
     test_app.include_router(admin.router)
     from app.core import static_assets
     static_assets.mount(test_app)
@@ -534,6 +539,7 @@ _ALL_PATCHES = [
     # Peak overflow stays off whatever a local config.toml says; its tests
     # patch in their own settings (tests/test_overflow.py).
     lambda: patch("app.services.overflow.engine", _test_engine),
+    lambda: patch("app.services.ad_detector.engine", _test_engine),
     lambda: patch("app.services.overflow.get_overflow_settings", side_effect=lambda: dict(OVERFLOW_OFF)),
 ]
 

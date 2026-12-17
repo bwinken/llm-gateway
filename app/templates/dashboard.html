@@ -3,8 +3,12 @@
    theme variable (--gw-*; gwColor in a script). Keep it so before adding a colour. #}
 {% set page_themes = "light dark" %}
 
+{# A count of tokens, short: 950 / 12.3K / 4.56M / 1.23B. The page's scripts write it the
+   same way (fmtCount, mbFmtTok), and so does the admin page (_admin_macros.html). #}
 {% macro format_token(n) -%}
-    {% if n >= 1000000 %}
+    {% if n >= 1000000000 %}
+        {{ "%.2f"|format(n / 1000000000) }}B
+    {% elif n >= 1000000 %}
         {{ "%.2f"|format(n / 1000000) }}M
     {% elif n >= 1000 %}
         {{ "%.1f"|format(n / 1000) }}K
@@ -1008,6 +1012,7 @@
             return r.input_tokens + r.output_tokens;
         }
         function fmtCount(n) {
+            if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
             if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
             if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
             return String(n);
@@ -1379,6 +1384,7 @@
         });
     }
     function mbFmtTok(n) {
+        if (n >= 1000000000) return (n / 1000000000).toFixed(2) + 'B';
         if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
         if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
         return String(n);

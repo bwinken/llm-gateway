@@ -129,6 +129,21 @@ gw:OffboardingMark a owl:Class ;
                  "在身分系統停用一個人的登入擋不住他的 API key，因為 gateway 只拿 key 比對自己的帳號，從不去問身分系統；離職者的 key 會一直有效，直到 admin 想起來手動停用（roadmap CMP-7）。只有 Keycloak 明確回報的「已停用」才會標記：讀取失敗、空的回應、Keycloak 不認識的帳號都不會讓任何人被標記或停用；檢查本身壞掉時會顯示給 admin，不會靜靜地變成「今天沒人離職」。"@zh-TW ;
     gw:history "#181" .
 
+gw:DirectoryReport a owl:Class ;
+    rdfs:label "Directory report"@en , "目錄回報"@zh-TW ;
+    skos:altLabel "AD detector"@en , "AD 偵測服務"@zh-TW , "directory change event"@en , "ad_detector_users"@en ;
+    rdfs:comment "What the directory's change detector last said of a person (enabled, disabled or deleted, their department, their username), kept per person by the directory's id and replaced only by a newer rev. The accounts follow it within minutes: a person reported disabled or deleted gets the offboarding mark (and with AD_DETECTOR_MODE=enforce a disabled account), a department that differs is written, a rename is told to the admin."@en ,
+                 "AD 偵測服務對某個人最後的說法（啟用、停用或刪除，部門，username），以目錄的 id 每人存一筆，只有 rev 較新時才更新。帳號在幾分鐘內跟著它走：被回報停用或刪除的人得到離職標記（AD_DETECTOR_MODE=enforce 時帳號也被停用），部門不同就寫入，改名則告訴管理員。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:storedIn "ad_detector_users" , "ad_detector_events" , "ad_detector_syncs" , "ad_detector_access" ;
+    gw:setting "AD_DETECTOR_ENABLED" , "AD_DETECTOR_LEAVER_ORG_CODES" , "AD_DETECTOR_API_URL" , "AD_DETECTOR_WEBHOOK_NAME" , "AD_DETECTOR_KEYCLOAK_URL" , "AD_DETECTOR_KEYCLOAK_CLIENT_ID" , "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET" , "AD_DETECTOR_CA_FILE" , "AD_DETECTOR_MODE" , "AD_DETECTOR_ROLE_CHECK_ENABLED" , "AD_DETECTOR_ROLE_CHECK_INTERVAL_S" ;
+    gw:code "app/services/ad_detector.py" , "app/services/ad_detector_roles.py" , "app/services/ad_detector_preflight.py" , "scripts/ad_detector_preflight.py" , "scripts/ad_detector_resync.py" ;
+    gw:doc "docs/architecture.md#ad-detector-appservicesad_detectorpy" ;
+    gw:test "tests/test_ad_detector.py" , "tests/test_ad_detector_roles.py" , "tests/test_ad_detector_preflight.py" ;
+    gw:caution "A person's state is applied, not an event's type, and only a newer rev replaces it: never act on an event by its name or its arrival order. It never deletes or enables an account and never touches a service account; it makes one only for a person listed as enabled with a role of the gateway's client that lets them in (a resync or the role check's read, never an event about one person), under the lower-case name, through the sign-in's own auth._sync_user. There is no cap: what the detector reports is taken as it is, however many accounts it changes, and the brake is AD_DETECTOR_MODE=monitor. Its mode is its own setting, never the leaver check's. People missing from a resync are taken as deleted only when the resync was seen whole, and then all of them are. The role check (AD_DETECTOR_ROLE_CHECK_ENABLED) suspends only a person it saw with a role of the gateway's client and now sees without one, never everybody without a role, and enables again only what it suspended itself."@en ,
+               "套用的是這個人的狀態，不是事件的類型，而且只有 rev 較新才取代：不要依事件名稱或到達順序動作。它從不刪除或啟用帳號，也不碰 service account；只替「目錄列為啟用、且持有 gateway client 可進入的 role」的人建立帳號（來自 resync 或 role 檢查的讀取，不來自單一人的事件），用小寫名稱，走登入用的 auth._sync_user。沒有上限：偵測服務回報什麼就照做，不論一次改多少帳號，煞車是 AD_DETECTOR_MODE=monitor。模式是它自己的設定，不是離職檢查的。resync 裡沒出現的人，只有在整個 resync 都收齊時才視為已刪除，而且是全部。role 檢查（AD_DETECTOR_ROLE_CHECK_ENABLED）只暫停「曾看到有 gateway client 的 role、現在沒有」的人，不是所有沒有 role 的人，而且只恢復它自己暫停的帳號。"@zh-TW ;
+    gw:notToConfuseWith gw:OffboardingMark .
+
 gw:UnusedKeyReplacement a owl:Class ;
     rdfs:label "Unused-key replacement"@en , "閒置 key 汰換"@zh-TW ;
     skos:altLabel "api_key_replaced_at"@en , "unused API key"@en , "閒置金鑰汰換"@zh-TW ;

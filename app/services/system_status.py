@@ -57,6 +57,8 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ, local_day_start_utc
 from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
 from app.services import (
+    ad_detector,
+    ad_detector_roles,
     billing,
     client_settings,
     guardrails,
@@ -416,6 +418,7 @@ _JOB_LABELS = {
     "unused_keys": "Unused API keys",
     "cloud_overflow": "Peak overflow",
     "status_probe": "Status check (outside services)",
+    "ad_detector_roles": "AD detector: role check",
 }
 # Jobs whose failed run the page's *Needs attention* already says, from the
 # same row of ``scheduled_jobs`` (``offboarding.status``, ``unused_keys.status``).
@@ -426,13 +429,13 @@ def jobs() -> tuple[Job, ...]:
     """Every in-gateway periodic job: the ones the lifespan starts a loop
     for (``app/main.py``). A new job is added here in the same change
     (``tests/test_system_status.py`` fails otherwise)."""
-    from app.services import client_mail, overflow, unused_keys, weekly_reports
+    from app.services import ad_detector_roles, client_mail, overflow, unused_keys, weekly_reports
     from app.services.anomaly_scan import SCAN_JOB
     from app.services.usage_retention import RETENTION_JOB
 
     return (
         SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
-        overflow.JOB, status_probe.JOB,
+        overflow.JOB, status_probe.JOB, ad_detector_roles.JOB,
     )
 
 
@@ -603,6 +606,99 @@ def _guardrails_row(probe: dict | None = None) -> dict[str, Any]:
     )
 
 
+def _ad_detector_row(session: Session) -> dict[str, Any]:
+    """Changes in the directory, posted by its change detector: whether the
+    webhook is served and what the events taken so far say (the database's
+    records: nothing here asks the detector anything)."""
+    row = _row("ad-detector", "AD detector (directory change events)", "uv run python scripts/ad_detector_preflight.py")
+    st = ad_detector.status(session)
+    if not st["asked"]:
+        return _set(row, OFF, "Off",
+                    f"AD_DETECTOR_ENABLED is not on: POST {ad_detector.ROUTE} answers 404, and a person who left is "
+                    "found by the hourly leaver check alone.")
+    if st["reason"]:
+        _set(row, ATTENTION, "Cannot work", f"AD_DETECTOR_ENABLED is on but the webhook is not served: {st['reason']}.")
+        row["problems"].append(f"The AD detector is on but its webhook is not served: {st['reason']}")
+        return row
+    row["lines"].append(
+        f"POST {ad_detector.ROUTE} is served. A person the directory reports disabled or deleted is "
+        + ("disabled here by the gateway (AD_DETECTOR_MODE=enforce)" if st["mode"] == "enforce"
+           else "marked for an admin to disable (AD_DETECTOR_MODE=monitor)")
+        + "; a department that changed there is written here."
+    )
+    resync = "uv run python scripts/ad_detector_resync.py"
+    look: list[str] = []
+    if st["mode_invalid"]:
+        look.append("AD_DETECTOR_MODE is neither monitor nor enforce: it is taken as monitor, so accounts are "
+                    "marked and never disabled by an event.")
+    if st["removed_at"]:
+        look.append(f"The detector said at {_local(st['removed_at'])} that this gateway's webhook was removed there: "
+                    "no event arrives until it is added again.")
+    elif st["off_since"]:
+        look.append(f"The detector said at {_local(st['off_since'])} that this gateway's webhook was switched off there: "
+                    "no event arrives, and what happens meanwhile is not sent later.")
+    elif st["gap"]:
+        look.append(f"The webhook was switched off at the detector until {_local(st['gap']['until'])}: what happened "
+                    f"meanwhile was not sent. Ask for everybody again: {resync}")
+    sync = st["sync"]
+    if sync and sync["completed_at"] and not sync["aligned"]:
+        look.append(f"The last resync ({_local(sync['completed_at'])}) was not seen whole: {sync['users_seen']} of "
+                    f"{sync['users_total']} people. Nothing was concluded from it; ask again: {resync}")
+    for entry in st["renamed"][:_ALIASES_SHOWN]:
+        look.append(f"{entry['from']} was renamed {entry['to']} in the directory: the account still carries the old "
+                    "name, and the person's next sign-in makes a new one.")
+    if len(st["renamed"]) > _ALIASES_SHOWN:
+        look.append(f"... and {len(st['renamed']) - _ALIASES_SHOWN} more renamed people.")
+    _role_check_lines(session, row, look)
+    if sync and sync["aligned"] and not look:
+        row["lines"].append(
+            f"The last resync was seen whole at {_local(sync['completed_at'])}: {sync['users_seen']} people"
+            + (f"; {sync['absent']} the gateway knew were not in it and were taken as deleted." if sync["absent"] else ".")
+        )
+    if look:
+        _set(row, ATTENTION, "To look at", *look)
+        # Records of the database, the same on every worker.
+        row["problems"].extend(f"AD detector: {line}" for line in look)
+        return row
+    if st["last_event_at"] is None:
+        return _set(row, IDLE, "On, no event yet",
+                    "No event has arrived yet, so it has not been seen working. The preflight tries the secret and "
+                    "the detector's API.")
+    return _set(row, OK, "OK", f"The last event was taken at {_local(st['last_event_at'])}; "
+                               f"{st['people']} people of the directory are known.")
+
+
+def _names(names: list[str]) -> str:
+    shown = ", ".join(names[:_ALIASES_SHOWN])
+    return shown + (f" and {len(names) - _ALIASES_SHOWN} more" if len(names) > _ALIASES_SHOWN else "")
+
+
+def _role_check_lines(session: Session, row: dict[str, Any], look: list[str]) -> None:
+    """The role check's part of the AD detector's row (``ad_detector_roles``:
+    a person who lost the gateway's role is suspended until it is back),
+    from its records. Nothing while it is not asked for."""
+    st = ad_detector_roles.status(session)
+    if not st["asked"]:
+        return
+    if st["reason"]:
+        look.append(f"AD_DETECTOR_ROLE_CHECK_ENABLED is on but nobody's roles are read: {st['reason']}.")
+        return
+    acts = ("suspended until they have one again" if st["mode"] == "enforce"
+            else "listed here for an admin (AD_DETECTOR_MODE=monitor)")
+    seen = (f"last read at {_local(st['read_at'])}, {st['known']} people known" if st["read_at"]
+            else "not read yet, or the last read failed (Background jobs → AD detector: role check)")
+    row["lines"].append(f"Role check: a person who lost every role of '{st['client']}' that lets them in is {acts}; {seen}.")
+    if st["suspended"]:
+        row["lines"].append(f"Suspended while without a role, and enabled again by the check when it is back: "
+                            f"{_names(st['suspended'])}.")
+    if st["waiting"] and st["mode"] == "enforce":
+        row["lines"].append(f"Without a role and due to be suspended at the check's next run: {_names(st['waiting'])}.")
+    elif st["waiting"]:
+        look.append(f"{len(st['waiting'])} people lost every role of '{st['client']}' that lets them in and their key "
+                    f"still works: {_names(st['waiting'])}. Disable the account, give the role back, or let the check "
+                    "do it (AD_DETECTOR_MODE=enforce).")
+
+
 def _config_row() -> dict[str, Any]:
     row = _row("config", "config.toml", "Models: the models listed there are the file's")
     path = config._active_config_path()
@@ -642,6 +738,7 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
             ("langfuse", "Langfuse (traces)", lambda: _langfuse_row(probes.get(status_probe.LANGFUSE))),
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
             ("guardrails", "Guardrails (judge model)", lambda: _guardrails_row(probes.get(status_probe.GUARDRAILS_JUDGE))),
+            ("ad-detector", "AD detector (directory change events)", lambda: _ad_detector_row(session)),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),

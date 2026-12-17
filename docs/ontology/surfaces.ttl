@@ -148,6 +148,21 @@ gw:WelcomePages a owl:Class ;
                  "Setup 頁的用意是把第一次設定集中在一頁，而不是散在 /setup 與 /dashboard；CA 憑證分頁移除後，它只剩 Claude Code 安裝程式。因為這頁只適用 Windows，使用者都在 Linux 的站台可以用 SETUP_PAGE_ENABLED 把它關掉。"@zh-TW ;
     gw:history "#38" , "#109" , "23e47d8" .
 
+gw:DirectoryWebhook a owl:Class ;
+    rdfs:subClassOf gw:Surface ;
+    rdfs:label "Directory webhook"@en , "目錄異動 webhook"@zh-TW ;
+    skos:altLabel "POST /v1/webhooks/ad-detector"@en , "AD detector webhook"@en , "AD 偵測服務的 webhook"@zh-TW ;
+    rdfs:comment "Off by default: where the directory's change detector, a service outside this repository, posts each change it finds in AD (a person disabled, deleted, enabled again, moved, renamed). No API key and no token: the sender signs the body with a secret the two sides share (HMAC-SHA256 in X-Detector-Signature), and the signature is the whole sign-in."@en ,
+                 "預設關閉：AD 偵測服務（在這個 repository 之外）把它在 AD 找到的每一筆異動送到這裡（某人被停用、刪除、重新啟用、換部門、改名）。不收 API key 也不收 token：送的一方用雙方共用的密鑰簽 body（HMAC-SHA256，放在 X-Detector-Signature），簽章就是全部的登入。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:setting "AD_DETECTOR_ENABLED" , "AD_DETECTOR_WEBHOOK_SECRET" , "AD_DETECTOR_WEBHOOK_SECRET_NEXT" ;
+    gw:code "app/routers/webhooks_api.py" ;
+    gw:route "POST /v1/webhooks/ad-detector" ;
+    gw:doc "docs/architecture.md#ad-detector-appservicesad_detectorpy" ;
+    gw:test "tests/test_ad_detector.py" ;
+    gw:caution "Under /v1 without a key: the signature is checked before anything of the body is read, and a wrong one is a 401 that leaves no row. A 404 unless the module is on and a secret of at least 16 characters is set. No un-prefixed alias, no IP allowlist (restrict the source address in nginx), and the path's v1 is the API version, not the event format's version."@en ,
+               "在 /v1 底下但不需要 key：先驗簽章，才會讀 body 的任何內容；簽章不對是 401，不留任何紀錄。模組沒開、或沒有設至少 16 個字元的密鑰時是 404。沒有不帶前綴的別名，不過 IP 白名單（要限制來源位址請在 nginx 設），路徑的 v1 是 API 版本，不是事件格式的版本。"@zh-TW .
+
 gw:HealthAndVersion a owl:Class ;
     rdfs:subClassOf gw:Surface ;
     rdfs:label "Health and version"@en , "健康檢查與版本"@zh-TW ;
@@ -158,8 +173,8 @@ gw:HealthAndVersion a owl:Class ;
     gw:route "GET /healthz" , "GET /readyz" , "GET /v1/version" ;
     gw:doc "docs/architecture.md#health-probes-approutershealth_apipy" ;
     gw:test "tests/test_health_probes.py" , "tests/test_api_version.py" ;
-    gw:caution "/readyz gates on the database only; GET /v1/version is the one route under /v1 without a key and says nothing about the site."@en ,
-               "/readyz 只看資料庫；GET /v1/version 是 /v1 底下唯一不需要 key 的路由，不透露任何站內資訊。"@zh-TW ;
+    gw:caution "/readyz gates on the database only; GET /v1/version is the one route under /v1 open to anyone (the directory webhook there takes no key but only signed bodies) and says nothing about the site."@en ,
+               "/readyz 只看資料庫；GET /v1/version 是 /v1 底下唯一任何人都能讀的路由（同在 /v1 的目錄異動 webhook 不收 key，但只收簽過章的 body），不透露任何站內資訊。"@zh-TW ;
     gw:rationale "/readyz gates on the database only, because the vLLM health cache is per-worker and empty for about 30 s after boot, and failing on a fleet-wide downstream outage would pull every instance out of the load balancer at once, turning a degraded service into a total one. GET /v1/version was added, without a key, for a frontend or a tool released apart from the gateway to learn which API versions are served."@en ,
                  "/readyz 只以資料庫判斷是否就緒，因為 vLLM 的健康快取是每個 worker 各自一份，開機後約 30 秒是空的；若在下游全面故障時回報失敗，會讓所有 instance 同時被移出 load balancer，把部分降級變成全面停擺。GET /v1/version 不需要 key，是為了讓與 gateway 分開發布的前端或工具得知有哪些 API 版本在服務。"@zh-TW ;
     gw:history "#97" , "160a5f0" .

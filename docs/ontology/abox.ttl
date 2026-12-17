@@ -1010,6 +1010,12 @@
     gw:path "/v1/tokenize" ;
     rdfs:label "POST /v1/tokenize" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/webhooks/ad-detector> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.webhooks_api ;
+    gw:onSurface gw:DirectoryWebhook ;
+    gw:path "/v1/webhooks/ad-detector" ;
+    rdfs:label "POST /v1/webhooks/ad-detector" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/PUT/admin/api/config> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.model_config ;
     gw:onSurface gw:AdminPanel ;
@@ -1112,6 +1118,12 @@ gw:Dashboard gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/o
 
 gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.users , gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
+
+gw:DirectoryReport gw:implementedIn gw:mod.app.services.ad_detector , gw:mod.app.services.ad_detector_preflight , gw:mod.app.services.ad_detector_roles ;
+    gw:inTable gw:table.ad_detector_access , gw:table.ad_detector_events , gw:table.ad_detector_syncs , gw:table.ad_detector_users .
+
+gw:DirectoryWebhook gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/webhooks/ad-detector> ;
+    gw:implementedIn gw:mod.app.routers.webhooks_api .
 
 gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/models> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/v1/status> ;
     gw:implementedIn gw:mod.app.services.model_catalog , gw:mod.app.services.reasoning_effort .
@@ -1273,7 +1285,7 @@ gw:admitsDepartment gw:inTable gw:table.ip_allow_rules .
 gw:announcedTo gw:inTable gw:table.model_changes .
 
 gw:api.v1 a gw:ApiVersion , owl:NamedIndividual ;
-    gw:covers gw:AccountEndpoints , gw:Dashboard , gw:KeyForToken , gw:ModelApi ;
+    gw:covers gw:AccountEndpoints , gw:Dashboard , gw:DirectoryWebhook , gw:KeyForToken , gw:ModelApi ;
     gw:status "stable" ;
     rdfs:label "v1" .
 
@@ -1355,6 +1367,10 @@ gw:hasEventType gw:inTable gw:table.client_events .
 gw:holds gw:inTable gw:table.users .
 
 gw:inDepartment gw:inTable gw:table.users .
+
+gw:job.ad_detector_roles a gw:ScheduledJob , owl:NamedIndividual ;
+    gw:code "app/services/ad_detector_roles.py" ;
+    rdfs:label "ad_detector_roles" .
 
 gw:job.anomaly_scan a gw:ScheduledJob , owl:NamedIndividual ;
     gw:code "app/services/anomaly_scan.py" ;
@@ -1632,6 +1648,11 @@ gw:mod.app.routers.web_ui a gw:Module , owl:NamedIndividual ;
     gw:path "app/routers/web_ui.py" ;
     rdfs:label "app/routers/web_ui.py" .
 
+gw:mod.app.routers.webhooks_api a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers ;
+    gw:path "app/routers/webhooks_api.py" ;
+    rdfs:label "app/routers/webhooks_api.py" .
+
 gw:mod.app.services.account_schema a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/account_schema.py" ;
@@ -1641,6 +1662,21 @@ gw:mod.app.services.account_view a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/account_view.py" ;
     rdfs:label "app/services/account_view.py" .
+
+gw:mod.app.services.ad_detector a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/ad_detector.py" ;
+    rdfs:label "app/services/ad_detector.py" .
+
+gw:mod.app.services.ad_detector_preflight a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/ad_detector_preflight.py" ;
+    rdfs:label "app/services/ad_detector_preflight.py" .
+
+gw:mod.app.services.ad_detector_roles a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/ad_detector_roles.py" ;
+    rdfs:label "app/services/ad_detector_roles.py" .
 
 gw:mod.app.services.admin_guide a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
@@ -2023,6 +2059,22 @@ gw:sentBy gw:inTable gw:table.report_schedules .
 gw:sentVia gw:inTable gw:table.usage_logs .
 
 gw:servedBy gw:inTable gw:table.usage_logs .
+
+gw:table.ad_detector_access a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "ad_detector_access" .
+
+gw:table.ad_detector_events a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "ad_detector_events" .
+
+gw:table.ad_detector_syncs a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "ad_detector_syncs" .
+
+gw:table.ad_detector_users a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "ad_detector_users" .
 
 gw:table.anomaly_events a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;

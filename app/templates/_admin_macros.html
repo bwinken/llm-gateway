@@ -1,6 +1,6 @@
 {# Number formatting shared by admin.html and _admin_user_table.html. #}
 {% macro format_token(n) -%}
-    {% if n >= 1000000 %}{{ "%.2f"|format(n / 1000000) }}M{% elif n >= 1000 %}{{ "%.1f"|format(n / 1000) }}K{% else %}{{ n }}{% endif %}
+    {% if n >= 1000000000 %}{{ "%.2f"|format(n / 1000000000) }}B{% elif n >= 1000000 %}{{ "%.2f"|format(n / 1000000) }}M{% elif n >= 1000 %}{{ "%.1f"|format(n / 1000) }}K{% else %}{{ n }}{% endif %}
 {%- endmacro %}
 
 {# One way to write an amount of money on every page: two decimals, and four

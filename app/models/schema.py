@@ -895,3 +895,83 @@ class AuditLog(SQLModel, table=True):
     client: str = Field(default="")      # request.client.host
     detail: str = Field(default="{}")
 
+
+
+class AdDetectorEvent(SQLModel, table=True):
+    """An event the directory's change detector sent and the gateway took
+    (app/services/ad_detector.py), by the detector's own event id: the
+    detector delivers at least once, so a second copy is answered without
+    being applied again. ``detail`` is a short note for the admin's page
+    (when a webhook that was switched back on had been switched off), never
+    the event's body. Rows older than the module keeps are deleted by it.
+    Timestamps are naive UTC."""
+    __tablename__ = "ad_detector_events"
+    __table_args__ = (
+        Index("ix_ad_detector_events_received_at", "received_at"),
+        Index("ix_ad_detector_events_type_received", "type", "received_at"),
+    )
+
+    id: str = Field(primary_key=True)
+    type: str = Field(default="")
+    received_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+    detail: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+
+
+class AdDetectorUser(SQLModel, table=True):
+    """What the directory's change detector last said of one person, by the
+    directory's own id for them (``guid``, which a rename does not change).
+    ``rev`` is the detector's counter for the person: a state is taken only
+    when its ``rev`` is newer, so an event that arrives late or twice cannot
+    put an older state back. ``state`` is ``enabled``, ``disabled`` or
+    ``deleted``. ``username`` is not a foreign key and not unique: an account
+    is found by it without regard to case, and a name can be given to a new
+    person. ``renamed_from`` is the name the person had before their last
+    rename; ``sync_id`` the last complete resend that listed them.
+    Timestamps are naive UTC."""
+    __tablename__ = "ad_detector_users"
+
+    guid: str = Field(primary_key=True)
+    username: str = Field(index=True)
+    state: str = Field(default="enabled")
+    org_code: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+    rev: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+    renamed_from: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+    renamed_at: NaiveDatetime | None = Field(default=None)
+    sync_id: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+    seen_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+
+
+class AdDetectorSync(SQLModel, table=True):
+    """One resend of everything by the directory's change detector (a
+    *resync*), by its ``sync_id``: how many people it said it would send,
+    and, once it said it was done, whether the gateway had seen that many
+    (``aligned``) and how many people it knew were not in it and were
+    taken as deleted (``absent``). Timestamps are naive UTC."""
+    __tablename__ = "ad_detector_syncs"
+
+    sync_id: str = Field(primary_key=True)
+    started_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+    users_total: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+    completed_at: NaiveDatetime | None = Field(default=None)
+    users_seen: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+    aligned: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
+    absent: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+
+
+class AdDetectorAccess(SQLModel, table=True):
+    """Whether a person's roles of the gateway's client let them in, as the
+    role check (``ad_detector_roles``) last read it from the directory's
+    change detector, by the directory's ``guid``. ``lost_at`` is when the
+    check saw a person it had seen with a role without one (empty for a
+    person first seen without: a baseline is not a change); ``suspended_at``
+    is when the check disabled their account for it, which is what it undoes
+    when the role is back. References no account: a person is matched by
+    username. Timestamps are naive UTC."""
+    __tablename__ = "ad_detector_access"
+
+    guid: str = Field(primary_key=True)
+    username: str = Field(index=True)
+    has_access: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
+    seen_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+    lost_at: NaiveDatetime | None = Field(default=None)
+    suspended_at: NaiveDatetime | None = Field(default=None)

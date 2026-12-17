@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-14，共 **151** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-17，共 **152** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -11,7 +11,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | 類別 | 條數 | 處理 |
 |---|---|---|
 | 已刪除 | 12 | `POST /admin/guardrail`、`POST /admin/guardrail/test`（Qwen3Guard guardrail 移除，由 Guardrails 取代）、`GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 14 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字） |
+| 新增 | 15 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字），以及 AD 偵測服務的 webhook `POST /v1/webhooks/ad-detector`（預設關閉） |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -130,6 +130,14 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 | 端點 | Handler |
 |---|---|
 | `POST /mcp` | `mcp_api.mcp_endpoint` |
+
+### Webhook（別的服務送進來的事件；HMAC 簽章）
+
+AD 偵測服務（目錄的異動偵測，在這個 repository 之外）把 AD 的每一筆異動送到這裡：停用、刪除、重新啟用、換部門、改名。**預設關閉**（`AD_DETECTOR_ENABLED`，而且要設好 `AD_DETECTOR_WEBHOOK_SECRET`），關閉時是 404。不收 API key、SSO token 或 cookie：送的一方用雙方共用的密鑰對 body 的原始 bytes 算 HMAC-SHA256（小寫 hex），放在 `X-Detector-Signature`，簽章就是登入；簽章不對是 401，而且 body 完全不會被讀。所以它在自己的 router（`app/routers/webhooks_api.py`），不在模型 API 或帳號端點裡，也不過 IP 白名單（要限制來源位址，在 nginx 為這條路徑加 `location`）。只有帶 `/v1` 的這一條，沒有不帶前綴的別名；路徑的 `v1` 是 gateway 的 API 版本，body 裡的 `version` 是事件格式的版本，兩者各自獨立。事件依 `id` 只處理一次，重送回 200；gateway 不處理的類型（群組、role）也回 200。行為見 [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)，上線前的檢查是 `uv run python scripts/ad_detector_preflight.py`。
+
+| 端點 | Handler |
+|---|---|
+| `POST /v1/webhooks/ad-detector` | `webhooks_api.ad_detector_event` |
 
 ## 模型 API（API key）
 
