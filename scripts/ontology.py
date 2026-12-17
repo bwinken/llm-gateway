@@ -62,6 +62,7 @@ SURFACE_OF_MODULE = {
     "app.routers.account_api": "AccountEndpoints",
     "app.routers.auth_api": "KeyForToken",
     "app.routers.mcp_api": "McpGateway",
+    "app.routers.webhooks_api": "DirectoryWebhook",
     "app.routers.web_ui": "WelcomePages",
     "app.routers.health_api": "HealthAndVersion",
     "app.routers.dashboard": "Dashboard",
@@ -70,7 +71,7 @@ SURFACE_OF_MODULE = {
 }
 
 # What an API version covers (api_docs / .claude/rules/api-versions.md: /v1/*, /auth/api-key, /dashboard/api/*).
-VERSIONED_SURFACES = ("ModelApi", "AccountEndpoints", "KeyForToken", "Dashboard")
+VERSIONED_SURFACES = ("ModelApi", "AccountEndpoints", "KeyForToken", "Dashboard", "DirectoryWebhook")
 
 
 # ---------------------------------------------------------------------------

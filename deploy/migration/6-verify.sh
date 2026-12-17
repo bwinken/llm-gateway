@@ -102,7 +102,7 @@ fi
 
 # ── 不對外產生副作用 ──
 section "演練不會影響到外面"
-leaked="$({ in_gateway env | grep -E '^(EXCHANGE_|LANGFUSE_|OFFBOARDING_|MCP_|KEYCLOAK_CLIENT_SECRET=|USAGE_LOG_RETENTION_DAYS=)' || true; } | cut -d= -f1 | tr '\n' ' ')"
+leaked="$({ in_gateway env | grep -E '^(EXCHANGE_|LANGFUSE_|OFFBOARDING_|MCP_|AD_DETECTOR_|KEYCLOAK_CLIENT_SECRET=|USAGE_LOG_RETENTION_DAYS=)' || true; } | cut -d= -f1 | tr '\n' ' ')"
 [ -z "$leaked" ] && pass "容器裡沒有寄信、Langfuse、離職者檢查、MCP gateway、Keycloak client 密鑰、保留期的設定" || fail "容器裡還有這些設定：$leaked"
 in_gateway python -c "
 from app.services import mailer

@@ -219,6 +219,7 @@ It writes `~/backup/llm-gateway/migration-bundle-<time>/`:
 - `USAGE_LOG_RETENTION_DAYS`: the retention job would delete rows from the drill database;
 - `OFFBOARDING_*`: the leaver check would sign in to Keycloak with production's client and, in `enforce`, disable accounts in the drill database;
 - `MCP_*` and `KEYCLOAK_CLIENT_SECRET`: the MCP gateway would exchange tokens at Keycloak with production's client and secret, which a drill machine should not hold;
+- `AD_DETECTOR_*`: the drill would hold the secret the directory's change events are signed with, take events meant for production and disable accounts in the drill database, and could ask the detector for a resync as production;
 - `DATABASE_URL` and host paths: the drill generates its own.
 
 The bundle holds every API key and downstream secret, so it **must be encrypted** (same public key as the backups); without a key the script refuses to run. If it fails partway, the half-made directory is removed.

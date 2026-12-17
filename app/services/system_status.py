@@ -57,6 +57,7 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ, local_day_start_utc
 from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
 from app.services import (
+    ad_detector,
     billing,
     client_settings,
     guardrails,
@@ -603,6 +604,73 @@ def _guardrails_row(probe: dict | None = None) -> dict[str, Any]:
     )
 
 
+def _ad_detector_row(session: Session) -> dict[str, Any]:
+    """Changes in the directory, posted by its change detector: whether the
+    webhook is served and what the events taken so far say (the database's
+    records: nothing here asks the detector anything)."""
+    row = _row("ad-detector", "AD detector (directory change events)", "uv run python scripts/ad_detector_preflight.py")
+    st = ad_detector.status(session)
+    if not st["asked"]:
+        return _set(row, OFF, "Off",
+                    f"AD_DETECTOR_ENABLED is not on: POST {ad_detector.ROUTE} answers 404, and a person who left is "
+                    "found by the hourly leaver check alone.")
+    if st["reason"]:
+        _set(row, ATTENTION, "Cannot work", f"AD_DETECTOR_ENABLED is on but the webhook is not served: {st['reason']}.")
+        row["problems"].append(f"The AD detector is on but its webhook is not served: {st['reason']}")
+        return row
+    row["lines"].append(
+        f"POST {ad_detector.ROUTE} is served. A person the directory reports disabled or deleted is "
+        + ("disabled here by the gateway (OFFBOARDING_MODE=enforce)" if st["mode"] == "enforce"
+           else "marked for an admin to disable")
+        + f"; at most {st['max_per_hour']} accounts an hour are disabled or moved to another department."
+    )
+    resync = "uv run python scripts/ad_detector_resync.py"
+    look: list[str] = []
+    if st["removed_at"]:
+        look.append(f"The detector said at {_local(st['removed_at'])} that this gateway's webhook was removed there: "
+                    "no event arrives until it is added again.")
+    elif st["off_since"]:
+        look.append(f"The detector said at {_local(st['off_since'])} that this gateway's webhook was switched off there: "
+                    "no event arrives, and what happens meanwhile is not sent later.")
+    elif st["gap"]:
+        look.append(f"The webhook was switched off at the detector until {_local(st['gap']['until'])}: what happened "
+                    f"meanwhile was not sent. Ask for everybody again: {resync}")
+    sync = st["sync"]
+    if sync and sync["completed_at"] and not sync["aligned"]:
+        look.append(f"The last resync ({_local(sync['completed_at'])}) was not seen whole: {sync['users_seen']} of "
+                    f"{sync['users_total']} people. Nothing was concluded from it; ask again: {resync}")
+    elif sync and sync["aligned"] and sync["absent"] and not sync["absent_applied"]:
+        look.append(f"The last resync ({_local(sync['completed_at'])}) did not list {sync['absent']} people the gateway "
+                    f"knew, more than {st['max_per_hour']} at once: nobody was taken as deleted. Is the gateway's "
+                    "client at the detector limited to fewer people than before?")
+    if st["held_disable"]:
+        look.append(f"{st['held_disable']} accounts are due to be disabled, more than is left of this hour's "
+                    f"{st['max_per_hour']}: none is disabled now. Disable them yourself (Users → Sign-in disabled, "
+                    "account still active), or raise OFFBOARDING_MAX_PER_RUN.")
+    if st["held_move"]:
+        look.append(f"{st['held_move']} people have another department in the directory, more than is left of this "
+                    f"hour's {st['max_per_hour']}: none is changed. A reorganisation, or the directory's org codes are "
+                    "not the ones people sign in with.")
+    for entry in st["renamed"][:_ALIASES_SHOWN]:
+        look.append(f"{entry['from']} was renamed {entry['to']} in the directory: the account still carries the old "
+                    "name, and the person's next sign-in makes a new one.")
+    if len(st["renamed"]) > _ALIASES_SHOWN:
+        look.append(f"... and {len(st['renamed']) - _ALIASES_SHOWN} more renamed people.")
+    if sync and sync["aligned"] and not look:
+        row["lines"].append(f"The last resync was seen whole at {_local(sync['completed_at'])}: {sync['users_seen']} people.")
+    if look:
+        _set(row, ATTENTION, "To look at", *look)
+        # Records of the database, the same on every worker.
+        row["problems"].extend(f"AD detector: {line}" for line in look)
+        return row
+    if st["last_event_at"] is None:
+        return _set(row, IDLE, "On, no event yet",
+                    "No event has arrived yet, so it has not been seen working. The preflight tries the secret and "
+                    "the detector's API.")
+    return _set(row, OK, "OK", f"The last event was taken at {_local(st['last_event_at'])}; "
+                               f"{st['people']} people of the directory are known.")
+
+
 def _config_row() -> dict[str, Any]:
     row = _row("config", "config.toml", "Models: the models listed there are the file's")
     path = config._active_config_path()
@@ -642,6 +710,7 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
             ("langfuse", "Langfuse (traces)", lambda: _langfuse_row(probes.get(status_probe.LANGFUSE))),
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
             ("guardrails", "Guardrails (judge model)", lambda: _guardrails_row(probes.get(status_probe.GUARDRAILS_JUDGE))),
+            ("ad-detector", "AD detector (directory change events)", lambda: _ad_detector_row(session)),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),

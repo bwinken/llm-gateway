@@ -431,7 +431,14 @@ def run(session: Session) -> str:
     if s["mode"] == "off":
         return "off"
     reading = read(s)  # before the first query: no connection held meanwhile
-    result = reconcile(session, reading.disabled, mode=s["mode"], max_per_run=s["max_per_run"])
+    # What the directory's change detector reported counts beside Keycloak's
+    # answer (nothing while that module is off): a person deleted from the
+    # directory is one Keycloak no longer lists, and this run must not take
+    # off the mark their deletion left.
+    from app.services import ad_detector  # it imports this module
+    result = reconcile(
+        session, reading.disabled | ad_detector.reported(session), mode=s["mode"], max_per_run=s["max_per_run"],
+    )
     departments = None
     notes: list[str] = []
     if reading.departments:

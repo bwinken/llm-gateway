@@ -203,3 +203,9 @@ DASHBOARD_ERRORS: dict[int | str, dict] = {
 SCRIPT_200 = {200: {"description": "The script, as a download (`Content-Disposition: attachment`).",
                     "content": {"application/octet-stream": {}}}}
 PAGE_200 = {200: {"description": "The page, as HTML.", "content": {"text/html": {}}}}
+
+
+# ── POST /v1/webhooks/<sender> ──
+
+class WebhookTaken(TypedDict):
+    status: Annotated[Literal["ok"], Field(description="The event was taken, now or at an earlier delivery.")]
