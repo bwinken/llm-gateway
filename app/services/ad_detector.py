@@ -21,12 +21,11 @@ kept (``_reconcile``), as they follow Keycloak's answer in ``offboarding``:
 - a person the directory reports disabled or deleted gets
   ``users.sso_disabled_at`` (the admin's *Needs attention* lists them); with
   ``AD_DETECTOR_MODE=enforce`` the account is disabled too, with an audit
-  row. At most ``AD_DETECTOR_MAX_PER_HOUR`` accounts an hour: with more due
-  than is left of that, none is disabled and the admin is told;
+  row;
 - a person who is enabled again loses the mark, and nothing else: an admin
   enables the account;
 - a person whose department (``org_code``) differs gets the directory's,
-  with an audit row, under the same hourly cap. Never a leaver's (a disabled
+  with an audit row. Never a leaver's (a disabled
   person, or one moved to an org code listed in
   ``AD_DETECTOR_LEAVER_ORG_CODES``);
 - a rename changes no account (an account is its username): the admin is
@@ -34,11 +33,13 @@ kept (``_reconcile``), as they follow Keycloak's answer in ``offboarding``:
 
 It never deletes an account, never enables one and never touches a service
 account. Groups, roles and the other attributes are answered and ignored.
+There is no cap on how many accounts an event, or an hour of them, may
+change: what the detector reports is taken as it is (the owner's decision).
 
 A *resync* (``sync.started`` → ``sync.users`` … → ``sync.completed``) is the
 detector sending everybody again, asked for with ``scripts/ad_detector_resync.py``
 after events were missed. People the gateway knew who are not in a resync it
-saw whole are taken as deleted, unless they are more than the cap at once.
+saw whole are taken as deleted.
 
 The handling is blocking (the database): the route runs it in the
 threadpool, with its own short-lived session.
@@ -72,7 +73,6 @@ JOB_NAME = "ad-detector"          # the audit actor: job:ad-detector
 ROUTE = "/v1/webhooks/ad-detector"
 EVENT_VERSION = 1
 MIN_SECRET_CHARS = 16
-WINDOW_S = 3600.0                 # the cap is per this long
 KEEP_EVENTS_DAYS = 90             # event ids are kept this long (``rev`` guards what is older)
 _PRUNE_EVERY_S = 3600.0
 _TIMEOUT_S = 15.0
@@ -81,7 +81,6 @@ _TRUE = {"1", "true", "yes", "on"}
 # What a person reported disabled or deleted means for their account:
 # ``monitor`` marks it for the admin, ``enforce`` also disables it.
 MODES = ("monitor", "enforce")
-DEFAULT_MAX_PER_HOUR = 20
 
 ENABLED, DISABLED, DELETED = "enabled", "disabled", "deleted"
 
@@ -115,10 +114,6 @@ def settings() -> dict[str, Any]:
     wrote that it should be. A mode that is not one of ``MODES`` is
     ``monitor``: a typo never makes the gateway disable accounts."""
     raw_mode = os.getenv("AD_DETECTOR_MODE", "").strip().lower()
-    try:
-        max_per_hour = int(os.getenv("AD_DETECTOR_MAX_PER_HOUR", "").strip() or DEFAULT_MAX_PER_HOUR)
-    except ValueError:
-        max_per_hour = DEFAULT_MAX_PER_HOUR
     return {
         "enabled": os.getenv("AD_DETECTOR_ENABLED", "").strip().lower() in _TRUE,
         "secret": os.getenv("AD_DETECTOR_WEBHOOK_SECRET", "").strip(),
@@ -142,7 +137,6 @@ def settings() -> dict[str, Any]:
         "mode": raw_mode if raw_mode in MODES else "monitor",
         # Written, and not a mode: said at startup, on the Status tab and by the preflight.
         "mode_invalid": bool(raw_mode) and raw_mode not in MODES,
-        "max_per_hour": max(max_per_hour, 0),
     }
 
 
@@ -277,10 +271,7 @@ def handle(raw: bytes, signature: str, *, now: datetime | None = None) -> tuple[
             if session.get(AdDetectorEvent, event_id) is not None:
                 return _OK  # delivered before: the detector sends at least once
             outcome = _apply(session, event, kind, s, now)
-            session.add(AdDetectorEvent(
-                id=event_id, type=kind, received_at=now,
-                disabled=len(outcome.disabled), moved=len(outcome.moved), detail=outcome.detail,
-            ))
+            session.add(AdDetectorEvent(id=event_id, type=kind, received_at=now, detail=outcome.detail))
             _prune(session, now)
             session.commit()
     except _Invalid as exc:
@@ -326,7 +317,7 @@ def _apply(session: Session, event: dict, kind: str, s: dict[str, Any], now: dat
         for user in users:
             _take_user(session, _dict(user, "users[]"), now, sync_id=sync_id)
     elif kind == "sync.completed":
-        _sync_completed(session, event, s, now)
+        _sync_completed(session, event, now)
         _reconcile(session, s, now, out)
     elif kind == "webhook.enabled":
         change = event.get("change")
@@ -438,37 +429,23 @@ def _due(session: Session, s: dict[str, Any]) -> tuple[list[User], list[User], l
     return to_mark, active, moves
 
 
-def _spent(session: Session, now: datetime) -> tuple[int, int]:
-    """Accounts disabled and departments changed by this module in the last
-    hour, from the events that did it."""
-    row = session.exec(
-        select(func.coalesce(func.sum(AdDetectorEvent.disabled), 0), func.coalesce(func.sum(AdDetectorEvent.moved), 0))
-        .where(AdDetectorEvent.received_at > now - timedelta(seconds=WINDOW_S))
-    ).one()
-    return int(row[0]), int(row[1])
-
-
 def _reconcile(session: Session, s: dict[str, Any], now: datetime, out: _Outcome) -> None:
-    """Mark, and within what is left of the hour's cap disable (``enforce``)
-    and move. More due than is left changes none of them: that many is more
-    likely a mistake at the source than a real hour. Does not commit."""
+    """Mark, disable (``enforce``) and move everyone the kept states say to.
+    No cap: what the detector reports is taken as it is. Does not commit."""
     session.flush()
     to_mark, active, moves = _due(session, s)
     for person in to_mark:
         person.sso_disabled_at = now
         session.add(person)
-    spent_disabled, spent_moved = _spent(session, now)
-    cap = s["max_per_hour"]
-    if s["mode"] == "enforce" and active and len(active) <= cap - spent_disabled:
+    if s["mode"] == "enforce":
         for person in active:
             person.is_disabled = True
             session.add(person)
             out.disabled.append((int(person.id), person.username, person.sso_disabled_at or now))
-    if moves and len(moves) <= cap - spent_moved:
-        for person, org in moves:
-            out.moved.append((int(person.id), person.username, person.org_code or "", org))
-            person.org_code = org
-            session.add(person)
+    for person, org in moves:
+        out.moved.append((int(person.id), person.username, person.org_code or "", org))
+        person.org_code = org
+        session.add(person)
 
 
 # ---------------------------------------------------------------------------
@@ -493,7 +470,7 @@ def _sync_started(session: Session, event: dict, now: datetime) -> None:
     session.add(row)
 
 
-def _sync_completed(session: Session, event: dict, s: dict[str, Any], now: datetime) -> None:
+def _sync_completed(session: Session, event: dict, now: datetime) -> None:
     """Whether the resync was seen whole, and if it was, the people the
     gateway knew who were not in it: deleted while events were not arriving.
     Without a start that was seen and as many people as it announced,
@@ -508,24 +485,19 @@ def _sync_completed(session: Session, event: dict, s: dict[str, Any], now: datet
     ).one())
     row.completed_at, row.users_seen = now, seen
     row.aligned = row.users_total > 0 and seen == row.users_total
-    row.absent, row.absent_applied = 0, False
+    row.absent = 0
     if row.aligned:
         # Someone an event named since the resync began is current, in it or not.
         absent = session.exec(select(AdDetectorUser).where(
             AdDetectorUser.sync_id != sync_id, AdDetectorUser.state != DELETED, AdDetectorUser.seen_at < row.started_at,
         )).all()
         row.absent = len(absent)
-        row.absent_applied = len(absent) <= s["max_per_hour"]
-        if row.absent_applied:
-            for person in absent:
-                person.state = DELETED
-                session.add(person)
-        else:
-            logger.error(
-                "AD detector | resync {}: {} people the gateway knew are not in it, above the cap of {}: "
-                "nobody is taken as deleted. Is the client's scope at the detector narrower than it was?",
-                sync_id, len(absent), s["max_per_hour"],
-            )
+        for person in absent:
+            person.state = DELETED
+            session.add(person)
+        if absent:
+            logger.warning("AD detector | resync {}: {} people the gateway knew are not in it and are taken as deleted",
+                           sync_id, len(absent))
     else:
         logger.warning("AD detector | resync {} was not seen whole: {} of {} people; nothing is concluded from it",
                        sync_id, seen, row.users_total)
@@ -562,9 +534,8 @@ def status(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
     reason = unavailable_reason(s)
     out: dict[str, Any] = {
         "asked": s["enabled"], "reason": reason or "", "mode": s["mode"], "mode_invalid": s["mode_invalid"],
-        "max_per_hour": s["max_per_hour"],
         "last_event_at": None, "people": 0, "off_since": None, "removed_at": None, "gap": None,
-        "sync": None, "renamed": [], "held_disable": 0, "held_move": 0,
+        "sync": None, "renamed": [],
     }
     if reason is not None:
         return out
@@ -588,15 +559,8 @@ def status(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
         out["sync"] = {
             "started_at": sync.started_at, "completed_at": sync.completed_at, "aligned": sync.aligned,
             "users_total": sync.users_total, "users_seen": sync.users_seen,
-            "absent": sync.absent, "absent_applied": sync.absent_applied,
+            "absent": sync.absent,
         }
-
-    _, active, moves = _due(session, s)
-    spent_disabled, spent_moved = _spent(session, now)
-    if s["mode"] == "enforce" and len(active) > s["max_per_hour"] - spent_disabled:
-        out["held_disable"] = len(active)
-    if len(moves) > s["max_per_hour"] - spent_moved:
-        out["held_move"] = len(moves)
 
     # An account that still carries the name a person had before a rename.
     current = {row.username.strip().lower() for row in session.exec(select(AdDetectorUser)).all()}

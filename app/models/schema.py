@@ -901,9 +901,7 @@ class AdDetectorEvent(SQLModel, table=True):
     """An event the directory's change detector sent and the gateway took
     (app/services/ad_detector.py), by the detector's own event id: the
     detector delivers at least once, so a second copy is answered without
-    being applied again. ``disabled`` and ``moved`` count the accounts the
-    event's handling disabled or gave another department, which is how the
-    hourly cap is counted; ``detail`` is a short note for the admin's page
+    being applied again. ``detail`` is a short note for the admin's page
     (when a webhook that was switched back on had been switched off), never
     the event's body. Rows older than the module keeps are deleted by it.
     Timestamps are naive UTC."""
@@ -916,8 +914,6 @@ class AdDetectorEvent(SQLModel, table=True):
     id: str = Field(primary_key=True)
     type: str = Field(default="")
     received_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
-    disabled: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
-    moved: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
     detail: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
 
 
@@ -949,9 +945,8 @@ class AdDetectorSync(SQLModel, table=True):
     """One resend of everything by the directory's change detector (a
     *resync*), by its ``sync_id``: how many people it said it would send,
     and, once it said it was done, whether the gateway had seen that many
-    (``aligned``) and how many people it knew were not in it (``absent``;
-    ``absent_applied`` says whether they were taken as deleted, which more
-    than the cap at once never is). Timestamps are naive UTC."""
+    (``aligned``) and how many people it knew were not in it and were
+    taken as deleted (``absent``). Timestamps are naive UTC."""
     __tablename__ = "ad_detector_syncs"
 
     sync_id: str = Field(primary_key=True)
@@ -961,4 +956,3 @@ class AdDetectorSync(SQLModel, table=True):
     users_seen: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
     aligned: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
     absent: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
-    absent_applied: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))

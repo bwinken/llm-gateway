@@ -11,9 +11,10 @@ API (``AD_DETECTOR_API_URL``), for this gateway's webhook
 (``AD_DETECTOR_WEBHOOK_NAME``). The detector then posts everybody to
 ``POST /v1/webhooks/ad-detector`` in batches, and the gateway applies them
 as it applies events: people the directory reports disabled are marked (and
-disabled, with ``AD_DETECTOR_MODE=enforce``), departments follow, within
-the hourly cap. So unlike the preflight, this one has an effect: it asks
-before it does it, unless ``--yes``.
+disabled, with ``AD_DETECTOR_MODE=enforce``), departments follow, and a
+person the gateway knew who is not in a resync it saw whole is taken as
+deleted, however many they are. So unlike the preflight, this one has an
+effect: it asks before it does it, unless ``--yes``.
 
 The detector takes one resync per webhook every ten minutes.
 
@@ -46,8 +47,8 @@ def main() -> int:
         return 1
     acts = ("disabled by the gateway" if s["mode"] == "enforce" else "marked for an admin")
     print(f"The detector will send everybody to the webhook '{s['webhook_name'] or '(AD_DETECTOR_WEBHOOK_NAME is not set)'}'.")
-    print(f"Accounts of people the directory reports disabled or deleted are then {acts}, and departments follow,")
-    print(f"at most {s['max_per_hour']} accounts an hour: with more due at once, none changes and the admin's Status tab says so.")
+    print(f"Accounts of people the directory reports disabled or deleted are then {acts}, and departments follow.")
+    print("A person the gateway knew who is not among them is taken as deleted, however many they are.")
     if not args.yes and input("Ask for it? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Nothing was asked.")
         return 1

@@ -622,7 +622,7 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
         f"POST {ad_detector.ROUTE} is served. A person the directory reports disabled or deleted is "
         + ("disabled here by the gateway (AD_DETECTOR_MODE=enforce)" if st["mode"] == "enforce"
            else "marked for an admin to disable (AD_DETECTOR_MODE=monitor)")
-        + f"; at most {st['max_per_hour']} accounts an hour are disabled or moved to another department."
+        + "; a department that changed there is written here."
     )
     resync = "uv run python scripts/ad_detector_resync.py"
     look: list[str] = []
@@ -642,25 +642,16 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
     if sync and sync["completed_at"] and not sync["aligned"]:
         look.append(f"The last resync ({_local(sync['completed_at'])}) was not seen whole: {sync['users_seen']} of "
                     f"{sync['users_total']} people. Nothing was concluded from it; ask again: {resync}")
-    elif sync and sync["aligned"] and sync["absent"] and not sync["absent_applied"]:
-        look.append(f"The last resync ({_local(sync['completed_at'])}) did not list {sync['absent']} people the gateway "
-                    f"knew, more than {st['max_per_hour']} at once: nobody was taken as deleted. Is the gateway's "
-                    "client at the detector limited to fewer people than before?")
-    if st["held_disable"]:
-        look.append(f"{st['held_disable']} accounts are due to be disabled, more than is left of this hour's "
-                    f"{st['max_per_hour']}: none is disabled now. Disable them yourself (Users → Sign-in disabled, "
-                    "account still active), or raise AD_DETECTOR_MAX_PER_HOUR.")
-    if st["held_move"]:
-        look.append(f"{st['held_move']} people have another department in the directory, more than is left of this "
-                    f"hour's {st['max_per_hour']}: none is changed. A reorganisation, or the directory's org codes are "
-                    "not the ones people sign in with.")
     for entry in st["renamed"][:_ALIASES_SHOWN]:
         look.append(f"{entry['from']} was renamed {entry['to']} in the directory: the account still carries the old "
                     "name, and the person's next sign-in makes a new one.")
     if len(st["renamed"]) > _ALIASES_SHOWN:
         look.append(f"... and {len(st['renamed']) - _ALIASES_SHOWN} more renamed people.")
     if sync and sync["aligned"] and not look:
-        row["lines"].append(f"The last resync was seen whole at {_local(sync['completed_at'])}: {sync['users_seen']} people.")
+        row["lines"].append(
+            f"The last resync was seen whole at {_local(sync['completed_at'])}: {sync['users_seen']} people"
+            + (f"; {sync['absent']} the gateway knew were not in it and were taken as deleted." if sync["absent"] else ".")
+        )
     if look:
         _set(row, ATTENTION, "To look at", *look)
         # Records of the database, the same on every worker.

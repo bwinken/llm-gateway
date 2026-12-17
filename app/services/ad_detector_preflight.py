@@ -90,14 +90,6 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
     else:
         out.append(Check("settings", "AD_DETECTOR_MODE", OK,
                          f"{s['mode']}: when the directory reports a person disabled or deleted, {acts}"))
-    if s["max_per_hour"]:
-        out.append(Check("settings", "AD_DETECTOR_MAX_PER_HOUR", OK,
-                         f"at most {s['max_per_hour']} accounts an hour are disabled, and as many departments "
-                         "changed; with more due at once, none"))
-    else:
-        out.append(Check("settings", "AD_DETECTOR_MAX_PER_HOUR", WARN,
-                         "0: no account is ever disabled and no department changed by an event; people are only marked",
-                         "Raise it (the default is 20) unless that is what is wanted."))
     # The mark is the leaver check's own, so its hourly run acts on it too:
     # said here because the two modes are set apart and this is where they meet.
     theirs = offboarding.settings()["mode"]

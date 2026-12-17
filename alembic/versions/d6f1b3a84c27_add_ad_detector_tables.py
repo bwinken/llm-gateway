@@ -8,8 +8,7 @@ What the directory's change detector sends to ``POST /v1/webhooks/ad-detector``
 (``app/services/ad_detector.py``):
 
 - ``ad_detector_events``: each event taken, by the detector's own event id,
-  so a second delivery is not applied again; with how many accounts it
-  disabled or moved, which is how the hourly cap is counted.
+  so a second delivery is not applied again.
 - ``ad_detector_users``: what the detector last said of each person, by the
   directory's id for them, with the detector's ``rev`` so an older state
   never replaces a newer one.
@@ -38,8 +37,6 @@ def upgrade() -> None:
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("type", sa.String(), nullable=False),
         sa.Column("received_at", sa.DateTime(), nullable=False),
-        sa.Column("disabled", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("moved", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("detail", sa.String(), nullable=False, server_default=""),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -68,7 +65,6 @@ def upgrade() -> None:
         sa.Column("users_seen", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("aligned", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("absent", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("absent_applied", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.PrimaryKeyConstraint("sync_id"),
     )
 

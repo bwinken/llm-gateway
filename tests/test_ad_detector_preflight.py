@@ -53,7 +53,7 @@ class Outside:
 def outside(monkeypatch):
     for name in (
         "AD_DETECTOR_WEBHOOK_SECRET_NEXT", "AD_DETECTOR_CA_FILE", "AD_DETECTOR_LEAVER_ORG_CODES", "OFFBOARDING_MODE",
-        "AD_DETECTOR_MODE", "AD_DETECTOR_MAX_PER_HOUR",
+        "AD_DETECTOR_MODE",
         "OFFBOARDING_MAX_PER_RUN", "OFFBOARDING_KEYCLOAK_URL", "OFFBOARDING_KEYCLOAK_CLIENT_ID",
         "OFFBOARDING_KEYCLOAK_CLIENT_SECRET", "OFFBOARDING_KEYCLOAK_CA_FILE", "KEYCLOAK_ISSUER_URL", "KEYCLOAK_CA_FILE",
     ):
@@ -132,14 +132,12 @@ class TestSettings:
         outside.env.setenv("AD_DETECTOR_MODE", "enforce")
         by = _by_name(preflight.run(db_session))
         assert "disables the account itself" in by["AD_DETECTOR_MODE"].detail
-        assert by["AD_DETECTOR_MAX_PER_HOUR"].status == preflight.OK and "20" in by["AD_DETECTOR_MAX_PER_HOUR"].detail
+        assert "AD_DETECTOR_MAX_PER_HOUR" not in by  # no cap: nothing to check
 
-    def test_a_mode_that_is_not_one_fails_and_a_cap_of_none_is_said(self, outside, db_session):
+    def test_a_mode_that_is_not_one_fails(self, outside, db_session):
         outside.env.setenv("AD_DETECTOR_MODE", "enforced")
-        outside.env.setenv("AD_DETECTOR_MAX_PER_HOUR", "0")
         by = _by_name(preflight.run(db_session))
         assert by["AD_DETECTOR_MODE"].status == preflight.FAIL and "taken as monitor" in by["AD_DETECTOR_MODE"].detail
-        assert by["AD_DETECTOR_MAX_PER_HOUR"].status == preflight.WARN
 
     def test_where_the_two_modes_meet_is_said(self, outside, db_session):
         # The mark is shared: the leaver check's hourly run, in enforce, disables whoever is marked.

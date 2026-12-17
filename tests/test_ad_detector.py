@@ -28,7 +28,7 @@ def env(monkeypatch):
     for name in (
         "AD_DETECTOR_WEBHOOK_SECRET_NEXT", "AD_DETECTOR_API_URL", "AD_DETECTOR_WEBHOOK_NAME", "AD_DETECTOR_CA_FILE",
         "AD_DETECTOR_KEYCLOAK_URL", "AD_DETECTOR_KEYCLOAK_CLIENT_ID", "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET",
-        "AD_DETECTOR_MODE", "AD_DETECTOR_MAX_PER_HOUR",
+        "AD_DETECTOR_MODE",
         "AD_DETECTOR_LEAVER_ORG_CODES", "OFFBOARDING_MODE", "OFFBOARDING_MAX_PER_RUN", "OFFBOARDING_KEYCLOAK_URL",
         "OFFBOARDING_KEYCLOAK_CLIENT_ID", "OFFBOARDING_KEYCLOAK_CLIENT_SECRET", "OFFBOARDING_KEYCLOAK_CA_FILE",
         "OFFBOARDING_KEYCLOAK_ORG_ATTR", "KEYCLOAK_ISSUER_URL", "KEYCLOAK_CA_FILE",
@@ -287,13 +287,6 @@ class TestLeavers:
         assert bob.sso_disabled_at is not None and bob.is_disabled is False
         assert "AD_DETECTOR_MODE" in ad_detector_row(db_session)["problems"][0]
 
-    def test_the_cap_has_its_default_and_a_bad_number_is_the_default(self, env):
-        assert ad_detector.settings()["max_per_hour"] == 20 and ad_detector.settings()["mode_invalid"] is False
-        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "many")
-        assert ad_detector.settings()["max_per_hour"] == 20
-        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "-3")
-        assert ad_detector.settings()["max_per_hour"] == 0
-
     @pytest.mark.parametrize("kind", ["user.disabled", "user.deleted"])
     def test_enforce_disables_the_account_and_says_so_in_the_audit_log(self, client, env, db_session, kind):
         env.setenv("AD_DETECTOR_MODE", "enforce")
@@ -392,42 +385,31 @@ class TestDepartments:
         assert _reload(db_session, bob).org_code == "RD2"
 
 
-class TestTheHourlyCap:
-    def test_more_leavers_than_the_cap_leaves_are_not_disabled(self, client, env, db_session):
+class TestWhatIsReportedIsTaken:
+    """No cap, by the owner's decision: what the detector reports is taken
+    as it is, however many accounts it changes at once."""
+
+    def test_every_leaver_is_disabled_however_many_arrive(self, client, env, db_session):
         env.setenv("AD_DETECTOR_MODE", "enforce")
-        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "2")
-        people = [_add(db_session, name) for name in ("ann", "bob", "cy")]
+        people = [_add(db_session, f"p{n}") for n in range(30)]
         for person in people:
             _taken(client, _event("user.disabled", _person(person.username, enabled=False, rev=2)))
-        states = [(_reload(db_session, p).is_disabled, _reload(db_session, p).sso_disabled_at is not None) for p in people]
-        # Two in the hour, then none: the third is marked and waits for an admin.
-        assert states == [(True, True), (True, True), (False, True)]
-        assert ad_detector.status(db_session)["held_disable"] == 1
-        assert len(_audit(db_session)) == 2
+        assert all(_reload(db_session, p).is_disabled for p in people)
+        assert len(_audit(db_session)) == 30
 
-    def test_what_was_held_is_disabled_once_the_hour_has_room(self, client, env, db_session):
+    def test_a_reorganisation_moves_everybody_at_once(self, client, env, db_session):
+        people = [_add(db_session, f"p{n}", org_code="RD1") for n in range(30)]
+        _resync(client, "s1", [_person(p.username, org_code="RD2", rev=2) for p in people])
+        assert {_reload(db_session, p).org_code for p in people} == {"RD2"}
+        assert len(_audit(db_session)) == 30
+
+    def test_there_is_no_setting_that_holds_anything_back(self, client, env, db_session):
         env.setenv("AD_DETECTOR_MODE", "enforce")
-        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "1")
-        ann, bob = _add(db_session, "ann"), _add(db_session, "bob")
-        _taken(client, _event("user.disabled", _person("ann", enabled=False, rev=2)))
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "0")  # a setting that was: it is not read
+        bob = _add(db_session, "bob")
         _taken(client, _event("user.disabled", _person("bob", enabled=False, rev=2)))
-        assert _reload(db_session, bob).is_disabled is False
-        for event in db_session.exec(select(AdDetectorEvent)).all():
-            event.received_at -= timedelta(hours=2)
-            db_session.add(event)
-        db_session.commit()
-        _taken(client, _event("user.created", _person("new")))
-        assert _reload(db_session, bob).is_disabled is True and _reload(db_session, ann).is_disabled is True
-
-    def test_more_moves_than_the_cap_leaves_change_nobody(self, client, env, db_session):
-        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "1")
-        people = [_add(db_session, name, org_code="RD1") for name in ("ann", "bob")]
-        users = [_person(p.username, org_code="RD2", rev=2) for p in people]
-        _taken(client, _event("sync.started", sync_id="s1", resources={"users": {"total": 2, "batches": 1}}))
-        _taken(client, _event("sync.users", sync_id="s1", seq=1, users=users))
-        _taken(client, _event("sync.completed", sync_id="s1", resources={"users": {"sent": 2, "batches": 1}}))
-        assert [_reload(db_session, p).org_code for p in people] == ["RD1", "RD1"]
-        assert ad_detector.status(db_session)["held_move"] == 2 and _audit(db_session) == []
+        assert _reload(db_session, bob).is_disabled is True
+        assert "max_per_hour" not in ad_detector.settings()
 
 
 class TestARename:
@@ -475,7 +457,7 @@ class TestAResync:
         _resync(client, "s1", [_person("ann")])
         assert db_session.get(AdDetectorUser, "guid-bob").state == "deleted"
         assert _reload(db_session, bob).sso_disabled_at is not None
-        assert db_session.get(AdDetectorSync, "s1").absent_applied is True
+        assert db_session.get(AdDetectorSync, "s1").absent == 1
 
     def test_nothing_is_concluded_from_a_resync_not_seen_whole(self, client, env, db_session):
         bob = _add(db_session, "bob")
@@ -488,16 +470,17 @@ class TestAResync:
         assert _reload(db_session, bob).sso_disabled_at is None
         assert db_session.get(AdDetectorSync, "s1").aligned is False
 
-    def test_more_missing_than_the_cap_is_taken_as_a_mistake(self, client, env, db_session):
-        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "1")
-        people = [_add(db_session, name) for name in ("ann", "bob")]
+    def test_everyone_missing_from_a_whole_resync_is_taken_as_deleted(self, client, env, db_session):
+        env.setenv("AD_DETECTOR_MODE", "enforce")
+        people = [_add(db_session, f"p{n}") for n in range(30)]
         for person in people:
             _taken(client, _event("user.created", _person(person.username)))
         _backdate(db_session)
-        _resync(client, "s1", [_person("zed")])  # a narrower scope lists neither
-        assert [_reload(db_session, p).sso_disabled_at for p in people] == [None, None]
+        _resync(client, "s1", [_person("zed")])  # the detector lists none of them
+        assert all(_reload(db_session, p).is_disabled for p in people)
         sync = db_session.get(AdDetectorSync, "s1")
-        assert (sync.aligned, sync.absent, sync.absent_applied) == (True, 2, False)
+        assert (sync.aligned, sync.absent) == (True, 30)
+        assert "30 the gateway knew were not in it" in " ".join(ad_detector_row(db_session)["lines"])
 
     def test_a_person_an_event_named_during_the_resync_is_not_missing(self, client, env, db_session):
         bob = _add(db_session, "bob")

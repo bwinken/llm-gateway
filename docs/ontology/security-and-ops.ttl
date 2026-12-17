@@ -136,12 +136,12 @@ gw:DirectoryReport a owl:Class ;
                  "AD 偵測服務對某個人最後的說法（啟用、停用或刪除，部門，username），以目錄的 id 每人存一筆，只有 rev 較新時才更新。帳號在幾分鐘內跟著它走：被回報停用或刪除的人得到離職標記（AD_DETECTOR_MODE=enforce 時帳號也被停用），部門不同就寫入，改名則告訴管理員。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "ad_detector_users" , "ad_detector_events" , "ad_detector_syncs" ;
-    gw:setting "AD_DETECTOR_ENABLED" , "AD_DETECTOR_LEAVER_ORG_CODES" , "AD_DETECTOR_API_URL" , "AD_DETECTOR_WEBHOOK_NAME" , "AD_DETECTOR_KEYCLOAK_URL" , "AD_DETECTOR_KEYCLOAK_CLIENT_ID" , "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET" , "AD_DETECTOR_CA_FILE" , "AD_DETECTOR_MODE" , "AD_DETECTOR_MAX_PER_HOUR" ;
+    gw:setting "AD_DETECTOR_ENABLED" , "AD_DETECTOR_LEAVER_ORG_CODES" , "AD_DETECTOR_API_URL" , "AD_DETECTOR_WEBHOOK_NAME" , "AD_DETECTOR_KEYCLOAK_URL" , "AD_DETECTOR_KEYCLOAK_CLIENT_ID" , "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET" , "AD_DETECTOR_CA_FILE" , "AD_DETECTOR_MODE" ;
     gw:code "app/services/ad_detector.py" , "app/services/ad_detector_preflight.py" , "scripts/ad_detector_preflight.py" , "scripts/ad_detector_resync.py" ;
     gw:doc "docs/architecture.md#ad-detector-appservicesad_detectorpy" ;
     gw:test "tests/test_ad_detector.py" , "tests/test_ad_detector_preflight.py" ;
-    gw:caution "A person's state is applied, not an event's type, and only a newer rev replaces it: never act on an event by its name or its arrival order. It never deletes or enables an account and never touches a service account. More accounts due in an hour than is left of AD_DETECTOR_MAX_PER_HOUR changes none. Its mode and cap are its own settings, never the leaver check's. People missing from a resync are taken as deleted only when the resync was seen whole."@en ,
-               "套用的是這個人的狀態，不是事件的類型，而且只有 rev 較新才取代：不要依事件名稱或到達順序動作。它從不刪除或啟用帳號，也不碰 service account。一小時內該處理的帳號超過 AD_DETECTOR_MAX_PER_HOUR 剩下的額度時，一個都不動。模式與上限是它自己的設定，不是離職檢查的。resync 裡沒出現的人，只有在整個 resync 都收齊時才視為已刪除。"@zh-TW ;
+    gw:caution "A person's state is applied, not an event's type, and only a newer rev replaces it: never act on an event by its name or its arrival order. It never deletes or enables an account and never touches a service account. There is no cap: what the detector reports is taken as it is, however many accounts it changes, and the brake is AD_DETECTOR_MODE=monitor. Its mode is its own setting, never the leaver check's. People missing from a resync are taken as deleted only when the resync was seen whole, and then all of them are."@en ,
+               "套用的是這個人的狀態，不是事件的類型，而且只有 rev 較新才取代：不要依事件名稱或到達順序動作。它從不刪除或啟用帳號，也不碰 service account。沒有上限：偵測服務回報什麼就照做，不論一次改多少帳號，煞車是 AD_DETECTOR_MODE=monitor。模式是它自己的設定，不是離職檢查的。resync 裡沒出現的人，只有在整個 resync 都收齊時才視為已刪除，而且是全部。"@zh-TW ;
     gw:notToConfuseWith gw:OffboardingMark .
 
 gw:UnusedKeyReplacement a owl:Class ;
