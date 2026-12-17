@@ -68,8 +68,8 @@ gw:q.security.directory-events a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:DirectoryReport , gw:DirectoryWebhook , gw:OffboardingMark , gw:PersonalAccount ;
     gw:answeredAt "POST /v1/webhooks/ad-detector" , "GET /admin" ;
     gw:answeredBy "scripts/ad_detector_preflight.py" ;
-    gw:caution "Only where AD_DETECTOR_ENABLED is on. Whoever holds the webhook's secret can mark people as having left, and with AD_DETECTOR_MODE=enforce disable any number of people's accounts (there is no cap): the secret is the directory detector's alone. A forged event can never enable an account, delete one or touch a service account. Without the module the hourly leaver check finds a leaver up to an hour later."@en ,
-        "要 AD_DETECTOR_ENABLED 打開才有。拿到 webhook 密鑰的人就能把人標成已離職，AD_DETECTOR_MODE=enforce 時能停用任意數量的個人帳號（沒有上限）：這把密鑰只屬於 AD 偵測服務。偽造的事件永遠無法啟用帳號、刪除帳號或動到 service account。沒開這個模組時，每小時的離職檢查最慢一小時後才會發現離職者。"@zh-TW .
+    gw:caution "Only where AD_DETECTOR_ENABLED is on. Whoever holds the webhook's secret can mark people as having left, and with AD_DETECTOR_MODE=enforce disable any number of people's accounts (there is no cap): the secret is the directory detector's alone. A forged event can never enable an account, delete one or touch a service account; a forged resync can make empty accounts, whose keys nobody sees without signing in at Keycloak as that person. Without the module the hourly leaver check finds a leaver up to an hour later."@en ,
+        "要 AD_DETECTOR_ENABLED 打開才有。拿到 webhook 密鑰的人就能把人標成已離職，AD_DETECTOR_MODE=enforce 時能停用任意數量的個人帳號（沒有上限）：這把密鑰只屬於 AD 偵測服務。偽造的事件永遠無法啟用帳號、刪除帳號或動到 service account；偽造的 resync 能建立空帳號，但 key 只有以那個人的身分在 Keycloak 登入才看得到。沒開這個模組時，每小時的離職檢查最慢一小時後才會發現離職者。"@zh-TW .
 
 gw:q.security.on-behalf-lookup a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;

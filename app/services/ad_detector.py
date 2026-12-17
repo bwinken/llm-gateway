@@ -31,6 +31,13 @@ kept (``_reconcile``), as they follow Keycloak's answer in ``offboarding``:
 - a rename changes no account (an account is its username): the admin is
   told which account still carries the old name.
 
+- **A person the directory lists with a role that lets them in** and who
+  has no account gets one, as their first sign-in would make it
+  (``provision``, through ``auth._sync_user``), with an audit row, in
+  ``monitor`` and ``enforce`` alike. Read from what carries a person's whole
+  list of roles: a resync's ``sync.users`` and the role check's read. Only
+  while people sign in with Keycloak, whose roles these are.
+
 It never deletes an account, never enables one and never touches a service
 account (the role check, ``ad_detector_roles``, enables again only what it
 suspended itself). Groups, roles and the other attributes are answered and ignored.
@@ -57,7 +64,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 import sqlalchemy as sa
@@ -65,6 +72,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from app.core import auth, keycloak
 from app.core.database import engine
 from app.core.logger import logger
 from app.models.schema import AdDetectorEvent, AdDetectorSync, AdDetectorUser, User, service_account_clause
@@ -215,10 +223,20 @@ def verify(raw: bytes, signature: str, s: dict[str, Any] | None = None) -> bool:
 # One event
 # ---------------------------------------------------------------------------
 
+class Candidate(NamedTuple):
+    """A person the directory lists as enabled, with a role of the gateway's
+    client that lets them in: one who gets an account if they have none."""
+    username: str
+    display_name: str
+    org_code: str
+    affiliation: str
+
+
 @dataclass
 class _Outcome:
     disabled: list[tuple[int, str, datetime]] = field(default_factory=list)   # (user id, username, marked since)
     moved: list[tuple[int, str, str, str]] = field(default_factory=list)     # (user id, username, from, to)
+    eligible: list[Candidate] = field(default_factory=list)                  # people who may get an account
     detail: str = ""
 
 
@@ -292,6 +310,7 @@ def handle(raw: bytes, signature: str, *, now: datetime | None = None) -> tuple[
             JOB_NAME, user_id=user_id, username=username,
             org_code={"from": old, "to": new}, reason="department in the directory",
         )
+    provision(outcome.eligible, s)
     if outcome.disabled or outcome.moved:
         logger.warning(
             "AD detector | {} | disabled here: {} | department changed: {}", kind,
@@ -315,8 +334,12 @@ def _apply(session: Session, event: dict, kind: str, s: dict[str, Any], now: dat
         users = event.get("users")
         if not isinstance(users, list):
             raise _Invalid("users")
+        client = gateway_client()
         for user in users:
             _take_user(session, _dict(user, "users[]"), now, sync_id=sync_id)
+            found = candidate(user, client)
+            if found is not None:
+                out.eligible.append(found)
     elif kind == "sync.completed":
         _sync_completed(session, event, now)
         _reconcile(session, s, now, out)
@@ -447,6 +470,92 @@ def _reconcile(session: Session, s: dict[str, Any], now: datetime, out: _Outcome
         out.moved.append((int(person.id), person.username, person.org_code or "", org))
         person.org_code = org
         session.add(person)
+
+
+# ---------------------------------------------------------------------------
+# An account for a person who may use the gateway and has none
+# ---------------------------------------------------------------------------
+
+def gateway_client() -> str:
+    """The client whose roles let a person in: the one people sign in with
+    (``KEYCLOAK_CLIENT_ID``). Empty while sign-in is not Keycloak's, whose
+    roles these are: nothing is then read from anybody's roles."""
+    return keycloak.settings()["client_id"] if auth.sso_provider() == "keycloak" else ""
+
+
+def access_by_roles(roles: Any, client: str) -> tuple[bool, str] | None:
+    """``(lets them in, affiliation)`` from a person's roles as the detector
+    lists them (``{"client_id", "name"}`` each), or None when it does not
+    say: a missing list is never read as "no role". All of a person's roles
+    of the client count together, and what they give is the sign-in's own
+    answer (``keycloak.access_of``): no role's name is compared here."""
+    if not client or not isinstance(roles, list):
+        return None
+    names = [
+        role["name"] for role in roles
+        if isinstance(role, dict) and role.get("client_id") == client and isinstance(role.get("name"), str)
+    ]
+    scopes, affiliation = keycloak.access_of(names)
+    return bool(scopes), affiliation
+
+
+def candidate(user: Any, client: str) -> Candidate | None:
+    """The person as one who may get an account, or None: only somebody the
+    detector lists as enabled, inside the client's scope there, with a role
+    that lets them in."""
+    if not isinstance(user, dict) or user.get("enabled") is not True or user.get("in_scope") is False:
+        return None
+    access = access_by_roles(user.get("roles"), client)
+    username = _text(user.get("username"))
+    if not access or not access[0] or not username:
+        return None
+    return Candidate(username, _text(user.get("display_name")), _text(user.get("org_code"), 128), access[1])
+
+
+def provision(candidates: list[Candidate], s: dict[str, Any] | None = None) -> list[str]:
+    """Make an account for each candidate who has none, as their first
+    sign-in would (``auth._sync_user``, the one place accounts are made), and
+    say so in the audit log. Returns the usernames made. Blocking, with its
+    own session; never raises: an account not made now is made by the next
+    read, or by the person's sign-in.
+
+    The name is the lower-case one, which is what Keycloak signs a person in
+    as. A name any account already has, in any spelling, is left alone: a
+    person's own account, or a service account a person must never become.
+    """
+    if not candidates:
+        return []
+    made: list[str] = []
+    try:
+        s = s or settings()
+        with Session(engine) as session:
+            taken = {name.strip().lower() for name in session.exec(select(User.username)).all()}
+            for person in candidates:
+                name = person.username.strip().lower()
+                if not name or name in taken:
+                    continue
+                taken.add(name)
+                org = "" if person.org_code.strip().lower() in s["leaver_org_codes"] else person.org_code.strip()
+                try:
+                    account = auth._sync_user(
+                        session, name, person.display_name, org,
+                        affiliation=person.affiliation, source="the AD detector (holds a role in the directory)",
+                    )
+                except IntegrityError:
+                    session.rollback()  # made by a sign-in a moment ago
+                    continue
+                audit.record_job(
+                    JOB_NAME, user_id=int(account.id), username=account.username, created=True,
+                    reason="holds a role of the gateway's client in the directory",
+                    org_code=account.org_code, affiliation=account.affiliation,
+                )
+                made.append(account.username)
+    except Exception as exc:
+        logger.error("AD detector | accounts could not be made ({}); {} were", type(exc).__name__, len(made))
+    if made:
+        logger.warning("AD detector | {} account(s) made for people who hold a role: {}", len(made),
+                       ", ".join(made[:50]) + (" ..." if len(made) > 50 else ""))
+    return made
 
 
 # ---------------------------------------------------------------------------

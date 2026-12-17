@@ -22,6 +22,9 @@ the sign-in's own answer, for someone who is not signing in.
 - **Suspended.** With ``AD_DETECTOR_MODE=enforce`` that person's account is
   disabled, with an audit row as ``job:ad-detector``; in ``monitor`` the
   admin's Status tab lists them and nothing is changed.
+- **An account for who has none.** A person the read lists as enabled, with
+  a role that lets them in, and without an account gets one, as their first
+  sign-in would make it (``ad_detector.provision``), in either mode.
 - **For the time being.** When a later read sees the role again, the account
   this check disabled is enabled again, with an audit row. Only what this
   check disabled (``suspended_at``): never an account an admin disabled
@@ -138,6 +141,7 @@ def log_status() -> None:
 class Reading(NamedTuple):
     access: dict[str, tuple[str, bool]]   # guid -> (username, has a role that lets them in)
     unreadable: int                        # people whose roles the answer did not say
+    eligible: list[ad_detector.Candidate]  # enabled, with a role: who gets an account if they have none
 
 
 def people_of(body: Any) -> list | None:
@@ -164,14 +168,10 @@ def access_in(entry: Any, client: str) -> tuple[str, str, bool] | None:
     guid, username, roles = entry.get("guid"), entry.get("username"), entry.get("roles")
     if not isinstance(guid, str) or not guid.strip() or not isinstance(username, str) or not username.strip():
         return None
-    if not isinstance(roles, list):
+    access = ad_detector.access_by_roles(roles, client)
+    if access is None:
         return None
-    names = [
-        role["name"] for role in roles
-        if isinstance(role, dict) and role.get("client_id") == client and isinstance(role.get("name"), str)
-    ]
-    scopes, _ = keycloak.access_of(names)
-    return guid.strip().lower(), username.strip(), bool(scopes)
+    return guid.strip().lower(), username.strip(), access[0]
 
 
 def read(s: dict[str, Any] | None = None) -> Reading:
@@ -181,6 +181,7 @@ def read(s: dict[str, Any] | None = None) -> Reading:
     s = s or settings()
     token = ad_detector.api_sign_in(s)
     access: dict[str, tuple[str, bool]] = {}
+    eligible: list[ad_detector.Candidate] = []
     unreadable = 0
     cursor: str | None = None
     for page in range(_MAX_PAGES):
@@ -198,9 +199,12 @@ def read(s: dict[str, Any] | None = None) -> Reading:
                 continue
             guid, username, has = found
             access[guid] = (username, has)
+            person = ad_detector.candidate(entry, s["gateway_client"])
+            if person is not None:
+                eligible.append(person)
         cursor = body.get("next_cursor") if isinstance(body, dict) else None
         if not isinstance(cursor, str) or not cursor:
-            return Reading(access, unreadable)
+            return Reading(access, unreadable, eligible)
         time.sleep(_PAUSE_S)
     raise ad_detector.DirectoryError(f"the list of people did not end after {_MAX_PAGES} pages")
 
@@ -303,6 +307,7 @@ def run(session: Session) -> str:
             "concluded (can the module's client read that client's roles there?)"
         )
     outcome = apply(session, reading, s)
+    made = ad_detector.provision(reading.eligible, s)
 
     # After the commit: the trail says what happened, never what was about to.
     for user_id, username, since in outcome.suspended:
@@ -325,7 +330,7 @@ def run(session: Session) -> str:
         f"{len(reading.access)} people read, {with_role} with a role"
         + (f", {reading.unreadable} whose roles were not said" if reading.unreadable else "")
         + f"; {len(outcome.lost)} lost theirs, {len(outcome.suspended)} suspended now, "
-        f"{len(outcome.restored)} enabled again"
+        f"{len(outcome.restored)} enabled again; {len(made)} account(s) made"
     )
 
 

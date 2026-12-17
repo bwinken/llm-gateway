@@ -83,9 +83,18 @@ def _reload(db_session, user: User) -> User:
     return db_session.get(User, user.id)
 
 
-def _audit(db_session) -> list[tuple[str, dict]]:
+def _all_audit(db_session) -> list[tuple[str, dict]]:
     db_session.expire_all()
     return [(row.actor, json.loads(row.detail)) for row in db_session.exec(select(AuditLog)).all()]
+
+
+def _audit(db_session) -> list[tuple[str, dict]]:
+    """What the check did to accounts that were there (not the ones it made)."""
+    return [(actor, entry) for actor, entry in _all_audit(db_session) if not entry.get("created")]
+
+
+def _made(db_session) -> list[str]:
+    return [entry["target"] for _, entry in _all_audit(db_session) if entry.get("created")]
 
 
 def _check(db_session, directory, *people: dict) -> str:
@@ -224,7 +233,8 @@ class TestWhatCountsAsARole:
         _check(db_session, directory, _entry("bob", READ), _entry("ann", READ))
         _check(db_session, directory, _entry("bob", partner), _entry("ann", READ))
         assert _reload(db_session, bob).is_disabled is False
-        assert "access_of" in inspect.getsource(ad_detector_roles.access_in)
+        assert "access_of" in inspect.getsource(ad_detector.access_by_roles)
+        assert "access_by_roles" in inspect.getsource(ad_detector_roles.access_in)
 
     def test_the_client_is_the_one_people_sign_in_with(self, directory, db_session):
         directory.env.setenv("KEYCLOAK_CLIENT_ID", "gateway-prod")
@@ -233,6 +243,41 @@ class TestWhatCountsAsARole:
         _check(db_session, directory, _entry("bob", mine), _entry("ann", mine))
         _check(db_session, directory, _entry("bob", READ), _entry("ann", mine))  # a role of 'llm_gateway' is another client's now
         assert _reload(db_session, bob).is_disabled is True
+
+
+class TestAnAccountForWhoHasNone:
+    """Everybody with a role is read: one who has no account gets one."""
+
+    @pytest.mark.parametrize("mode", ["monitor", "enforce"])
+    def test_a_person_with_a_role_and_no_account_gets_one_in_either_mode(self, directory, db_session, mode):
+        directory.env.setenv("AD_DETECTOR_MODE", mode)
+        bob = _add(db_session, "bob")
+        detail = _check(db_session, directory, _entry("bob", READ), _entry("Ann", READ, display_name="Ann Lee", org_code="RD2"),
+                        _entry("cy", []), _entry("dee", READ, enabled=False), _entry("eve", None))
+        assert _made(db_session) == ["ann"] and "1 account(s) made" in detail
+        db_session.expire_all()
+        ann = db_session.exec(select(User).where(User.username == "ann")).one()
+        assert (ann.display_name, ann.org_code, ann.affiliation, ann.is_disabled) == ("Ann Lee", "RD2", "parent", False)
+        assert _reload(db_session, bob).is_disabled is False
+        _check(db_session, directory, _entry("bob", READ), _entry("Ann", READ))
+        assert _made(db_session) == ["ann"]
+
+    def test_an_account_it_made_is_suspended_like_any_other_when_the_role_goes(self, directory, db_session):
+        _check(db_session, directory, _entry("ann", READ), _entry("bob", READ))
+        _check(db_session, directory, _entry("ann", []), _entry("bob", READ))
+        db_session.expire_all()
+        assert db_session.exec(select(User).where(User.username == "ann")).one().is_disabled is True
+
+    def test_a_service_accounts_name_is_never_a_persons(self, directory, db_session):
+        app = _add(db_session, "Robot", is_service_account=True)
+        _check(db_session, directory, _entry("robot", READ), _entry("ann", READ))
+        assert _made(db_session) == ["ann"] and _reload(db_session, app).is_service_account is True
+
+    def test_a_read_that_concluded_nothing_makes_nobody(self, directory, db_session):
+        directory.page_size, directory.fail_page = 1, 1
+        with pytest.raises(ad_detector.DirectoryError):
+            _check(db_session, directory, _entry("ann", READ), _entry("bob", READ))
+        assert db_session.exec(select(User)).all() == []
 
 
 class TestForTheTimeBeing:

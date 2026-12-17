@@ -509,6 +509,100 @@ class TestAResync:
         assert _reload(db_session, bob).sso_disabled_at is None
 
 
+READ = [{"client_id": "llm_gateway", "name": "read"}]
+
+
+def _accounts(db_session) -> list[str]:
+    """Every account but the one the ``client`` fixture brings."""
+    db_session.expire_all()
+    return sorted(name for name in db_session.exec(select(User.username)).all() if name != "testuser")
+
+
+def _made(db_session) -> list[str]:
+    """The accounts the audit log says the module made."""
+    return [entry["target"] for actor, entry in _audit(db_session) if actor == "job:ad-detector" and entry.get("created")]
+
+
+class TestAnAccountForWhoMayUseTheGateway:
+    """A resync lists everybody with their roles: a person with a role that
+    lets them in and no account gets one, as their first sign-in would."""
+
+    @pytest.fixture()
+    def keycloak_sign_in(self, env):
+        env.setenv("SSO_PROVIDER", "keycloak")
+        env.delenv("KEYCLOAK_CLIENT_ID", raising=False)
+        return env
+
+    @pytest.mark.parametrize("mode", ["monitor", "enforce"])
+    def test_everybody_with_a_role_gets_an_account_in_either_mode(self, client, keycloak_sign_in, db_session, mode):
+        keycloak_sign_in.setenv("AD_DETECTOR_MODE", mode)
+        people = [{**_person(f"p{n}", org_code="RD1"), "roles": READ} for n in range(30)]
+        _resync(client, "s1", people)
+        assert _accounts(db_session) == sorted(f"p{n}" for n in range(30))
+        one = db_session.exec(select(User).where(User.username == "p0")).one()
+        assert (one.display_name, one.org_code, one.affiliation, one.is_disabled) == ("P0", "RD1", "parent", False)
+        assert one.api_key and not one.is_service_account
+        assert sorted(_made(db_session)) == _accounts(db_session)
+
+    def test_only_a_person_who_is_enabled_with_a_role_that_lets_them_in(self, client, keycloak_sign_in, db_session):
+        _resync(client, "s1", [
+            {**_person("ann"), "roles": READ},
+            {**_person("no-role"), "roles": []},
+            {**_person("not-said")},                                                    # no list of roles: not "no role", and no account
+            {**_person("elsewhere"), "roles": [{"client_id": "another-app", "name": "read"}]},
+            {**_person("realm"), "roles": [{"client_id": None, "name": "read"}]},
+            {**_person("gone", enabled=False), "roles": READ},
+            {**_person("outside"), "roles": READ, "in_scope": False},
+        ])
+        assert _made(db_session) == ["ann"]
+
+    def test_the_account_is_the_lower_case_name_keycloak_signs_in_as(self, client, keycloak_sign_in, db_session):
+        _resync(client, "s1", [{**_person("Ann.Lee"), "roles": READ}])
+        assert _made(db_session) == ["ann.lee"]
+
+    def test_a_name_an_account_already_has_is_left_alone(self, client, keycloak_sign_in, db_session):
+        bob = _add(db_session, "Bob", org_code="OLD", display_name="Kept")           # another spelling of the same person
+        app = _add(db_session, "robot", is_service_account=True)
+        _resync(client, "s1", [{**_person("bob"), "roles": READ}, {**_person("robot"), "roles": READ}])
+        assert _accounts(db_session) == ["Bob", "robot"]
+        assert _reload(db_session, bob).display_name == "Kept" and _reload(db_session, app).is_service_account is True
+        assert _made(db_session) == []
+
+    def test_a_second_resync_makes_nobody_twice(self, client, keycloak_sign_in, db_session):
+        _resync(client, "s1", [{**_person("ann"), "roles": READ}])
+        _resync(client, "s2", [{**_person("ann", rev=2), "roles": READ}])
+        assert _made(db_session) == ["ann"]
+
+    def test_the_leavers_unit_is_nobodys_department(self, client, keycloak_sign_in, db_session):
+        keycloak_sign_in.setenv("AD_DETECTOR_LEAVER_ORG_CODES", "leavers")
+        _resync(client, "s1", [{**_person("ann", org_code="Leavers"), "roles": READ}])
+        db_session.expire_all()
+        assert db_session.exec(select(User).where(User.username == "ann")).one().org_code == ""
+
+    def test_nobody_while_sign_in_is_not_keycloaks(self, client, env, db_session):
+        # The roles are Keycloak's: with another sign-in they give nothing here.
+        _resync(client, "s1", [{**_person("ann"), "roles": READ}])
+        assert _accounts(db_session) == []
+
+    def test_an_event_about_one_person_makes_no_account(self, client, keycloak_sign_in, db_session):
+        # Only what lists a person's whole roles is read: a resync, and the role check's read.
+        _taken(client, _event("user.created", {**_person("ann"), "roles": READ}))
+        _taken(client, _event("user.roles_changed", {"guid": "guid-ann", "username": "ann", "rev": 2},
+                              {"roles": {"added": READ, "removed": []}}))
+        assert _accounts(db_session) == []
+
+    def test_accounts_are_made_as_a_sign_in_makes_them(self):
+        assert "auth._sync_user(" in inspect.getsource(ad_detector.provision)
+
+    def test_a_failure_making_them_does_not_fail_the_event(self, client, keycloak_sign_in, db_session, monkeypatch):
+        def broken(*args, **kwargs):
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(ad_detector.auth, "_sync_user", broken)
+        _resync(client, "s1", [{**_person("ann"), "roles": READ}])  # every event still answered 200
+        assert db_session.get(AdDetectorUser, "guid-ann") is not None
+
+
 def _backdate(db_session) -> None:
     """What was taken so far was taken a while ago."""
     db_session.expire_all()

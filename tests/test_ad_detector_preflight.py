@@ -135,6 +135,13 @@ class TestSettings:
         assert "disables the account itself" in by["AD_DETECTOR_MODE"].detail
         assert "AD_DETECTOR_MAX_PER_HOUR" not in by  # no cap: nothing to check
 
+    def test_it_says_whether_accounts_are_made(self, outside, db_session):
+        name = "accounts for people with a role"
+        assert "none is made" in _by_name(preflight.run(db_session))[name].detail
+        outside.env.setenv("SSO_PROVIDER", "keycloak")
+        detail = _by_name(preflight.run(db_session))[name].detail
+        assert "'llm_gateway'" in detail and "monitor and enforce alike" in detail
+
     def test_a_mode_that_is_not_one_fails(self, outside, db_session):
         outside.env.setenv("AD_DETECTOR_MODE", "enforced")
         by = _by_name(preflight.run(db_session))

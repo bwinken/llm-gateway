@@ -100,6 +100,14 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
                          "OFFBOARDING_MODE=enforce: the hourly leaver check disables every marked account, so a person "
                          "this module only marks is disabled at its next run all the same",
                          "Nothing to do if that is intended; otherwise set OFFBOARDING_MODE=monitor too."))
+    client = ad_detector.gateway_client()
+    if client:
+        out.append(Check("settings", "accounts for people with a role", OK,
+                         f"a resync (and the role check's read) makes an account for a person listed as enabled with a role "
+                         f"of '{client}' that lets them in and who has none, in monitor and enforce alike"))
+    else:
+        out.append(Check("settings", "accounts for people with a role", OK,
+                         "none is made: sign-in is not Keycloak (SSO_PROVIDER), whose roles these would be"))
     out.append(_role_check_setting(s))
     if s["leaver_org_codes"]:
         out.append(Check("settings", "AD_DETECTOR_LEAVER_ORG_CODES", OK,
