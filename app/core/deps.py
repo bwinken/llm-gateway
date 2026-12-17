@@ -1126,6 +1126,11 @@ async def _concurrency_slot(
     try:
         yield
     finally:
+        # First, and with nothing to await: the heartbeat stops renewing this
+        # lease now, so whatever happens to the DELETE below (a failure, a
+        # cancellation the shield does not cover) the row is gone within the
+        # TTL instead of counting against the account while the worker runs.
+        concurrency.forget(lease_id)
         # Shielded: when the client disconnects mid-stream, Starlette cancels
         # the response task group and anyio re-delivers that cancellation at
         # every await — an unshielded release would be cancelled before its
@@ -1135,7 +1140,7 @@ async def _concurrency_slot(
                 await run_in_threadpool(concurrency.release, lease_id)
             except Exception as exc:
                 logger.warning(
-                    "Concurrency lease release failed (expires on its own) | user={} lease={} error={}: {}",
+                    "Concurrency lease release failed (no longer renewed: expires within the TTL) | user={} lease={} error={}: {}",
                     user.username, lease_id, type(exc).__name__, exc,
                 )
 

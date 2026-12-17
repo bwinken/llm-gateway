@@ -572,6 +572,7 @@ def _patch_all():
     mcp_downstream.reset()  # what a worker keeps of each (tokens, catalogues, failures)
     mcp_gateway._exchange_pending = 0  # and how many token exchanges are under way
     auth_throttle.reset()  # so are failed-auth counts and locks
+    app.services.concurrency.reset()  # and the leases a worker holds for its running requests
     import app.services.guardrails as guardrails
     guardrails.reset()  # and which request fields each Guardrails judge's server took or refused
     from app.core import config as app_config
