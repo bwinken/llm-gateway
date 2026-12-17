@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -57,8 +58,10 @@ def _add(db_session: Session, **fields) -> User:
 
 def _spend(db_session: Session, user: User, amount: str, backend: str = "vllm", model: str = "test-llm", **kw) -> None:
     kw.setdefault("created_at", earlier_today())
+    kw.setdefault("input_tokens", 1000)
+    kw.setdefault("output_tokens", 500)
     db_session.add(UsageLog(
-        user_id=user.id, model=model, model_type="llm", input_tokens=1000, output_tokens=500,
+        user_id=user.id, model=model, model_type="llm",
         cost_usd=Decimal(amount), endpoint="/v1/chat/completions", backend=backend, **kw,
     ))
     db_session.commit()
@@ -363,3 +366,30 @@ class TestThePageAndTheApiAgree:
             actions.refresh_own_key, actions.refresh_owned_app_key, actions.client_rules_resolved_all,
         ):
             assert not inspect.iscoroutinefunction(fn), fn.__name__
+
+
+class TestTokenCounts:
+    """How a count of tokens is written, on the page and by its scripts: K, M and, above a
+    thousand million, B (a month of a busy account no longer fits in M)."""
+
+    def test_the_page_writes_a_thousand_million_as_b(self, client, db_session, test_user):
+        for _ in range(3):  # a row holds a 32-bit count: the sum is what passes it
+            _spend(db_session, test_user, "1.00", input_tokens=900_000_000, output_tokens=400_000)
+        page = client.get("/dashboard", headers=web_auth_header(sub="testuser")).text
+        assert "2.70B" in page and "2700.00M" not in page
+        assert "1.20M" in page  # the output: still in M
+
+    def test_the_macros_and_the_scripts_write_it_alike(self):
+        from app.routers.admin.common import templates
+
+        macro = templates.env.get_template("_admin_macros.html").module.format_token
+        written = {n: str(macro(n)).strip() for n in (950, 12_300, 4_560_000, 999_990_000, 1_000_000_000, 12_345_000_000)}
+        assert written == {
+            950: "950", 12_300: "12.3K", 4_560_000: "4.56M", 999_990_000: "999.99M",
+            1_000_000_000: "1.00B", 12_345_000_000: "12.35B",
+        }
+        root = Path(__file__).resolve().parent.parent
+        dashboard = (root / "app/templates/dashboard.html").read_text(encoding="utf-8")
+        # The two scripts that write a count, and the page's own macro.
+        assert dashboard.count(".toFixed(2) + 'B'") == 2
+        assert '{{ "%.2f"|format(n / 1000000000) }}B' in dashboard
