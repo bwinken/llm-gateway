@@ -32,7 +32,8 @@ kept (``_reconcile``), as they follow Keycloak's answer in ``offboarding``:
   told which account still carries the old name.
 
 It never deletes an account, never enables one and never touches a service
-account. Groups, roles and the other attributes are answered and ignored.
+account (the role check, ``ad_detector_roles``, enables again only what it
+suspended itself). Groups, roles and the other attributes are answered and ignored.
 There is no cap on how many accounts an event, or an hour of them, may
 change: what the detector reports is taken as it is (the owner's decision).
 
@@ -575,7 +576,7 @@ def status(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# The detector's API (scripts only: nothing on a request asks it)
+# The detector's API (the scripts and the role check's job: nothing on a request asks it)
 # ---------------------------------------------------------------------------
 
 def missing_for_api(s: dict[str, Any] | None = None) -> list[str]:

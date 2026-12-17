@@ -14,6 +14,9 @@ What the directory's change detector sends to ``POST /v1/webhooks/ad-detector``
   never replaces a newer one.
 - ``ad_detector_syncs``: each resend of everything, and whether it was seen
   whole.
+- ``ad_detector_access``: whether each person's roles let them use the
+  gateway, as the role check (``app/services/ad_detector_roles.py``) last
+  read it, and whom it suspended for having lost theirs.
 
 New, empty tables: nothing existing is locked or rewritten. They reference
 no other table (an account is found by its username).
@@ -67,9 +70,22 @@ def upgrade() -> None:
         sa.Column("absent", sa.Integer(), nullable=False, server_default="0"),
         sa.PrimaryKeyConstraint("sync_id"),
     )
+    op.create_table(
+        "ad_detector_access",
+        sa.Column("guid", sa.String(), nullable=False),
+        sa.Column("username", sa.String(), nullable=False),
+        sa.Column("has_access", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("seen_at", sa.DateTime(), nullable=False),
+        sa.Column("lost_at", sa.DateTime(), nullable=True),
+        sa.Column("suspended_at", sa.DateTime(), nullable=True),
+        sa.PrimaryKeyConstraint("guid"),
+    )
+    op.create_index("ix_ad_detector_access_username", "ad_detector_access", ["username"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_ad_detector_access_username", table_name="ad_detector_access")
+    op.drop_table("ad_detector_access")
     op.drop_table("ad_detector_syncs")
     op.drop_index("ix_ad_detector_users_username", table_name="ad_detector_users")
     op.drop_table("ad_detector_users")

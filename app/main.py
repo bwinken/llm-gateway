@@ -53,8 +53,9 @@ async def lifespan(app: FastAPI):
     # A user an application names who has no account yet, asked at Keycloak: the same.
     on_behalf_lookup.log_status()
     # Changes in the directory, posted by its change detector: the same.
-    from app.services import ad_detector
+    from app.services import ad_detector, ad_detector_roles
     ad_detector.log_status()
+    ad_detector_roles.log_status()
     init_db()
     await init_client()
 
@@ -86,7 +87,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(job_loop(job))
         for job in (
             SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
-            status_probe.JOB,
+            status_probe.JOB, ad_detector_roles.JOB,
         )
     ]
 

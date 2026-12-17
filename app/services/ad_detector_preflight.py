@@ -16,7 +16,9 @@ check answers one question, with what to do when the answer is no:
   check's unless the same values are written there) sign in, and is its
   token one the detector's API takes;
 - **api**: does the detector's API answer that client (people, and the
-  groups and roles the gateway does not use);
+  groups and roles the gateway does not use), and, where the role check is
+  on, does its list of people say each person's roles and does anybody in it
+  hold one of the gateway's client;
 - **database**: are the module's tables there, and has everybody been sent
   once.
 
@@ -40,7 +42,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from app.models.schema import AdDetectorSync, AdDetectorUser
-from app.services import ad_detector, offboarding
+from app.services import ad_detector, ad_detector_roles, offboarding
 from app.services.sso_preflight import FAIL, OK, SKIP, TODO, WARN, Check
 
 # The audience the detector's API asks of a token, by the detector's own
@@ -98,6 +100,7 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
                          "OFFBOARDING_MODE=enforce: the hourly leaver check disables every marked account, so a person "
                          "this module only marks is disabled at its next run all the same",
                          "Nothing to do if that is intended; otherwise set OFFBOARDING_MODE=monitor too."))
+    out.append(_role_check_setting(s))
     if s["leaver_org_codes"]:
         out.append(Check("settings", "AD_DETECTOR_LEAVER_ORG_CODES", OK,
                          f"{len(s['leaver_org_codes'])} org code(s) never written as a person's department"))
@@ -106,6 +109,56 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
                          "not set: a person moved to the leavers' OU before being disabled gets that OU as their department",
                          "Name the org code(s) leavers are moved to, comma-separated, unless they are always disabled at the same time."))
     return out
+
+
+def _role_check_setting(s: dict[str, Any]) -> Check:
+    name = "AD_DETECTOR_ROLE_CHECK_ENABLED"
+    rs = ad_detector_roles.settings()
+    if not rs["role_check"]:
+        return Check("settings", name, OK,
+                     "off: a person whose role is taken away at Keycloak keeps a working API key until an admin "
+                     "disables the account")
+    # The module's own switch is judged above: here, what else the check needs.
+    reason = ad_detector_roles.unavailable_reason({**rs, "enabled": True})
+    if reason is not None and not reason.startswith("the AD detector module"):
+        return Check("settings", name, FAIL, f"on, but nobody's roles are read: {reason}",
+                     "The check reads the detector's API as the module's client and needs Keycloak sign-in.")
+    acts = ("the account is disabled until the role is back (and then enabled again by the check)"
+            if s["mode"] == "enforce" else "the admin's Status tab lists them; no account is changed (monitor)")
+    return Check("settings", name, OK,
+                 f"on: when a person seen with a role of '{rs['gateway_client']}' that lets them in has none any more, "
+                 f"{acts}")
+
+
+def check_roles(s: dict[str, Any], token: str) -> list[Check]:
+    """Where the role check is on: does the API's list of people say what the
+    check reads? One page, read only; counts, never a name."""
+    rs = ad_detector_roles.settings()
+    if not rs["role_check"] or not s["api_url"] or not token:
+        return []
+    name = "the roles of people"
+    try:
+        status_code, body = ad_detector.api_call("GET", "users", token, s, limit=100)
+    except ad_detector.DirectoryError as exc:
+        return [Check("api", name, FAIL, str(exc)[:300])]
+    people = ad_detector_roles.people_of(body) if status_code == 200 else None
+    if people is None:
+        return [Check("api", name, FAIL, f"HTTP {status_code}: no list of people to read the roles from",
+                      "The role check cannot work against this answer; it concludes nothing and its job fails.")]
+    found = [ad_detector_roles.access_in(entry, rs["gateway_client"]) for entry in people]
+    said = [entry for entry in found if entry is not None]
+    if not said:
+        return [Check("api", name, FAIL if people else WARN,
+                      f"none of the first {len(people)} people has a list of roles in the API's answer",
+                      "The role check reads each person's 'roles' there: without it nobody is suspended.")]
+    with_role = sum(1 for _, _, has in said if has)
+    if not with_role:
+        return [Check("api", name, WARN,
+                      f"none of the first {len(said)} people holds a role of '{rs['gateway_client']}' that lets a person in",
+                      "If nobody at all does, the check concludes nothing: can the module's client read that client's "
+                      "roles at the detector (its role_clients), and is KEYCLOAK_CLIENT_ID the client's name there?")]
+    return [Check("api", name, OK,
+                  f"{with_role} of the first {len(said)} people hold a role of '{rs['gateway_client']}' that lets them in")]
 
 
 def check_receiving(s: dict[str, Any], url: str = "") -> list[Check]:
@@ -268,4 +321,4 @@ def run(session: Session | None, *, url: str = "") -> list[Check]:
     s = ad_detector.settings()
     checks = [*check_settings(s), *check_receiving(s, url)]
     client_checks, token = check_client(s)
-    return [*checks, *client_checks, *check_api(s, token), *check_database(session)]
+    return [*checks, *client_checks, *check_api(s, token), *check_roles(s, token), *check_database(session)]

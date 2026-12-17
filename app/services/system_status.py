@@ -58,6 +58,7 @@ from app.core.timeutil import LOCAL_TZ, local_day_start_utc
 from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
 from app.services import (
     ad_detector,
+    ad_detector_roles,
     billing,
     client_settings,
     guardrails,
@@ -417,6 +418,7 @@ _JOB_LABELS = {
     "unused_keys": "Unused API keys",
     "cloud_overflow": "Peak overflow",
     "status_probe": "Status check (outside services)",
+    "ad_detector_roles": "AD detector: role check",
 }
 # Jobs whose failed run the page's *Needs attention* already says, from the
 # same row of ``scheduled_jobs`` (``offboarding.status``, ``unused_keys.status``).
@@ -427,13 +429,13 @@ def jobs() -> tuple[Job, ...]:
     """Every in-gateway periodic job: the ones the lifespan starts a loop
     for (``app/main.py``). A new job is added here in the same change
     (``tests/test_system_status.py`` fails otherwise)."""
-    from app.services import client_mail, overflow, unused_keys, weekly_reports
+    from app.services import ad_detector_roles, client_mail, overflow, unused_keys, weekly_reports
     from app.services.anomaly_scan import SCAN_JOB
     from app.services.usage_retention import RETENTION_JOB
 
     return (
         SCAN_JOB, RETENTION_JOB, client_mail.MAIL_JOB, weekly_reports.JOB, offboarding.JOB, unused_keys.JOB,
-        overflow.JOB, status_probe.JOB,
+        overflow.JOB, status_probe.JOB, ad_detector_roles.JOB,
     )
 
 
@@ -647,6 +649,7 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
                     "name, and the person's next sign-in makes a new one.")
     if len(st["renamed"]) > _ALIASES_SHOWN:
         look.append(f"... and {len(st['renamed']) - _ALIASES_SHOWN} more renamed people.")
+    _role_check_lines(session, row, look)
     if sync and sync["aligned"] and not look:
         row["lines"].append(
             f"The last resync was seen whole at {_local(sync['completed_at'])}: {sync['users_seen']} people"
@@ -663,6 +666,37 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
                     "the detector's API.")
     return _set(row, OK, "OK", f"The last event was taken at {_local(st['last_event_at'])}; "
                                f"{st['people']} people of the directory are known.")
+
+
+def _names(names: list[str]) -> str:
+    shown = ", ".join(names[:_ALIASES_SHOWN])
+    return shown + (f" and {len(names) - _ALIASES_SHOWN} more" if len(names) > _ALIASES_SHOWN else "")
+
+
+def _role_check_lines(session: Session, row: dict[str, Any], look: list[str]) -> None:
+    """The role check's part of the AD detector's row (``ad_detector_roles``:
+    a person who lost the gateway's role is suspended until it is back),
+    from its records. Nothing while it is not asked for."""
+    st = ad_detector_roles.status(session)
+    if not st["asked"]:
+        return
+    if st["reason"]:
+        look.append(f"AD_DETECTOR_ROLE_CHECK_ENABLED is on but nobody's roles are read: {st['reason']}.")
+        return
+    acts = ("suspended until they have one again" if st["mode"] == "enforce"
+            else "listed here for an admin (AD_DETECTOR_MODE=monitor)")
+    seen = (f"last read at {_local(st['read_at'])}, {st['known']} people known" if st["read_at"]
+            else "not read yet, or the last read failed (Background jobs → AD detector: role check)")
+    row["lines"].append(f"Role check: a person who lost every role of '{st['client']}' that lets them in is {acts}; {seen}.")
+    if st["suspended"]:
+        row["lines"].append(f"Suspended while without a role, and enabled again by the check when it is back: "
+                            f"{_names(st['suspended'])}.")
+    if st["waiting"] and st["mode"] == "enforce":
+        row["lines"].append(f"Without a role and due to be suspended at the check's next run: {_names(st['waiting'])}.")
+    elif st["waiting"]:
+        look.append(f"{len(st['waiting'])} people lost every role of '{st['client']}' that lets them in and their key "
+                    f"still works: {_names(st['waiting'])}. Disable the account, give the role back, or let the check "
+                    "do it (AD_DETECTOR_MODE=enforce).")
 
 
 def _config_row() -> dict[str, Any]:

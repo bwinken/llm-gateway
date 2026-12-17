@@ -190,7 +190,7 @@ Pitfalls:
 
 ## Database and migrations
 
-**[Database](docs/architecture.md#database)**: `users`, `usage_logs`, `usage_daily` + `usage_rollup_state`, `scheduled_jobs`, `app_owners`, `anomaly_events`, `concurrency_leases`, `overflow_servers` + `overflow_stays` + `overflow_budget`, `status_probes`, `ip_allow_rules`, `client_rule_settings` + `client_violations` + `client_versions` + `client_mail_log`, `model_changes` + `model_change_states`, `client_events`, `report_schedules`, `audit_log`, `ad_detector_events` + `ad_detector_users` + `ad_detector_syncs`. The hourly anomaly scan is detection only, never blocking. Usage-log retention ships off on purpose.
+**[Database](docs/architecture.md#database)**: `users`, `usage_logs`, `usage_daily` + `usage_rollup_state`, `scheduled_jobs`, `app_owners`, `anomaly_events`, `concurrency_leases`, `overflow_servers` + `overflow_stays` + `overflow_budget`, `status_probes`, `ip_allow_rules`, `client_rule_settings` + `client_violations` + `client_versions` + `client_mail_log`, `model_changes` + `model_change_states`, `client_events`, `report_schedules`, `audit_log`, `ad_detector_events` + `ad_detector_users` + `ad_detector_syncs` + `ad_detector_access`. The hourly anomaly scan is detection only, never blocking. Usage-log retention ships off on purpose.
 
 - Production is PostgreSQL. Migrations use PostgreSQL-only DDL, so verify them against a real PostgreSQL (a throwaway `initdb` cluster works; e.g. `/usr/lib/postgresql/16/bin` when installed), never SQLite. Check upgrade → downgrade → upgrade, then `alembic check` for model drift.
 - Migrations that touch `users` start with `SET LOCAL lock_timeout = '5s'` and add columns with a constant `server_default` (metadata-only on PG ≥ 11), so they are safe under live traffic.

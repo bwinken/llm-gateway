@@ -956,3 +956,22 @@ class AdDetectorSync(SQLModel, table=True):
     users_seen: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
     aligned: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
     absent: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+
+
+class AdDetectorAccess(SQLModel, table=True):
+    """Whether a person's roles of the gateway's client let them in, as the
+    role check (``ad_detector_roles``) last read it from the directory's
+    change detector, by the directory's ``guid``. ``lost_at`` is when the
+    check saw a person it had seen with a role without one (empty for a
+    person first seen without: a baseline is not a change); ``suspended_at``
+    is when the check disabled their account for it, which is what it undoes
+    when the role is back. References no account: a person is matched by
+    username. Timestamps are naive UTC."""
+    __tablename__ = "ad_detector_access"
+
+    guid: str = Field(primary_key=True)
+    username: str = Field(index=True)
+    has_access: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
+    seen_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+    lost_at: NaiveDatetime | None = Field(default=None)
+    suspended_at: NaiveDatetime | None = Field(default=None)

@@ -35,6 +35,7 @@ class Outside:
         self.api = {"users": 200, "groups": 200, "roles": 200}
         self.gateway = httpx.Response(401, json={"detail": {"code": "invalid_signature", "message": "no"}})
         self.unreachable = False
+        self.people: list[dict] = [{"username": "someone-in-the-answer"}]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -46,14 +47,14 @@ class Outside:
             return self.gateway
         what = request.url.path.rsplit("/", 1)[-1]
         status = self.api.get(what, 404)
-        return httpx.Response(status, json={"data": [{"username": "someone-in-the-answer"}], "next_cursor": None})
+        return httpx.Response(status, json={"data": self.people, "next_cursor": None})
 
 
 @pytest.fixture()
 def outside(monkeypatch):
     for name in (
         "AD_DETECTOR_WEBHOOK_SECRET_NEXT", "AD_DETECTOR_CA_FILE", "AD_DETECTOR_LEAVER_ORG_CODES", "OFFBOARDING_MODE",
-        "AD_DETECTOR_MODE",
+        "AD_DETECTOR_MODE", "AD_DETECTOR_ROLE_CHECK_ENABLED", "SSO_PROVIDER", "KEYCLOAK_CLIENT_ID",
         "OFFBOARDING_MAX_PER_RUN", "OFFBOARDING_KEYCLOAK_URL", "OFFBOARDING_KEYCLOAK_CLIENT_ID",
         "OFFBOARDING_KEYCLOAK_CLIENT_SECRET", "OFFBOARDING_KEYCLOAK_CA_FILE", "KEYCLOAK_ISSUER_URL", "KEYCLOAK_CA_FILE",
     ):
@@ -207,6 +208,54 @@ class TestTheClientAndTheApi:
         checks = [c for c in preflight.run(db_session) if c.area == "api"]
         assert [c.name for c in checks][:1] == ["users"] and checks[0].status == preflight.FAIL
         assert "ConnectError" in checks[0].detail and "groups" not in [c.name for c in checks]
+
+
+class TestTheRoleCheck:
+    """``AD_DETECTOR_ROLE_CHECK_ENABLED``: a person who lost the gateway's role is suspended."""
+
+    READ = [{"client_id": "llm_gateway", "name": "read"}]
+
+    def _on(self, outside, *people: dict) -> None:
+        outside.env.setenv("AD_DETECTOR_ROLE_CHECK_ENABLED", "true")
+        outside.env.setenv("SSO_PROVIDER", "keycloak")
+        outside.people = [{"guid": f"g{n}", "username": f"someone-in-the-answer-{n}", **p} for n, p in enumerate(people)]
+
+    def test_off_it_says_what_that_means_and_asks_nothing_more(self, outside, db_session):
+        by = _by_name(preflight.run(db_session))
+        assert by["AD_DETECTOR_ROLE_CHECK_ENABLED"].status == preflight.OK
+        assert "keeps a working API key" in by["AD_DETECTOR_ROLE_CHECK_ENABLED"].detail
+        assert "the roles of people" not in by
+
+    def test_on_it_says_what_happens_and_counts_who_holds_a_role(self, outside, db_session):
+        self._on(outside, {"roles": self.READ}, {"roles": []}, {"roles": self.READ})
+        by = _by_name(preflight.run(db_session))
+        assert by["AD_DETECTOR_ROLE_CHECK_ENABLED"].status == preflight.OK
+        assert "no account is changed (monitor)" in by["AD_DETECTOR_ROLE_CHECK_ENABLED"].detail
+        assert by["the roles of people"].status == preflight.OK and "2 of the first 3" in by["the roles of people"].detail
+        outside.env.setenv("AD_DETECTOR_MODE", "enforce")
+        assert "disabled until the role is back" in _by_name(preflight.run(db_session))["AD_DETECTOR_ROLE_CHECK_ENABLED"].detail
+
+    def test_on_with_a_sign_in_that_is_not_keycloaks_fails(self, outside, db_session):
+        self._on(outside, {"roles": self.READ})
+        outside.env.setenv("SSO_PROVIDER", "")
+        check = _by_name(preflight.run(db_session))["AD_DETECTOR_ROLE_CHECK_ENABLED"]
+        assert check.status == preflight.FAIL and "not Keycloak" in check.detail
+
+    def test_an_answer_that_does_not_say_the_roles_fails(self, outside, db_session):
+        self._on(outside, {}, {})
+        check = _by_name(preflight.run(db_session))["the roles of people"]
+        assert check.status == preflight.FAIL and "list of roles" in check.detail
+
+    def test_nobody_with_a_role_of_the_gateways_client_is_a_warning(self, outside, db_session):
+        self._on(outside, {"roles": [{"client_id": "another-app", "name": "read"}]}, {"roles": []})
+        check = _by_name(preflight.run(db_session))["the roles of people"]
+        assert check.status == preflight.WARN and "KEYCLOAK_CLIENT_ID" in check.fix
+
+    def test_it_names_nobody_and_reads_only(self, outside, db_session):
+        self._on(outside, {"roles": self.READ}, {"roles": []})
+        checks = preflight.run(db_session)
+        assert "someone-in-the-answer" not in "\n".join(f"{c.name} {c.detail} {c.fix}" for c in checks)
+        assert {r.method for r in outside.requests if r.url.host == "directory.test"} == {"GET"}
 
 
 class TestTheDatabase:
