@@ -25,9 +25,18 @@ Lifecycle of a lease:
     live leases, insert one unless that would exceed an enforced limit.
   - ``release``  — ``DELETE`` by id, from the request dependency's exit
     (``deps._concurrency_slot``), which runs after the response is sent.
-  - heartbeat    — every ``HEARTBEAT_INTERVAL`` each worker pushes its own
-    leases' ``expires_at`` forward (a long stream outlives the TTL) and
-    sweeps leases whose owner is gone.
+  - heartbeat    — every ``HEARTBEAT_INTERVAL`` each worker pushes forward
+    the ``expires_at`` of the leases it still holds for a request it is
+    serving (a long stream outlives the TTL) and sweeps leases whose owner
+    is gone.
+
+Which leases a worker still holds is kept in its memory (``_held``), not
+read from the table: a lease is renewed because its request is running,
+never because the row carries this worker's name. A request that is over
+gives its lease up there first (``forget``) and deletes the row second, so
+a ``DELETE`` that fails leaves a row nobody renews and the TTL takes it.
+Renewing by ``worker_id`` kept such a row alive for as long as the worker
+ran, and its account was refused with nothing in flight.
 
 Recovering from a worker that died without releasing (SIGKILL after
 systemd's stop timeout, OOM, crash):
@@ -52,6 +61,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -72,6 +82,12 @@ HEARTBEAT_INTERVAL = 60.0
 
 _identity: tuple[int, str] | None = None
 
+# The leases this process holds for a request it is still serving: what the
+# heartbeat renews. Taken and given up from threadpool threads and read by
+# the heartbeat's, hence the lock.
+_held: set[str] = set()
+_held_lock = threading.Lock()
+
 
 def worker_id() -> str:
     """This process's lease owner id: ``<hostname>:<pid>:<boot token>``.
@@ -82,7 +98,30 @@ def worker_id() -> str:
     pid = os.getpid()
     if _identity is None or _identity[0] != pid:
         _identity = (pid, f"{socket.gethostname()}:{pid}:{uuid.uuid4().hex[:12]}")
+        # A forked worker serves none of its parent's requests.
+        with _held_lock:
+            _held.clear()
     return _identity[1]
+
+
+def forget(lease_id: str | None) -> None:
+    """Stop renewing ``lease_id``: its request is over. No I/O and nothing
+    to await, so the dependency's exit calls it before anything that can
+    fail or be cancelled; ``release`` calls it too."""
+    with _held_lock:
+        _held.discard(lease_id)
+
+
+def held() -> list[str]:
+    """The leases this process still holds for a running request."""
+    with _held_lock:
+        return sorted(_held)
+
+
+def reset() -> None:
+    """Forget every lease held (the tests' reset between cases)."""
+    with _held_lock:
+        _held.clear()
 
 
 def in_offpeak(settings: dict, local_now: datetime) -> bool:
@@ -148,21 +187,28 @@ def acquire(
         if enforce and active >= limit:
             return None, active
         lease_id = uuid.uuid4().hex
+        owner = worker_id()
         session.add(ConcurrencyLease(
             id=lease_id,
             user_id=user_id,
-            worker_id=worker_id(),
+            worker_id=owner,
             endpoint=endpoint[:200],
             pool=pool,
             created_at=now,
             expires_at=now + LEASE_TTL,
         ))
         session.commit()
+        # Only once the row is there: a commit that failed leaves nothing to
+        # renew, and the caller serves the request unlimited.
+        with _held_lock:
+            _held.add(lease_id)
         return lease_id, active
 
 
 def release(lease_id: str) -> None:
-    """Delete one lease. A lease already swept or expired is a no-op."""
+    """Delete one lease. A lease already swept or expired is a no-op. The
+    lease stops being renewed whether or not the ``DELETE`` goes through."""
+    forget(lease_id)
     with Session(engine) as session:
         session.execute(delete(ConcurrencyLease).where(ConcurrencyLease.id == lease_id))
         session.commit()
@@ -206,15 +252,24 @@ def _owner_is_dead(owner: str) -> bool:
 
 
 def renew_and_sweep() -> tuple[int, int]:
-    """Heartbeat: renew this worker's leases, delete dead workers' and
-    expired leases. Returns ``(renewed, removed)``. Blocking."""
+    """Heartbeat: renew the leases this worker still holds for a running
+    request (``_held``), delete dead workers' and expired leases. Returns
+    ``(renewed, removed)``. Blocking.
+
+    Never renew by ``worker_id`` alone: a row whose request is over but
+    whose ``DELETE`` failed carries this worker's name too, and would count
+    against its account until the worker restarted."""
     now = _utcnow()
+    mine = held()
     with Session(engine) as session:
-        renewed = session.execute(
-            update(ConcurrencyLease)
-            .where(ConcurrencyLease.worker_id == worker_id())
-            .values(expires_at=now + LEASE_TTL)
-        ).rowcount or 0
+        renewed = 0
+        if mine:
+            renewed = session.execute(
+                update(ConcurrencyLease)
+                .where(ConcurrencyLease.worker_id == worker_id())
+                .where(ConcurrencyLease.id.in_(mine))  # type: ignore[attr-defined]
+                .values(expires_at=now + LEASE_TTL)
+            ).rowcount or 0
         owners = session.exec(select(distinct(ConcurrencyLease.worker_id))).all()
         dead = [o for o in owners if _owner_is_dead(o)]
         removed = 0

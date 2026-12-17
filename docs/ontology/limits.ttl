@@ -66,8 +66,8 @@ gw:ConcurrencyLimit a owl:Class ;
     gw:code "app/services/concurrency.py" , "app/core/deps.py" ;
     gw:doc "docs/architecture.md#per-user-concurrency-limit-appservicesconcurrencypy" ;
     gw:test "tests/test_concurrency_limit.py" ;
-    gw:caution "Unlimited is mode off, never 0. A lease is held for the whole stream."@en ,
-               "無上限是 mode 設 off，不是 0。租約在整個串流期間都會保留。"@zh-TW ;
+    gw:caution "Unlimited is mode off, never 0. A lease is held for the whole stream. The heartbeat renews only the leases a worker still holds for a running request, never every row with its name."@en ,
+               "無上限是 mode 設 off，不是 0。租約在整個串流期間都會保留。heartbeat 只續期 worker 仍在服務的請求的租約，不是所有掛在它名下的列。"@zh-TW ;
     gw:rationale "The limit exists because concurrent requests to a local model compete for the same GPUs; Azure and Bedrock have no such contention, which is why cloud requests were later counted apart under their own wider limit. Leases are rows in a table so that the count holds across all gateway workers, taken and released in short transactions with no database connection held in between, so the limit cannot bring back the QueuePool exhaustion."@en ,
                  "這個上限存在的原因是：對本地模型的併發請求會搶同一批 GPU；Azure 與 Bedrock 沒有這種競爭，所以後來雲端請求改為分開計數，並有自己較寬的上限。lease 存在資料表中，讓計數跨所有 gateway worker 都成立；取得與釋放都是短交易，中間不佔用資料庫連線，因此不會讓 QueuePool 耗盡的問題重現。"@zh-TW ;
     gw:history "#120" , "#151" .

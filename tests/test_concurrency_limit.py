@@ -11,6 +11,9 @@ What is pinned here:
     dependency's exit after the response is sent; if a FastAPI upgrade ever
     changes that, the limit silently stops limiting and this file says so;
   - a client disconnect still releases (shielded release);
+  - the heartbeat renews a lease because its request is running, never
+    because the row carries the worker's name: a lease whose release failed
+    is gone within the TTL (TestALeaseNobodyHolds);
   - the sweep that clears leases of dead workers after a restart;
   - the admin settings / waive endpoints.
 
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from contextlib import contextmanager
 from decimal import Decimal
 from datetime import timedelta
@@ -94,6 +98,14 @@ def _add_lease(
         ))
         s.commit()
     return lease_id
+
+
+def _expire_in(lease_id: str, seconds: float) -> None:
+    with Session(_test_engine) as s:
+        lease = s.get(ConcurrencyLease, lease_id)
+        lease.expires_at = concurrency._utcnow() + timedelta(seconds=seconds)
+        s.add(lease)
+        s.commit()
 
 
 # ── Endpoint behaviour ─────────────────────────────────────────────────────
@@ -473,6 +485,122 @@ class TestClientDisconnect:
         assert _leases(test_user.id) == []
 
 
+class TestALeaseNobodyHolds:
+    """A lease is renewed because its request is running. One whose request
+    is over but whose row is still there (the DELETE failed) carries the
+    worker's name all the same: renewed by that name it never expired, and
+    its account was refused for days with nothing in flight, until the
+    worker restarted."""
+
+    def test_a_row_with_the_workers_name_and_no_request_is_not_renewed(self, db_session, test_user):
+        _add_lease(test_user.id, expires_in=5)  # this worker's name, held by nobody
+        assert concurrency.renew_and_sweep() == (0, 0)
+        (lease,) = _leases(test_user.id)
+        assert lease.expires_at < concurrency._utcnow() + timedelta(seconds=6)
+
+    def test_a_release_that_failed_gives_the_slot_back_within_the_ttl(self, db_session, test_user):
+        async def request():
+            async with deps._concurrency_slot(test_user, "/v1/messages"):
+                pass
+
+        with _mode("enforce", 1):
+            with patch.object(concurrency, "release", side_effect=RuntimeError("pool timeout")):
+                anyio.run(request)  # served; the failure is only logged
+            assert len(_leases(test_user.id)) == 1  # the row is still there
+            assert concurrency.held() == []  # and nobody holds it
+
+            start = concurrency._utcnow()
+            # Minute after minute the heartbeat leaves it alone ...
+            for minute in (1, 2):
+                with patch.object(concurrency, "_utcnow", return_value=start + timedelta(minutes=minute)):
+                    assert concurrency.renew_and_sweep() == (0, 0)
+            # ... so once the TTL has passed it counts no more and is swept.
+            later = start + concurrency.LEASE_TTL + timedelta(seconds=1)
+            with patch.object(concurrency, "_utcnow", return_value=later):
+                lease_id, active = concurrency.acquire(test_user.id, 1, "/v1/messages", enforce=True)
+                assert lease_id and active == 0
+                assert concurrency.renew_and_sweep() == (1, 1)
+            assert [lease.id for lease in _leases(test_user.id)] == [lease_id]
+
+    def test_the_lease_is_given_up_before_the_delete_is_tried(self, db_session, test_user):
+        """``release`` forgets first: a DELETE that raises must not leave the
+        lease held."""
+        lease_id, _ = concurrency.acquire(test_user.id, 1, "/v1/messages", enforce=True)
+        assert concurrency.held() == [lease_id]
+        with patch.object(concurrency, "Session", side_effect=RuntimeError("no connection")):
+            with pytest.raises(RuntimeError):
+                concurrency.release(lease_id)
+        assert concurrency.held() == []
+
+    def test_a_cancelled_request_holds_nothing_afterwards(self, db_session, test_user):
+        entered = anyio.Event()
+
+        async def main():
+            async with anyio.create_task_group() as tg:
+                async def request():
+                    async with deps._concurrency_slot(test_user, "/v1/messages"):
+                        entered.set()
+                        await anyio.sleep_forever()
+
+                tg.start_soon(request)
+                await entered.wait()
+                assert len(concurrency.held()) == 1
+                tg.cancel_scope.cancel()
+
+        with _mode("enforce", 1):
+            anyio.run(main)
+        assert concurrency.held() == []
+
+    def test_a_request_cancelled_while_its_lease_is_taken_holds_nothing(self, db_session, test_user):
+        """The client gave up while ``acquire`` was still in its thread (it
+        waits for the row lock, or for a connection): the lease it then took
+        must be given up like any other, not held by a request that never
+        ran."""
+        taking = threading.Event()
+        real = concurrency.acquire
+
+        def slow(*args, **kwargs):
+            taking.set()
+            time.sleep(0.2)
+            return real(*args, **kwargs)
+
+        async def main():
+            async with anyio.create_task_group() as tg:
+                async def request():
+                    async with deps._concurrency_slot(test_user, "/v1/messages"):
+                        await anyio.sleep_forever()
+
+                tg.start_soon(request)
+                while not taking.is_set():
+                    await anyio.sleep(0.01)
+                tg.cancel_scope.cancel()
+
+        with _mode("enforce", 1), patch.object(concurrency, "acquire", side_effect=slow):
+            anyio.run(main)
+        assert concurrency.held() == [] and _leases(test_user.id) == []
+
+    def test_a_request_that_was_served_holds_nothing_afterwards(self, client, test_user):
+        client.__httpx_mock__.post.return_value = make_httpx_response(200, _OK_CHAT)
+        with _mode("enforce", 1):
+            resp = client.post("/v1/chat/completions", json=_CHAT, headers=auth_header())
+        assert resp.status_code == 200
+        assert concurrency.held() == [] and _leases(test_user.id) == []
+
+    def test_a_refused_request_holds_nothing(self, db_session, test_user):
+        _add_lease(test_user.id, worker="otherhost:1:abc")
+        lease_id, active = concurrency.acquire(test_user.id, 1, "/v1/messages", enforce=True)
+        assert lease_id is None and active == 1
+        assert concurrency.held() == []
+
+    def test_a_forked_worker_holds_none_of_its_parents(self, db_session, test_user):
+        concurrency.acquire(test_user.id, 1, "/v1/messages", enforce=True)
+        assert len(concurrency.held()) == 1
+        with patch("os.getpid", return_value=os.getpid() + 1):
+            concurrency.worker_id()
+            assert concurrency.held() == []
+        concurrency.worker_id()  # back to this process's own identity
+
+
 # ── Lease store ───────────────────────────────────────────────────────────
 
 
@@ -490,8 +618,11 @@ class TestStore:
         concurrency.release("already-gone")  # no-op
         assert _leases(test_user.id) == []
 
-    def test_heartbeat_renews_own_leases(self, db_session, test_user):
-        lease_id = _add_lease(test_user.id, expires_in=5)
+    def test_heartbeat_renews_the_leases_it_holds(self, db_session, test_user):
+        """A stream longer than the TTL keeps its lease: the worker renews
+        what it took and has not given up."""
+        lease_id, _ = concurrency.acquire(test_user.id, 1, "/v1/messages", enforce=True)
+        _expire_in(lease_id, 5)
         renewed, removed = concurrency.renew_and_sweep()
         assert (renewed, removed) == (1, 0)
         (lease,) = _leases(test_user.id)
