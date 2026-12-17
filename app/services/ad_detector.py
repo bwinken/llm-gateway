@@ -20,8 +20,8 @@ kept (``_reconcile``), as they follow Keycloak's answer in ``offboarding``:
 
 - a person the directory reports disabled or deleted gets
   ``users.sso_disabled_at`` (the admin's *Needs attention* lists them); with
-  ``OFFBOARDING_MODE=enforce`` the account is disabled too, with an audit
-  row. At most ``OFFBOARDING_MAX_PER_RUN`` accounts an hour: with more due
+  ``AD_DETECTOR_MODE=enforce`` the account is disabled too, with an audit
+  row. At most ``AD_DETECTOR_MAX_PER_HOUR`` accounts an hour: with more due
   than is left of that, none is disabled and the admin is told;
 - a person who is enabled again loses the mark, and nothing else: an admin
   enables the account;
@@ -78,6 +78,11 @@ _PRUNE_EVERY_S = 3600.0
 _TIMEOUT_S = 15.0
 _TRUE = {"1", "true", "yes", "on"}
 
+# What a person reported disabled or deleted means for their account:
+# ``monitor`` marks it for the admin, ``enforce`` also disables it.
+MODES = ("monitor", "enforce")
+DEFAULT_MAX_PER_HOUR = 20
+
 ENABLED, DISABLED, DELETED = "enabled", "disabled", "deleted"
 
 # The events that carry a person's whole state. ``user.roles_changed`` does
@@ -104,13 +109,16 @@ class _Invalid(ValueError):
 # ---------------------------------------------------------------------------
 
 def settings() -> dict[str, Any]:
-    """Read from the environment on each call. How strongly it acts
-    (``mode``) and the cap are the leaver check's: one switch says whether
-    the gateway disables accounts itself. The Keycloak client it calls the
-    detector's API as is its own (``AD_DETECTOR_KEYCLOAK_*``) and has no
-    default: it is never taken from the leaver check's client, or from the
-    sign-in's realm, because nobody wrote that it should be."""
-    off = offboarding.settings()
+    """Read from the environment on each call. Every setting is the
+    module's own (``AD_DETECTOR_*``): nothing is taken from the leaver
+    check's (``OFFBOARDING_*``) or from the sign-in's realm, because nobody
+    wrote that it should be. A mode that is not one of ``MODES`` is
+    ``monitor``: a typo never makes the gateway disable accounts."""
+    raw_mode = os.getenv("AD_DETECTOR_MODE", "").strip().lower()
+    try:
+        max_per_hour = int(os.getenv("AD_DETECTOR_MAX_PER_HOUR", "").strip() or DEFAULT_MAX_PER_HOUR)
+    except ValueError:
+        max_per_hour = DEFAULT_MAX_PER_HOUR
     return {
         "enabled": os.getenv("AD_DETECTOR_ENABLED", "").strip().lower() in _TRUE,
         "secret": os.getenv("AD_DETECTOR_WEBHOOK_SECRET", "").strip(),
@@ -131,8 +139,10 @@ def settings() -> dict[str, Any]:
         "leaver_org_codes": {
             code.strip().lower() for code in os.getenv("AD_DETECTOR_LEAVER_ORG_CODES", "").split(",") if code.strip()
         },
-        "mode": off["mode"],
-        "max_per_hour": off["max_per_run"],
+        "mode": raw_mode if raw_mode in MODES else "monitor",
+        # Written, and not a mode: said at startup, on the Status tab and by the preflight.
+        "mode_invalid": bool(raw_mode) and raw_mode not in MODES,
+        "max_per_hour": max(max_per_hour, 0),
     }
 
 
@@ -168,6 +178,9 @@ def log_status() -> None:
             )
         elif s["enabled"]:
             logger.error("AD detector: AD_DETECTOR_ENABLED is on but {} is not served: {}", ROUTE, reason)
+        if s["mode_invalid"]:
+            logger.error("AD detector: AD_DETECTOR_MODE is neither monitor nor enforce; it is taken as monitor "
+                         "(accounts are marked, never disabled)")
     except Exception as exc:
         logger.error("AD detector: its settings could not be read ({}); it is not served", type(exc).__name__)
 
@@ -548,7 +561,8 @@ def status(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
     s = settings()
     reason = unavailable_reason(s)
     out: dict[str, Any] = {
-        "asked": s["enabled"], "reason": reason or "", "mode": s["mode"], "max_per_hour": s["max_per_hour"],
+        "asked": s["enabled"], "reason": reason or "", "mode": s["mode"], "mode_invalid": s["mode_invalid"],
+        "max_per_hour": s["max_per_hour"],
         "last_event_at": None, "people": 0, "off_since": None, "removed_at": None, "gap": None,
         "sync": None, "renamed": [], "held_disable": 0, "held_move": 0,
     }

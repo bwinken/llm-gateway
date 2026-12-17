@@ -28,6 +28,7 @@ def env(monkeypatch):
     for name in (
         "AD_DETECTOR_WEBHOOK_SECRET_NEXT", "AD_DETECTOR_API_URL", "AD_DETECTOR_WEBHOOK_NAME", "AD_DETECTOR_CA_FILE",
         "AD_DETECTOR_KEYCLOAK_URL", "AD_DETECTOR_KEYCLOAK_CLIENT_ID", "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET",
+        "AD_DETECTOR_MODE", "AD_DETECTOR_MAX_PER_HOUR",
         "AD_DETECTOR_LEAVER_ORG_CODES", "OFFBOARDING_MODE", "OFFBOARDING_MAX_PER_RUN", "OFFBOARDING_KEYCLOAK_URL",
         "OFFBOARDING_KEYCLOAK_CLIENT_ID", "OFFBOARDING_KEYCLOAK_CLIENT_SECRET", "OFFBOARDING_KEYCLOAK_CA_FILE",
         "OFFBOARDING_KEYCLOAK_ORG_ATTR", "KEYCLOAK_ISSUER_URL", "KEYCLOAK_CA_FILE",
@@ -83,6 +84,14 @@ def _post(client, event, *, secret: str = SECRET, signature: str | None = None, 
 def _taken(client, event) -> None:
     resp = _post(client, event)
     assert resp.status_code == 200 and resp.json() == {"status": "ok"}, resp.text
+
+
+def ad_detector_row(db_session) -> dict:
+    """The module's row on the admin's Status tab."""
+    from app.services import system_status
+
+    card = system_status.services_card(db_session, {})
+    return next(row for row in card["rows"] if row["id"] == "ad-detector")
 
 
 def _audit(db_session) -> list[tuple[str, dict]]:
@@ -204,7 +213,7 @@ class TestWhatIsNotAnEvent:
 
 class TestTakenOnce:
     def test_a_second_delivery_changes_nothing(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MODE", "enforce")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
         bob = _add(db_session, "bob")
         event = _event("user.disabled", _person("bob", enabled=False, rev=2))
         _taken(client, event)
@@ -254,9 +263,40 @@ class TestLeavers:
         _taken(client, _event("user.deleted", _person("bob", rev=3)))
         assert _reload(db_session, bob).sso_disabled_at is not None
 
+    def test_the_leaver_checks_mode_and_cap_are_not_this_modules(self, client, env, db_session):
+        # Explicit, by the owner's decision: OFFBOARDING_* says nothing of what an event does.
+        env.setenv("OFFBOARDING_MODE", "enforce")
+        bob = _add(db_session, "bob")
+        _taken(client, _event("user.disabled", _person("bob", enabled=False, rev=2)))
+        bob = _reload(db_session, bob)
+        assert bob.sso_disabled_at is not None and bob.is_disabled is False
+        env.setenv("OFFBOARDING_MODE", "monitor")
+        env.setenv("OFFBOARDING_MAX_PER_RUN", "0")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
+        _taken(client, _event("user.created", _person("ann")))
+        assert _reload(db_session, bob).is_disabled is True
+
+    @pytest.mark.parametrize("mode", ["enforced", "on", "true", "off"])
+    def test_a_typo_never_makes_it_disable(self, client, env, db_session, mode):
+        env.setenv("AD_DETECTOR_MODE", mode)
+        s = ad_detector.settings()
+        assert s["mode"] == "monitor" and s["mode_invalid"] is True
+        bob = _add(db_session, "bob")
+        _taken(client, _event("user.disabled", _person("bob", enabled=False, rev=2)))
+        bob = _reload(db_session, bob)
+        assert bob.sso_disabled_at is not None and bob.is_disabled is False
+        assert "AD_DETECTOR_MODE" in ad_detector_row(db_session)["problems"][0]
+
+    def test_the_cap_has_its_default_and_a_bad_number_is_the_default(self, env):
+        assert ad_detector.settings()["max_per_hour"] == 20 and ad_detector.settings()["mode_invalid"] is False
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "many")
+        assert ad_detector.settings()["max_per_hour"] == 20
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "-3")
+        assert ad_detector.settings()["max_per_hour"] == 0
+
     @pytest.mark.parametrize("kind", ["user.disabled", "user.deleted"])
     def test_enforce_disables_the_account_and_says_so_in_the_audit_log(self, client, env, db_session, kind):
-        env.setenv("OFFBOARDING_MODE", "enforce")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
         bob = _add(db_session, "bob")
         _taken(client, _event(kind, _person("bob", enabled=False, rev=2)))
         assert _reload(db_session, bob).is_disabled is True
@@ -276,7 +316,7 @@ class TestLeavers:
         assert _reload(db_session, bob).sso_disabled_at is not None
 
     def test_a_service_account_is_never_marked_or_disabled(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MODE", "enforce")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
         app = _add(db_session, "reporting", is_service_account=True, org_code="RD1")
         _taken(client, _event("user.disabled", _person("reporting", enabled=False, org_code="RD9")))
         app = _reload(db_session, app)
@@ -287,7 +327,7 @@ class TestLeavers:
         assert db_session.exec(select(User).where(User.username == "nobody")).first() is None
 
     def test_a_person_who_comes_back_is_unmarked_and_enabled_by_an_admin(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MODE", "enforce")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
         bob = _add(db_session, "bob")
         _taken(client, _event("user.disabled", _person("bob", enabled=False, rev=2)))
         _taken(client, _event("user.enabled", _person("bob", enabled=True, rev=3)))
@@ -346,7 +386,7 @@ class TestDepartments:
         assert _reload(db_session, bob).org_code == "RD1"
 
     def test_it_changes_whether_or_not_accounts_are_disabled_here(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MODE", "monitor")
+        env.setenv("AD_DETECTOR_MODE", "monitor")
         bob = _add(db_session, "bob", org_code="RD1")
         _taken(client, _event("user.dept_changed", _person("bob", org_code="RD2", rev=2)))
         assert _reload(db_session, bob).org_code == "RD2"
@@ -354,8 +394,8 @@ class TestDepartments:
 
 class TestTheHourlyCap:
     def test_more_leavers_than_the_cap_leaves_are_not_disabled(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MODE", "enforce")
-        env.setenv("OFFBOARDING_MAX_PER_RUN", "2")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "2")
         people = [_add(db_session, name) for name in ("ann", "bob", "cy")]
         for person in people:
             _taken(client, _event("user.disabled", _person(person.username, enabled=False, rev=2)))
@@ -366,8 +406,8 @@ class TestTheHourlyCap:
         assert len(_audit(db_session)) == 2
 
     def test_what_was_held_is_disabled_once_the_hour_has_room(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MODE", "enforce")
-        env.setenv("OFFBOARDING_MAX_PER_RUN", "1")
+        env.setenv("AD_DETECTOR_MODE", "enforce")
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "1")
         ann, bob = _add(db_session, "ann"), _add(db_session, "bob")
         _taken(client, _event("user.disabled", _person("ann", enabled=False, rev=2)))
         _taken(client, _event("user.disabled", _person("bob", enabled=False, rev=2)))
@@ -380,7 +420,7 @@ class TestTheHourlyCap:
         assert _reload(db_session, bob).is_disabled is True and _reload(db_session, ann).is_disabled is True
 
     def test_more_moves_than_the_cap_leaves_change_nobody(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MAX_PER_RUN", "1")
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "1")
         people = [_add(db_session, name, org_code="RD1") for name in ("ann", "bob")]
         users = [_person(p.username, org_code="RD2", rev=2) for p in people]
         _taken(client, _event("sync.started", sync_id="s1", resources={"users": {"total": 2, "batches": 1}}))
@@ -449,7 +489,7 @@ class TestAResync:
         assert db_session.get(AdDetectorSync, "s1").aligned is False
 
     def test_more_missing_than_the_cap_is_taken_as_a_mistake(self, client, env, db_session):
-        env.setenv("OFFBOARDING_MAX_PER_RUN", "1")
+        env.setenv("AD_DETECTOR_MAX_PER_HOUR", "1")
         people = [_add(db_session, name) for name in ("ann", "bob")]
         for person in people:
             _taken(client, _event("user.created", _person(person.username)))
@@ -522,10 +562,7 @@ class TestWhatTheAdminIsTold:
         assert ad_detector.status(db_session)["removed_at"] is not None
 
     def _row(self, db_session) -> dict:
-        from app.services import system_status
-
-        card = system_status.services_card(db_session, {})
-        return next(row for row in card["rows"] if row["id"] == "ad-detector")
+        return ad_detector_row(db_session)
 
     def test_the_status_tab_has_its_row(self, client, env, db_session):
         # On and nothing taken yet is not "working": it has not been seen to work.

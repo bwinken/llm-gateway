@@ -620,12 +620,15 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
         return row
     row["lines"].append(
         f"POST {ad_detector.ROUTE} is served. A person the directory reports disabled or deleted is "
-        + ("disabled here by the gateway (OFFBOARDING_MODE=enforce)" if st["mode"] == "enforce"
-           else "marked for an admin to disable")
+        + ("disabled here by the gateway (AD_DETECTOR_MODE=enforce)" if st["mode"] == "enforce"
+           else "marked for an admin to disable (AD_DETECTOR_MODE=monitor)")
         + f"; at most {st['max_per_hour']} accounts an hour are disabled or moved to another department."
     )
     resync = "uv run python scripts/ad_detector_resync.py"
     look: list[str] = []
+    if st["mode_invalid"]:
+        look.append("AD_DETECTOR_MODE is neither monitor nor enforce: it is taken as monitor, so accounts are "
+                    "marked and never disabled by an event.")
     if st["removed_at"]:
         look.append(f"The detector said at {_local(st['removed_at'])} that this gateway's webhook was removed there: "
                     "no event arrives until it is added again.")
@@ -646,7 +649,7 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
     if st["held_disable"]:
         look.append(f"{st['held_disable']} accounts are due to be disabled, more than is left of this hour's "
                     f"{st['max_per_hour']}: none is disabled now. Disable them yourself (Users → Sign-in disabled, "
-                    "account still active), or raise OFFBOARDING_MAX_PER_RUN.")
+                    "account still active), or raise AD_DETECTOR_MAX_PER_HOUR.")
     if st["held_move"]:
         look.append(f"{st['held_move']} people have another department in the directory, more than is left of this "
                     f"hour's {st['max_per_hour']}: none is changed. A reorganisation, or the directory's org codes are "

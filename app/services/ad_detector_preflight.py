@@ -40,7 +40,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from app.models.schema import AdDetectorSync, AdDetectorUser
-from app.services import ad_detector
+from app.services import ad_detector, offboarding
 from app.services.sso_preflight import FAIL, OK, SKIP, TODO, WARN, Check
 
 # The audience the detector's API asks of a token, by the detector's own
@@ -83,9 +83,29 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
                 "" if needed else ": accepted beside the first; remove it once the detector signs with one of them only")))
     acts = ("the gateway disables the account itself, with an audit row" if s["mode"] == "enforce"
             else "the account is marked for an admin to disable (admin → Needs attention)")
-    out.append(Check("settings", "OFFBOARDING_MODE", OK,
-                     f"{s['mode']}: when the directory reports a person disabled or deleted, {acts}; "
-                     f"at most {s['max_per_hour']} accounts an hour (OFFBOARDING_MAX_PER_RUN)"))
+    if s["mode_invalid"]:
+        out.append(Check("settings", "AD_DETECTOR_MODE", FAIL,
+                         "neither monitor nor enforce: it is taken as monitor, so no account is disabled by an event",
+                         "Write monitor (mark for the admin) or enforce (also disable the account)."))
+    else:
+        out.append(Check("settings", "AD_DETECTOR_MODE", OK,
+                         f"{s['mode']}: when the directory reports a person disabled or deleted, {acts}"))
+    if s["max_per_hour"]:
+        out.append(Check("settings", "AD_DETECTOR_MAX_PER_HOUR", OK,
+                         f"at most {s['max_per_hour']} accounts an hour are disabled, and as many departments "
+                         "changed; with more due at once, none"))
+    else:
+        out.append(Check("settings", "AD_DETECTOR_MAX_PER_HOUR", WARN,
+                         "0: no account is ever disabled and no department changed by an event; people are only marked",
+                         "Raise it (the default is 20) unless that is what is wanted."))
+    # The mark is the leaver check's own, so its hourly run acts on it too:
+    # said here because the two modes are set apart and this is where they meet.
+    theirs = offboarding.settings()["mode"]
+    if s["mode"] == "monitor" and theirs == "enforce":
+        out.append(Check("settings", "with the leaver check", WARN,
+                         "OFFBOARDING_MODE=enforce: the hourly leaver check disables every marked account, so a person "
+                         "this module only marks is disabled at its next run all the same",
+                         "Nothing to do if that is intended; otherwise set OFFBOARDING_MODE=monitor too."))
     if s["leaver_org_codes"]:
         out.append(Check("settings", "AD_DETECTOR_LEAVER_ORG_CODES", OK,
                          f"{len(s['leaver_org_codes'])} org code(s) never written as a person's department"))

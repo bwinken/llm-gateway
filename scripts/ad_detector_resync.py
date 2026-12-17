@@ -11,7 +11,7 @@ API (``AD_DETECTOR_API_URL``), for this gateway's webhook
 (``AD_DETECTOR_WEBHOOK_NAME``). The detector then posts everybody to
 ``POST /v1/webhooks/ad-detector`` in batches, and the gateway applies them
 as it applies events: people the directory reports disabled are marked (and
-disabled, with ``OFFBOARDING_MODE=enforce``), departments follow, within
+disabled, with ``AD_DETECTOR_MODE=enforce``), departments follow, within
 the hourly cap. So unlike the preflight, this one has an effect: it asks
 before it does it, unless ``--yes``.
 
