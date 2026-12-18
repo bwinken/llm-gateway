@@ -34,6 +34,12 @@ and directories of runs whose supervisor is gone are deleted. A worker that
 died without a clean shutdown has its live gauges dropped by the next worker
 that starts; its counters are kept, so totals never go backwards.
 
+Two instances (``llm-gateway@8050`` and ``llm-gateway@8051`` on a systemd
+host) are two server runs with a directory each, so an instance's endpoint
+serves that instance's numbers: Prometheus scrapes every instance and a query
+sums them. Don't make them share a directory: a restarted instance's dead
+files would pile up there for as long as the other one runs.
+
 Recording never raises into a request: every entry point swallows and logs.
 """
 
