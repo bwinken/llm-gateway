@@ -36,7 +36,8 @@ def _nothing_configured(monkeypatch):
     and none of the conftest's Azure models."""
     for name in ("SSO_PROVIDER", "KEYCLOAK_ISSUER_URL", "KEYCLOAK_JWKS_URL", "KEYCLOAK_CA_FILE", "LANGFUSE_HOST",
                  "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "AZURE_HTTP_PROXY", "AZURE_INSECURE",
-                 "STATUS_PROBE_INTERVAL_S"):
+                 "STATUS_PROBE_INTERVAL_S", "AD_DETECTOR_WEBHOOK_SECRET", "AD_DETECTOR_API_URL", "AD_DETECTOR_CA_FILE",
+                 "AD_DETECTOR_KEYCLOAK_URL", "AD_DETECTOR_KEYCLOAK_CLIENT_ID", "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(status_probe, "RETRY_AFTER_S", 0.0)
     with (
@@ -142,6 +143,67 @@ def mcp_registered(monkeypatch, tmp_path):
         mcp_servers.reset_cache()
         yield monkeypatch
     mcp_servers.reset_cache()
+
+
+class TestTheAdDetectorsApi:
+    """The other direction of the AD detector: the API the gateway asks.
+    Whether it is there, and never as the module's client."""
+
+    @pytest.fixture()
+    def served(self, monkeypatch):
+        monkeypatch.setenv("AD_DETECTOR_ENABLED", "true")
+        monkeypatch.setenv("AD_DETECTOR_WEBHOOK_SECRET", "test-webhook-secret-0123456789")
+        monkeypatch.setenv("AD_DETECTOR_API_URL", "https://directory.test/directory/v1/")
+        monkeypatch.setenv("AD_DETECTOR_KEYCLOAK_URL", "https://keycloak.test/realms/company")
+        monkeypatch.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_ID", "llm-gateway-directory")
+        monkeypatch.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_SECRET", "s3cret-value")
+        return monkeypatch
+
+    def test_only_while_the_webhook_is_served_and_the_address_is_set(self, served):
+        assert list(status_probe.targets()) == ["ad-detector-api"]
+        served.delenv("AD_DETECTOR_API_URL")
+        assert status_probe.targets() == {}             # events need no API: nothing to ask
+        served.setenv("AD_DETECTOR_API_URL", "https://directory.test/directory/v1")
+        served.setenv("AD_DETECTOR_ENABLED", "")
+        assert status_probe.targets() == {}             # with the module off nothing of the gateway asks it
+
+    def test_it_is_asked_without_a_token_and_nobody_is_signed_in(self, served):
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(401, json={"detail": "who are you"})
+
+        with patch.object(status_probe, "_http", _answers(handler)):
+            ok, line = status_probe.targets()["ad-detector-api"]()
+        assert ok is True and "asks for a token" in line
+        (call,) = calls     # one request, to the API: none to Keycloak
+        assert call.method == "GET" and str(call.url) == "https://directory.test/directory/v1/users?limit=1"
+        assert "authorization" not in call.headers and call.content == b""
+
+    @pytest.mark.parametrize("status, ok, said", [
+        (403, True, "asks for a token"), (404, True, "AD_DETECTOR_API_URL"), (429, True, "answered (HTTP 429)"),
+        (200, True, "carried no token"), (502, False, "HTTP 502"), (503, False, "HTTP 503"),
+    ])
+    def test_what_an_answer_says_of_it(self, served, status, ok, said):
+        with patch.object(status_probe, "_http", _answers(lambda r: httpx.Response(status, text="the body"))):
+            outcome = status_probe._try(status_probe.targets()["ad-detector-api"])
+        assert outcome[0] is ok and said in outcome[1] and "the body" not in outcome[1]
+
+    def test_not_reached_is_a_type_and_never_the_address(self, served):
+        def handler(request):
+            raise httpx.ConnectError("directory.test refused")
+
+        with patch.object(status_probe, "_http", _answers(handler)):
+            results = status_probe.check_all()
+        assert results == {"ad-detector-api": (False, "not reached (ConnectError)")}
+
+    def test_its_own_ca_file_is_what_the_request_trusts(self, served):
+        seen: list = []
+        with patch.object(status_probe.ad_detector, "api_verify", return_value="the-ca") as verify, \
+                patch.object(status_probe, "_http", _answers(lambda r: httpx.Response(401), seen)):
+            status_probe.targets()["ad-detector-api"]()
+        assert seen == [{"verify": "the-ca"}] and verify.call_count == 1
 
 
 class TestMcpServers:
@@ -496,12 +558,14 @@ class TestTheJob:
         writes = {(on, name) for on, name in called if name in {"post", "put", "patch", "delete", "send", "request"}}
         assert writes == {("session", "delete")}    # its own table's row of a service no longer configured
         assert ("client", "get") in called
-        # The one request whose body is not read is a GET too.
+        # The requests whose body is not read (an MCP server, the AD detector's API) are GETs too.
         streams = [
             node for node in ast.walk(tree)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "stream"
         ]
-        assert [ast.unparse(node.args[0]) for node in streams] == ["'GET'"]
+        assert [ast.unparse(node.args[0]) for node in streams] == ["'GET'", "'GET'"]
+        # And nobody is signed in for a check: not the AD detector's client either.
+        assert not any(name in {"api_sign_in", "api_call", "resync"} for _on, name in called)
         imported = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):

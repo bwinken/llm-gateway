@@ -120,7 +120,7 @@
 | 失敗認證 throttle | ✅ | 每個 worker 各算 | HA-5 |
 | 雲端權限逐帳號開啟 | ✅ | `can_use_azure` / `can_use_bedrock` | |
 | 帳號停用 | ✅ | `is_disabled`（手動） | |
-| 離職者自動停用、調職者部門更新 | 🟡 | `offboarding` 排程工作向 Keycloak 查詢停用名單：`monitor` 列給 admin、`enforce` 自動停用並寫稽核紀錄；指定部門欄位後也更新換部門的人。預設 `off`。❓ 正式環境的模式 | CMP-7（開啟 `monitor`，穩定後改 `enforce`） |
+| 離職者自動停用、調職者部門更新 | 🟡 | `offboarding` 排程工作向 Keycloak 查詢停用名單：`monitor` 列給 admin、`enforce` 自動停用並寫稽核紀錄；指定部門欄位後也更新換部門的人。預設 `off`。AD 偵測服務的 webhook（`ad_detector`，`POST /v1/webhooks/ad-detector`，預設關閉）讓目錄的停用、刪除、換部門在幾分鐘內反映；它的角色檢查（`ad_detector_roles`，預設關閉）暫停失去 gateway 角色的人。❓ 正式環境各自的模式、webhook 接上了沒有 | CMP-7（接上與開啟，先 `monitor`，穩定後改 `enforce`） |
 | 長期未用的 key 自動停用 | 🟡 | `unused_keys` 排程工作：個人帳號的 key 超過 `UNUSED_KEY_DAYS`（90）沒用，`monitor` 列給 admin、`enforce` 換掉 key（帳號不停用，本人登入就拿到新 key）並寫稽核紀錄，`UNUSED_KEY_MAIL=on` 時另寄信通知本人；service account 只列出。換 key 與寄信預設都是 `off`。❓ 正式環境的模式 | CMP-3（開啟 `monitor`，穩定後改 `enforce`） |
 | Key 強制效期 | ⬜ | | CMP-3（已決定先不做） |
 | Key 以 hash 儲存 | ⬜ | | CMP-2（已決定：風險接受） |

@@ -958,6 +958,24 @@ class AdDetectorSync(SQLModel, table=True):
     absent: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
 
 
+class AdDetectorRefusal(SQLModel, table=True):
+    """Deliveries to the AD detector's webhook that the gateway did not take,
+    counted by the kind of refusal (``ad_detector.note_refusal``): a
+    signature that does not match, a request without one, an event format it
+    does not read. One row per kind, updated in place, so the table never
+    grows whoever posts: it is what the admin's Status tab reads to say why
+    nothing arrives. ``count`` and ``since`` are of the run it is in (a run
+    ends when an hour passes without one); ``last_at`` the newest. Nothing of
+    a refused delivery is kept: no body, no header, no address.
+    Timestamps are naive UTC."""
+    __tablename__ = "ad_detector_refusals"
+
+    kind: str = Field(primary_key=True)
+    count: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
+    since: NaiveDatetime = Field(default_factory=_naive_utcnow)
+    last_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
+
+
 class AdDetectorAccess(SQLModel, table=True):
     """Whether a person's roles of the gateway's client let them in, as the
     role check (``ad_detector_roles``) last read it from the directory's

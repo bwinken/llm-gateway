@@ -94,6 +94,8 @@ systemctl --user restart llm-gateway
 > Nothing to build: the pages' stylesheet, Chart.js and fonts are committed under `app/static/` and copied with the rest. Only someone who changed a template rebuilds the stylesheet, before committing ([docs/frontend-build.md](../docs/frontend-build.md)). `setup.sh` also asks in Step 1 whether to rebuild it (default no).
 >
 > `config.toml`, `guardrails.toml`, `.env`, `keys/`, and `deploy/.env` are never overwritten. If a systemd unit or timer under `deploy/` changed, run `setup.sh` instead, which reinstalls them.
+>
+> **Before the restart, `setup.sh` lists the preflights.** After the migration it runs `scripts/preflight_all.py --before-restart`: for Keycloak sign-in, the MCP gateway and the AD detector, whether the module is on, whether its preflight passed, and the lines that failed. It reads only, and a module that is off is not run. When nothing failed the script goes on as before. When a module in use failed (or the check did not finish) it asks whether to go on, and the default is no: the gateway is then not restarted, the code and the schema are already updated, and running `setup.sh` again after the fix picks up there. `SKIP_PREFLIGHT=1 bash deploy/setup.sh` leaves the list out. The quick update above does not run it: `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` before the restart is the same list.
 
 ## Service Management
 

@@ -26,6 +26,7 @@
 - **費用**：預算在本部門，只看報表、不向其他部門收費（showback）；未來可能 by BU。
 - **內容檢查**：只有 Guardrails（一般的 LLM / VLM 當裁判，依 admin 的政策判斷輸入與輸出），程式已完成、預設關閉，有每週報告。原本在地端以 monitor 模式開著的 Qwen3Guard guardrail 已於 2026-12-14 移除（owner 決定）。
 - **Guardrails**（2026-12-14）：程式已完成，預設全部關閉；裁判模型（一般的 LLM 或 VLM）與政策還沒在正式環境設定。見「2026-12-14 的更新」。
+- **離職、調職與角色**（2026-12-18）：程式都已完成，預設全部關閉：每小時的離職檢查（`OFFBOARDING_MODE`）、AD 偵測服務的 webhook（`AD_DETECTOR_ENABLED`，v0.6.0，2026-12-17：目錄的異動幾分鐘內送到 gateway，每小時的檢查留作備援）、角色檢查（`AD_DETECTOR_ROLE_CHECK_ENABLED`：失去 gateway 角色的人暫停帳號）。長期未用的 key（`UNUSED_KEY_MODE`，CMP-3）也一樣。正式環境各自開了沒有、webhook 接上了沒有，還沒確認；確認的方法在 CMP-7「剩下的」第 (7) 點。
 
 ## 已定的決策（2026-11-14）
 
@@ -34,6 +35,7 @@
 | HA-1 | PostgreSQL 用 streaming replication（一主一備、人工切換），備機放在**另一台**主機 B。暫不做 Patroni |
 | HA-3 | 現在做冷備：B 裝好但平常不接流量，故障時手動切換。流量用浮動 IP（VIP）轉移。多 gateway、多 PG 是之後的事（HA-11） |
 | HA-2 | 冷備階段用定時 rsync 把設定檔從 A 同步到 B。設定改存資料庫留到 HA-11 |
+| HA-4 | 單機上的重啟不中斷（socket 留住連線，或兩個 instance 輪流重啟：共用 socket 或 nginx `upstream`）不單獨做，等 HA 一起做（2026-12-18）；三種做法與實測結果記在 HA-4 |
 | GRD-1、GRD-2 | 個資與機密偵測第一版只做 monitor（記錄類型與數量），觀察後再決定對雲端開 mask / block |
 | GRD-3 | 雲端內容過濾用供應商原生功能（Azure 內容篩選、Bedrock Guardrails）；不把 Qwen3Guard 加到雲端路徑，不改規則 |
 | GRD-4 | 間接 prompt injection 先靠 client 端（Claude Code 權限設定 + client rules）；gateway 端偵測往後放 |
@@ -56,7 +58,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 同一天稍後 owner 補充的兩點也已完成：(1) streaming 的輸出每 N 個 chunk 判定一次、每次把之前的內容一起送給裁判（context 一直累加）、有問題立刻截斷（`stream = "live"`，block 模式下的預設）；(2) 輸入支援圖片：使用者貼的圖與 tool result 裡的圖（例如截圖），在裁判是 VLM（`vision`）時和文字一起送給裁判，最多 `max_images` 張（預設 4），沒送給裁判看的張數記在判定上（`images_unjudged`）；卡片的 *Try a text* 也可以附一張圖。(3) 裁判模型的請求預設關閉 thinking（`thinking = false`，送 `chat_template_kwargs.enable_thinking = false`）並使用 structured output（`structured_output = true`，把回覆的 JSON schema 當 `response_format` 送出，類別只能是該範圍列出的名稱）；裁判的 server 不認得這些欄位時會自動拿掉重問並記住。(4) Owner 確認：裁判模型的呼叫不計費、也不在 Langfuse 留自己的 trace；中途截斷的串流不計費。
 
-還沒做、或還要決定的：正式環境用哪個模型當裁判（要在公司內：它會讀到被判斷的內容）、各範圍的政策文字與啟用順序；Guardrails 的每週報告與「同一帳號一再違規」的異常偵測（現在只有 Langfuse 的 score 與 tag）；遮罩（`mask`）沒有做，只有 `flag` / `block`。
+還沒做、或還要決定的：正式環境用哪個模型當裁判（要在公司內：它會讀到被判斷的內容）、各範圍的政策文字與啟用順序；遮罩（`mask`）沒有做，只有 `flag` / `block`。Guardrails 的每週報告（`weekly_reports.py` 的 `guardrails`）與「同一帳號一再違規」的異常偵測（每小時異常掃描的 `guardrails_violations`，從 Langfuse 讀判定）已經完成；這一行原本把兩者列為還沒做，2026-12-18 對照程式更正。
 
 ## 執行順序
 
@@ -89,7 +91,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 | 16 | CMP-9 | CI 加上映像掃描與 SAST | workflow |
 | 17 | AUD-2 | 存取審查報表 | 新的唯讀匯出 |
 | 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作；程式已完成（做法是換掉 key），待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
-| 19 | CMP-7 | 離職者帳號自動停用、調職者部門更新 | 一個排程工作，向 Keycloak 查詢；程式已完成，待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
+| 19 | CMP-7 | 離職者帳號自動停用、調職者部門更新、失去角色的人暫停 | 一個排程工作，向 Keycloak 查詢；加上 AD 偵測服務的 webhook 與角色檢查（v0.6.0）。程式都已完成，待正式環境接上與開啟（先 `monitor`，穩定後 `enforce`） |
 | 20 | GRD-3 | 供應商原生的內容過濾：在 Azure / AWS 端設定，gateway 記錄結果 | 雲端設定 + 小改動 |
 | 21 | AUD-1 | 稽核證據包：把現有的匯出打包 | 腳本 |
 
@@ -181,6 +183,13 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 - **現況**：沒有 drain 機制。`deploy/llm-gateway.service` 沒設 stop timeout（systemd 預設 90 s 後 SIGKILL），`/readyz` 在關機過程中不會先變成 not ready。
 - **缺口**：滾動更新或下線一台 host 時，LB 仍會送新請求進來，正在跑的 stream 可能被砍斷；Claude Code 會重試，但其他 client 未必。
 - **方向**：收到 SIGTERM 後先讓 `/readyz` 回 503，等 LB 摘除（數秒），再等進行中的 stream 結束（設上限）才退出；systemd 的 `TimeoutStopSec` 與 uvicorn 的 `--timeout-graceful-shutdown` 配合調整。要遵守 AGENTS.md *Streams* 與 *DB connections* 的規則（不在 stream 期間持有 DB 連線、teardown 要 shield）。
+- **決定（2026-12-18）**：單機上的「重啟不中斷」不單獨做，等 HA 一起做。在那之前維持現狀：每次重啟（`setup.sh` 的 `systemctl --user restart`）有數秒的 502，重啟當下有長 stream 在跑時最久到 90 s；部署挑離峰時間，靠 client 自己的重試。理由：到時 instance 怎麼分、入口用什麼都會重新決定，現在先在單機做一套，屆時可能要再改一次。
+- **單機上的三種做法**（2026-12-18 討論並實測，選哪一種未定，留給動工時參考）。開源版 nginx 不會替**唯一**一個連不上的後端排隊（立刻回 502）；它能做的是在兩個後端之間改送（做法 3）。能把連線留住的是 systemd 的 socket unit：由 systemd 持有 `127.0.0.1:8050` 的 listening socket，gateway 改用 `uvicorn --fd 3` 繼承它（`fastapi run` 沒有這個選項），重啟期間新連線留在 kernel 的佇列裡。做法 1、2 用它，nginx 不用改，也不用多開 port。
+  1. **單一 instance，收進來先留住**：新請求不會失敗，但要等舊 process 結束加新 process 啟動。舊的長 stream 要設上限（uvicorn 的 `--timeout-graceful-shutdown`，`TimeoutStopSec` 比它略大），上限越長新請求等越久；nginx 對後端的送出逾時預設 60 s，再長會開始出現 504。實測：重啟中間空 3 s，424 筆請求 0 筆失敗，最慢 3.3 s；同樣的情境用現在的方式（process 自己綁 port）660 筆中 256 筆失敗（連線被拒或重設）。
+  2. **兩個 instance 共用同一個 socket，輪流重啟**：新請求不會失敗也不用等（另一個 instance 立刻接），舊的長 stream 可以放著跑完。實測：972 筆短請求 0 筆失敗、最慢 0.01 s，重啟當下在跑的 6 個 8 s 長回應 0 個被切。代價：`.service` 變成 template unit 兩份、`setup.sh` 的重啟改成一個一個來（第一個起不來就停手，第二個還在跑舊版），輪流期間只剩一半容量，兩個 instance 的 worker 數與資料庫連線數要重新分配。這是 process 層級的備援與不停機部署，不是 HA：主機、PostgreSQL、nginx、oauth2-proxy 仍是單點。實測時每個 instance 是單一 process；每個 instance 多個 worker 的情形沒有測。
+  3. **nginx 的 `upstream` 列兩個 instance（各一個 port），輪流重啟**：連不上其中一個（connection refused，請求還沒送出，POST 也會改送）就送另一個；效果和做法 2 相同，差別是由 nginx 而不是共用的 socket 分流。gateway 的啟動方式不用改、不需要 socket unit；要改的是 nginx 設定（`upstream` 區塊，各個 `proxy_pass` 指向它）和兩份 service。照預設值寫**不是**零失敗（nginx 1.24 實測），兩個條件缺一不可：(a) `server ... max_fails=0`：預設被拒一次的後端會被標成失效 10 s（`fail_timeout`），輪到第二個重啟時兩個都被標掉，nginx 直接回 502（error log 是 `no live upstreams`；1124 筆中 69 筆）；(b) 每個 instance 只跑一個 worker：`--workers 2` 時 uvicorn 的父 process 在 worker 收尾期間仍開著 listening socket，nginx 連得上、請求卻沒有人處理，等 process 結束才失敗（589 筆中 7 筆 502，被卡住的請求最慢 6.8 s）。兩個條件都滿足時：1123 筆短請求 0 筆失敗、最慢 0.02 s，6 個長回應 0 個被切。對照：nginx 前面只有一個 instance 時，同樣的重啟 328 筆中 16 筆 502。
+  - 實測的範圍：uvicorn 0.41，以另一個 process 持有 listening socket 來代替 systemd；真正的 socket unit 沒有跑過，兩個 service 共用一個 socket unit（`Sockets=`）是依 systemd 文件、未實測。第一次切換時 8050 還被舊 process 占著，要先停 gateway、啟用 socket、再啟動，那一次仍有數秒空窗。
+  - 建議（不是決定）：長請求可能跑到一分鐘，做法 1 會讓新請求等同樣久，做法 2 或 3 比較符合需求。兩者都要兩個 instance 與輪流重啟的腳本，到 HA-11 可以沿用（instance 分散到不同主機）。做法 3 是較常見的寫法、不動 gateway 的啟動方式，但要改 nginx 設定並守住上面兩個條件；做法 2 不動 nginx，但要改啟動指令並加 socket unit。
 
 ### HA-5　跨 instance 的 failed-auth throttle — 等待（server 集群） · 未開始
 
@@ -259,8 +268,8 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 ### REL-5　設定檔納入備份 — 階段 1 · 未開始
 
-- **現況**：`backup-db.sh` 只備份資料庫。`config.toml`、`client_settings.json`、`.env` 只有搬遷演練的 `1-bundle.sh` 會打包。
-- **方向**：每日備份時一併打包 `CONFIG_DIR` 與 `.env`，用同一把 GPG 公鑰加密、同樣的保留份數。`.env` 含機密，不能有未加密的副本。這也是 CMP-4 完成前唯一能回到舊設定的方法。
+- **現況**：`backup-db.sh` 只備份資料庫。`CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）和 `.env` 都不在每日備份裡；搬遷演練的 `1-bundle.sh` 只打包 `config.toml`、`guardrails.toml`、公鑰與清理過的 `.env`，另外兩個檔是照文件手動複製（2026-12-18 對照程式更正）。
+- **方向**：每日備份時一併打包 `CONFIG_DIR`（上面四個檔）與 `.env`，用同一把 GPG 公鑰加密、同樣的保留份數。`.env` 含機密，不能有未加密的副本。這也是 CMP-4 完成前唯一能回到舊設定的方法。
 
 ### REL-6　故障排除文件 — 階段 1 · 未開始
 
@@ -281,11 +290,12 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 | 能力 | 位置 |
 |---|---|
-| SSO（AuthCenter JWT）、admin 權限只來自 token scope | `app/core/auth.py` |
+| SSO（AuthCenter JWT，或以 `SSO_PROVIDER` 切到 Keycloak）、admin 權限只來自 token scope | `app/core/auth.py`、`app/core/keycloak.py` |
 | 每人 API key（256 bit）、失敗認證 throttle、IP allowlist | `schema._generate_api_key`、`auth_throttle.py`、`ip_allowlist.py` |
 | 每人每日預算、雲端上限、併發上限 | `deps.py`、`concurrency.py` |
 | 稽核紀錄（append-only，PG trigger 拒絕修改），CSV 匯出 | `audit.py` |
 | key 發行時間與最後使用時間 | `users.api_key_created_at` / `api_key_last_used_at` |
+| 離職、調職、失去角色的人的帳號跟著目錄走；長期未用的 key 換掉（都預設關閉，待正式環境開啟） | `offboarding.py`、`ad_detector.py`、`ad_detector_roles.py`、`unused_keys.py` |
 | Log 不記 prompt（只記形狀）、client 看不到內部錯誤 | `redact.py` |
 | Langfuse I/O 擷取預設關閉 | `LANGFUSE_CAPTURE_IO` |
 | 每小時異常偵測（成本暴增、非上班時間、爆量、行為變化） | `anomaly_scan.py` |
@@ -347,7 +357,8 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 - **已完成**：`app/services/offboarding.py` 的排程工作（每小時；`OFFBOARDING_MODE=off|monitor|enforce`，預設 `off`）。Keycloak 回報停用的人會標記 `users.sso_disabled_at`；`monitor` 時列在 admin 頁的 *Needs attention*，並可用 Users 表格的篩選一次停用；`enforce` 時直接停用並寫稽核紀錄（`job:offboarding`）。只認明確的「已停用」：讀取失敗或 Keycloak 不認識的人不會被停用；一次超過 `OFFBOARDING_MAX_PER_RUN`（20）就一個都不停用。不刪除帳號，service account 不受影響（擁有者被停用時，原有的「擁有者待檢視」會提醒 admin）。設定步驟見 `deploy/README.zh-TW.md` 的「離職者的帳號」。
 - **調職**：同一個工作也能更新換部門的人。在 `.env` 用 `OFFBOARDING_KEYCLOAK_ORG_ATTR` 指定 Keycloak 上存放部門代碼的欄位後，部門不一樣的人會被更新（等同本人下次登入時的同步，寫稽核紀錄）；空值不覆蓋，一次超過上限就一個都不改並通知 admin。預設不讀。
 - **和換 SSO 的關係**：這是把登入換成 Keycloak 之前可以先做的一步：用自己的 client，不動登入，先確認 gateway 連得到 Keycloak、帳號名稱對得上（`scripts/offboarding_check.py --everyone` 會列出 Keycloak 找不到的帳號）。
-- **剩下的**：(1) 申請 Keycloak client，正式環境開啟 `monitor`；(2) 名單準確一段時間後改成 `enforce`；(3) 確認部門欄位名稱與代碼格式後設定 `OFFBOARDING_KEYCLOAK_ORG_ATTR`；(4) 在 Keycloak 被**刪除**而不是停用的人找不到，如果有這種情況要另外處理；(5) 沒有主動通知（信件），admin 要打開 admin 頁才看得到；(6) **角色被拿掉的人還能用**（2026-12-10 決定要做，尚未開始）：`read` 角色只在登入、建帳號的那一刻檢查，之後在 Keycloak 拿掉某人的 `read`，他的 API key 和 `X-On-Behalf-Of` 都照常可用；這個工作只認「整個人被停用」。要讓每小時的檢查順便比對 gateway client 的 `read` 角色（直接指派和經由群組取得的都要算），比照停用的做法：`monitor` 先列給 admin，`enforce` 才停用帳號，讀不到時什麼都不改，一次超過上限就一個都不動。檢查用的 client 要多 `view-clients`。哪些角色算數要走 `keycloak.access_of`（角色名稱是 `.env` 的三份清單，0.5.4 起），讀某個人的有效角色可以沿用 on-behalf 查詢的做法（`on_behalf_lookup.ask`：`role-mappings/clients/{id}/composite`）；on-behalf 查詢建立的帳號同樣只在建立時查過角色，也在這一項的範圍內。
+- **AD 偵測服務（2026-12-17，v0.6.0）**：每小時的檢查之外多了兩個機制，程式都已完成、預設關閉，行為在 `docs/architecture.md` 的 *AD detector*，規則在 `.claude/rules/ad-detector.md`。(a) **異動事件**：目錄的偵測服務（在這個 repo 之外）把 AD 的每一筆異動簽章後送到 `POST /v1/webhooks/ad-detector`（`AD_DETECTOR_ENABLED` 加上 `AD_DETECTOR_WEBHOOK_SECRET`，否則是 404），停用、刪除、重新啟用、換部門在幾分鐘內反映到帳號，不必等每小時的檢查。`AD_DETECTOR_MODE=monitor`（預設）只標記給 admin，`enforce` 才停用；模式是這個模組自己的設定，和 `OFFBOARDING_MODE` 各自獨立，而且沒有「一次太多就不動」的上限（owner 的決定，2026-12-17）。標記是同一個（`users.sso_disabled_at`），所以 `OFFBOARDING_MODE=enforce` 時每小時的檢查會停用所有被標記的人，不論是誰標的。目錄列為啟用、有 gateway 的角色、還沒有帳號的人，在 resync 或角色檢查讀到時會先建好帳號（登入是 Keycloak 時才做）。每小時的檢查留作事件沒送到時的備援。(b) **角色檢查**：見「剩下的」第 (6) 點。
+- **剩下的**：(1) 申請 Keycloak client，正式環境開啟 `monitor`；(2) 名單準確一段時間後改成 `enforce`；(3) 確認部門欄位名稱與代碼格式後設定 `OFFBOARDING_KEYCLOAK_ORG_ATTR`；(4) 在 Keycloak 被**刪除**而不是停用的人，每小時的檢查找不到；AD 偵測服務會回報刪除（事件，或一次看得完整的 resync 裡不見的人），webhook 接上之後由它處理，接上之前仍是缺口；(5) 沒有主動通知（信件），admin 要打開 admin 頁才看得到（AD 偵測服務也一樣）；(6) **角色被拿掉的人還能用**（2026-12-10 決定要做）：程式已完成（v0.6.0），待開啟；做法和當時寫的不同。原本的問題：`read` 角色只在登入、建帳號的那一刻檢查，之後在 Keycloak 拿掉某人的角色，他的 API key 和 `X-On-Behalf-Of` 都照常可用。做成的不是讓每小時的離職檢查去問 Keycloak（所以它的 client 不需要多 `view-clients`），而是 AD 偵測服務的角色檢查（`app/services/ad_detector_roles.py`，`AD_DETECTOR_ROLE_CHECK_ENABLED`；要 webhook 已開、登入是 Keycloak、偵測服務的 API 設定齊全才會跑）：每小時從偵測服務的 API 讀所有人的角色，哪些角色算數照樣走 `keycloak.access_of`。它只對**變化**動作：看過有角色、現在沒有的人才處理，第一次看到是基準，所以開啟之前就已經失去角色的人不會被找出來。`monitor` 時列在 admin 的 Status 分頁，`enforce` 時停用帳號，角色回來後由檢查自己恢復（只恢復它自己停用的）。讀到的內容不可靠（某一頁失敗、回應裡沒有名單、整份名單沒有任何人有角色）時什麼都不改，並算成這次工作失敗；沒有「一次超過上限就一個都不動」。帳號是登入建的還是 on-behalf 查詢建的沒有分別。剩下的是：偵測服務那邊要讓這個模組的 client 讀得到 gateway client 的角色，然後正式環境開啟（先 `monitor`）；(7) **確認 webhook 有沒有接上**（2026-12-18：還沒確認）：在 gateway 主機跑 `uv run python scripts/ad_detector_preflight.py --url <偵測服務送的完整網址>`（只讀；設定、簽章檢查、對外網址有沒有通到 gateway、模組的 Keycloak client、偵測服務的 API、資料表），再看 admin → Status 的兩列（v0.6.2 起一個方向一列）：`ad-detector` 是偵測服務送進來的（最後一筆事件；最近被拒絕的投遞、原因與處理方式，例如簽章不符就是兩邊密鑰不同），`ad-detector-api` 是 gateway 去問偵測服務 API 的（設定齊不齊、背景檢查不帶 token 問它的位址有沒有回應）。事件一筆都沒到、也沒有被拒絕的投遞時，第一列是 *On, no event yet*，表示偵測服務根本沒送到；第一次接上後要跑一次 `scripts/ad_detector_resync.py`，讓偵測服務把所有人送一遍。
 
 ### CMP-8　測試環境 — 等待（server 集群） · 未開始
 

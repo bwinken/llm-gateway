@@ -649,6 +649,7 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
                     "name, and the person's next sign-in makes a new one.")
     if len(st["renamed"]) > _ALIASES_SHOWN:
         look.append(f"... and {len(st['renamed']) - _ALIASES_SHOWN} more renamed people.")
+    refused = _refused_lines(st, row, look)
     _role_check_lines(session, row, look)
     if sync and sync["aligned"] and not look:
         row["lines"].append(
@@ -656,16 +657,112 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
             + (f"; {sync['absent']} the gateway knew were not in it and were taken as deleted." if sync["absent"] else ".")
         )
     if look:
-        _set(row, ATTENTION, "To look at", *look)
+        _set(row, ATTENTION, "Deliveries refused" if refused else "To look at", *look)
         # Records of the database, the same on every worker.
         row["problems"].extend(f"AD detector: {line}" for line in look)
         return row
     if st["last_event_at"] is None:
+        if st["refused"]:
+            return _set(row, IDLE, "On, no event yet", "No event of the detector's has been taken yet.")
         return _set(row, IDLE, "On, no event yet",
-                    "No event has arrived yet, so it has not been seen working. The preflight tries the secret and "
-                    "the detector's API.")
+                    "No event has arrived yet, so it has not been seen working. A delivery the gateway refuses is "
+                    "said here within a minute, so none has reached it: is this gateway's webhook in the "
+                    "detector's configuration, with this address? The preflight's --url tries the address.")
     return _set(row, OK, "OK", f"The last event was taken at {_local(st['last_event_at'])}; "
                                f"{st['people']} people of the directory are known.")
+
+
+# Why a delivery was not taken, and what to do about it, by the kind counted
+# (``ad_detector.note_refusal``). A sentence each: nothing of a delivery is kept.
+_REFUSED = {
+    ad_detector.BAD_SIGNATURE: (
+        "the signature does not match",
+        "The detector signs with another secret than AD_DETECTOR_WEBHOOK_SECRET (or something in between rewrites "
+        "the body). Its events wait there and are sent again once the two agree."),
+    ad_detector.UNSUPPORTED_VERSION: (
+        "signed, in an event format this gateway does not read",
+        "The detector sends a newer format: its events wait there, each behind the first, until the gateway reads it."),
+    ad_detector.NOT_AN_EVENT: (
+        "signed, and not an event the gateway can read",
+        "The gateway's log names what was missing (AD detector | refused). The detector sends it again, and every "
+        "later event waits behind it."),
+    ad_detector.TOO_LARGE: (
+        "larger than the gateway takes for one event",
+        "A batch of a resync, most likely: the detector sends it again and the rest waits behind it."),
+    ad_detector.FAILED: (
+        "the gateway failed while taking it",
+        "The gateway's log has the error. The detector sends it again."),
+}
+
+
+def _times(count: int) -> str:
+    return "1 delivery was" if count == 1 else f"{count} deliveries were"
+
+
+def _refused_lines(st: dict[str, Any], row: dict[str, Any], look: list[str]) -> bool:
+    """What was refused lately and not followed by an event taken
+    (``ad_detector.refusals``): the reason nothing arrives, said where the
+    admin looks. Whether any of it is to look at."""
+    found = False
+    for entry in st["refused"]:
+        when = f"since {_local(entry['since'])}, the last at {_local(entry['last_at'])}"
+        if entry["kind"] in _REFUSED:
+            why, fix = _REFUSED[entry["kind"]]
+            look.append(f"{_times(entry['count'])} refused {when}: {why}. {fix}")
+            found = True
+        elif entry["kind"] == ad_detector.PROBE:
+            row["lines"].append(f"The preflight's request (a signature wrong on purpose) reached this gateway at "
+                                f"{_local(entry['last_at'])}: the address it was given leads here.")
+        elif entry["kind"] == ad_detector.NO_SIGNATURE:
+            row["lines"].append(f"{_times(entry['count'])} refused {when} for carrying no signature: not the "
+                                "detector's, which signs everything it sends.")
+    return found
+
+
+def _ad_detector_api_row(session: Session, probe: dict | None = None) -> dict[str, Any]:
+    """The other direction: the detector's API, which the gateway asks (a
+    resync, the role check). The settings, what the status check heard (one
+    request without a token) and the role check's own record: nothing here
+    signs in or asks the detector anything."""
+    row = _row("ad-detector-api", "AD detector (its API)", "uv run python scripts/ad_detector_preflight.py")
+    s = ad_detector.settings()
+    if ad_detector.unavailable_reason(s) is not None:
+        return _set(row, OFF, "Off", "The AD detector's webhook is not served, so nothing of the gateway asks its API.")
+    roles = ad_detector_roles.status(session)
+    missing = ad_detector.missing_for_api(s)
+    if len(missing) == 4:
+        return _set(row, OFF, "Not set",
+                    "AD_DETECTOR_API_URL and the module's Keycloak client (AD_DETECTOR_KEYCLOAK_*) are not set. Events "
+                    "are taken without them; asking for everybody again (a resync) and the role check need them.")
+    if missing:
+        _set(row, ATTENTION, "Set in part",
+             f"Not set: {', '.join(missing)}. No resync can be asked for and nobody's roles are read until they are.")
+        if not (roles["asked"] and roles["reason"]):   # the role check's line says it already
+            row["problems"].append(f"AD detector: its API is set in part only ({', '.join(missing)} missing)")
+        return row
+    row["lines"].append(
+        f"Asked as the Keycloak client '{s['client_id']}', for a resync"
+        + (f" of the webhook '{s['webhook_name']}'" if s["webhook_name"] else "")
+        + (" and by the role check." if roles["asked"] and not roles["reason"] else "; the role check is off.")
+    )
+    if not s["webhook_name"]:
+        row["lines"].append("AD_DETECTOR_WEBHOOK_NAME is not set: a resync cannot be asked for.")
+    if roles["asked"] and not roles["reason"] and roles["read_at"]:
+        token = (f"With the client's token: the role check last read everybody at {_local(roles['read_at'])}, so "
+                 "the sign-in and the API's answer to it worked then.")
+    elif roles["asked"] and not roles["reason"]:
+        token = ("With the client's token: the role check has not read yet, or its last read failed "
+                 "(Background jobs → AD detector: role check says which).")
+    else:
+        token = ("The status check carries no token, so the client's sign-in and what the API answers to it are "
+                 "not seen from here: the preflight signs in and reads one person.")
+    if probe and not probe["ok"]:
+        return _not_answering(row, "The AD detector's API", probe, token,
+                              "If the detector itself is down, no event arrives either; what happens in the "
+                              "directory meanwhile is found by the hourly leaver check.")
+    if probe:
+        return _set(row, OK, "Answering", _answering(probe), token)
+    return _set(row, IDLE, "On, not verified", token)
 
 
 def _names(names: list[str]) -> str:
@@ -739,6 +836,8 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
             ("mail", "Mail (Exchange)", lambda: _mail_row(session)),
             ("guardrails", "Guardrails (judge model)", lambda: _guardrails_row(probes.get(status_probe.GUARDRAILS_JUDGE))),
             ("ad-detector", "AD detector (directory change events)", lambda: _ad_detector_row(session)),
+            ("ad-detector-api", "AD detector (its API)",
+             lambda: _ad_detector_api_row(session, probes.get(status_probe.AD_DETECTOR_API))),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),

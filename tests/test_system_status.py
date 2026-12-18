@@ -783,7 +783,7 @@ class TestBuild:
     def test_a_row_that_cannot_be_put_together_spares_the_others(self, db_session):
         with patch.object(system_status.mailer, "status", side_effect=RuntimeError("smtp://user:pw@mail.internal")):
             card = system_status.services_card(db_session, {})
-        assert len(card["rows"]) == 7
+        assert len(card["rows"]) == 8
         mail = _row(card, "mail")
         assert mail["state"] == "attention" and mail["lines"] == ["This row could not be put together (RuntimeError)."]
         assert "mail.internal" not in json.dumps(card)

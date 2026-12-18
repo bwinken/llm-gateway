@@ -3,6 +3,7 @@ paths:
   - "deploy/**"
   - "alembic/**"
   - "tests/test_sso_preflight.py"
+  - "scripts/preflight_all.py"
 ---
 # Containers, migration drill and backups
 
@@ -34,3 +35,6 @@ Each of these has broken production or a test before. The parenthesized test pin
 - An encrypted backup never leaves plaintext behind: verify the dump, encrypt it, delete the plaintext, and only then `mv` the `.gpg` into place. In-progress files start with `.` so the monthly copy and pruning (which glob `llm-gateway-*`) never take one for a backup. The gateway host holds the public key only; nothing there may need the private key.
 - `db-health.sh` is run on production while it serves, so it only ever sends `SELECT`: no `VACUUM`, `ANALYZE`, `REINDEX` or setting change, however useful next to a finding (the read-only connection it opens refuses data and schema changes, but not those). It counts rows from `pg_class.reltuples`, never `count(*)` on `usage_logs`, and writes no file.
 - `restore-drill.sh` removes its container with `docker rm -f -v`: without `-v` the image's data volume survives even a `--rm` container, leaving a full restored copy of the database on the host. Every run, failed ones included, appends to the drill log; that line is the audit evidence.
+
+**Deploy script**
+- `setup.sh` lists the preflights of the modules that are on (`scripts/preflight_all.py --before-restart`: Keycloak sign-in, the MCP gateway, the AD detector) after the migration and before the restart, the owner's wish (2026-12-18): a list to decide by, which must not be able to stop or change a deployment by itself. It reads only and adds no check of its own (each preflight's own `run`, once, without options: a new preflight is a line of the script's `_MODULES`, and all of it is the script: no module under `app/` names a preflight); a module that is off is not run; the command sits under the script's `set -e` as `... || PREFLIGHT_RC=$?`; nothing is asked when nothing failed; a module in use that failed, or a check that did not finish, asks once with *no* as the default and a *no* ends with status 0 before the restart; `SKIP_PREFLIGHT=1` leaves it out. Before the restart the gateway that answers is the old process, so what asks it over the network is never a failure there (MCP's `endpoint` becomes a warning; the AD detector's `--url` is not asked). Keycloak set up while sign-in is still AuthCenter's is shown and holds nothing up. Nothing else of `setup.sh` knows of it (`tests/test_preflight_all.py`).

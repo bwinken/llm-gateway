@@ -13,7 +13,7 @@ import httpx
 import pytest
 from sqlmodel import select
 
-from app.models.schema import AdDetectorEvent, AdDetectorSync, AdDetectorUser, AuditLog, User
+from app.models.schema import AdDetectorEvent, AdDetectorRefusal, AdDetectorSync, AdDetectorUser, AuditLog, ScheduledJob, User
 from app.services import ad_detector, offboarding
 from tests.conftest import auth_header
 
@@ -92,6 +92,20 @@ def ad_detector_row(db_session) -> dict:
 
     card = system_status.services_card(db_session, {})
     return next(row for row in card["rows"] if row["id"] == "ad-detector")
+
+
+def api_row(db_session, probe: dict | None = None) -> dict:
+    """The row of the detector's API (the direction the gateway asks) on the Status tab."""
+    from app.services import status_probe, system_status
+
+    known = {"probes": {status_probe.AD_DETECTOR_API: probe}} if probe else {}
+    card = system_status.services_card(db_session, known)
+    return next(row for row in card["rows"] if row["id"] == "ad-detector-api")
+
+
+def _refused(db_session) -> dict[str, int]:
+    db_session.expire_all()
+    return {row.kind: row.count for row in db_session.exec(select(AdDetectorRefusal)).all()}
 
 
 def _audit(db_session) -> list[tuple[str, dict]]:
@@ -671,6 +685,180 @@ def _backdate_events(db_session) -> None:
         row.started_at -= timedelta(minutes=5)
         db_session.add(row)
     db_session.commit()
+
+
+class TestWhatWasRefused:
+    """A delivery the gateway did not take is counted by the kind of refusal,
+    so the admin's Status tab can say why nothing arrives. Nothing of the
+    delivery is kept."""
+
+    def test_each_kind_of_refusal_is_counted_apart(self, client, env, db_session, monkeypatch):
+        from app.routers import webhooks_api
+
+        event = _event("user.created", _person("bob"))
+        assert _post(client, event, secret="another-secret-0123456789").status_code == 401
+        assert _post(client, event, signature="").status_code == 401
+        assert _post(client, event, signature=ad_detector.PROBE_SIGNATURE).status_code == 401
+        assert _post(client, None, raw=b"{not json").status_code == 422
+        assert _post(client, {**event, "version": 2}).status_code == 422
+        monkeypatch.setattr(webhooks_api, "_MAX_BODY_BYTES", 64)
+        assert _post(client, event).status_code == 413
+        assert _refused(db_session) == {
+            "invalid_signature": 1, "no_signature": 1, "probe": 1, "validation_error": 1,
+            "unsupported_version": 1, "too_large": 1,
+        }
+
+    def test_a_person_who_cannot_be_told_apart_is_counted_as_not_an_event(self, client, env, db_session):
+        person = _person("bob")
+        del person["rev"]
+        assert _post(client, _event("user.created", person)).status_code == 422
+        assert _refused(db_session) == {"validation_error": 1}
+
+    def test_a_failure_of_the_gateways_own_is_counted_and_still_a_failure(self, client, env, db_session, monkeypatch):
+        def broken(raw, signature):
+            raise RuntimeError("the database is away")
+
+        monkeypatch.setattr(ad_detector, "handle", broken)
+        # A 5xx, so the detector sends it again: counting it does not turn it into an answer.
+        assert _post(client, _event("user.created", _person("bob"))).status_code == 500
+        assert _refused(db_session) == {"failed": 1}
+
+    def test_nothing_of_the_delivery_is_kept(self, client, env, db_session):
+        _post(client, _event("user.disabled", _person("bob-the-secret-name", enabled=False)), secret="another-secret-0123456789")
+        (row,) = db_session.exec(select(AdDetectorRefusal)).all()
+        assert set(row.model_dump()) == {"kind", "count", "since", "last_at"}
+        assert row.kind == "invalid_signature"
+        assert db_session.exec(select(AdDetectorEvent)).all() == []
+
+    def test_a_kind_is_written_once_a_minute_however_many_arrive(self, client, env, db_session, monkeypatch):
+        clock = [1000.0]
+        monkeypatch.setattr(ad_detector.time, "monotonic", lambda: clock[0])
+        writes = []
+        real = ad_detector.write_refusals
+        monkeypatch.setattr(ad_detector, "write_refusals", lambda kind, count, **kw: (writes.append((kind, count)), real(kind, count, **kw)))
+        for _ in range(5):
+            assert _post(client, _event("user.created", _person("bob")), signature="").status_code == 401
+        assert writes == [("no_signature", 1)]              # a sender without the secret costs one write
+        clock[0] += ad_detector._NOTE_EVERY_S + 1
+        _post(client, _event("user.created", _person("bob")), signature="")
+        assert writes == [("no_signature", 1), ("no_signature", 5)] and _refused(db_session) == {"no_signature": 6}
+
+    def test_a_count_that_cannot_be_kept_changes_no_answer(self, client, env, monkeypatch):
+        def away(*args, **kwargs):
+            raise RuntimeError("no database")
+
+        monkeypatch.setattr(ad_detector, "Session", away)
+        assert _post(client, _event("user.created", _person("bob")), signature="").status_code == 401
+        resp = _post(client, _event("user.created", _person("bob")), secret="another-secret-0123456789")
+        assert resp.status_code == 401 and resp.json()["detail"]["code"] == "invalid_signature"
+
+    def test_a_wrong_secret_is_said_on_the_status_tab_until_an_event_is_taken(self, client, env, db_session):
+        _post(client, _event("user.created", _person("bob")), secret="another-secret-0123456789")
+        row = ad_detector_row(db_session)
+        assert row["state"] == "attention" and row["label"] == "Deliveries refused"
+        assert "signature does not match" in row["problems"][0] and "AD_DETECTOR_WEBHOOK_SECRET" in row["problems"][0]
+        assert SECRET not in json.dumps(row) and "another-secret" not in json.dumps(row)
+        # The secrets agree again: the event that waited is taken, and the line goes with its cause.
+        _taken(client, _event("user.created", _person("bob")))
+        row = ad_detector_row(db_session)
+        assert row["state"] == "ok" and row["problems"] == []
+
+    def test_a_format_it_does_not_read_is_said_too(self, client, env, db_session):
+        _post(client, {**_event("user.created", _person("bob")), "version": 2})
+        row = ad_detector_row(db_session)
+        assert row["state"] == "attention" and "format this gateway does not read" in row["problems"][0]
+
+    def test_a_request_without_a_signature_and_the_preflights_are_not_the_detectors_trouble(self, client, env, db_session):
+        _post(client, _event("user.created", _person("bob")), signature="")
+        _post(client, _event("user.created", _person("bob")), signature=ad_detector.PROBE_SIGNATURE)
+        row = ad_detector_row(db_session)
+        # Still "no event yet": neither says anything is wrong between the detector and the gateway.
+        assert row["state"] == "idle" and row["problems"] == []
+        said = " ".join(row["lines"])
+        assert "carrying no signature" in said and "The preflight's request" in said and "leads here" in said
+
+    def test_a_run_that_ended_an_hour_ago_says_nothing_about_now(self, client, env, db_session):
+        _post(client, _event("user.created", _person("bob")), secret="another-secret-0123456789")
+        (row,) = db_session.exec(select(AdDetectorRefusal)).all()
+        row.since -= timedelta(hours=3)
+        row.last_at -= timedelta(seconds=ad_detector.REFUSAL_RUN_S + 60)
+        db_session.add(row)
+        db_session.commit()
+        assert ad_detector.status(db_session)["refused"] == [] and ad_detector_row(db_session)["state"] == "idle"
+        # And the next one starts a run of its own: the old count is not carried on.
+        ad_detector.write_refusals("invalid_signature", 2)
+        db_session.expire_all()
+        (entry,) = ad_detector.status(db_session)["refused"]
+        assert entry["count"] == 2 and entry["since"] == entry["last_at"]
+
+
+class TestTheApisRow:
+    """The Status tab's row for the direction the gateway asks: the
+    detector's API. It is the settings, the status check's answer and the
+    role check's record; drawing it asks nobody."""
+
+    @pytest.fixture()
+    def api(self, env):
+        env.setenv("AD_DETECTOR_KEYCLOAK_URL", "https://keycloak.test/realms/company")
+        env.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_ID", "llm-gateway-directory")
+        env.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_SECRET", "s3cret-value")
+        env.setenv("AD_DETECTOR_API_URL", "https://directory.test/directory/v1")
+        env.setenv("AD_DETECTOR_WEBHOOK_NAME", "gateway")
+        return env
+
+    _ANSWERING = {"ok": True, "detail": "answered, and asks for a token (HTTP 401)", "checked": "2026-12-18 10:00",
+                  "since": "2026-12-18 09:00", "s_ago": 30.0}
+    _DOWN = {"ok": False, "detail": "not reached (ConnectError)", "checked": "2026-12-18 10:00",
+             "since": "2026-12-18 09:55", "s_ago": 30.0}
+
+    def test_off_with_the_module_and_not_set_without_its_settings(self, env, db_session):
+        row = api_row(db_session)
+        assert (row["state"], row["label"]) == ("off", "Not set") and row["problems"] == []
+        assert "Events are taken without them" in row["lines"][0]
+        env.setenv("AD_DETECTOR_ENABLED", "")
+        assert (api_row(db_session)["state"], api_row(db_session)["label"]) == ("off", "Off")
+
+    def test_set_in_part_names_what_is_missing(self, api, db_session):
+        api.delenv("AD_DETECTOR_KEYCLOAK_CLIENT_SECRET")
+        row = api_row(db_session)
+        assert row["state"] == "attention" and "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET" in row["lines"][0]
+        assert len(row["problems"]) == 1      # a setting that cannot work as written: the same on every worker
+
+    def test_set_and_not_asked_yet_is_not_working(self, api, db_session):
+        row = api_row(db_session)
+        assert (row["state"], row["label"]) == ("idle", "On, not verified")
+        assert "'llm-gateway-directory'" in row["lines"][0] and "'gateway'" in row["lines"][0]
+        assert "s3cret-value" not in json.dumps(row)
+
+    def test_answering_says_what_the_check_does_not_prove(self, api, db_session):
+        row = api_row(db_session, self._ANSWERING)
+        assert (row["state"], row["label"]) == ("ok", "Answering") and row["problems"] == []
+        said = " ".join(row["lines"])
+        assert "asks for a token" in said and "carries no token" in said and "preflight" in said
+
+    def test_not_answering_goes_to_needs_attention(self, api, db_session):
+        row = api_row(db_session, self._DOWN)
+        assert (row["state"], row["label"]) == ("attention", "Not answering")
+        assert row["problems"] == ["The AD detector's API is not answering since 2026-12-18 09:55: not reached (ConnectError)"]
+        assert "no event arrives either" in " ".join(row["lines"])
+
+    def test_the_role_checks_read_is_the_proof_of_the_token(self, api, db_session):
+        api.setenv("AD_DETECTOR_ROLE_CHECK_ENABLED", "true")
+        api.setenv("SSO_PROVIDER", "keycloak")
+        api.setenv("KEYCLOAK_CLIENT_ID", "llm_gateway")
+        assert "has not read yet" in " ".join(api_row(db_session, self._ANSWERING)["lines"])
+        db_session.add(ScheduledJob(name="ad_detector_roles", last_status="ok", last_finished_at=datetime(2026, 12, 18, 1, 0)))
+        db_session.commit()
+        assert "the role check last read everybody at 2026-12-18 09:00" in " ".join(api_row(db_session, self._ANSWERING)["lines"])
+
+    def test_drawing_it_asks_nobody(self, api, db_session, monkeypatch):
+        def asked(*args, **kwargs):
+            raise AssertionError("the page asked the detector or Keycloak")
+
+        monkeypatch.setattr(ad_detector, "_api_http", asked)
+        monkeypatch.setattr(ad_detector, "api_sign_in", asked)
+        monkeypatch.setattr(ad_detector, "api_call", asked)
+        assert api_row(db_session)["state"] == "idle" and ad_detector_row(db_session)["state"] == "idle"
 
 
 class TestTheLeaverCheckKeepsItsMarks:

@@ -93,6 +93,8 @@ systemctl --user restart llm-gateway
 > 不需要 build：網頁的樣式表、Chart.js 和字型都已 commit 在 `app/static/`，會跟著一起複製。只有改了模板的人要在 commit 前重新產生樣式表（[docs/frontend-build.md](../docs/frontend-build.md)）。`setup.sh` 的 Step 1 也會問要不要重新 build，預設不要。
 >
 > `config.toml`、`guardrails.toml`、`.env`、`keys/`、`deploy/.env` 不會被覆蓋。若 `deploy/` 下的 systemd unit 或 timer 有變動，請改跑 `setup.sh`，它會重新安裝。
+>
+> **重啟之前，`setup.sh` 會列出 preflight 的結果。** 資料庫遷移之後它會執行 `scripts/preflight_all.py --before-restart`：Keycloak 登入、MCP gateway、AD detector 三個模組各自有沒有開、preflight 通過還是失敗，以及失敗的項目。只讀取，不寫入任何東西；沒開的模組不跑。沒有失敗就照原本的流程往下走。有開的模組失敗（或檢查沒有跑完）時會多問一次要不要繼續，預設不繼續：這時 gateway 不會重啟，程式碼與資料庫 schema 已經更新，修正後重新執行 `setup.sh` 即可。`SKIP_PREFLIGHT=1 bash deploy/setup.sh` 可以略過這張表。上面的快速更新不會跑它：重啟前自己執行 `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` 就是同一張表。
 
 ## 服務管理
 

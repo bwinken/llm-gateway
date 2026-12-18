@@ -21,7 +21,7 @@
     'status-cloud': 'Azure OpenAI and AWS Bedrock: the requests served today and how this worker\'s last one went.',
     'status-database': 'PostgreSQL: this worker\'s connections, and whether the schema is the one this code expects.',
     'status-jobs': 'The periodic work the gateway does itself: when each last ran and how it ended.',
-    'status-services': 'What the gateway sends to or reads besides the models, and what is posted to it: traces, mail, the Guardrails judge, the directory\'s change events, its own files.',
+    'status-services': 'What the gateway sends to or reads besides the models, and what is posted to it: traces, mail, the Guardrails judge, the directory\'s change events (what arrived, what was refused and why) and the detector\'s API, its own files.',
     'keycloak-status': 'Each connection the gateway has to Keycloak. Every setting behind it is in .env.',
     'status-mcp': 'The MCP servers registered behind the MCP gateway, from mcp_servers.toml: whether each answers, and what this worker knows of its tools.',
     'mcp-sign-in': 'Whether the MCP gateway is served here, and its own connection to Keycloak: the sign-in of the people who connect, and the token exchange for the applications behind it.',
@@ -36,7 +36,7 @@
                   data-tip="One light per thing the MCP gateway depends on. Opening this page asks nothing: whether a registered server answers is asked by a background check every few minutes (one request without a token), and the rest is the settings and what this worker has seen itself.">A light for the MCP gateway itself and one per server behind it. Point at one to see what it is; click it for the details.</span>
             {% else %}
             <span class="gw-card-hint gw-tip gw-tip-wide"
-                  data-tip="One light per thing the gateway depends on. Opening this page asks nothing: the outside services (Keycloak, Langfuse, the Guardrails judge, Azure) are asked by a background check every few minutes, the on-prem servers by the health check every 30 seconds, and the rest is the database's records and what this worker has seen itself.">A light per thing the gateway depends on. Point at one to see what it is; click it for the details.</span>
+                  data-tip="One light per thing the gateway depends on. Opening this page asks nothing: the outside services (Keycloak, Langfuse, the Guardrails judge, Azure, the AD detector's API) are asked by a background check every few minutes, the on-prem servers by the health check every 30 seconds, and the rest is the database's records and what this worker has seen itself.">A light per thing the gateway depends on. Point at one to see what it is; click it for the details.</span>
             {% endif %}
         </div>
         <a href="/admin/guide#{{ 'mcp-data-sources' if of_mcp else 'status-tab' }}" class="text-xs text-ab hover:underline">What a light can and cannot tell &rarr;</a>

@@ -102,7 +102,7 @@ Every route also exists without the `/v1` prefix, except the account endpoints o
 | [`weekly-reports.md`](.claude/rules/weekly-reports.md) | *Weekly reports* | `app/services/weekly_reports.py`, `app/services/report_*.py`, `app/services/langfuse_reader.py`, `scripts/weekly_report.py` |
 | [`audit-log.md`](.claude/rules/audit-log.md) | *Audit log* | `app/services/audit.py` |
 | [`admin-ui.md`](.claude/rules/admin-ui.md) | *Admin UI* | `app/routers/admin/**`, `app/templates/**`, `app/static/**`, `frontend/**` |
-| [`deploy.md`](.claude/rules/deploy.md) | *Containers*, *Migration drill*, *Backups* | `deploy/**`, `alembic/**` |
+| [`deploy.md`](.claude/rules/deploy.md) | *Containers*, *Migration drill*, *Backups*, *Deploy script* | `deploy/**`, `alembic/**` |
 | [`observability.md`](.claude/rules/observability.md) | (none: the overview of Observability, Prometheus metrics, Logging) | `app/services/observability.py`, `app/services/metrics.py`, `app/services/billing.py`, `app/services/redact.py` |
 
 ## Rules
@@ -190,7 +190,7 @@ Pitfalls:
 
 ## Database and migrations
 
-**[Database](docs/architecture.md#database)**: `users`, `usage_logs`, `usage_daily` + `usage_rollup_state`, `scheduled_jobs`, `app_owners`, `anomaly_events`, `concurrency_leases`, `overflow_servers` + `overflow_stays` + `overflow_budget`, `status_probes`, `ip_allow_rules`, `client_rule_settings` + `client_violations` + `client_versions` + `client_mail_log`, `model_changes` + `model_change_states`, `client_events`, `report_schedules`, `audit_log`, `ad_detector_events` + `ad_detector_users` + `ad_detector_syncs` + `ad_detector_access`. The hourly anomaly scan is detection only, never blocking. Usage-log retention ships off on purpose.
+**[Database](docs/architecture.md#database)**: `users`, `usage_logs`, `usage_daily` + `usage_rollup_state`, `scheduled_jobs`, `app_owners`, `anomaly_events`, `concurrency_leases`, `overflow_servers` + `overflow_stays` + `overflow_budget`, `status_probes`, `ip_allow_rules`, `client_rule_settings` + `client_violations` + `client_versions` + `client_mail_log`, `model_changes` + `model_change_states`, `client_events`, `report_schedules`, `audit_log`, `ad_detector_events` + `ad_detector_users` + `ad_detector_syncs` + `ad_detector_access` + `ad_detector_refusals`. The hourly anomaly scan is detection only, never blocking. Usage-log retention ships off on purpose.
 
 - Production is PostgreSQL. Migrations use PostgreSQL-only DDL, so verify them against a real PostgreSQL (a throwaway `initdb` cluster works; e.g. `/usr/lib/postgresql/16/bin` when installed), never SQLite. Check upgrade → downgrade → upgrade, then `alembic check` for model drift.
 - Migrations that touch `users` start with `SET LOCAL lock_timeout = '5s'` and add columns with a constant `server_default` (metadata-only on PG ≥ 11), so they are safe under live traffic.
