@@ -47,7 +47,7 @@ On a host that runs the gateway container, stop using commands that name only th
 
 **Host networking.** The gateway container uses `network_mode: host`, so it sees the same network the systemd service did:
 
-- nginx keeps proxying to `127.0.0.1:8050`;
+- nginx keeps proxying to `127.0.0.1:8050`. The container is one gateway on one port: in a copy of the current nginx example, delete the `:8051` line of `upstream llm_gateway` (left in it still serves, with a refused connect and an error-log line for every other request);
 - the `.env` `DATABASE_URL` (`localhost:5432`) and proxy settings keep working;
 - requests arrive from `127.0.0.1`, the one address uvicorn trusts for `X-Forwarded-For`. On a bridge network every request would appear to come from Docker's gateway address, which breaks the IP allowlist, the failed-auth lockout (one bad client locks out everyone), the audit log's client column and the `CC002` plain-http check.
 
@@ -109,7 +109,7 @@ Until the switch the new server's database is empty. **Do not load production da
 
 ```bash
 # old server
-systemctl --user stop llm-gateway            # 1. requests fail from here; no new writes
+systemctl --user stop 'llm-gateway@*'        # 1. requests fail from here; no new writes (an older install: llm-gateway)
 bash deploy/backup-db.sh                     # 2. final backup
 # copy the newest backup file and config.toml (admins may have edited it) to the new server,
 # and guardrails.toml from the same directory if there is one (Guardrails' settings: without it Guardrails is off),
@@ -128,7 +128,7 @@ BACKUP_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
 
 ### Rollback
 
-- **Before traffic moved:** `systemctl --user start llm-gateway` on the old server. Its data was never touched.
+- **Before traffic moved:** `bash deploy/rolling-restart.sh` on the old server (it starts the instances; an older install: `systemctl --user start llm-gateway`). Its data was never touched.
 - **After traffic moved:** point it back and start the old gateway. Usage recorded on the new server in between is not in the old database.
 
 Keep the old server's database until the new one has run cleanly for a while.

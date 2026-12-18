@@ -232,7 +232,7 @@ class TestTheDeployScript:
 
     def test_it_is_after_the_migration_and_before_the_restart(self):
         text = SETUP.read_text(encoding="utf-8")
-        assert text.index("uv run alembic upgrade head") < text.index(_BEGIN) < text.index("systemctl --user restart llm-gateway")
+        assert text.index("uv run alembic upgrade head") < text.index(_BEGIN) < text.index('bash "$DEPLOY_DIR/rolling-restart.sh"')
         assert "scripts/preflight_all.py --before-restart" in _block()
 
     def test_nothing_failed_and_the_deployment_goes_on_unasked(self, tmp_path):

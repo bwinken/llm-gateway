@@ -360,7 +360,7 @@ SSO_PROVIDER=keycloak
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d    # container hosts: bash deploy/migration/compose.sh up -d
-systemctl --user restart llm-gateway
+bash deploy/rolling-restart.sh
 ```
 
 **(4) Check**

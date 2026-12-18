@@ -349,8 +349,10 @@ SQL
 info "各容器目前的用量："
 docker stats --no-stream --format '    {{.Name}}  記憶體 {{.MemUsage}}（{{.MemPerc}}）  CPU {{.CPUPerc}}' 2>/dev/null \
     || info "  （讀不到 docker stats）"
-gw_mem="$(systemctl --user show llm-gateway -p MemoryCurrent --value 2>/dev/null || true)"
-[[ "$gw_mem" =~ ^[0-9]+$ ]] && info "gateway 服務（systemd，所有 worker 合計）：$(human "$gw_mem")"
+# 每個 instance（llm-gateway@<port>；舊的單一 llm-gateway.service 也算）各一個數字，加起來
+gw_mem="$({ systemctl --user show llm-gateway 'llm-gateway@*' -p MemoryCurrent --value 2>/dev/null || true; } \
+    | awk '/^[0-9]+$/ { sum += $1; n++ } END { if (n) print sum }')"
+[[ "$gw_mem" =~ ^[0-9]+$ ]] && info "gateway 服務（systemd，所有 instance 合計）：$(human "$gw_mem")"
 if read -r m_total m_used m_avail < <(free -b 2>/dev/null | awk '/^Mem:/ {print $2, $3, $7}'); then
     info "主機：共 $(human "$m_total")，已用 $(human "$m_used")，還能用 $(human "$m_avail")（含可釋放的檔案快取）"
     over "$(pct $((m_total - m_avail)) "$m_total")" 90 && warn "主機記憶體只剩 $(human "$m_avail") 可用"

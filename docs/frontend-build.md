@@ -150,7 +150,7 @@ CI 每次跑的就是這個檢查。
 跟以前完全一樣，照你們平常的更新步驟做，例如 `deploy/README.md` 的 *Quick update*：`git pull`、`rsync` 到 `~/opt/llm-gateway`、`alembic upgrade head`、最後
 
 ```bash
-systemctl --user restart llm-gateway
+bash deploy/rolling-restart.sh
 ```
 
 伺服器上**不用**執行 `build_css.sh`：build 好的檔案已經在 `git pull` 拉下來的內容裡，`rsync` 會把 `app/static/` 一起複製過去。

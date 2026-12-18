@@ -32,7 +32,7 @@
 
 Dashboard 的獨立前端（不是 gateway 自己繪製的頁面，那個頁面不需要多做任何事）會從瀏覽器讀帳號端點（`/v1/me`、`/v1/usage` ...）。瀏覽器只有登入 cookie、沒有 token，所以要多一段 `location /dashboard/v1/`：先向 oauth2-proxy 確認登入，把 access token 放進 `Authorization`，再轉給 gateway 的 `/v1/`（`/dashboard/v1/me` 到 gateway 時是 `/v1/me`）。範例設定裡已經有這一段，預設是註解掉的；`location /v1/` 不要動，那是 API key 的入口，client 自己帶的 `Authorization` 必須原樣送到 gateway。
 
-- **Gateway**：user-level systemd service（Python/FastAPI，`127.0.0.1:8050`，2 個 worker）。週期性工作（用量彙總、異常掃描、選用的 usage log 保留期清理）在 gateway 內執行，不需要 timer
+- **Gateway**：同一份 user-level systemd unit 的兩個 instance（Python/FastAPI，`127.0.0.1:8050` 與 `:8051`，各一個行程；nginx 分流，部署時一次重啟一個，見 *重啟不中斷*）。週期性工作（用量彙總、異常掃描、選用的 usage log 保留期清理）在 gateway 內執行，不需要 timer
 - **PostgreSQL + oauth2-proxy**：Docker Compose（`deploy/docker-compose.yml`，兩者都只綁 `127.0.0.1`）
 - **Nginx**：system service，反向代理 + auth_request
 
@@ -56,7 +56,7 @@ bash deploy/setup.sh
 5. **應用程式設定檔**：複製 `config.toml.example` → `config.toml`、`.env.example` → `.env`，並從 `deploy/.env` 自動填入 `DATABASE_URL` 與 `AUTH_BASE_URL`
 6. **AuthCenter 公鑰**：現在貼上 PEM 內容，或稍後手動放置
 7. **alembic upgrade head**：遷移失敗時腳本會停止且**不會**重啟 gateway，線上維持舊版運行（檢查點）
-8. **systemd**：安裝並（重新）啟動 `llm-gateway.service`、停用並移除舊版留下的 scan / cleanup timer（這些工作改由 gateway 執行）、啟用 lingering（檢查點）
+8. **systemd**：安裝 `llm-gateway@.service` 並一次一個（重新）啟動它的兩個 instance（`rolling-restart.sh`；舊版安裝的單一 `llm-gateway.service` 會被換掉）、停用並移除舊版留下的 scan / cleanup timer（這些工作改由 gateway 執行）、啟用 lingering（檢查點）
 9. **Nginx**：把 `deploy/llm-gateway.nginx.conf` 套用到 `/etc/nginx/sites-available/llm-gateway`，再 `nginx -t` 並 reload（未安裝 nginx，或該檔不存在、內容為空時略過）
 
 最後顯示**部署狀態摘要**：各服務狀態與待辦事項。
@@ -87,7 +87,7 @@ rsync -a --exclude='.git' --exclude='.venv' --exclude='__pycache__' \
     --exclude='config.toml' --exclude='guardrails.toml' --exclude='.env' --exclude='keys/' --exclude='.cache/' \
     ./ ~/opt/llm-gateway/
 (cd ~/opt/llm-gateway && uv run alembic upgrade head)   # 重啟前一定要先遷移
-systemctl --user restart llm-gateway
+bash deploy/rolling-restart.sh                          # 一次重啟一個 instance
 ```
 
 > 不需要 build：網頁的樣式表、Chart.js 和字型都已 commit 在 `app/static/`，會跟著一起複製。只有改了模板的人要在 commit 前重新產生樣式表（[docs/frontend-build.md](../docs/frontend-build.md)）。`setup.sh` 的 Step 1 也會問要不要重新 build，預設不要。
@@ -96,13 +96,41 @@ systemctl --user restart llm-gateway
 >
 > **重啟之前，`setup.sh` 會列出 preflight 的結果。** 資料庫遷移之後它會執行 `scripts/preflight_all.py --before-restart`：Keycloak 登入、MCP gateway、AD detector 三個模組各自有沒有開、preflight 通過還是失敗，以及失敗的項目。只讀取，不寫入任何東西；沒開的模組不跑。沒有失敗就照原本的流程往下走。有開的模組失敗（或檢查沒有跑完）時會多問一次要不要繼續，預設不繼續：這時 gateway 不會重啟，程式碼與資料庫 schema 已經更新，修正後重新執行 `setup.sh` 即可。`SKIP_PREFLIGHT=1 bash deploy/setup.sh` 可以略過這張表。上面的快速更新不會跑它：重啟前自己執行 `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` 就是同一張表。
 
+### 重啟不中斷
+
+Gateway 跑成同一份 unit 的兩個 instance：`llm-gateway@8050` 與 `llm-gateway@8051`（`deploy/llm-gateway@.service`，instance 名稱就是 port），nginx 的 `upstream llm_gateway` 把請求分給兩邊。`setup.sh` 的 Step 8 呼叫 `deploy/rolling-restart.sh`，一次重啟一個：
+
+1. 重啟中的 instance 不再接新連線。nginx 連不上，就把那個請求改送另一個 instance，client 看不到。它手上的請求（串流）會跑完，最多等 unit 的 `TimeoutStopSec`（300 秒），到時還沒結束的會被切斷。
+2. 腳本等新的行程在自己的 port 回答 `/readyz`，才重啟下一個。
+3. 新的行程在 `GATEWAY_READY_TIMEOUT`（120 秒）內沒有就緒：腳本把它停掉（nginx 就不會再送請求給它），以錯誤結束（`setup.sh` 也跟著停）。還沒輪到的 instance 沒有被動過，繼續用原來的版本服務。
+
+之後每次重啟都用這支腳本（改了 `.env`、手動改了 `config.toml`）：`systemctl --user restart 'llm-gateway@*'` 是兩個一起重啟，會中斷。
+
+實測（兩個 gateway 接 nginx，用範例裡的 `upstream` 與 `/v1/` 區塊，流量中由腳本重啟）：1905 個短請求全部 200，最慢 0.05 秒；29 條各 8 秒的串流全部完整；兩個 instance 共 20 秒。第二個 instance 起不來時：腳本以錯誤結束，1509 個請求全部由另一個回答。
+
+**既有的主機換過來（只做一次）：**
+
+1. 在你自己的 `deploy/llm-gateway.nginx.conf`，把範例裡的 `upstream llm_gateway { ... }` 區塊加在第一個 `server` 之前，並把每一個 `proxy_pass http://127.0.0.1:8050` 改成 `proxy_pass http://llm_gateway`（帶路徑的也一樣：`http://llm_gateway/v1/`）。
+2. 對已安裝的 `/etc/nginx/sites-available/llm-gateway` 做同樣的修改，然後 `sudo nginx -t && sudo systemctl reload nginx`。這時只有舊的 unit 在跑也沒問題：先連 `:8051` 的請求被拒，nginx 會改送 `:8050`。
+3. `bash deploy/setup.sh`。Step 8 先啟動 `llm-gateway@8051`，停掉並移除舊的 `llm-gateway.service`，再啟動 `llm-gateway@8050`；Step 9 會再安裝一次 nginx 設定。
+
+這一次不是完全不中斷：舊的 unit 是兩個 worker，它們收尾期間 nginx 仍以為那個 port 活著（實測：約 1000 個請求中 8 個收到 502，發生在舊 worker 收尾的那幾秒）。請挑離峰時間做。跳過第 2 步也可以，那次會像以前每次重啟一樣中斷幾秒，Step 9 之後才把 nginx 設定裝上。只要已安裝的 nginx 設定沒有列出每個 instance 的 port，`rolling-restart.sh` 就會先提醒。
+
+**需要知道的事：**
+
+- 行程數和以前一樣（一個 unit 兩個 worker，變成兩個 instance 各一個行程）。其中一個重啟時，另一個獨自服務全部流量。一個 instance 只能是一個行程：多個 worker 時 uvicorn 的父行程在 worker 收尾期間仍開著 port，送進去的請求會失敗。要更多行程就加 instance（每次執行腳本都帶 `GATEWAY_PORTS="8050 8051 8052"`，nginx 的 `upstream` 列同樣的 port）。
+- 第二個 instance 重啟之前，舊版的程式跑在已經遷移過的 schema 上。以前從遷移到重啟之間也是這樣，現在會多出第一個 instance 的串流跑完所需的時間。所以 migration 必須讓上一版還能運作：先加，移除留到下一個版本。
+- 重啟期間 nginx 的 error log 會有 `connect() failed (111: Connection refused) while connecting to upstream`，每個被改送的請求一行。兩個 server 的 `max_fails=0` 要留著，區塊裡不要加 `keepalive`：範例的註解寫了各自的代價。
+- 這台主機自己對 unit 的設定（Proxy 的 `Environment=`）放在 drop-in：`systemctl --user edit llm-gateway@.service`。unit 檔本身每次 `setup.sh` 都會覆蓋。
+- `/metrics` 是每個 instance 自己的數字：Prometheus 兩個都要抓（見 *Prometheus 指標*）。
+
 ## 服務管理
 
 ```bash
-# Gateway（systemd）
-systemctl --user status llm-gateway     # 查看狀態
-systemctl --user restart llm-gateway    # 重啟
-journalctl --user -u llm-gateway -f     # 查看服務輸出（應用程式日誌：~/opt/llm-gateway/logs/）
+# Gateway（systemd）：兩個 instance，llm-gateway@8050 與 llm-gateway@8051
+systemctl --user status 'llm-gateway@*'     # 查看狀態
+bash deploy/rolling-restart.sh              # 重啟，一次一個（不中斷）
+journalctl --user -u 'llm-gateway@*' -f     # 查看服務輸出（應用程式日誌：~/opt/llm-gateway/logs/）
 
 # PostgreSQL + oauth2-proxy（Docker Compose）
 docker compose -f ~/opt/llm-gateway/deploy/docker-compose.yml logs -f
@@ -167,19 +195,19 @@ curl -s localhost:8050/readyz
 
 `/readyz` 刻意**不會**因為下游 vLLM 全掛而失敗。健康快取是每個 worker 各自持有、開機後約 30 秒內還是空的（剛啟動的 worker 會把自己判成 not ready）；而且下游全域故障時，這樣會一次把所有 Gateway 實例踢出負載平衡 —— 把「降級」（Azure/Bedrock 仍可路由、client 至少拿得到真正的錯誤訊息）變成「全斷」。
 
-範例 nginx 設定已讓這兩個路徑不經 `auth_request`，外部監控可以直接輪詢；本機的探針則建議直接打 `127.0.0.1:8050`，不必繞 nginx。
+範例 nginx 設定已讓這兩個路徑不經 `auth_request`，外部監控可以直接輪詢；本機的探針則建議直接打 instance（`127.0.0.1:8050`、`127.0.0.1:8051`），不必繞 nginx。經過 nginx 時回答的是接到請求的那一個 instance，所以它說明的是 gateway 有回應，不是兩個 instance 都正常。
 
 ## Prometheus 指標（選用）
 
-預設關閉，在 `.env` 設 `METRICS_ENABLED=true` 並重啟（`systemctl --user restart llm-gateway`）後啟用：`GET /metrics` 提供請求數、token、花費、延遲 / TTFT、429 拒絕、進行中請求與地端伺服器健康，自動加總所有 worker。可選 `METRICS_DIR`（預設 `<tmp>/llm-gateway-metrics`）存放各 worker 的檔案。
+預設關閉，在 `.env` 設 `METRICS_ENABLED=true` 並重啟（`bash deploy/rolling-restart.sh`）後啟用：`GET /metrics` 提供請求數、token、花費、延遲 / TTFT、429 拒絕、進行中請求與地端伺服器健康。每個 instance 回的是自己的數字（容器裡跑多個 worker 時，是那個 instance 所有 worker 的加總）。可選 `METRICS_DIR`（預設 `<tmp>/llm-gateway-metrics`）存放各行程的檔案。
 
-請在主機上直接抓，不經 nginx（範例設定對 `/metrics` 回 404）：
+請在主機上直接抓每一個 instance，不經 nginx（範例設定對 `/metrics` 回 404，而且經過 nginx 時一次只會抓到其中一個）。總數在查詢裡用 `sum by (...)`；某個 instance 重啟時它的 counter 從零開始，`rate()` 會處理：
 
 ```yaml
 scrape_configs:
   - job_name: llm-gateway
     static_configs:
-      - targets: ["127.0.0.1:8050"]
+      - targets: ["127.0.0.1:8050", "127.0.0.1:8051"]   # 容器部署的主機只有 :8050
 ```
 
 ## 日誌隱私
@@ -247,7 +275,7 @@ Gateway 會直接向 Keycloak 讀取 realm 的簽章金鑰（`<issuer>/protocol/
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d    # 容器部署的主機：bash deploy/migration/compose.sh up -d
-systemctl --user restart llm-gateway
+bash deploy/rolling-restart.sh
 ```
 
 所有人都要重新登入。接著確認：儀表板是你原本的帳號（API key 沒變）；有 `admin` client role 的帳號打得開 `/admin`，沒有的帳號得到 403。
@@ -354,7 +382,7 @@ uv run python scripts/offboarding_check.py
 
 拿名單跟你知道的情況對一下：上個月離職的人應該在上面。如果有離職的人不在名單上，多半是他在 Keycloak 被刪除而不是停用，或是 username 不一樣；這個工作只認明確的「已停用」，那樣的帳號找不到。
 
-**4. 重啟**（`systemctl --user restart llm-gateway`）。工作每小時跑一次（`OFFBOARDING_INTERVAL_S`）。`scheduled_jobs` 記錄最近一次的結果（`name = 'offboarding'`），找到新的人時 log 會有一行 `Offboarding | ...`。
+**4. 重啟**（`bash deploy/rolling-restart.sh`）。工作每小時跑一次（`OFFBOARDING_INTERVAL_S`）。`scheduled_jobs` 記錄最近一次的結果（`name = 'offboarding'`），找到新的人時 log 會有一行 `Offboarding | ...`。
 
 **換成 `enforce`**：名單準確一段時間後，把 `OFFBOARDING_MODE` 改成 `enforce` 再重啟。還在名單上的人會在下一次檢查時被停用。
 
@@ -507,7 +535,8 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── restore-drill.sh      # 把備份還原到一次性容器演練，留下紀錄
     ├── migration/            # gateway 容器、搬到新主機與演練（有自己的 README）
     ├── gen-selfsigned-cert.sh               # 產生 :443 用的自簽 TLS 憑證
-    ├── llm-gateway.service                  # Gateway systemd unit
+    ├── llm-gateway@.service                 # Gateway systemd unit，每個 port 一個 instance（@8050、@8051）
+    ├── rolling-restart.sh                   # 一次重啟一個 instance（setup.sh 的 Step 8 呼叫它）
     ├── llm-gateway-example.nginx.conf       # Nginx 範本
     └── llm-gateway.nginx.conf               # 你的站台副本（gitignored）
 ```
@@ -583,7 +612,7 @@ curl -s https://your-domain.com/v1/models -H "Authorization: Bearer <key>" | hea
 export http_proxy=http://proxy.example.com:8080
 ```
 
-`llm-gateway.service` 中被註解的 `HTTP_PROXY` / `HTTPS_PROXY` **不會**影響 gateway 的下游流量：它的 httpx client 都以明確指定的 transport 建立，因此 httpx 會忽略 proxy 環境變數。請改用下方各雲端專用的設定。
+`llm-gateway@.service` 中被註解的 `HTTP_PROXY` / `HTTPS_PROXY` **不會**影響 gateway 的下游流量：它的 httpx client 都以明確指定的 transport 建立，因此 httpx 會忽略 proxy 環境變數。請改用下方各雲端專用的設定。
 
 ### 僅雲端的 HTTP proxy（Azure、Bedrock）
 

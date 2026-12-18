@@ -366,7 +366,7 @@ SSO_PROVIDER=keycloak
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d    # 用容器跑 gateway 的主機：bash deploy/migration/compose.sh up -d
-systemctl --user restart llm-gateway
+bash deploy/rolling-restart.sh
 ```
 
 **(4) 驗證**

@@ -1,0 +1,35 @@
+# Gateway 的一個 instance：%i 是它聽的 port（llm-gateway@8050、llm-gateway@8051）。
+# 兩個 instance 由 nginx 的 upstream 分流，deploy/rolling-restart.sh 一次重啟一個，
+# 另一個繼續服務，所以部署不中斷（docs/architecture.md「Restarting without an interruption」）。
+#
+# 這台主機自己的設定（例如下面的 Proxy）放 drop-in，不要改這個檔，setup.sh 每次都會覆蓋它：
+#   systemctl --user edit llm-gateway@.service     # 兩個 instance 都套用
+[Unit]
+Description=LLM Gateway FastAPI Application (port %i)
+After=network.target
+
+[Service]
+Type=exec
+WorkingDirectory=%h/opt/llm-gateway
+EnvironmentFile=%h/opt/llm-gateway/.env
+Environment=PYTHONUTF8=1
+Environment="PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin"
+# 如需透過 Proxy 連外網，取消下方註解
+# Environment="HTTP_PROXY=http://proxy.company.com:8080"
+# Environment="HTTPS_PROXY=http://proxy.company.com:8080"
+# Environment="NO_PROXY=localhost,127.0.0.1"
+#
+# 一個 instance 就是一個行程：不要加 --workers。多個 worker 時 uvicorn 的父行程在
+# worker 收尾期間仍開著 port，nginx 以為它還活著，把請求送進去等到逾時（實測會有 502）。
+# 要更多行程就加 instance（deploy/rolling-restart.sh 的 GATEWAY_PORTS 與 nginx 的 upstream）。
+ExecStart=%h/.local/bin/uv run fastapi run app/main.py \
+    --host 127.0.0.1 \
+    --port %i
+Restart=on-failure
+RestartSec=5
+# 停止時先不再接新連線，等手上的請求（串流）結束才離開；超過這個時間還沒結束的會被切斷。
+# 一次部署最多等「instance 數 × 這個時間」。systemd 的預設是 90 秒。
+TimeoutStopSec=300
+
+[Install]
+WantedBy=default.target

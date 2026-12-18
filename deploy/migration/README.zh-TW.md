@@ -47,7 +47,7 @@ bash deploy/migration/compose.sh logs -f gateway
 
 **主機網路（host networking）。** gateway 容器使用 `network_mode: host`，看到的網路和 systemd 服務完全一樣：
 
-- nginx 照舊連 `127.0.0.1:8050`；
+- nginx 照舊連 `127.0.0.1:8050`。容器是一個 port 上的一個 gateway：若是從目前的 nginx 範例複製，把 `upstream llm_gateway` 裡 `:8051` 那一行刪掉（留著也能服務，但每隔一個請求就先被拒一次，error log 多一行）；
 - `.env` 的 `DATABASE_URL`（`localhost:5432`）和 proxy 設定不用改；
 - 請求的來源是 `127.0.0.1`，也就是 uvicorn 唯一信任 `X-Forwarded-For` 的位址。若改用 bridge 網路，所有請求都會看起來來自 Docker 的閘道位址，IP allowlist、登入失敗鎖定（一個壞 client 會鎖住所有人）、audit log 的 client 欄位和 `CC002` 明文 http 檢查都會出錯。
 
@@ -109,7 +109,7 @@ bash deploy/migration/compose.sh up -d
 
 ```bash
 # 舊主機
-systemctl --user stop llm-gateway            # 1. 從這裡開始請求失敗；不再有新的寫入
+systemctl --user stop 'llm-gateway@*'        # 1. 從這裡開始請求失敗；不再有新的寫入（舊版安裝：llm-gateway）
 bash deploy/backup-db.sh                     # 2. 最後一次備份
 # 把最新的備份檔和 config.toml（admin 可能改過）複製到新主機；
 # 同一個目錄裡若有 guardrails.toml 也一起複製（Guardrails 的設定；沒有的話 Guardrails 是關閉的），
@@ -128,7 +128,7 @@ BACKUP_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
 
 ### 回退
 
-- **流量還沒切：** 在舊主機 `systemctl --user start llm-gateway`。它的資料完全沒被動過。
+- **流量還沒切：** 在舊主機 `bash deploy/rolling-restart.sh`（它會把 instance 啟動起來；舊版安裝：`systemctl --user start llm-gateway`）。它的資料完全沒被動過。
 - **流量已經切了：** 把流量切回去並啟動舊的 gateway。這段期間記在新主機的用量不會在舊資料庫裡。
 
 舊主機的資料庫請保留到新主機穩定運作一段時間。
