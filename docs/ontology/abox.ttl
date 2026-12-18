@@ -1120,7 +1120,7 @@ gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.u
     gw:inTable gw:table.users .
 
 gw:DirectoryReport gw:implementedIn gw:mod.app.services.ad_detector , gw:mod.app.services.ad_detector_preflight , gw:mod.app.services.ad_detector_roles ;
-    gw:inTable gw:table.ad_detector_access , gw:table.ad_detector_events , gw:table.ad_detector_syncs , gw:table.ad_detector_users .
+    gw:inTable gw:table.ad_detector_access , gw:table.ad_detector_events , gw:table.ad_detector_refusals , gw:table.ad_detector_syncs , gw:table.ad_detector_users .
 
 gw:DirectoryWebhook gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/webhooks/ad-detector> ;
     gw:implementedIn gw:mod.app.routers.webhooks_api .
@@ -2067,6 +2067,10 @@ gw:table.ad_detector_access a gw:Table , owl:NamedIndividual ;
 gw:table.ad_detector_events a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;
     rdfs:label "ad_detector_events" .
+
+gw:table.ad_detector_refusals a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "ad_detector_refusals" .
 
 gw:table.ad_detector_syncs a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;

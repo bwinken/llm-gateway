@@ -135,7 +135,7 @@ gw:DirectoryReport a owl:Class ;
     rdfs:comment "What the directory's change detector last said of a person (enabled, disabled or deleted, their department, their username), kept per person by the directory's id and replaced only by a newer rev. The accounts follow it within minutes: a person reported disabled or deleted gets the offboarding mark (and with AD_DETECTOR_MODE=enforce a disabled account), a department that differs is written, a rename is told to the admin."@en ,
                  "AD 偵測服務對某個人最後的說法（啟用、停用或刪除，部門，username），以目錄的 id 每人存一筆，只有 rev 較新時才更新。帳號在幾分鐘內跟著它走：被回報停用或刪除的人得到離職標記（AD_DETECTOR_MODE=enforce 時帳號也被停用），部門不同就寫入，改名則告訴管理員。"@zh-TW ;
     gw:area "security-and-ops" ;
-    gw:storedIn "ad_detector_users" , "ad_detector_events" , "ad_detector_syncs" , "ad_detector_access" ;
+    gw:storedIn "ad_detector_users" , "ad_detector_events" , "ad_detector_syncs" , "ad_detector_access" , "ad_detector_refusals" ;
     gw:setting "AD_DETECTOR_ENABLED" , "AD_DETECTOR_LEAVER_ORG_CODES" , "AD_DETECTOR_API_URL" , "AD_DETECTOR_WEBHOOK_NAME" , "AD_DETECTOR_KEYCLOAK_URL" , "AD_DETECTOR_KEYCLOAK_CLIENT_ID" , "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET" , "AD_DETECTOR_CA_FILE" , "AD_DETECTOR_MODE" , "AD_DETECTOR_ROLE_CHECK_ENABLED" , "AD_DETECTOR_ROLE_CHECK_INTERVAL_S" ;
     gw:code "app/services/ad_detector.py" , "app/services/ad_detector_roles.py" , "app/services/ad_detector_preflight.py" , "scripts/ad_detector_preflight.py" , "scripts/ad_detector_resync.py" ;
     gw:doc "docs/architecture.md#ad-detector-appservicesad_detectorpy" ;
@@ -180,8 +180,8 @@ gw:ScheduledJob a owl:Class ;
 gw:StatusCheck a owl:Class ;
     rdfs:label "Status check"@en , "狀態檢查"@zh-TW ;
     skos:altLabel "status_probe"@en ;
-    rdfs:comment "What the gateway last heard from an outside service it is set up to use (Keycloak, Langfuse, the guard server, an Azure endpoint): asked every few minutes by one worker with a single read, and shown as that service's light on the admin's Status tab."@en ,
-                 "gateway 最近一次向某個外部服務（Keycloak、Langfuse、guard 伺服器、某個 Azure endpoint）確認的結果：每隔幾分鐘由一個 worker 各做一次讀取，顯示成後台 Status 分頁上那個服務的燈號。"@zh-TW ;
+    rdfs:comment "What the gateway last heard from an outside service it is set up to use (Keycloak, Langfuse, the guard server, an Azure endpoint, the AD detector's API): asked every few minutes by one worker with a single read, and shown as that service's light on the admin's Status tab."@en ,
+                 "gateway 最近一次向某個外部服務（Keycloak、Langfuse、guard 伺服器、某個 Azure endpoint、AD 偵測服務的 API）確認的結果：每隔幾分鐘由一個 worker 各做一次讀取，顯示成後台 Status 分頁上那個服務的燈號。"@zh-TW ;
     gw:area "security-and-ops" ;
     gw:storedIn "status_probes" ;
     gw:setting "STATUS_PROBE_INTERVAL_S" ;

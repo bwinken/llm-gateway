@@ -575,6 +575,8 @@ def _patch_all():
     app.services.concurrency.reset()  # and the leases a worker holds for its running requests
     import app.services.guardrails as guardrails
     guardrails.reset()  # and which request fields each Guardrails judge's server took or refused
+    import app.services.ad_detector as ad_detector
+    ad_detector.reset()  # and the refused deliveries a worker counted and has not written yet
     from app.core import config as app_config
     app_config.reset_guardrails_file()  # and what a worker last read of guardrails.toml
     from app.core.deps import reset_key_use_cache

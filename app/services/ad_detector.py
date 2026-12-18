@@ -75,7 +75,14 @@ from sqlmodel import Session, select
 from app.core import auth, keycloak
 from app.core.database import engine
 from app.core.logger import logger
-from app.models.schema import AdDetectorEvent, AdDetectorSync, AdDetectorUser, User, service_account_clause
+from app.models.schema import (
+    AdDetectorEvent,
+    AdDetectorRefusal,
+    AdDetectorSync,
+    AdDetectorUser,
+    User,
+    service_account_clause,
+)
 from app.services import audit, offboarding
 
 JOB_NAME = "ad-detector"          # the audit actor: job:ad-detector
@@ -100,8 +107,34 @@ USER_STATE_TYPES = frozenset({
     "user.renamed", "user.email_changed", "user.display_name_changed", "user.upn_changed", "user.deleted",
 })
 
+# A delivery the gateway did not take, by kind (``note_refusal``). The first
+# three come from a sender whose signature was not found right, which is
+# anybody; the others from the detector itself, or from the gateway failing.
+NO_SIGNATURE = "no_signature"            # no header, or one that cannot be a signature
+BAD_SIGNATURE = "invalid_signature"      # a signature, of another secret or another body
+PROBE = "probe"                          # the preflight's, wrong on purpose (``PROBE_SIGNATURE``)
+TOO_LARGE = "too_large"
+NOT_AN_EVENT = "validation_error"        # signed, and not an event the gateway can read
+UNSUPPORTED_VERSION = "unsupported_version"
+FAILED = "failed"                        # the gateway's own failure: answered with a 5xx
+# The kinds that say something is wrong between the detector and the gateway.
+# A request without a signature is not the detector's (it always signs), and
+# the probe is an admin's own.
+REFUSALS_TO_LOOK_AT = frozenset({BAD_SIGNATURE, TOO_LARGE, NOT_AN_EVENT, UNSUPPORTED_VERSION, FAILED})
+# What ``scripts/ad_detector_preflight.py --url`` sends: a header that could
+# be a signature and is nobody's, so its 401 is known for what it is.
+PROBE_SIGNATURE = "0" * 64
+# A kind's count is written at most this often by a worker, so a sender
+# without the secret costs the database one small write a minute.
+_NOTE_EVERY_S = 60.0
+# Refusals of one kind are one run until this long passes without one; the
+# Status tab speaks of a run only while it is that recent.
+REFUSAL_RUN_S = 3600.0
+
 _last_prune = 0.0
 _prune_lock = threading.Lock()
+_noted: dict[str, tuple[float, int]] = {}   # kind -> (when this worker last wrote it, refusals since)
+_note_lock = threading.Lock()
 
 
 class DirectoryError(RuntimeError):
@@ -220,6 +253,77 @@ def verify(raw: bytes, signature: str, s: dict[str, Any] | None = None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# What was refused (for the admin's Status tab)
+# ---------------------------------------------------------------------------
+
+def refusal_due(kind: str) -> int:
+    """Count one refusal of ``kind`` in this worker's memory, and say how
+    many are due to be written now: 0 while the kind was written less than
+    ``_NOTE_EVERY_S`` ago. Touches no database, so the route may call it on
+    the event loop."""
+    with _note_lock:
+        last, pending = _noted.get(kind, (None, 0))
+        pending += 1
+        at = time.monotonic()
+        if last is not None and at - last < _NOTE_EVERY_S:
+            _noted[kind] = (last, pending)
+            return 0
+        _noted[kind] = (at, 0)
+        return pending
+
+
+def write_refusals(kind: str, count: int, *, now: datetime | None = None) -> None:
+    """Add ``count`` refusals to the kind's one row. Blocking, with a session
+    of its own, and it never raises: the answer to the sender is the same
+    whether or not the count was kept. Only the kind is kept, and when."""
+    try:
+        now = now or _utcnow()
+        with Session(engine) as session:
+            row = session.get(AdDetectorRefusal, kind)
+            if row is None:
+                row = AdDetectorRefusal(kind=kind, count=0, since=now, last_at=now)
+            elif (now - row.last_at).total_seconds() > REFUSAL_RUN_S:
+                row.count, row.since = 0, now   # the run before ended: this is a new one
+            row.count += count
+            row.last_at = now
+            session.add(row)
+            session.commit()
+    except Exception as exc:
+        logger.warning("AD detector | a refusal was not counted ({})", type(exc).__name__)
+
+
+def note_refusal(kind: str) -> None:
+    """Count a delivery that was not taken. Blocking when the count is due
+    to be written, so it is for the threadpool; the route's own refusals,
+    made on the event loop, go through ``refusal_due`` first."""
+    due = refusal_due(kind)
+    if due:
+        write_refusals(kind, due)
+
+
+def refusals(session: Session, *, taken_at: datetime | None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The runs of refusals that say something about now, newest first:
+    ``{kind, count, since, last_at}``. A run counts while its newest refusal
+    is at most ``REFUSAL_RUN_S`` old and newer than the last event taken
+    (``taken_at``): a delivery taken since shows that whatever it was is over."""
+    now = now or _utcnow()
+    out = []
+    for row in session.exec(select(AdDetectorRefusal)).all():
+        if (now - row.last_at).total_seconds() > REFUSAL_RUN_S:
+            continue
+        if taken_at is not None and row.last_at <= taken_at:
+            continue
+        out.append({"kind": row.kind, "count": row.count, "since": row.since, "last_at": row.last_at})
+    return sorted(out, key=lambda entry: entry["last_at"], reverse=True)
+
+
+def reset() -> None:
+    """Forget what this worker counted and not yet wrote (the tests)."""
+    with _note_lock:
+        _noted.clear()
+
+
+# ---------------------------------------------------------------------------
 # One event
 # ---------------------------------------------------------------------------
 
@@ -268,20 +372,24 @@ def handle(raw: bytes, signature: str, *, now: datetime | None = None) -> tuple[
     s = settings()
     if not verify(raw, signature, s):
         logger.warning("AD detector | refused: the signature does not match")
+        note_refusal(PROBE if (signature or "").strip() == PROBE_SIGNATURE else BAD_SIGNATURE)
         return _error(401, "invalid_signature", "The signature does not match the body.")
     try:
         event = json.loads(raw)
     except (ValueError, RecursionError):
+        note_refusal(NOT_AN_EVENT)
         return _error(422, "validation_error", "The body is not JSON.")
     event_id = _text(event.get("id"), 128) if isinstance(event, dict) else ""
     kind = _text(event.get("type"), 64) if isinstance(event, dict) else ""
     if not event_id or not kind:
+        note_refusal(NOT_AN_EVENT)
         return _error(422, "validation_error", "The body is not an event: it has no id or no type.")
     if type(event.get("version")) is not int or event["version"] != EVENT_VERSION:
         # Not skipped in silence: the detector keeps sending it and tells its
         # admin, and this line tells ours.
         logger.error("AD detector | refused: event format version {!r} is not one this gateway reads (type={})",
                      event.get("version"), kind)
+        note_refusal(UNSUPPORTED_VERSION)
         return _error(422, "unsupported_version", "This event format version is not one this gateway reads.")
 
     now = now or _utcnow()
@@ -295,6 +403,7 @@ def handle(raw: bytes, signature: str, *, now: datetime | None = None) -> tuple[
             session.commit()
     except _Invalid as exc:
         logger.warning("AD detector | refused: not a valid {} event ({})", kind, exc)
+        note_refusal(NOT_AN_EVENT)
         return _error(422, "validation_error", f"The event is not valid: {exc}.")
     except IntegrityError:
         return _OK  # the same event, taken by another request a moment ago
@@ -645,12 +754,13 @@ def status(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {
         "asked": s["enabled"], "reason": reason or "", "mode": s["mode"], "mode_invalid": s["mode_invalid"],
         "last_event_at": None, "people": 0, "off_since": None, "removed_at": None, "gap": None,
-        "sync": None, "renamed": [],
+        "sync": None, "renamed": [], "refused": [],
     }
     if reason is not None:
         return out
     now = now or _utcnow()
     out["last_event_at"] = session.exec(select(func.max(AdDetectorEvent.received_at))).one()
+    out["refused"] = refusals(session, taken_at=out["last_event_at"], now=now)
     out["people"] = int(session.exec(select(func.count()).select_from(AdDetectorUser)).one())
 
     off, on, gone = _latest(session, "webhook.disabled"), _latest(session, "webhook.enabled"), _latest(session, "webhook.removed")
@@ -726,9 +836,14 @@ def api_sign_in(s: dict[str, Any] | None = None) -> str:
     return token
 
 
+def api_verify(s: dict[str, Any]) -> Any:
+    """What a request to the detector's API or the module's Keycloak verifies
+    the server's certificate with: ``AD_DETECTOR_CA_FILE``, else the system's."""
+    return ssl.create_default_context(cafile=s["ca_file"]) if s["ca_file"] else True
+
+
 def _api_http(s: dict[str, Any]) -> httpx.Client:
-    verify: Any = ssl.create_default_context(cafile=s["ca_file"]) if s["ca_file"] else True
-    return httpx.Client(timeout=_TIMEOUT_S, verify=verify)
+    return httpx.Client(timeout=_TIMEOUT_S, verify=api_verify(s))
 
 
 def api_call(method: str, path: str, token: str, s: dict[str, Any] | None = None, **params: Any) -> tuple[int, Any]:

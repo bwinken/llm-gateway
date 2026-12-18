@@ -191,7 +191,7 @@ def check_receiving(s: dict[str, Any], url: str = "") -> list[Check]:
     try:
         with _http(s) as http:
             # Wrong on purpose: the gateway refuses it before reading the body.
-            resp = http.post(url, content=b"{}", headers={"X-Detector-Signature": "0" * 64, "Content-Type": "application/json"})
+            resp = http.post(url, content=b"{}", headers={"X-Detector-Signature": ad_detector.PROBE_SIGNATURE, "Content-Type": "application/json"})
     except httpx.HTTPError as exc:
         return [*out, Check("receiving", "the address the detector posts to", FAIL, f"not reached: {type(exc).__name__}",
                             "Is the address right, and does this host trust its certificate (AD_DETECTOR_CA_FILE)?")]

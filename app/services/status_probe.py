@@ -19,6 +19,12 @@ anywhere, no inference is run, no mail is sent, nobody is signed in):
                  line is read. A server that asks for a token is one that is
                  there; no tool is listed or called, and no token is
                  exchanged for it.
+    ad-detector-api  the API of the directory's change detector, while the AD
+                 detector's webhook is served and ``AD_DETECTOR_API_URL`` is
+                 set: one request with no token, and only its status line is
+                 read. The module's Keycloak client is not signed in for it
+                 (that would be a login record every round): that its token
+                 is taken is the preflight's to prove.
 
 AWS Bedrock is not asked: its runtime has no read that is free, so its row
 stays what the requests show. Mail is not asked either: the mail log says
@@ -57,7 +63,7 @@ from app.core import auth, config, keycloak, server_state
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import StatusProbe
-from app.services import langfuse_reader, mcp_downstream, mcp_gateway, mcp_servers
+from app.services import ad_detector, langfuse_reader, mcp_downstream, mcp_gateway, mcp_servers
 from app.services.scheduler import Job, env_seconds
 
 JOB_NAME = "status_probe"
@@ -76,6 +82,7 @@ LANGFUSE = "langfuse"
 GUARDRAILS_JUDGE = "guardrails"
 AZURE_PREFIX = "azure:"
 MCP_PREFIX = "mcp:"
+AD_DETECTOR_API = "ad-detector-api"
 
 Outcome = tuple[bool, str]
 Check = Callable[[], Outcome]
@@ -199,6 +206,34 @@ def _mcp_targets() -> dict[str, Check]:
     }
 
 
+def _ad_detector_api(s: dict[str, Any]) -> Outcome:
+    """Whether the API of the directory's change detector is there. Asked
+    as an MCP server is: nothing is presented, so a refusal is the answer of
+    an API that works, and only no answer and a 5xx say it does not. The
+    body is not read."""
+    with _http(verify=ad_detector.api_verify(s)) as client:
+        with client.stream("GET", f"{s['api_url']}/users", params={"limit": 1}, headers={"Accept": "application/json"}) as resp:
+            status = resp.status_code
+    if status >= 500:
+        return False, f"HTTP {status}"
+    if status in (401, 403):
+        return True, f"answered, and asks for a token (HTTP {status})"
+    if 200 <= status < 300:
+        return True, f"answered a request that carried no token (HTTP {status}): see that it asks for one"
+    if status == 404:
+        return True, "answered (HTTP 404): is AD_DETECTOR_API_URL the API's address with its version?"
+    return True, f"answered (HTTP {status})"
+
+
+def _ad_detector_targets() -> dict[str, Check]:
+    """The detector's API, while the webhook is served (with it off nothing
+    of the gateway asks the API) and its address is set."""
+    s = ad_detector.settings()
+    if ad_detector.unavailable_reason(s) is not None or not s["api_url"]:
+        return {}
+    return {AD_DETECTOR_API: lambda: _ad_detector_api(s)}
+
+
 def targets() -> dict[str, Check]:
     """What there is to check now, by name: only what the settings switch
     on. Never raises: a setting that cannot be read costs its check."""
@@ -221,6 +256,7 @@ def targets() -> dict[str, Check]:
     add(judge)
     add(_azure_targets)
     add(_mcp_targets)
+    add(_ad_detector_targets)
     return out
 
 

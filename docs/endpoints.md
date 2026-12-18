@@ -133,7 +133,7 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 
 ### Webhook（別的服務送進來的事件；HMAC 簽章）
 
-AD 偵測服務（目錄的異動偵測，在這個 repository 之外）把 AD 的每一筆異動送到這裡：停用、刪除、重新啟用、換部門、改名。**預設關閉**（`AD_DETECTOR_ENABLED`，而且要設好 `AD_DETECTOR_WEBHOOK_SECRET`），關閉時是 404。不收 API key、SSO token 或 cookie：送的一方用雙方共用的密鑰對 body 的原始 bytes 算 HMAC-SHA256（小寫 hex），放在 `X-Detector-Signature`，簽章就是登入；簽章不對是 401，而且 body 完全不會被讀。所以它在自己的 router（`app/routers/webhooks_api.py`），不在模型 API 或帳號端點裡，也不過 IP 白名單（要限制來源位址，在 nginx 為這條路徑加 `location`）。只有帶 `/v1` 的這一條，沒有不帶前綴的別名；路徑的 `v1` 是 gateway 的 API 版本，body 裡的 `version` 是事件格式的版本，兩者各自獨立。事件依 `id` 只處理一次，重送回 200；gateway 不處理的類型（群組、role）也回 200。行為見 [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)，上線前的檢查是 `uv run python scripts/ad_detector_preflight.py`。
+AD 偵測服務（目錄的異動偵測，在這個 repository 之外）把 AD 的每一筆異動送到這裡：停用、刪除、重新啟用、換部門、改名。**預設關閉**（`AD_DETECTOR_ENABLED`，而且要設好 `AD_DETECTOR_WEBHOOK_SECRET`），關閉時是 404。不收 API key、SSO token 或 cookie：送的一方用雙方共用的密鑰對 body 的原始 bytes 算 HMAC-SHA256（小寫 hex），放在 `X-Detector-Signature`，簽章就是登入；簽章不對是 401，而且 body 完全不會被讀。所以它在自己的 router（`app/routers/webhooks_api.py`），不在模型 API 或帳號端點裡，也不過 IP 白名單（要限制來源位址，在 nginx 為這條路徑加 `location`）。只有帶 `/v1` 的這一條，沒有不帶前綴的別名；路徑的 `v1` 是 gateway 的 API 版本，body 裡的 `version` 是事件格式的版本，兩者各自獨立。事件依 `id` 只處理一次，重送回 200；gateway 不處理的類型（群組、role）也回 200。沒被接受的投遞依拒絕的原因計數（不留內容），admin 的 Status 分頁會說最近被拒絕了幾筆、為什麼、怎麼處理。行為見 [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)，上線前的檢查是 `uv run python scripts/ad_detector_preflight.py`。
 
 | 端點 | Handler |
 |---|---|
