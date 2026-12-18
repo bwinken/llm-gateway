@@ -35,6 +35,7 @@
 | HA-1 | PostgreSQL 用 streaming replication（一主一備、人工切換），備機放在**另一台**主機 B。暫不做 Patroni |
 | HA-3 | 現在做冷備：B 裝好但平常不接流量，故障時手動切換。流量用浮動 IP（VIP）轉移。多 gateway、多 PG 是之後的事（HA-11） |
 | HA-2 | 冷備階段用定時 rsync 把設定檔從 A 同步到 B。設定改存資料庫留到 HA-11 |
+| HA-4 | 單機上的重啟不中斷（socket 留住連線，或兩個 instance 輪流重啟）不單獨做，等 HA 一起做（2026-12-18）；兩種做法與實測結果記在 HA-4 |
 | GRD-1、GRD-2 | 個資與機密偵測第一版只做 monitor（記錄類型與數量），觀察後再決定對雲端開 mask / block |
 | GRD-3 | 雲端內容過濾用供應商原生功能（Azure 內容篩選、Bedrock Guardrails）；不把 Qwen3Guard 加到雲端路徑，不改規則 |
 | GRD-4 | 間接 prompt injection 先靠 client 端（Claude Code 權限設定 + client rules）；gateway 端偵測往後放 |
@@ -182,6 +183,12 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 - **現況**：沒有 drain 機制。`deploy/llm-gateway.service` 沒設 stop timeout（systemd 預設 90 s 後 SIGKILL），`/readyz` 在關機過程中不會先變成 not ready。
 - **缺口**：滾動更新或下線一台 host 時，LB 仍會送新請求進來，正在跑的 stream 可能被砍斷；Claude Code 會重試，但其他 client 未必。
 - **方向**：收到 SIGTERM 後先讓 `/readyz` 回 503，等 LB 摘除（數秒），再等進行中的 stream 結束（設上限）才退出；systemd 的 `TimeoutStopSec` 與 uvicorn 的 `--timeout-graceful-shutdown` 配合調整。要遵守 AGENTS.md *Streams* 與 *DB connections* 的規則（不在 stream 期間持有 DB 連線、teardown 要 shield）。
+- **決定（2026-12-18）**：單機上的「重啟不中斷」不單獨做，等 HA 一起做。在那之前維持現狀：每次重啟（`setup.sh` 的 `systemctl --user restart`）有數秒的 502，重啟當下有長 stream 在跑時最久到 90 s；部署挑離峰時間，靠 client 自己的重試。理由：到時 instance 怎麼分、入口用什麼都會重新決定，現在先在單機做一套，屆時可能要再改一次。
+- **單機上的兩種做法**（2026-12-18 討論並實測，選哪一種未定，留給動工時參考）。開源版 nginx 不會替連不上的後端排隊（立刻回 502）；能把連線留住的是 systemd 的 socket unit：由 systemd 持有 `127.0.0.1:8050` 的 listening socket，gateway 改用 `uvicorn --fd 3` 繼承它（`fastapi run` 沒有這個選項），重啟期間新連線留在 kernel 的佇列裡。兩種做法 nginx 都不用改，也不用多開 port。
+  1. **單一 instance，收進來先留住**：新請求不會失敗，但要等舊 process 結束加新 process 啟動。舊的長 stream 要設上限（uvicorn 的 `--timeout-graceful-shutdown`，`TimeoutStopSec` 比它略大），上限越長新請求等越久；nginx 對後端的送出逾時預設 60 s，再長會開始出現 504。實測：重啟中間空 3 s，424 筆請求 0 筆失敗，最慢 3.3 s；同樣的情境用現在的方式（process 自己綁 port）660 筆中 256 筆失敗（連線被拒或重設）。
+  2. **兩個 instance 共用同一個 socket，輪流重啟**：新請求不會失敗也不用等（另一個 instance 立刻接），舊的長 stream 可以放著跑完。實測：972 筆短請求 0 筆失敗、最慢 0.01 s，重啟當下在跑的 6 個 8 s 長回應 0 個被切。代價：`.service` 變成 template unit 兩份、`setup.sh` 的重啟改成一個一個來（第一個起不來就停手，第二個還在跑舊版），輪流期間只剩一半容量，兩個 instance 的 worker 數與資料庫連線數要重新分配。這是 process 層級的備援與不停機部署，不是 HA：主機、PostgreSQL、nginx、oauth2-proxy 仍是單點。
+  - 實測的範圍：uvicorn 0.41，以另一個 process 持有 listening socket 來代替 systemd；真正的 socket unit 沒有跑過，兩個 service 共用一個 socket unit（`Sockets=`）是依 systemd 文件、未實測。第一次切換時 8050 還被舊 process 占著，要先停 gateway、啟用 socket、再啟動，那一次仍有數秒空窗。
+  - 建議（不是決定）：長請求可能跑到一分鐘，做法 1 會讓新請求等同樣久，做法 2 比較符合需求；它的 template unit 與輪流重啟腳本到 HA-11 可以沿用，只是 instance 分散到不同主機。
 
 ### HA-5　跨 instance 的 failed-auth throttle — 等待（server 集群） · 未開始
 
