@@ -102,7 +102,7 @@ Every route also exists without the `/v1` prefix, except the account endpoints o
 | [`weekly-reports.md`](.claude/rules/weekly-reports.md) | *Weekly reports* | `app/services/weekly_reports.py`, `app/services/report_*.py`, `app/services/langfuse_reader.py`, `scripts/weekly_report.py` |
 | [`audit-log.md`](.claude/rules/audit-log.md) | *Audit log* | `app/services/audit.py` |
 | [`admin-ui.md`](.claude/rules/admin-ui.md) | *Admin UI* | `app/routers/admin/**`, `app/templates/**`, `app/static/**`, `frontend/**` |
-| [`deploy.md`](.claude/rules/deploy.md) | *Containers*, *Migration drill*, *Backups* | `deploy/**`, `alembic/**` |
+| [`deploy.md`](.claude/rules/deploy.md) | *Containers*, *Migration drill*, *Backups*, *Deploy script* | `deploy/**`, `alembic/**` |
 | [`observability.md`](.claude/rules/observability.md) | (none: the overview of Observability, Prometheus metrics, Logging) | `app/services/observability.py`, `app/services/metrics.py`, `app/services/billing.py`, `app/services/redact.py` |
 
 ## Rules

@@ -331,6 +331,37 @@ else
     exit 1
 fi
 
+# ── 重啟前檢查：有開的模組各跑一次自己的 preflight，列成一張表 ──
+# Keycloak 登入、MCP gateway、AD detector：哪個有開、通過或失敗（scripts/preflight_all.py）。
+# 只讀取，不寫資料庫、Keycloak 或任何設定；沒開的模組不跑。此時線上仍是重啟前的 Gateway。
+# 這一段不會中斷部署：都沒開或全部通過就直接往下；有開的模組失敗（或檢查本身沒跑完）
+# 才多問一次，預設不繼續。完全略過：SKIP_PREFLIGHT=1 bash deploy/setup.sh
+if [ "${SKIP_PREFLIGHT:-}" = "1" ]; then
+    info "SKIP_PREFLIGHT=1：略過重啟前的 preflight 檢查"
+else
+    header "重啟前檢查（preflight）"
+    PREFLIGHT_CMD=(uv run python scripts/preflight_all.py --before-restart)
+    if command -v timeout &>/dev/null; then
+        PREFLIGHT_CMD=(timeout 300 "${PREFLIGHT_CMD[@]}")
+    fi
+    PREFLIGHT_RC=0
+    "${PREFLIGHT_CMD[@]}" || PREFLIGHT_RC=$?
+    if [ "$PREFLIGHT_RC" -eq 0 ]; then
+        ok "preflight：有開的模組沒有失敗的項目"
+    else
+        if [ "$PREFLIGHT_RC" -eq 1 ]; then
+            warn "preflight：有開的模組檢查失敗（見上表）"
+        else
+            warn "preflight 檢查本身沒有跑完（exit $PREFLIGHT_RC）：不代表設定有問題，但也沒有檢查到"
+        fi
+        info "單獨重跑其中一項可看到完整輸出，例如：uv run python scripts/ad_detector_preflight.py"
+        if ! confirm_no "仍要繼續部署（接下來會重啟 Gateway）？"; then
+            ok "已停在重啟之前：線上的 Gateway 沒有重啟。程式碼與資料庫 schema 已更新，修正後重新執行 setup.sh 即可。"
+            exit 0
+        fi
+    fi
+fi
+
 # ── Checkpoint: 可以手動測試 Gateway ──
 echo ""
 info "應用程式已就緒，可以手動啟動測試："
