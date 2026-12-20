@@ -4,8 +4,8 @@
 # ║   用法: bash deploy/rolling-restart.sh                   ║
 # ╚══════════════════════════════════════════════════════════╝
 #
-# Gateway 跑成兩個 instance（llm-gateway@8050、llm-gateway@8051，同一份
-# deploy/llm-gateway@.service），nginx 的 upstream 把請求分給兩邊。這支腳本
+# Gateway 跑成四個 instance（llm-gateway@8050 ～ llm-gateway@8053，同一份
+# deploy/llm-gateway@.service），nginx 的 upstream 把請求分給它們。這支腳本
 # 一次只重啟一個：
 #
 #   1. 重啟一個 instance。它先不再接新連線（nginx 連不上就改送另一個），等手上
@@ -17,13 +17,13 @@
 # 以非零狀態結束。還沒輪到的 instance 沒有被動過，仍然用原來的版本服務。
 #
 # setup.sh 的 Step 8 呼叫它；改了 .env 或 config 之後要重啟也用它，不要用
-# `systemctl --user restart 'llm-gateway@*'`（那是兩個一起重啟，會中斷）。
+# `systemctl --user restart 'llm-gateway@*'`（那是全部一起重啟，會中斷）。
 #
 # 第一次從單一的 llm-gateway.service 換過來時，它先啟動不占用舊 port 的
 # instance，再停掉並移除舊的 unit，最後啟動原本那個 port 的 instance。
 #
 # 環境變數：
-#   GATEWAY_PORTS            instance 的 port，空白分隔（預設 "8050 8051"）。
+#   GATEWAY_PORTS            instance 的 port，空白分隔（預設 "8050 8051 8052 8053"）。
 #                            nginx 的 upstream 要列同樣的 port。
 #   GATEWAY_READY_TIMEOUT    等一個 instance 就緒的秒數（預設 120）。
 
@@ -35,7 +35,7 @@ ok()    { echo -e "${GREEN}✔${NC} $*"; }
 warn()  { echo -e "${YELLOW}⚠${NC} $*"; }
 err()   { echo -e "${RED}✘${NC} $*" >&2; }
 
-read -r -a PORTS <<< "${GATEWAY_PORTS:-8050 8051}"
+read -r -a PORTS <<< "${GATEWAY_PORTS:-8050 8051 8052 8053}"
 READY_TIMEOUT="${GATEWAY_READY_TIMEOUT:-120}"
 UNIT_DIR="$HOME/.config/systemd/user"
 LEGACY_UNIT="llm-gateway.service"

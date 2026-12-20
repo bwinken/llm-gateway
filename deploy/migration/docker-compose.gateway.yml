@@ -18,7 +18,7 @@
 #
 # network_mode: host —— 和 systemd 部署看到的網路完全一樣：
 #   - nginx 照舊連 127.0.0.1:8050，nginx 設定不用改（從新的範例複製的話，把 upstream 裡
-#     8051 那一行刪掉：容器只有一個 port）
+#     8051 ～ 8053 三行刪掉：容器只有一個 port）
 #   - 連線來源是 127.0.0.1，uvicorn 預設只信任它的 X-Forwarded-For，
 #     所以 IP allowlist、登入失敗鎖定、audit log 拿到的是真實的使用者 IP
 #     （bridge 網路下來源會變成 docker 的閘道位址，這些全部會錯）

@@ -739,7 +739,7 @@ class TestOauth2Proxy:
         from pathlib import Path
 
         text = (Path(__file__).resolve().parent.parent / "deploy" / "llm-gateway-example.nginx.conf").read_text(encoding="utf-8")
-        https = text[text.index("    listen 443 ssl;"):]
+        https = text[text.index("    listen 443 ssl"):]
         https = https[:https.index("    location ")]
         assert "\n    large_client_header_buffers 4 32k;\n" in https
 
