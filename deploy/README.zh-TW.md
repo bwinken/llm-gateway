@@ -15,7 +15,8 @@
 ## 架構
 
 ```
-瀏覽器 / API client → Nginx (:80)   → 308 轉到 https://（保留 method 與 body）；/healthz、/readyz 可選擇留在 HTTP
+API client          → Nginx (:80)   → Gateway（模型 API，和 :443 相同，給 base URL 還是 http:// 的 client；明文）
+瀏覽器              → Nginx (:80)   → 308 轉到 https://（保留 method 與 body）；/healthz、/readyz 在 HTTP 直接服務
 瀏覽器 / API client → Nginx (:443, TLS)
                ├─ /oauth2/*            → oauth2-proxy (:4180)  ← 處理登入/登出
                ├─ /v1/*, = /me         → Gateway               ← API key 認證（統一分派：vLLM / Azure / Bedrock）
@@ -28,7 +29,7 @@
                                        → Gateway               ← JWT header 認證
 ```
 
-全站都走 HTTPS。範例 nginx 設定（`deploy/llm-gateway-example.nginx.conf`）把所有 location 都放在 `:443` server；`:80` server 只做 **308** 轉址，保留原本的 method 與 body（301 會讓很多 client 把 POST 改成 GET）。API 路徑（`/v1/`、`/azure/`、`/aws/`、`= /me`）不經 oauth2-proxy，直接保留客戶端的 `Authorization: Bearer <api_key>` 轉發給 gateway。`/auth/` 也一樣不經 oauth2-proxy：terminal 工具把 AuthCenter 的 access token 送到 `POST /auth/api-key`，換回該帳號的 API key；在這個 location 出現之前就部署的 nginx 設定，要照範例補上 `location /auth/`，否則這些請求會被導到瀏覽器登入頁。登入 cookie 設為 `Secure`（`OAUTH2_PROXY_COOKIE_SECURE`，`docker-compose.yml` 預設 `true`），不會在明文 HTTP 上傳送。它的有效期是 168 小時（7 天，和 oauth2-proxy 自己的預設相同），過了瀏覽器就要重新登入；要改就在 `deploy/.env` 設 `OAUTH2_COOKIE_EXPIRE`（例如 `24h`），而且必須長於 `OAUTH2_COOKIE_REFRESH`，否則 oauth2-proxy 起不來。SSO 那邊的 session 先結束的話，還是以它為準。
+Web UI 只走 HTTPS；模型 API 兩種都收。範例 nginx 設定（`deploy/llm-gateway-example.nginx.conf`）把所有 location 都放在 `:443` server。`:80` server 也把模型 API 轉給 gateway（`/v1/`、`/azure/`、`/aws/`、不帶 `/v1` 前綴的路由、`/me`：chat、messages、responses、embeddings、rerank、score、tokenize 都一樣），給 base URL 還是 `http://` 的 client；其他一律做 **308** 轉址，保留原本的 method 與 body（301 會讓很多 client 把 POST 改成 GET）。API 不用轉址，是因為有些 client 被轉址時會丟掉 `Authorization` header，或不跟隨 POST 的轉址。代價：走 `http://` 的請求，API key 和內容在網路上是明文，所以這些請求有自己的 access log（`/var/log/nginx/llm-gateway-http-api.log`），admin 的 *Clients* 分頁也會列出這些帳號（`CC002`）；等這份 log 不再有新請求，刪掉那一段，API 就和其他路徑一樣被轉址。帶登入 token 的路徑不會出現在 `:80`：網頁、`/oauth2/`、`/auth/`、`/mcp`。API 路徑（`/v1/`、`/azure/`、`/aws/`、`= /me`，以及模型 API 不帶 `/v1` 前綴的路由：`/models`、`/chat/completions`、`/messages` ...）不經 oauth2-proxy，直接保留客戶端的 `Authorization: Bearer <api_key>` 轉發給 gateway。`/docs` 和它的 `/openapi.json` 也不經 oauth2-proxy，所以 API 文件不用登入就能開。`/auth/` 也一樣不經 oauth2-proxy：terminal 工具把 AuthCenter 的 access token 送到 `POST /auth/api-key`，換回該帳號的 API key；在這個 location 出現之前就部署的 nginx 設定，要照範例補上 `location /auth/`，否則這些請求會被導到瀏覽器登入頁。登入 cookie 設為 `Secure`（`OAUTH2_PROXY_COOKIE_SECURE`，`docker-compose.yml` 預設 `true`），不會在明文 HTTP 上傳送。它的有效期是 168 小時（7 天，和 oauth2-proxy 自己的預設相同），過了瀏覽器就要重新登入；要改就在 `deploy/.env` 設 `OAUTH2_COOKIE_EXPIRE`（例如 `24h`），而且必須長於 `OAUTH2_COOKIE_REFRESH`，否則 oauth2-proxy 起不來。SSO 那邊的 session 先結束的話，還是以它為準。
 
 Dashboard 的獨立前端（不是 gateway 自己繪製的頁面，那個頁面不需要多做任何事）會從瀏覽器讀帳號端點（`/v1/me`、`/v1/usage` ...）。瀏覽器只有登入 cookie、沒有 token，所以要多一段 `location /dashboard/v1/`：先向 oauth2-proxy 確認登入，把 access token 放進 `Authorization`，再轉給 gateway 的 `/v1/`（`/dashboard/v1/me` 到 gateway 時是 `/v1/me`）。範例設定裡已經有這一段，預設是註解掉的；`location /v1/` 不要動，那是 API key 的入口，client 自己帶的 `Authorization` 必須原樣送到 gateway。
 
@@ -568,6 +569,8 @@ docker compose -f deploy/docker-compose.yml up -d
 
 範例在兩個 server 區塊都設了 `server_tokens off;`：回應的 header 只寫 `Server: nginx`、不帶版本，nginx 自己的錯誤頁也不印版本。從舊範例複製的站台副本沒有這一行：請加在每個 `server_name` 下面，或在 `/etc/nginx/nginx.conf` 的 `http {}` 裡寫一次，主機上所有站台都適用。
 
+gateway 的每一條模型 API 路由都有不帶 `/v1` 前綴的別名（`/v1/chat/completions` 之外還有 `/chat/completions`），給 base URL 沒寫 `/v1` 的 client 用。範例用一個 location 放行它們：`location ~ ^/(models|chat/completions|...)(/|$)`；在範例有這個 location 之前複製的站台副本，這些請求會落到 `location /`，帶 API key 的 client 拿到的是瀏覽器登入頁而不是回應。請從範例把這一段複製到 `location /auth/` 前面。`location ~ ^/(docs|openapi\.json)$` 也一樣：要讓 `/docs` 不用登入就能開就複製它（想讓它留在登入後面，就不要這一段）。gateway 新增了範例沒放行的無前綴路由時，`tests/test_nginx_example.py` 會失敗。
+
 手動調整已安裝的站台設定：
 
 ```bash
@@ -591,10 +594,10 @@ sudo certbot --nginx -d your-domain.com
 1. **憑證。** 現在整個站都需要瀏覽器信任的憑證：Let's Encrypt、公司 CA，或 `deploy/gen-selfsigned-cert.sh`（自簽憑證每個瀏覽器都會警告；內網建議用公司 CA）。
 2. **AuthCenter。** 在 OIDC client 允許 `https://<domain>/oauth2/callback`。切換完成前先保留舊的 `http://` callback。
 3. **`deploy/.env`。** 手動把 `OAUTH2_REDIRECT_URL` 改成 `https://<domain>/oauth2/callback`：`setup.sh` 不會覆蓋已存在的 `deploy/.env`。
-4. **Nginx。** 把新範例合併進你的 `deploy/llm-gateway.nginx.conf`（所有 location 放在 `:443`，`:80` = 308），再執行 `setup.sh` 或 `sudo nginx -t && sudo systemctl reload nginx`。如果 `:443` 有 `allow` / `deny`，現在也會擋到 Web UI 與登入。
+4. **Nginx。** 把新範例合併進你的 `deploy/llm-gateway.nginx.conf`（所有 location 放在 `:443`；`:80` 留著模型 API，其餘 308），再執行 `setup.sh` 或 `sudo nginx -t && sudo systemctl reload nginx`。如果 `:443` 有 `allow` / `deny`，現在也會擋到 Web UI 與登入；它們管不到 `:80` 那個 server，同樣的幾行要在那邊再寫一次，否則在 `:443` 被擋的網段改用 `http://` 就進得來。
 5. **oauth2-proxy。** 執行 `docker compose -f ~/opt/llm-gateway/deploy/docker-compose.yml up -d`，以新的 https callback 與 `Secure` cookie 重建容器。所有人需要重新登入一次：舊的 cookie 不是 `Secure`。
-6. **Client。** 把所有 base URL 改成 `https://`：Claude Code 的 `ANTHROPIC_BASE_URL`、SDK 的 `base_url`、`setup/install-claude-code.bat` 的 `GATEWAY_URL`。308 只是保險：有些 client 被轉址時會丟掉 `Authorization` header 或 body。
-7. **（選用）過渡期。** 範例 `:80` 裡註解掉的區塊可以讓 API 暫時繼續走 HTTP，並記在獨立的 access log，先看還有誰在用 `http://`，再把它們交給 308。
+6. **Client。** 把所有 base URL 改成 `https://`：Claude Code 的 `ANTHROPIC_BASE_URL`、SDK 的 `base_url`、`setup/install-claude-code.bat` 的 `GATEWAY_URL`。改完之前，`:80` server 會以明文回應它們（下一步）。
+7. **API 留在 HTTP。** 範例的 `:80` server 讓模型 API 繼續走 HTTP，並記在獨立的 access log：切換時沒有 client 會斷，也看得到還有誰在用 `http://`（*Clients* 分頁的 `CC002` 會列出這些帳號，並可以通知他們）。等這份 log 不再有新請求，刪掉那個 location，API 就和其他路徑一樣被 308 轉址。
 8. **之後再開 HSTS。** 全站 https 都正常後，取消 `Strict-Transport-Security` 那行的註解，先用短的 `max-age`，過一陣子再拉長。
 
 確認：
