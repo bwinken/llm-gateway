@@ -28,7 +28,7 @@
                                        → Gateway               ← JWT header 認證
 ```
 
-全站都走 HTTPS。範例 nginx 設定（`deploy/llm-gateway-example.nginx.conf`）把所有 location 都放在 `:443` server；`:80` server 只做 **308** 轉址，保留原本的 method 與 body（301 會讓很多 client 把 POST 改成 GET）。API 路徑（`/v1/`、`/azure/`、`/aws/`、`= /me`）不經 oauth2-proxy，直接保留客戶端的 `Authorization: Bearer <api_key>` 轉發給 gateway。`/auth/` 也一樣不經 oauth2-proxy：terminal 工具把 AuthCenter 的 access token 送到 `POST /auth/api-key`，換回該帳號的 API key；在這個 location 出現之前就部署的 nginx 設定，要照範例補上 `location /auth/`，否則這些請求會被導到瀏覽器登入頁。登入 cookie 設為 `Secure`（`OAUTH2_PROXY_COOKIE_SECURE`，`docker-compose.yml` 預設 `true`），不會在明文 HTTP 上傳送。它的有效期是 168 小時（7 天，和 oauth2-proxy 自己的預設相同），過了瀏覽器就要重新登入；要改就在 `deploy/.env` 設 `OAUTH2_COOKIE_EXPIRE`（例如 `24h`），而且必須長於 `OAUTH2_COOKIE_REFRESH`，否則 oauth2-proxy 起不來。SSO 那邊的 session 先結束的話，還是以它為準。
+全站都走 HTTPS。範例 nginx 設定（`deploy/llm-gateway-example.nginx.conf`）把所有 location 都放在 `:443` server；`:80` server 只做 **308** 轉址，保留原本的 method 與 body（301 會讓很多 client 把 POST 改成 GET）。API 路徑（`/v1/`、`/azure/`、`/aws/`、`= /me`，以及模型 API 不帶 `/v1` 前綴的路由：`/models`、`/chat/completions`、`/messages` ...）不經 oauth2-proxy，直接保留客戶端的 `Authorization: Bearer <api_key>` 轉發給 gateway。`/docs` 和它的 `/openapi.json` 也不經 oauth2-proxy，所以 API 文件不用登入就能開。`/auth/` 也一樣不經 oauth2-proxy：terminal 工具把 AuthCenter 的 access token 送到 `POST /auth/api-key`，換回該帳號的 API key；在這個 location 出現之前就部署的 nginx 設定，要照範例補上 `location /auth/`，否則這些請求會被導到瀏覽器登入頁。登入 cookie 設為 `Secure`（`OAUTH2_PROXY_COOKIE_SECURE`，`docker-compose.yml` 預設 `true`），不會在明文 HTTP 上傳送。它的有效期是 168 小時（7 天，和 oauth2-proxy 自己的預設相同），過了瀏覽器就要重新登入；要改就在 `deploy/.env` 設 `OAUTH2_COOKIE_EXPIRE`（例如 `24h`），而且必須長於 `OAUTH2_COOKIE_REFRESH`，否則 oauth2-proxy 起不來。SSO 那邊的 session 先結束的話，還是以它為準。
 
 Dashboard 的獨立前端（不是 gateway 自己繪製的頁面，那個頁面不需要多做任何事）會從瀏覽器讀帳號端點（`/v1/me`、`/v1/usage` ...）。瀏覽器只有登入 cookie、沒有 token，所以要多一段 `location /dashboard/v1/`：先向 oauth2-proxy 確認登入，把 access token 放進 `Authorization`，再轉給 gateway 的 `/v1/`（`/dashboard/v1/me` 到 gateway 時是 `/v1/me`）。範例設定裡已經有這一段，預設是註解掉的；`location /v1/` 不要動，那是 API key 的入口，client 自己帶的 `Authorization` 必須原樣送到 gateway。
 
@@ -567,6 +567,8 @@ docker compose -f deploy/docker-compose.yml up -d
 範例的 `:443` 區塊指向 Let's Encrypt 路徑（`/etc/letsencrypt/live/<domain>/`），在這些檔案存在之前 `nginx -t` 會失敗。所有頁面都由這個區塊服務，所以安裝前要先準備憑證：Let's Encrypt、公司 CA，或執行 `bash deploy/gen-selfsigned-cert.sh`（離線環境適用；預設寫到 `/etc/nginx/ssl/llm-gateway.{crt,key}`，並列出要修改的設定；自簽憑證瀏覽器會警告）。
 
 範例在兩個 server 區塊都設了 `server_tokens off;`：回應的 header 只寫 `Server: nginx`、不帶版本，nginx 自己的錯誤頁也不印版本。從舊範例複製的站台副本沒有這一行：請加在每個 `server_name` 下面，或在 `/etc/nginx/nginx.conf` 的 `http {}` 裡寫一次，主機上所有站台都適用。
+
+gateway 的每一條模型 API 路由都有不帶 `/v1` 前綴的別名（`/v1/chat/completions` 之外還有 `/chat/completions`），給 base URL 沒寫 `/v1` 的 client 用。範例用一個 location 放行它們：`location ~ ^/(models|chat/completions|...)(/|$)`；在範例有這個 location 之前複製的站台副本，這些請求會落到 `location /`，帶 API key 的 client 拿到的是瀏覽器登入頁而不是回應。請從範例把這一段複製到 `location /auth/` 前面。`location ~ ^/(docs|openapi\.json)$` 也一樣：要讓 `/docs` 不用登入就能開就複製它（想讓它留在登入後面，就不要這一段）。gateway 新增了範例沒放行的無前綴路由時，`tests/test_nginx_example.py` 會失敗。
 
 手動調整已安裝的站台設定：
 

@@ -35,7 +35,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 
 | 組別 | 條數 | 為什麼留 |
 |---|---|---|
-| 根目錄無 `/v1` 前綴的別名 | 11 | 有不少 client 的 base URL 沒寫 `/v1`，刪掉它們會變 404。注意：範例 nginx（`deploy/llm-gateway-example.nginx.conf`）只把 `/v1/`、`/azure/`、`/aws/`、`/auth/`、`= /me` 直接轉給 gateway，照範例部署時這 11 條會落到走 SSO 的 `location /`；要讓帶 API key 的 client 打得到，nginx 得另外放行這些路徑 |
+| 根目錄無 `/v1` 前綴的別名 | 11 | 有不少 client 的 base URL 沒寫 `/v1`，刪掉它們會變 404。範例 nginx（`deploy/llm-gateway-example.nginx.conf`）用一個正規表示式 location 把這 11 條直接轉給 gateway（`/me` 是 `= /me`），`tests/test_nginx_example.py` 檢查每一條都有被放行。在範例有這個 location 之前複製的站台設定沒有它：這 11 條會落到走 SSO 的 `location /`，帶 API key 的 client 打不到，要照範例補上 |
 | `/azure`、`/aws` 無 `/v1` 的別名 | 9 | base URL 設成 `https://host/azure`（沒有 `/v1`）的 OpenAI 相容 client 會用到；`docs/client-guide` 與 README 也寫了「不加 `/v1` 也可以」 |
 | admin 的 JSON API | 5 | 要帶 admin scope 的 SSO token 才能用，不增加風險；測試大量使用（約 45 處）。之後 admin 也要前後端分離的話，JSON API 才是要留的那一邊，被取代的反而是表單路由 |
 
@@ -239,6 +239,8 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 |---|---|
 | `GET /openapi.json` | `fastapi.applications.openapi` |
 | `GET /docs` | `fastapi.applications.swagger_ui_html` |
+
+範例 nginx 把這兩條不經 oauth2-proxy 直接轉給 gateway，所以不用登入就能開（內容只有路由、參數與說明）；要讓它留在登入後面，刪掉範例裡 `location ~ ^/(docs|openapi\.json)$` 那一段。兩條要一起放行或一起不放行：`/docs` 頁面自己會去抓 `/openapi.json`。
 
 ## Admin（SSO，admin scope）
 
