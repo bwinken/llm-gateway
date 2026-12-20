@@ -7,6 +7,11 @@ own. The gateway serves each model API route without the ``/v1`` prefix too
 (``docs/client-guide.md`` tells clients so), and the example passed none of
 them: a base URL without ``/v1`` got the sign-in page instead of an answer.
 
+The ``:80`` server serves the model API too, for the clients whose base URL is
+still ``http://`` (a 308 to https loses the ``Authorization`` header or the
+``POST`` in some of them), and redirects everything else: what carries a
+sign-in's token is never answered in the clear.
+
 The matching below is nginx's own order: an exact location, then the longest
 prefix (final if it is ``^~``), then the first regex in file order, then that
 longest prefix.
@@ -19,16 +24,16 @@ NGINX = Path(__file__).resolve().parent.parent / "deploy" / "llm-gateway-example
 _LOCATION = re.compile(r"^\s*location\s+(?:(=|~\*?|\^~)\s+)?(\S+)\s*\{", re.M)
 
 
-def _https_locations() -> list[tuple[str, str]]:
-    """(modifier, pattern) of every location of the ``:443`` server that is not commented out."""
+def _locations(port: int) -> list[tuple[str, str]]:
+    """(modifier, pattern) of every location of that port's server that is not commented out."""
     text = NGINX.read_text(encoding="utf-8")
-    server = text[text.index("listen 443"):]
+    server = text[text.index("listen 443"):] if port == 443 else text[text.index("listen 80"):text.index("listen 443")]
     active = "\n".join(line for line in server.splitlines() if not line.lstrip().startswith("#"))
     return [(modifier or "", pattern) for modifier, pattern in _LOCATION.findall(active)]
 
 
-def _location_of(path: str) -> str:
-    locations = _https_locations()
+def _location_of(path: str, port: int = 443) -> str:
+    locations = _locations(port)
     for modifier, pattern in locations:
         if modifier == "=" and pattern == path:
             return f"= {pattern}"
@@ -90,20 +95,54 @@ class TestTheDocsPage:
             assert _location_of(path) == "/", path
 
 
-class TestTheTransitionalHttpBlock:
-    def test_it_passes_the_same_routes_as_https(self):
-        """The commented ``:80`` block is uncommented by a site whose clients
-        still call ``http://``: a route missing there is a 308 those clients
-        may not follow with their key."""
+def _api_key_paths() -> list[str]:
+    """Every route of the model API and the account endpoints, under each prefix and under none."""
+    from fastapi.routing import iter_route_contexts
+
+    from tests.conftest import _build_test_app
+
+    paths = {context.path for context in iter_route_contexts(_build_test_app().routes) if context.methods}
+    prefixed = {path for path in paths if path.startswith(("/v1/", "/azure/", "/aws/"))}
+    return sorted(re.sub(r"\{[^}]*\}", "x", path) for path in prefixed | set(_unprefixed_api_paths()))
+
+
+class TestPlainHttp:
+    def test_the_model_api_is_served_there_too(self):
+        """A client whose base URL is still ``http://`` is answered, whatever
+        it calls: embeddings and rerank as much as chat."""
+        paths = _api_key_paths()
+        for path in ("/v1/embeddings", "/embeddings", "/v1/rerank", "/rerank", "/v1/score", "/score",
+                     "/v1/tokenize", "/tokenize", "/v1/chat/completions", "/messages", "/azure/v1/responses",
+                     "/aws/v1/messages", "/me"):
+            assert path in paths, path                 # the walk must see them
+        redirected = [path for path in paths if _location_of(path, 80) == "/"]
+        assert redirected == [], "add them to the :80 server's API location"
+
+    def test_it_is_what_https_passes_without_a_login(self):
+        """One list in two places: a route passed on one port and not on the
+        other is a client that works until it changes its base URL."""
+        for path in _api_key_paths():
+            assert _location_of(path, 443) != "/", path
+
+    def test_what_carries_a_sign_in_is_never_answered_in_the_clear(self):
+        """``/auth/api-key`` takes an SSO token and answers an API key; the
+        pages and ``/oauth2/`` carry the login cookie; ``/mcp`` a Keycloak
+        token. On :80 they are redirected, never passed."""
+        for path in ("/", "/dashboard", "/dashboard/v1/me", "/admin", "/admin/users", "/oauth2/callback",
+                     "/oauth2/sign_in", "/auth/api-key", "/mcp", "/docs", "/openapi.json", "/metrics", "/setup",
+                     "/static/css/tailwind.css", "/modelsabc", "/v1", "/v1x/models"):
+            assert _location_of(path, 80) == "/", path
+
+    def test_the_health_checks_answer_on_both(self):
+        for port in (80, 443):
+            assert _location_of("/healthz", port) == _location_of("/readyz", port) != "/"
+
+    def test_it_has_its_own_body_limit(self):
+        """``client_max_body_size`` of the :443 server does not reach this one:
+        without its own line a request with an image is refused at nginx's
+        default of 1m (413)."""
         text = NGINX.read_text(encoding="utf-8")
         http = text[text.index("listen 80"):text.index("listen 443")]
-        [pattern] = re.findall(r"^\s*#\s*location\s+~\s+(\S+)\s*\{", http, re.M)
-        missing = [
-            path for path in _unprefixed_api_paths() + ["/v1/models", "/azure/v1/models", "/aws/v1/models"]
-            if not re.search(pattern, path)
-        ]
-        assert missing == []
-        assert not re.search(pattern, "/admin") and not re.search(pattern, "/metrics")
-        # Its own body limit: the :443 server's does not reach this server (the default is 1m).
-        block = http[http.index(pattern):]
-        assert re.search(r"^\s*#\s*client_max_body_size\s+50m;", block, re.M)
+        active = "\n".join(line for line in http.splitlines() if not line.lstrip().startswith("#"))
+        [https_limit] = re.findall(r"^\s*client_max_body_size\s+(\S+);", text[text.index("listen 443"):], re.M)
+        assert re.findall(r"^\s*client_max_body_size\s+(\S+);", active, re.M) == [https_limit]

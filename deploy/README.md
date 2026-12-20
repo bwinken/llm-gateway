@@ -15,7 +15,8 @@
 ## Architecture
 
 ```
-Browser / API client → Nginx (:80)   → 308 to https:// (method and body kept); /healthz, /readyz optionally served on HTTP
+API client           → Nginx (:80)   → Gateway (the model API as on :443, for a base URL that is still http://; in the clear)
+Browser              → Nginx (:80)   → 308 to https:// (method and body kept); /healthz, /readyz served on HTTP
 Browser / API client → Nginx (:443, TLS)
                ├─ /oauth2/*            → oauth2-proxy (:4180)  ← handles login/logout
                ├─ /v1/*, = /me         → Gateway               ← API key auth (unified dispatch: vLLM / Azure / Bedrock)
@@ -29,7 +30,7 @@ Browser / API client → Nginx (:443, TLS)
                                        → Gateway               ← JWT header auth
 ```
 
-Everything is served over HTTPS. The example nginx config (`deploy/llm-gateway-example.nginx.conf`) puts every location in the `:443` server; the `:80` server only redirects with **308**, which keeps the method and body (a 301 makes many clients turn a POST into a GET). The API locations (`/v1/`, `/azure/`, `/aws/`, `= /me`, and the model API's routes without the `/v1` prefix: `/models`, `/chat/completions`, `/messages`, ...) bypass oauth2-proxy and forward the client's `Authorization: Bearer <api_key>` header as is. `/docs` and its `/openapi.json` bypass it too, so the API reference opens without a sign-in. So does `/auth/`, where a terminal tool posts its AuthCenter access token to get the account's API key (`POST /auth/api-key`); an nginx config from before this location existed needs the `location /auth/` block added from the example, or those requests land on the browser sign-in. The login cookie is `Secure` (`OAUTH2_PROXY_COOKIE_SECURE`, default `true` in `docker-compose.yml`), so it is never sent over plain HTTP. It lasts 168 hours (7 days, oauth2-proxy's own default), after which the browser signs in again; `OAUTH2_COOKIE_EXPIRE` in `deploy/.env` changes that (e.g. `24h`) and must stay longer than `OAUTH2_COOKIE_REFRESH`, or oauth2-proxy does not start. A session the SSO ends sooner still ends then.
+The Web UI is served over HTTPS only; the model API over both. The example nginx config (`deploy/llm-gateway-example.nginx.conf`) puts every location in the `:443` server. The `:80` server passes the model API to the gateway as well (`/v1/`, `/azure/`, `/aws/`, the routes without the `/v1` prefix, `/me`: chat, messages, responses, embeddings, rerank, score, tokenize alike), for the clients whose base URL is still `http://`, and redirects everything else with **308**, which keeps the method and body (a 301 makes many clients turn a POST into a GET). The API is not redirected because some clients drop the `Authorization` header, or do not follow a redirect of a POST. What it costs: over `http://` the API key and the content cross the network in the clear, so those requests have an access log of their own (`/var/log/nginx/llm-gateway-http-api.log`) and the admin's *Clients* tab lists the accounts (`CC002`); when that log stays empty, delete the block and the API is redirected like the rest. What carries a sign-in's token is never on `:80`: the pages, `/oauth2/`, `/auth/`, `/mcp`. The API locations (`/v1/`, `/azure/`, `/aws/`, `= /me`, and the model API's routes without the `/v1` prefix: `/models`, `/chat/completions`, `/messages`, ...) bypass oauth2-proxy and forward the client's `Authorization: Bearer <api_key>` header as is. `/docs` and its `/openapi.json` bypass it too, so the API reference opens without a sign-in. So does `/auth/`, where a terminal tool posts its AuthCenter access token to get the account's API key (`POST /auth/api-key`); an nginx config from before this location existed needs the `location /auth/` block added from the example, or those requests land on the browser sign-in. The login cookie is `Secure` (`OAUTH2_PROXY_COOKIE_SECURE`, default `true` in `docker-compose.yml`), so it is never sent over plain HTTP. It lasts 168 hours (7 days, oauth2-proxy's own default), after which the browser signs in again; `OAUTH2_COOKIE_EXPIRE` in `deploy/.env` changes that (e.g. `24h`) and must stay longer than `OAUTH2_COOKIE_REFRESH`, or oauth2-proxy does not start. A session the SSO ends sooner still ends then.
 
 A frontend of its own for the dashboard (not the page the gateway renders, which needs nothing more) reads the account endpoints (`/v1/me`, `/v1/usage`, ...) from the browser. A browser has the session cookie and no token, so that takes one more location, `location /dashboard/v1/`: it checks the session with oauth2-proxy, puts the access token in `Authorization` and forwards to the gateway's `/v1/` (`/dashboard/v1/me` arrives as `/v1/me`). It is in the example config, commented out; leave `location /v1/` as it is, since that is where API keys come in and their `Authorization` header must arrive untouched.
 
@@ -638,16 +639,17 @@ Earlier versions served the Web UI over HTTP and only the API on `:443`. To swit
 1. **Certificate.** The whole site now needs one the browsers trust: Let's Encrypt, a company CA, or `deploy/gen-selfsigned-cert.sh` (self-signed makes every browser warn; prefer a company CA on an intranet).
 2. **AuthCenter.** Allow `https://<domain>/oauth2/callback` on the OIDC client. Keep the old `http://` callback until the switch is done.
 3. **`deploy/.env`.** Edit `OAUTH2_REDIRECT_URL` to `https://<domain>/oauth2/callback` by hand: `setup.sh` never overwrites an existing `deploy/.env`.
-4. **Nginx.** Merge the new example into your `deploy/llm-gateway.nginx.conf` (all locations under `:443`, `:80` = 308), then run `setup.sh` or `sudo nginx -t && sudo systemctl reload nginx`. If `:443` carries `allow` / `deny` lines, they now gate the Web UI and login too.
+4. **Nginx.** Merge the new example into your `deploy/llm-gateway.nginx.conf` (all locations under `:443`; `:80` keeps the model API and redirects the rest with 308), then run `setup.sh` or `sudo nginx -t && sudo systemctl reload nginx`. If `:443` carries `allow` / `deny` lines, they now gate the Web UI and login too, and they do not reach the `:80` server: repeat them there, or a range refused on `:443` gets in over `http://`.
 5. **oauth2-proxy.** `docker compose -f ~/opt/llm-gateway/deploy/docker-compose.yml up -d` recreates it with the https callback and the `Secure` cookie. Everyone signs in once more: the old cookie was not `Secure`.
-6. **Clients.** Change every base URL to `https://`: Claude Code `ANTHROPIC_BASE_URL`, SDK `base_url`, and `GATEWAY_URL` in `setup/install-claude-code.bat`. The 308 is only a safety net: some clients drop the `Authorization` header or the body when redirected.
-7. **Optional transition.** The example's commented `:80` block keeps the API on HTTP with its own access log for a while, so you can see who still calls `http://` before turning them over to the 308.
+6. **Clients.** Change every base URL to `https://`: Claude Code `ANTHROPIC_BASE_URL`, SDK `base_url`, and `GATEWAY_URL` in `setup/install-claude-code.bat`. Until they have, the `:80` server answers them in the clear (next step).
+7. **The API on HTTP.** The example's `:80` server keeps the model API on HTTP with its own access log, so no client breaks at the switch and you can see who still calls `http://` (the *Clients* tab's `CC002` lists the accounts and can tell them). When the log stays empty, delete that location: the API is then redirected with 308 like everything else.
 8. **HSTS, later.** Once everything works over https, uncomment the `Strict-Transport-Security` line with a short `max-age` and raise it after a while.
 
 Check:
 
 ```bash
 curl -sI http://your-domain.com/dashboard | head -3      # expect 308 and Location: https://...
+curl -s http://your-domain.com/v1/models -H "Authorization: Bearer <key>" | head -c 200   # answered while :80 keeps the API
 curl -s https://your-domain.com/v1/models -H "Authorization: Bearer <key>" | head -c 200
 ```
 
