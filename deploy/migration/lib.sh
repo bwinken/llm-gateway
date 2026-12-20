@@ -88,7 +88,7 @@ kv() { { grep -E "^$2=" "$1" 2>/dev/null || true; } | tail -n1 | cut -d= -f2- | 
 # ── 這台是不是正式主機？演練機器上的步驟一律先問 ──
 guard_not_production() {
     # 單一的 llm-gateway.service（舊）或任何一個 llm-gateway@<port> instance：有一個在跑就是
-    if command -v systemctl >/dev/null && systemctl --user is-active --quiet llm-gateway llm-gateway@8050 llm-gateway@8051 'llm-gateway@*' 2>/dev/null; then
+    if command -v systemctl >/dev/null && systemctl --user is-active --quiet llm-gateway llm-gateway@8050 llm-gateway@8051 llm-gateway@8052 llm-gateway@8053 'llm-gateway@*' 2>/dev/null; then
         die "這台主機有執行中的 llm-gateway systemd 服務：看起來是正式主機，演練請在另一台機器做"
     fi
     local c project

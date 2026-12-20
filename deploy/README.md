@@ -8,7 +8,7 @@
 - [uv](https://docs.astral.sh/uv/) package manager
 - Docker (PostgreSQL + oauth2-proxy)
 - rsync, openssl (checked by `setup.sh`)
-- Nginx (the example's `http2 on;` needs nginx ≥ 1.25.1; on older versions use `listen 443 ssl http2;`)
+- Nginx (the example writes HTTP/2 as `listen 443 ssl http2;`, which every version takes; nginx ≥ 1.25.1 warns that it is deprecated and serves all the same. `http2 on;` is that version's own directive: an older nginx, Ubuntu 24.04's 1.24 for one, fails `nginx -t` on it with `unknown directive "http2"`)
 - sudo, for lingering and the nginx install
 - AuthCenter RS256 public key (`keys/public.pem`)
 
@@ -34,7 +34,7 @@ The Web UI is served over HTTPS only; the model API over both. The example nginx
 
 A frontend of its own for the dashboard (not the page the gateway renders, which needs nothing more) reads the account endpoints (`/v1/me`, `/v1/usage`, ...) from the browser. A browser has the session cookie and no token, so that takes one more location, `location /dashboard/v1/`: it checks the session with oauth2-proxy, puts the access token in `Authorization` and forwards to the gateway's `/v1/` (`/dashboard/v1/me` arrives as `/v1/me`). It is in the example config, commented out; leave `location /v1/` as it is, since that is where API keys come in and their `Authorization` header must arrive untouched.
 
-- **Gateway**: two instances of one user-level systemd unit (Python/FastAPI, `127.0.0.1:8050` and `:8051`, one process each; nginx distributes between them and a deployment restarts one at a time, see *Restarting without an interruption*). Its periodic jobs (usage rollup, anomaly scan, optional usage-log retention) run inside it: no timers
+- **Gateway**: four instances of one user-level systemd unit (Python/FastAPI, `127.0.0.1:8050` to `:8053`, one process each; nginx distributes between them and a deployment restarts one at a time, see *Restarting without an interruption*). Its periodic jobs (usage rollup, anomaly scan, optional usage-log retention) run inside it: no timers
 - **PostgreSQL + oauth2-proxy**: Docker Compose (`deploy/docker-compose.yml`, both bound to `127.0.0.1`)
 - **Nginx**: system service, reverse proxy + auth_request
 
@@ -58,7 +58,7 @@ The script interactively guides you through all setup steps. It starts with **pr
 5. **App config**: copies `config.toml.example` → `config.toml` and `.env.example` → `.env`, filling in `DATABASE_URL` and `AUTH_BASE_URL` from `deploy/.env`
 6. **AuthCenter public key**: paste the PEM now or place it later
 7. **alembic upgrade head**: if the migration fails, the script stops **without** restarting the gateway, so the old version keeps serving (checkpoint)
-8. **systemd**: installs `llm-gateway@.service` and (re)starts its two instances one at a time (`rolling-restart.sh`; a single `llm-gateway.service` of an older install is replaced), disables and removes the scan / cleanup timers an older install left behind (the gateway runs those jobs now), enables lingering (checkpoint)
+8. **systemd**: installs `llm-gateway@.service` and (re)starts its four instances one at a time (`rolling-restart.sh`; a single `llm-gateway.service` of an older install is replaced), disables and removes the scan / cleanup timers an older install left behind (the gateway runs those jobs now), enables lingering (checkpoint)
 9. **Nginx**: renders `deploy/llm-gateway.nginx.conf` into `/etc/nginx/sites-available/llm-gateway`, then `nginx -t` and reload (skipped if nginx is not installed, or if that site copy is missing or empty)
 
 It ends with a **deployment summary**: service status and remaining tasks.
@@ -100,36 +100,38 @@ bash deploy/rolling-restart.sh                          # one instance at a time
 
 ### Restarting without an interruption
 
-The gateway runs as two instances of one unit, `llm-gateway@8050` and `llm-gateway@8051` (`deploy/llm-gateway@.service`; the instance name is the port), and nginx's `upstream llm_gateway` sends requests to both. `deploy/rolling-restart.sh`, which Step 8 of `setup.sh` calls, restarts them one at a time:
+The gateway runs as four instances of one unit, `llm-gateway@8050` to `llm-gateway@8053` (`deploy/llm-gateway@.service`; the instance name is the port), and nginx's `upstream llm_gateway` sends requests to all of them. `deploy/rolling-restart.sh`, which Step 8 of `setup.sh` calls, restarts them one at a time:
 
-1. The instance being restarted stops accepting connections. nginx cannot connect and sends that request to the other instance, which the client does not see. The requests it already holds (streams) run to their end, for at most the unit's `TimeoutStopSec` (300 s); what is still running then is cut.
+1. The instance being restarted stops accepting connections. nginx cannot connect and sends that request to another instance, which the client does not see. The requests it already holds (streams) run to their end, for at most the unit's `TimeoutStopSec` (300 s); what is still running then is cut.
 2. The script waits until the new process answers `/readyz` on its own port, and only then restarts the next one.
 3. A new process that is not ready within `GATEWAY_READY_TIMEOUT` (120 s) is stopped, so nginx sends it nothing, and the script ends with an error (`setup.sh` with it). The instance not yet reached was not touched and keeps serving on the version it had.
 
-Use the script for every restart (a changed `.env`, a `config.toml` edited by hand): `systemctl --user restart 'llm-gateway@*'` restarts both at once, which is an interruption.
+Use the script for every restart (a changed `.env`, a `config.toml` edited by hand): `systemctl --user restart 'llm-gateway@*'` restarts them all at once, which is an interruption.
 
 Measured with two gateways behind nginx (the example's own `upstream` and `/v1/` blocks) under load, restarted by the script: 1905 short requests, all 200, the slowest 0.05 s; 29 streams of 8 s each, all whole; 20 s for both instances. With the second instance unable to come up: the script stopped with an error and all 1509 requests were answered by the other one.
 
 **Moving an existing host to it (once):**
 
 1. In your own `deploy/llm-gateway.nginx.conf`, add the `upstream llm_gateway { ... }` block of the example above the first `server`, and change every `proxy_pass http://127.0.0.1:8050` to `proxy_pass http://llm_gateway` (the ones with a path too: `http://llm_gateway/v1/`).
-2. Make the same change in the installed `/etc/nginx/sites-available/llm-gateway`, then `sudo nginx -t && sudo systemctl reload nginx`. With only the old unit running this already works: a request that tries `:8051` first is refused and passed to `:8050`.
-3. `bash deploy/setup.sh`. Step 8 starts `llm-gateway@8051`, stops and removes the old `llm-gateway.service`, then starts `llm-gateway@8050`; Step 9 installs the nginx file again.
+2. Make the same change in the installed `/etc/nginx/sites-available/llm-gateway`, then `sudo nginx -t && sudo systemctl reload nginx`. With only the old unit running this already works: a request that tries another port first is refused and passed on until it reaches `:8050`.
+3. `bash deploy/setup.sh`. Step 8 starts `llm-gateway@8051`, `@8052` and `@8053`, stops and removes the old `llm-gateway.service`, then starts `llm-gateway@8050`; Step 9 installs the nginx file again.
 
 This one time is not without an interruption: the old unit ran two workers, and while they finish nginx still takes its port for alive (measured: 8 of about 1000 requests answered 502, during the seconds the old workers needed). Do it at a quiet hour. Skipping step 2 works too, with an interruption like every restart until now, and Step 9 installs the nginx file afterwards. `rolling-restart.sh` says so whenever the installed nginx site does not name every instance's port.
 
+**A host already on two instances** (installed when the example had two): add the `:8052` and `:8053` lines to `upstream llm_gateway` in your `deploy/llm-gateway.nginx.conf` and in the installed site, `sudo nginx -t && sudo systemctl reload nginx` (until they run, a request that tries one of them is refused and passed on), then `bash deploy/setup.sh`: Step 8 restarts `@8050` and `@8051` and starts the two new ones. To stay on two instead, give `GATEWAY_PORTS="8050 8051"` on every run and keep the two lines.
+
 **To know:**
 
-- The number of processes is as before (one unit with two workers became two instances of one process each). While one restarts, the other serves everything alone. An instance stays one process: with more workers uvicorn's parent keeps the port open while they finish, and requests sent there fail. For more processes add an instance (`GATEWAY_PORTS="8050 8051 8052"` on every run of the script, and the same ports in nginx's `upstream`).
-- Until the second instance is restarted, the previous version serves on the migrated schema. It already did between the migration and the restart; now it does for as long as the first instance's streams need. A migration has to leave the previous version working: add first, remove one release later.
-- During a restart nginx's error log has a `connect() failed (111: Connection refused) while connecting to upstream` line for every request it passed on. Keep `max_fails=0` on both servers and no `keepalive` in the block: the comment in the example says what each costs.
+- Four processes: four instances of one process each (the single unit before them ran as many workers as its `--workers` said, two as installed). While one restarts, the other three serve. An instance stays one process: with more workers uvicorn's parent keeps the port open while they finish, and requests sent there fail. For more or fewer processes change the instances, in two places that must agree: the `server` lines of nginx's `upstream`, and `GATEWAY_PORTS` on **every** run of `setup.sh` and of the script (`GATEWAY_PORTS="8050 8051"` for two). The script restarts the ports it is given and nothing else: an instance nginx sends to and the script was not told of goes on serving the previous version. Each process has its own database pool (up to 35 connections), so four take up to 140 of the 200 `docker-compose.yml` gives PostgreSQL: raise `max_connections` before going far beyond four.
+- Until the last instance is restarted, the previous version serves on the migrated schema. It already did between the migration and the restart; now it does for as long as the streams of the instances before it need. A migration has to leave the previous version working: add first, remove one release later.
+- During a restart nginx's error log has a `connect() failed (111: Connection refused) while connecting to upstream` line for every request it passed on. Keep `max_fails=0` on every server and no `keepalive` in the block: the comment in the example says what each costs.
 - A setting of this host in the unit (a proxy's `Environment=` lines) goes in a drop-in, `systemctl --user edit llm-gateway@.service`: `setup.sh` overwrites the unit file itself.
-- `/metrics` is each instance's own: Prometheus scrapes both (see *Prometheus Metrics*).
+- `/metrics` is each instance's own: Prometheus scrapes every one of them (see *Prometheus Metrics*).
 
 ## Service Management
 
 ```bash
-# Gateway (systemd): two instances, llm-gateway@8050 and llm-gateway@8051
+# Gateway (systemd): four instances, llm-gateway@8050 to llm-gateway@8053
 systemctl --user status 'llm-gateway@*'     # Check status
 bash deploy/rolling-restart.sh              # Restart, one at a time (no interruption)
 journalctl --user -u 'llm-gateway@*' -f     # View service output (app logs: ~/opt/llm-gateway/logs/)
@@ -196,7 +198,7 @@ Unlike the other migrations this one **rewrites the table** under an exclusive l
 ```bash
 systemctl --user stop 'llm-gateway@*'
 (cd ~/opt/llm-gateway && USAGE_LOGS_REWRITE_OK=1 uv run alembic upgrade head)
-systemctl --user start llm-gateway@8050 llm-gateway@8051
+systemctl --user start llm-gateway@8050 llm-gateway@8051 llm-gateway@8052 llm-gateway@8053
 ```
 
 With the gateway in a container: `bash deploy/migration/compose.sh stop gateway`, then `USAGE_LOGS_REWRITE_OK=1 bash deploy/migration/compose.sh up -d` (the `migrate` service takes the confirmation from the shell and runs before the gateway starts). `load-backup.sh` gives the confirmation itself: when it migrates, the gateway is stopped and the data has just been restored, so a move to a new server widens the id on the way, taking that much longer.
@@ -222,7 +224,7 @@ curl -s localhost:8050/readyz
 
 `/readyz` deliberately does **not** fail when downstream vLLM servers are down. The health cache is per-worker and empty for the first ~30 s after boot (a fresh worker would report itself unready), and a fleet-wide downstream outage would otherwise pull every Gateway instance out of the load balancer at once — turning a degraded service (Azure/Bedrock still route, clients still get a real error) into a total outage.
 
-The example nginx config exposes both paths without `auth_request`, so an external monitor can poll them; probes local to the host should hit an instance directly (`127.0.0.1:8050`, `127.0.0.1:8051`) and skip nginx entirely. Through nginx the answer is whichever instance took the request, so it says the gateway answers, not that both instances do.
+The example nginx config exposes both paths without `auth_request`, so an external monitor can poll them; probes local to the host should hit an instance directly (`127.0.0.1:8050` to `127.0.0.1:8053`) and skip nginx entirely. Through nginx the answer is whichever instance took the request, so it says the gateway answers, not that every instance does.
 
 ## Prometheus Metrics (optional)
 
@@ -234,7 +236,7 @@ Scrape every instance on the host, not through nginx (the example config returns
 scrape_configs:
   - job_name: llm-gateway
     static_configs:
-      - targets: ["127.0.0.1:8050", "127.0.0.1:8051"]   # a container host has :8050 only
+      - targets: ["127.0.0.1:8050", "127.0.0.1:8051", "127.0.0.1:8052", "127.0.0.1:8053"]   # a container host has :8050 only
 ```
 
 ## Log Privacy
@@ -581,7 +583,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── restore-drill.sh      # Restore a backup into a throwaway container, log the result
     ├── migration/            # Gateway container, move to a new server, and its drill (own README)
     ├── gen-selfsigned-cert.sh               # Self-signed TLS cert for :443
-    ├── llm-gateway@.service                 # Gateway systemd unit, one instance per port (@8050, @8051)
+    ├── llm-gateway@.service                 # Gateway systemd unit, one instance per port (@8050 to @8053)
     ├── rolling-restart.sh                   # Restart the instances one at a time (setup.sh Step 8 calls it)
     ├── llm-gateway-example.nginx.conf       # Nginx template
     └── llm-gateway.nginx.conf               # Your site copy (gitignored)

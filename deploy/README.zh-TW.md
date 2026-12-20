@@ -8,7 +8,7 @@
 - [uv](https://docs.astral.sh/uv/) 套件管理工具
 - Docker（PostgreSQL + oauth2-proxy）
 - rsync、openssl（`setup.sh` 會檢查）
-- Nginx（範例中的 `http2 on;` 需要 nginx ≥ 1.25.1；較舊版本請改用 `listen 443 ssl http2;`）
+- Nginx（範例的 HTTP/2 寫成 `listen 443 ssl http2;`，每個版本都認得；nginx ≥ 1.25.1 會警告這個寫法已 deprecated，照常服務。`http2 on;` 是那個版本才有的指令：較舊的 nginx（例如 Ubuntu 24.04 內建的 1.24）遇到它，`nginx -t` 會以 `unknown directive "http2"` 失敗）
 - sudo 權限，用於啟用 lingering 與安裝 nginx 設定
 - AuthCenter RS256 public key（`keys/public.pem`）
 
@@ -33,7 +33,7 @@ Web UI 只走 HTTPS；模型 API 兩種都收。範例 nginx 設定（`deploy/ll
 
 Dashboard 的獨立前端（不是 gateway 自己繪製的頁面，那個頁面不需要多做任何事）會從瀏覽器讀帳號端點（`/v1/me`、`/v1/usage` ...）。瀏覽器只有登入 cookie、沒有 token，所以要多一段 `location /dashboard/v1/`：先向 oauth2-proxy 確認登入，把 access token 放進 `Authorization`，再轉給 gateway 的 `/v1/`（`/dashboard/v1/me` 到 gateway 時是 `/v1/me`）。範例設定裡已經有這一段，預設是註解掉的；`location /v1/` 不要動，那是 API key 的入口，client 自己帶的 `Authorization` 必須原樣送到 gateway。
 
-- **Gateway**：同一份 user-level systemd unit 的兩個 instance（Python/FastAPI，`127.0.0.1:8050` 與 `:8051`，各一個行程；nginx 分流，部署時一次重啟一個，見 *重啟不中斷*）。週期性工作（用量彙總、異常掃描、選用的 usage log 保留期清理）在 gateway 內執行，不需要 timer
+- **Gateway**：同一份 user-level systemd unit 的四個 instance（Python/FastAPI，`127.0.0.1:8050` ～ `:8053`，各一個行程；nginx 分流，部署時一次重啟一個，見 *重啟不中斷*）。週期性工作（用量彙總、異常掃描、選用的 usage log 保留期清理）在 gateway 內執行，不需要 timer
 - **PostgreSQL + oauth2-proxy**：Docker Compose（`deploy/docker-compose.yml`，兩者都只綁 `127.0.0.1`）
 - **Nginx**：system service，反向代理 + auth_request
 
@@ -57,7 +57,7 @@ bash deploy/setup.sh
 5. **應用程式設定檔**：複製 `config.toml.example` → `config.toml`、`.env.example` → `.env`，並從 `deploy/.env` 自動填入 `DATABASE_URL` 與 `AUTH_BASE_URL`
 6. **AuthCenter 公鑰**：現在貼上 PEM 內容，或稍後手動放置
 7. **alembic upgrade head**：遷移失敗時腳本會停止且**不會**重啟 gateway，線上維持舊版運行（檢查點）
-8. **systemd**：安裝 `llm-gateway@.service` 並一次一個（重新）啟動它的兩個 instance（`rolling-restart.sh`；舊版安裝的單一 `llm-gateway.service` 會被換掉）、停用並移除舊版留下的 scan / cleanup timer（這些工作改由 gateway 執行）、啟用 lingering（檢查點）
+8. **systemd**：安裝 `llm-gateway@.service` 並一次一個（重新）啟動它的四個 instance（`rolling-restart.sh`；舊版安裝的單一 `llm-gateway.service` 會被換掉）、停用並移除舊版留下的 scan / cleanup timer（這些工作改由 gateway 執行）、啟用 lingering（檢查點）
 9. **Nginx**：把 `deploy/llm-gateway.nginx.conf` 套用到 `/etc/nginx/sites-available/llm-gateway`，再 `nginx -t` 並 reload（未安裝 nginx，或該檔不存在、內容為空時略過）
 
 最後顯示**部署狀態摘要**：各服務狀態與待辦事項。
@@ -99,36 +99,38 @@ bash deploy/rolling-restart.sh                          # 一次重啟一個 ins
 
 ### 重啟不中斷
 
-Gateway 跑成同一份 unit 的兩個 instance：`llm-gateway@8050` 與 `llm-gateway@8051`（`deploy/llm-gateway@.service`，instance 名稱就是 port），nginx 的 `upstream llm_gateway` 把請求分給兩邊。`setup.sh` 的 Step 8 呼叫 `deploy/rolling-restart.sh`，一次重啟一個：
+Gateway 跑成同一份 unit 的四個 instance：`llm-gateway@8050` ～ `llm-gateway@8053`（`deploy/llm-gateway@.service`，instance 名稱就是 port），nginx 的 `upstream llm_gateway` 把請求分給它們。`setup.sh` 的 Step 8 呼叫 `deploy/rolling-restart.sh`，一次重啟一個：
 
-1. 重啟中的 instance 不再接新連線。nginx 連不上，就把那個請求改送另一個 instance，client 看不到。它手上的請求（串流）會跑完，最多等 unit 的 `TimeoutStopSec`（300 秒），到時還沒結束的會被切斷。
+1. 重啟中的 instance 不再接新連線。nginx 連不上，就把那個請求改送別的 instance，client 看不到。它手上的請求（串流）會跑完，最多等 unit 的 `TimeoutStopSec`（300 秒），到時還沒結束的會被切斷。
 2. 腳本等新的行程在自己的 port 回答 `/readyz`，才重啟下一個。
 3. 新的行程在 `GATEWAY_READY_TIMEOUT`（120 秒）內沒有就緒：腳本把它停掉（nginx 就不會再送請求給它），以錯誤結束（`setup.sh` 也跟著停）。還沒輪到的 instance 沒有被動過，繼續用原來的版本服務。
 
-之後每次重啟都用這支腳本（改了 `.env`、手動改了 `config.toml`）：`systemctl --user restart 'llm-gateway@*'` 是兩個一起重啟，會中斷。
+之後每次重啟都用這支腳本（改了 `.env`、手動改了 `config.toml`）：`systemctl --user restart 'llm-gateway@*'` 是全部一起重啟，會中斷。
 
 實測（兩個 gateway 接 nginx，用範例裡的 `upstream` 與 `/v1/` 區塊，流量中由腳本重啟）：1905 個短請求全部 200，最慢 0.05 秒；29 條各 8 秒的串流全部完整；兩個 instance 共 20 秒。第二個 instance 起不來時：腳本以錯誤結束，1509 個請求全部由另一個回答。
 
 **既有的主機換過來（只做一次）：**
 
 1. 在你自己的 `deploy/llm-gateway.nginx.conf`，把範例裡的 `upstream llm_gateway { ... }` 區塊加在第一個 `server` 之前，並把每一個 `proxy_pass http://127.0.0.1:8050` 改成 `proxy_pass http://llm_gateway`（帶路徑的也一樣：`http://llm_gateway/v1/`）。
-2. 對已安裝的 `/etc/nginx/sites-available/llm-gateway` 做同樣的修改，然後 `sudo nginx -t && sudo systemctl reload nginx`。這時只有舊的 unit 在跑也沒問題：先連 `:8051` 的請求被拒，nginx 會改送 `:8050`。
-3. `bash deploy/setup.sh`。Step 8 先啟動 `llm-gateway@8051`，停掉並移除舊的 `llm-gateway.service`，再啟動 `llm-gateway@8050`；Step 9 會再安裝一次 nginx 設定。
+2. 對已安裝的 `/etc/nginx/sites-available/llm-gateway` 做同樣的修改，然後 `sudo nginx -t && sudo systemctl reload nginx`。這時只有舊的 unit 在跑也沒問題：先連到其他 port 的請求被拒，nginx 會一路改送到 `:8050`。
+3. `bash deploy/setup.sh`。Step 8 先啟動 `llm-gateway@8051`、`@8052`、`@8053`，停掉並移除舊的 `llm-gateway.service`，再啟動 `llm-gateway@8050`；Step 9 會再安裝一次 nginx 設定。
 
 這一次不是完全不中斷：舊的 unit 是兩個 worker，它們收尾期間 nginx 仍以為那個 port 活著（實測：約 1000 個請求中 8 個收到 502，發生在舊 worker 收尾的那幾秒）。請挑離峰時間做。跳過第 2 步也可以，那次會像以前每次重啟一樣中斷幾秒，Step 9 之後才把 nginx 設定裝上。只要已安裝的 nginx 設定沒有列出每個 instance 的 port，`rolling-restart.sh` 就會先提醒。
 
+**已經是兩個 instance 的主機**（在範例還是兩個的時候安裝的）：在你的 `deploy/llm-gateway.nginx.conf` 和已安裝的站台設定裡，替 `upstream llm_gateway` 加上 `:8052` 與 `:8053` 兩行，`sudo nginx -t && sudo systemctl reload nginx`（它們啟動之前，先連到它們的請求會被拒、再改送），然後 `bash deploy/setup.sh`：Step 8 會重啟 `@8050`、`@8051`，並啟動新的兩個。想維持兩個，就每次執行都帶 `GATEWAY_PORTS="8050 8051"`，並保留原本的兩行。
+
 **需要知道的事：**
 
-- 行程數和以前一樣（一個 unit 兩個 worker，變成兩個 instance 各一個行程）。其中一個重啟時，另一個獨自服務全部流量。一個 instance 只能是一個行程：多個 worker 時 uvicorn 的父行程在 worker 收尾期間仍開著 port，送進去的請求會失敗。要更多行程就加 instance（每次執行腳本都帶 `GATEWAY_PORTS="8050 8051 8052"`，nginx 的 `upstream` 列同樣的 port）。
-- 第二個 instance 重啟之前，舊版的程式跑在已經遷移過的 schema 上。以前從遷移到重啟之間也是這樣，現在會多出第一個 instance 的串流跑完所需的時間。所以 migration 必須讓上一版還能運作：先加，移除留到下一個版本。
-- 重啟期間 nginx 的 error log 會有 `connect() failed (111: Connection refused) while connecting to upstream`，每個被改送的請求一行。兩個 server 的 `max_fails=0` 要留著，區塊裡不要加 `keepalive`：範例的註解寫了各自的代價。
+- 四個行程：四個 instance 各一個行程（之前的單一 unit 是 `--workers` 寫幾個就幾個 worker，安裝時是兩個）。其中一個重啟時，其餘三個繼續服務。一個 instance 只能是一個行程：多個 worker 時 uvicorn 的父行程在 worker 收尾期間仍開著 port，送進去的請求會失敗。要更多或更少行程就改 instance 的數量，兩個地方要一致：nginx `upstream` 的 `server` 行，以及**每一次**執行 `setup.sh` 和這支腳本時的 `GATEWAY_PORTS`（兩個就是 `GATEWAY_PORTS="8050 8051"`）。腳本只重啟它被告知的 port：nginx 會送、腳本卻不知道的 instance，會留在舊版繼續服務。每個行程有自己的資料庫連線池（最多 35 條），四個最多用到 140 條，`docker-compose.yml` 給 PostgreSQL 的上限是 200：要比四個多很多之前，先調高 `max_connections`。
+- 最後一個 instance 重啟之前，舊版的程式跑在已經遷移過的 schema 上。以前從遷移到重啟之間也是這樣，現在會多出前面幾個 instance 的串流跑完所需的時間。所以 migration 必須讓上一版還能運作：先加，移除留到下一個版本。
+- 重啟期間 nginx 的 error log 會有 `connect() failed (111: Connection refused) while connecting to upstream`，每個被改送的請求一行。每個 server 的 `max_fails=0` 要留著，區塊裡不要加 `keepalive`：範例的註解寫了各自的代價。
 - 這台主機自己對 unit 的設定（Proxy 的 `Environment=`）放在 drop-in：`systemctl --user edit llm-gateway@.service`。unit 檔本身每次 `setup.sh` 都會覆蓋。
-- `/metrics` 是每個 instance 自己的數字：Prometheus 兩個都要抓（見 *Prometheus 指標*）。
+- `/metrics` 是每個 instance 自己的數字：Prometheus 每一個都要抓（見 *Prometheus 指標*）。
 
 ## 服務管理
 
 ```bash
-# Gateway（systemd）：兩個 instance，llm-gateway@8050 與 llm-gateway@8051
+# Gateway（systemd）：四個 instance，llm-gateway@8050 ～ llm-gateway@8053
 systemctl --user status 'llm-gateway@*'     # 查看狀態
 bash deploy/rolling-restart.sh              # 重啟，一次一個（不中斷）
 journalctl --user -u 'llm-gateway@*' -f     # 查看服務輸出（應用程式日誌：~/opt/llm-gateway/logs/）
@@ -196,7 +198,7 @@ curl -s localhost:8050/readyz
 
 `/readyz` 刻意**不會**因為下游 vLLM 全掛而失敗。健康快取是每個 worker 各自持有、開機後約 30 秒內還是空的（剛啟動的 worker 會把自己判成 not ready）；而且下游全域故障時，這樣會一次把所有 Gateway 實例踢出負載平衡 —— 把「降級」（Azure/Bedrock 仍可路由、client 至少拿得到真正的錯誤訊息）變成「全斷」。
 
-範例 nginx 設定已讓這兩個路徑不經 `auth_request`，外部監控可以直接輪詢；本機的探針則建議直接打 instance（`127.0.0.1:8050`、`127.0.0.1:8051`），不必繞 nginx。經過 nginx 時回答的是接到請求的那一個 instance，所以它說明的是 gateway 有回應，不是兩個 instance 都正常。
+範例 nginx 設定已讓這兩個路徑不經 `auth_request`，外部監控可以直接輪詢；本機的探針則建議直接打 instance（`127.0.0.1:8050` ～ `127.0.0.1:8053`），不必繞 nginx。經過 nginx 時回答的是接到請求的那一個 instance，所以它說明的是 gateway 有回應，不是每個 instance 都正常。
 
 ## Prometheus 指標（選用）
 
@@ -208,7 +210,7 @@ curl -s localhost:8050/readyz
 scrape_configs:
   - job_name: llm-gateway
     static_configs:
-      - targets: ["127.0.0.1:8050", "127.0.0.1:8051"]   # 容器部署的主機只有 :8050
+      - targets: ["127.0.0.1:8050", "127.0.0.1:8051", "127.0.0.1:8052", "127.0.0.1:8053"]   # 容器部署的主機只有 :8050
 ```
 
 ## 日誌隱私
@@ -536,7 +538,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── restore-drill.sh      # 把備份還原到一次性容器演練，留下紀錄
     ├── migration/            # gateway 容器、搬到新主機與演練（有自己的 README）
     ├── gen-selfsigned-cert.sh               # 產生 :443 用的自簽 TLS 憑證
-    ├── llm-gateway@.service                 # Gateway systemd unit，每個 port 一個 instance（@8050、@8051）
+    ├── llm-gateway@.service                 # Gateway systemd unit，每個 port 一個 instance（@8050 ～ @8053）
     ├── rolling-restart.sh                   # 一次重啟一個 instance（setup.sh 的 Step 8 呼叫它）
     ├── llm-gateway-example.nginx.conf       # Nginx 範本
     └── llm-gateway.nginx.conf               # 你的站台副本（gitignored）

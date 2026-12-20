@@ -379,15 +379,15 @@ fi
 # ╚══════════════════════════════════════════════════════════╝
 header "Step 8/9  安裝 systemd 服務"
 
-# Gateway 跑成兩個 instance（llm-gateway@8050、llm-gateway@8051，同一份 unit 範本），
+# Gateway 跑成四個 instance（llm-gateway@8050 ～ llm-gateway@8053，同一份 unit 範本），
 # nginx 的 upstream 分流。rolling-restart.sh 一次重啟一個並等它就緒才換下一個，
-# 另一個繼續服務；沒有就緒就停在那裡（set -e 讓 setup.sh 也停），還沒輪到的不會被動到。
+# 其餘的繼續服務；沒有就緒就停在那裡（set -e 讓 setup.sh 也停），還沒輪到的不會被動到。
 # 舊版安裝的單一 llm-gateway.service 也由它換掉。
 mkdir -p "$HOME/.config/systemd/user"
 cp "$DEPLOY_DIR/llm-gateway@.service" "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 bash "$DEPLOY_DIR/rolling-restart.sh"
-ok "Gateway 已啟動（llm-gateway@8050、llm-gateway@8051；改 port 用 GATEWAY_PORTS）"
+ok "Gateway 已啟動（llm-gateway@8050 ～ llm-gateway@8053；要別的 port 或數量用 GATEWAY_PORTS）"
 
 # 排程任務已改由 gateway 自己執行（每日用量彙總、每小時異常掃描、
 # usage_logs 保留期清理；清理預設關閉，設定 USAGE_LOG_RETENTION_DAYS 才會刪），
@@ -416,10 +416,10 @@ echo ""
 info "Gateway 服務已啟動，可以先測試："
 info "  systemctl --user status 'llm-gateway@*'"
 info "  curl http://127.0.0.1:8050/v1/models"
-info "  curl http://127.0.0.1:8051/v1/models"
+info "  curl http://127.0.0.1:8051/v1/models      # 8052、8053 也一樣"
 echo ""
 if ! confirm "繼續設定 Nginx 反向代理？"; then
-    ok "已停在 Step 8（systemd 服務）。Gateway 已在 127.0.0.1:8050 與 :8051 運行。"
+    ok "已停在 Step 8（systemd 服務）。Gateway 已在 127.0.0.1:8050 ～ :8053 運行。"
     exit 0
 fi
 
@@ -526,7 +526,7 @@ fi
 
 echo ""
 echo -e "${BOLD}常用指令：${NC}"
-echo "  systemctl --user status 'llm-gateway@*'      # Gateway 狀態（兩個 instance）"
+echo "  systemctl --user status 'llm-gateway@*'      # Gateway 狀態（每個 instance）"
 echo "  bash deploy/rolling-restart.sh               # Gateway 重啟（一次一個，不中斷）"
 echo "  journalctl --user -u 'llm-gateway@*' -f      # Gateway 日誌"
 echo "  docker compose -f $DEPLOY_DIR/docker-compose.yml logs -f  # 基礎服務日誌"

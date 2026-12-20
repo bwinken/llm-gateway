@@ -47,7 +47,7 @@ On a host that runs the gateway container, stop using commands that name only th
 
 **Host networking.** The gateway container uses `network_mode: host`, so it sees the same network the systemd service did:
 
-- nginx keeps proxying to `127.0.0.1:8050`. The container is one gateway on one port: in a copy of the current nginx example, delete the `:8051` line of `upstream llm_gateway` (left in it still serves, with a refused connect and an error-log line for every other request);
+- nginx keeps proxying to `127.0.0.1:8050`. The container is one gateway on one port: in a copy of the current nginx example, delete the `:8051` to `:8053` lines of `upstream llm_gateway` (left in it still serves, with a refused connect and an error-log line for most requests);
 - the `.env` `DATABASE_URL` (`localhost:5432`) and proxy settings keep working;
 - requests arrive from `127.0.0.1`, the one address uvicorn trusts for `X-Forwarded-For`. On a bridge network every request would appear to come from Docker's gateway address, which breaks the IP allowlist, the failed-auth lockout (one bad client locks out everyone), the audit log's client column and the `CC002` plain-http check.
 

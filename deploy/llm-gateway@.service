@@ -1,9 +1,9 @@
-# Gateway 的一個 instance：%i 是它聽的 port（llm-gateway@8050、llm-gateway@8051）。
-# 兩個 instance 由 nginx 的 upstream 分流，deploy/rolling-restart.sh 一次重啟一個，
-# 另一個繼續服務，所以部署不中斷（docs/architecture.md「Restarting without an interruption」）。
+# Gateway 的一個 instance：%i 是它聽的 port（llm-gateway@8050 ～ llm-gateway@8053）。
+# 四個 instance 由 nginx 的 upstream 分流，deploy/rolling-restart.sh 一次重啟一個，
+# 其餘的繼續服務，所以部署不中斷（docs/architecture.md「Restarting without an interruption」）。
 #
 # 這台主機自己的設定（例如下面的 Proxy）放 drop-in，不要改這個檔，setup.sh 每次都會覆蓋它：
-#   systemctl --user edit llm-gateway@.service     # 兩個 instance 都套用
+#   systemctl --user edit llm-gateway@.service     # 每個 instance 都套用
 [Unit]
 Description=LLM Gateway FastAPI Application (port %i)
 After=network.target

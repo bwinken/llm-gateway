@@ -99,7 +99,7 @@ table_exists() { [ "$(psql_db "SELECT to_regclass('public.$1') IS NOT NULL")" = 
 docker inspect -f '{{.State.Running}}' "$PG_CONTAINER" 2>/dev/null | grep -q true \
     || die "PostgreSQL 容器 $PG_CONTAINER 沒有在執行：先把這台主機的容器開好（bash deploy/migration/compose.sh up -d）"
 # 單一的 llm-gateway.service（舊）或任何一個 llm-gateway@<port> instance：有一個在跑就拒絕
-if command -v systemctl >/dev/null && systemctl --user is-active --quiet llm-gateway llm-gateway@8050 llm-gateway@8051 'llm-gateway@*' 2>/dev/null; then
+if command -v systemctl >/dev/null && systemctl --user is-active --quiet llm-gateway llm-gateway@8050 llm-gateway@8051 llm-gateway@8052 llm-gateway@8053 'llm-gateway@*' 2>/dev/null; then
     die "這台主機有執行中的 llm-gateway systemd 服務。這支腳本會取代資料庫，只用在以容器執行 gateway 的主機；確定要做請先停掉它"
 fi
 image="$(compose config --images 2>/dev/null | grep -v -e postgres -e oauth2 | head -n1 || true)"

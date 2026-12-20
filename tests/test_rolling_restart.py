@@ -1,5 +1,5 @@
-"""Restarting without an interruption: two instances of the gateway behind
-nginx's ``upstream``, restarted one after the other.
+"""Restarting without an interruption: the instances of the gateway behind
+nginx's ``upstream`` (four by default), restarted one after the other.
 
 ``deploy/rolling-restart.sh`` is run for real, with a stand-in ``systemctl``
 and ``curl`` that record what was asked of them; the unit template, the nginx
@@ -77,12 +77,17 @@ class _Host:
         if active:
             self.runs("llm-gateway.service")
 
-    def run(self, **env: str) -> subprocess.CompletedProcess:
+    def run(self, **env: str | None) -> subprocess.CompletedProcess:
+        """Two instances unless the test says otherwise: what is pinned below
+        is the order between one instance and the next, which two show.
+        ``GATEWAY_PORTS=None`` leaves the variable out, for the script's own
+        default."""
+        given = {**os.environ, "HOME": str(self.tmp / "home"), "NGINX_SITE": str(self.site),
+                 "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                 "GATEWAY_READY_TIMEOUT": "0", "GATEWAY_PORTS": "8050 8051", **env}
         return subprocess.run(
             ["bash", str(SCRIPT)], capture_output=True, text=True, timeout=60, cwd=self.tmp,
-            env={**os.environ, "HOME": str(self.tmp / "home"), "NGINX_SITE": str(self.site),
-                 "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                 "GATEWAY_READY_TIMEOUT": "0", **env},
+            env={name: value for name, value in given.items() if value is not None},
         )
 
     @property
@@ -110,6 +115,27 @@ class TestOneAtATime:
             "restart llm-gateway@8050.service", "ready? 8050",
             "restart llm-gateway@8051.service", "ready? 8051",
         ]
+
+    def test_without_the_variable_it_is_the_four_of_the_nginx_example(self, tmp_path):
+        """The default is what a host runs when nobody says otherwise: a
+        script that restarted fewer than nginx sends to would leave the rest
+        serving the previous version, and say the deployment was done."""
+        host = _Host(tmp_path)
+        result = host.run(GATEWAY_PORTS=None)
+        assert result.returncode == 0, result.stderr
+        assert host.changes() == [
+            step for port in (8050, 8051, 8052, 8053)
+            for step in (f"restart llm-gateway@{port}.service", f"ready? {port}")
+        ]
+
+    def test_coming_from_the_single_unit_the_other_three_are_up_first(self, tmp_path):
+        host = _Host(tmp_path)
+        host.legacy(active=True)
+        result = host.run(GATEWAY_PORTS=None)
+        assert result.returncode == 0, result.stderr
+        changes = host.changes()
+        assert changes.index("disable llm-gateway.service") == 6           # after 8051, 8052 and 8053 answered
+        assert changes[-2:] == ["restart llm-gateway@8050.service", "ready? 8050"]
 
     def test_each_instance_is_enabled_so_it_starts_at_boot(self, tmp_path):
         host = _Host(tmp_path)
@@ -293,12 +319,13 @@ def _upstream() -> str:
 
 
 class TestTheNginxExample:
-    def test_both_instances_and_neither_is_ever_marked_down(self):
-        """The default (``max_fails=1 fail_timeout=10s``) marks both down
-        during a rolling restart and nginx answers 502 itself (measured: 69
-        of 1124)."""
+    def test_every_instance_and_none_is_ever_marked_down(self):
+        """The default (``max_fails=1 fail_timeout=10s``) marks an instance
+        down for ten seconds after one refused connection, so a rolling restart
+        leaves nginx with none it takes for alive and it answers 502 itself
+        (measured with two: 69 of 1124)."""
         servers = re.findall(r"^\s*server\s+(\S+)\s*(.*?);", _upstream(), re.M)
-        assert [address for address, _ in servers] == ["127.0.0.1:8050", "127.0.0.1:8051"]
+        assert [address for address, _ in servers] == [f"127.0.0.1:{port}" for port in (8050, 8051, 8052, 8053)]
         assert all(options.split() == ["max_fails=0"] for _, options in servers)
 
     def test_no_kept_connections_to_an_instance(self):
@@ -313,6 +340,15 @@ class TestTheNginxExample:
         gateway = [target for target in targets if "4180" not in target]      # 4180 is oauth2-proxy
         assert len(gateway) >= 10
         assert all(target.startswith("http://llm_gateway") for target in gateway), gateway
+
+    def test_http2_is_written_the_way_every_nginx_takes(self):
+        """``http2 on;`` is nginx 1.25.1's: an older one (Ubuntu 24.04 has
+        1.24) answers `unknown directive "http2"` and the site is not
+        installed. ``listen ... http2`` is taken by both."""
+        text = NGINX.read_text(encoding="utf-8")
+        active = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        assert not re.search(r"^\s*http2\s", active, re.M)
+        assert re.findall(r"^\s*listen\s+(.*);", active[active.index("listen 443"):], re.M) == ["443 ssl http2", "[::]:443 ssl http2"]
 
     def test_a_post_is_never_sent_twice(self):
         """``non_idempotent`` would let nginx repeat a request an instance
@@ -333,5 +369,6 @@ class TestWhatElseKnowsTheUnitByName:
         they must go on refusing now that it is ``llm-gateway@<port>``."""
         for path in (DEPLOY / "migration" / "lib.sh", DEPLOY / "migration" / "load-backup.sh"):
             line = next(line for line in path.read_text(encoding="utf-8").splitlines() if "is-active" in line)
-            for unit in ("llm-gateway ", "llm-gateway@8050", "llm-gateway@8051", "'llm-gateway@*'"):
+            for unit in ("llm-gateway ", "llm-gateway@8050", "llm-gateway@8051", "llm-gateway@8052", "llm-gateway@8053",
+                         "'llm-gateway@*'"):
                 assert unit in line, (path.name, unit)

@@ -47,7 +47,7 @@ bash deploy/migration/compose.sh logs -f gateway
 
 **主機網路（host networking）。** gateway 容器使用 `network_mode: host`，看到的網路和 systemd 服務完全一樣：
 
-- nginx 照舊連 `127.0.0.1:8050`。容器是一個 port 上的一個 gateway：若是從目前的 nginx 範例複製，把 `upstream llm_gateway` 裡 `:8051` 那一行刪掉（留著也能服務，但每隔一個請求就先被拒一次，error log 多一行）；
+- nginx 照舊連 `127.0.0.1:8050`。容器是一個 port 上的一個 gateway：若是從目前的 nginx 範例複製，把 `upstream llm_gateway` 裡 `:8051` ～ `:8053` 三行刪掉（留著也能服務，但大部分請求會先被拒才改送，每次 error log 多一行）；
 - `.env` 的 `DATABASE_URL`（`localhost:5432`）和 proxy 設定不用改；
 - 請求的來源是 `127.0.0.1`，也就是 uvicorn 唯一信任 `X-Forwarded-For` 的位址。若改用 bridge 網路，所有請求都會看起來來自 Docker 的閘道位址，IP allowlist、登入失敗鎖定（一個壞 client 會鎖住所有人）、audit log 的 client 欄位和 `CC002` 明文 http 檢查都會出錯。
 
