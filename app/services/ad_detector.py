@@ -68,9 +68,10 @@ import os
 import ssl
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, NamedTuple
+from typing import Any, Iterator, NamedTuple
 
 import httpx
 import sqlalchemy as sa
@@ -912,7 +913,8 @@ def left(session: Session) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# The detector's API (the role check's job, the scripts, and the admin's resync button: nothing else asks it)
+# The detector's API (the role check's job, the scripts, the admin's resync
+# button and the on-behalf lookup of one person: nothing else asks it)
 # ---------------------------------------------------------------------------
 
 def missing_for_api(s: dict[str, Any] | None = None) -> list[str]:
@@ -927,16 +929,18 @@ def missing_for_api(s: dict[str, Any] | None = None) -> list[str]:
     return [name for key, name in names.items() if not s[key]]
 
 
-def api_sign_in(s: dict[str, Any] | None = None) -> str:
+def api_sign_in(s: dict[str, Any] | None = None, *, http: httpx.Client | None = None) -> str:
     """An access token of the module's own Keycloak client
     (``AD_DETECTOR_KEYCLOAK_*``, client credentials), which is who the
     detector's API knows the gateway as. Blocking. Raises ``DirectoryError``;
     a refusal is its status, never Keycloak's answer (the body of a failed
-    token request may echo the client's credentials back)."""
+    token request may echo the client's credentials back). ``http`` is a
+    caller's own client (the on-behalf lookup's, with its short timeout),
+    left open."""
     s = s or settings()
     try:
-        with _api_http(s) as http:
-            resp = http.post(
+        with _client(s, http) as client:
+            resp = client.post(
                 f"{s['keycloak_url']}/protocol/openid-connect/token",
                 data={"grant_type": "client_credentials", "client_id": s["client_id"], "client_secret": s["client_secret"]},
             )
@@ -963,15 +967,30 @@ def _api_http(s: dict[str, Any]) -> httpx.Client:
     return httpx.Client(timeout=_TIMEOUT_S, verify=api_verify(s))
 
 
-def api_call(method: str, path: str, token: str, s: dict[str, Any] | None = None, **params: Any) -> tuple[int, Any]:
+@contextmanager
+def _client(s: dict[str, Any], http: httpx.Client | None) -> Iterator[httpx.Client]:
+    """The caller's own client, left open for its next call, or one of the
+    module's for this call alone."""
+    if http is not None:
+        yield http
+        return
+    with _api_http(s) as own:
+        yield own
+
+
+def api_call(
+    method: str, path: str, token: str, s: dict[str, Any] | None = None, *,
+    http: httpx.Client | None = None, **params: Any,
+) -> tuple[int, Any]:
     """One call to the detector's API: ``(status, JSON or None)``. Blocking.
     Raises ``DirectoryError`` when it was not reached; a refusal is a status
-    for the caller to read, and its body is never passed on."""
+    for the caller to read, and its body is never passed on. ``http`` is a
+    caller's own client, left open."""
     s = s or settings()
     try:
-        with _api_http(s) as http:
-            resp = http.request(method, f"{s['api_url']}/{path.lstrip('/')}", params=params or None,
-                                headers={"Authorization": f"Bearer {token}"})
+        with _client(s, http) as client:
+            resp = client.request(method, f"{s['api_url']}/{path.lstrip('/')}", params=params or None,
+                                  headers={"Authorization": f"Bearer {token}"})
     except httpx.HTTPError as exc:
         # httpx timeouts stringify to nothing: the type is the message.
         raise DirectoryError(f"the detector's API was not reached: {type(exc).__name__}") from exc
@@ -980,6 +999,24 @@ def api_call(method: str, path: str, token: str, s: dict[str, Any] | None = None
     except ValueError:
         body = None
     return resp.status_code, body
+
+
+# The keys a page of the API's answer may hold its list under.
+_LIST_KEYS = ("users", "items", "data", "results")
+
+
+def people_of(body: Any) -> list | None:
+    """The list of people in one page of the API's answer, or None when
+    there is none to be found."""
+    if isinstance(body, list):
+        return body
+    if not isinstance(body, dict):
+        return None
+    for key in _LIST_KEYS:
+        if isinstance(body.get(key), list):
+            return body[key]
+    lists = [value for value in body.values() if isinstance(value, list)]
+    return lists[0] if len(lists) == 1 else None
 
 
 def missing_for_resync(s: dict[str, Any] | None = None) -> list[str]:

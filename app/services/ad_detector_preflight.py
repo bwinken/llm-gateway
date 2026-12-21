@@ -42,7 +42,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from app.models.schema import AdDetectorSync, AdDetectorUser
-from app.services import ad_detector, ad_detector_roles, offboarding
+from app.services import ad_detector, ad_detector_roles, offboarding, on_behalf_lookup
 from app.services.sso_preflight import FAIL, OK, SKIP, TODO, WARN, Check
 
 # The audience the detector's API asks of a token, by the detector's own
@@ -104,6 +104,7 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
                      f"a resync (and the role check's read) makes an account for a person listed as enabled with a role "
                      f"of '{ad_detector.gateway_client()}' that lets them in and who has none, in monitor and enforce alike"))
     out.append(_role_check_setting(s))
+    out.append(_lookup_setting())
     if s["leaver_org_codes"]:
         out.append(Check("settings", "AD_DETECTOR_LEAVER_ORG_CODES", OK,
                          f"{len(s['leaver_org_codes'])} org code(s) never written as a person's department"))
@@ -133,6 +134,25 @@ def _role_check_setting(s: dict[str, Any]) -> Check:
                  f"{acts}")
 
 
+def _lookup_setting() -> Check:
+    """The on-behalf lookup, which asks the detector's API as this module's
+    client: whether it is on, and whether what it needs of the module is there."""
+    name = "ON_BEHALF_LOOKUP_ENABLED"
+    ls = on_behalf_lookup.settings()
+    if not ls["lookup"]:
+        return Check("settings", name, OK,
+                     "off: an application that names a person who has no account gets a 403 until they have one")
+    # The module's own switch is judged above: here, what else the lookup needs.
+    reason = on_behalf_lookup.unavailable_reason({**ls, "enabled": True})
+    if reason is not None and not reason.startswith("the AD detector module"):
+        return Check("settings", name, FAIL, f"on, but nobody is looked up: {reason}",
+                     "The lookup asks the detector's API as the module's client (AD_DETECTOR_KEYCLOAK_*, AD_DETECTOR_API_URL).")
+    return Check("settings", name, OK,
+                 f"on: a person an application names who has no account is asked about at the detector's API, and gets "
+                 f"one when listed as enabled with a role of '{ls['gateway_client']}' that lets them in "
+                 "(try one name: --lookup USERNAME)")
+
+
 def check_roles(s: dict[str, Any], token: str) -> list[Check]:
     """Where the role check is on: does the API's list of people say what the
     check reads? One page, read only; counts, never a name."""
@@ -144,7 +164,7 @@ def check_roles(s: dict[str, Any], token: str) -> list[Check]:
         status_code, body = ad_detector.api_call("GET", "users", token, s, limit=100)
     except ad_detector.DirectoryError as exc:
         return [Check("api", name, FAIL, str(exc)[:300])]
-    people = ad_detector_roles.people_of(body) if status_code == 200 else None
+    people = ad_detector.people_of(body) if status_code == 200 else None
     if people is None:
         return [Check("api", name, FAIL, f"HTTP {status_code}: no list of people to read the roles from",
                       "The role check cannot work against this answer; it concludes nothing and its job fails.")]

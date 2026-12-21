@@ -18,7 +18,7 @@ Two **clients** in Keycloak, for two purposes. Don't share one:
 | Client | For | Who holds its secret | Permissions |
 |---|---|---|---|
 | `llm_gateway` | people signing in | oauth2-proxy (`deploy/.env`) | its client roles: `read`, `admin` (or the names you list, step 3) |
-| `llm-gateway-directory` | reading the realm's users: who is disabled, who moved, the preflight, and (optional, step 12) whether a user an application names may use the gateway | the gateway (`.env`) | read-only: `view-users`, `view-clients`, `view-realm` |
+| `llm-gateway-directory` | reading the realm's users: who is disabled, who moved, and the preflight | the gateway (`.env`) | read-only: `view-users`, `view-clients`, `view-realm` |
 
 **Suggested order**: set Keycloak up in one go (steps 1 to 6), get the preflight clean, then go live in two moves.
 
@@ -185,7 +185,7 @@ With users synchronised from AD / LDAP both are usually off already.
 | Page | Field | Value |
 |---|---|---|
 | General settings | Client ID | `llm-gateway-directory` |
-| | Description | `LLM Gateway, read-only: who left, who changed department, the preflight, and the on-behalf lookup` |
+| | Description | `LLM Gateway, read-only: who left, who changed department, and the preflight` |
 | Capability config | Client authentication | **On** |
 | | Service accounts roles | **ticked** |
 | | Standard flow, Direct access grants | **unticked** |
@@ -198,7 +198,7 @@ After saving:
 | Role | For | When it can go |
 |---|---|---|
 | `view-users` | reading the users (who is disabled, departments) | never: the check needs it |
-| `view-clients` | the preflight's look at the sign-in client; with the on-behalf lookup on (step 12), reading which roles of `llm_gateway` a user holds | after the switch, unless step 12 is on |
+| `view-clients` | the preflight's look at the sign-in client | after the switch |
 | `view-realm` | the preflight's look at the token lifespan and the realm switches | after the switch |
 
 All three only read. Without the last two the preflight marks those checks `skip`, never as passed.
@@ -371,7 +371,7 @@ bash deploy/rolling-restart.sh
 - [ ] `scripts/keycloak_preflight.py` once more: no `FAIL`, and the oauth2-proxy part is all `ok`
 - [ ] Admin → *Status* → *Keycloak connections*: the *Sign-in* row says `OK` with the signing keys it read, and nothing about Keycloak is under *Needs attention*
 
-That card is where to look afterwards too: it shows every connection the gateway has to Keycloak (sign-in, the checking client, the lookup of step 12, the API tokens of step 11, the MCP gateway), whether each is on, why one cannot work, and what was last seen of it. It asks Keycloak nothing when it opens, so a connection nothing has used yet says so; the scripts stay the proof.
+That card is where to look afterwards too: it shows every connection the gateway has to Keycloak (sign-in, the checking client, the API tokens of step 11, the MCP gateway; the lookup of step 12 asks the AD detector's API and has its row beside that, on the *Outside services and files* card), whether each is on, why one cannot work, and what was last seen of it. It asks Keycloak nothing when it opens, so a connection nothing has used yet says so; the scripts stay the proof.
 
 Errors and what they mean are at the end of [deploy/README.md](../deploy/README.md#sign-in-at-keycloak).
 
@@ -431,23 +431,25 @@ Things to know:
 
 For a service account that acts for its users (`X-On-Behalf-Of`, see [architecture.md](architecture.md#acting-for-a-user-x-on-behalf-of)). Such an application names the person each request is for, and the gateway refuses a name it has no account for. An account is made by a person's first sign-in, so people who never opened the dashboard get a 403 through the application.
 
-With this on, the gateway asks Keycloak about a name it has no account for, and makes the account when Keycloak says all three:
+With this on, the gateway asks the directory's change detector (the AD detector module's API, see [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)) about a name it has no account for, and makes the account when the detector lists **exactly one** person of that name who is
 
-- it knows a user of **exactly** that name (capitals included),
-- the user is **enabled**,
-- the user holds a role of `llm_gateway` that lets a person in: one of the three lists of step 3, directly, **through a group**, or through a composite role.
+- **enabled**,
+- inside what the detector shows the gateway's client (`in_scope`),
+- holding a role of `llm_gateway` that lets a person in: one of the three lists of step 3, among the roles the detector lists for the person.
 
-That is what a first sign-in would have required. Anyone else is refused as before.
+That is what a first sign-in would have required, and the test the AD detector's resync and role check make an account by. Anyone else is refused as before. The account is made under the **lower-case** name, which is what Keycloak signs the person in as: a name sent with capitals is refused.
 
-**In Keycloak:** nothing new. The checking client of step 6 does the asking, and needs `view-clients` beside `view-users` (keep it after the switch).
+**It depends on the AD detector module** (it read Keycloak with the checking client of step 6 before; the owner's decision, 2026-12-21). It works only while the module is served (`AD_DETECTOR_ENABLED` with its secret) and the detector's API is set (`AD_DETECTOR_API_URL` and the module's own client, `AD_DETECTOR_KEYCLOAK_URL` / `_CLIENT_ID` / `_CLIENT_SECRET`). Check that first: `uv run python scripts/ad_detector_preflight.py` has a settings line `ON_BEHALF_LOOKUP_ENABLED`, and its token and API checks are the lookup's two calls.
+
+**In Keycloak:** nothing for this step. The module's client does the asking, and the checking client of step 6 is not used: it needs no `view-clients` for this, and none of the `OFFBOARDING_KEYCLOAK_*` settings are read.
 
 **Try one name first.** It reads only, and works while the switch is still off:
 
 ```bash
-uv run python scripts/offboarding_check.py --lookup <username>
+uv run python scripts/ad_detector_preflight.py --lookup <username>
 ```
 
-It prints what Keycloak said and whether an account would be made. Try a person who has the role **only through a group**, a person without the role, and a name spelt with a capital.
+It prints what the detector's API said and whether an account would be made. Try a person who never opened the dashboard, a person without the role, and a name spelt with a capital.
 
 **Switch it on**, in `.env`, and restart the gateway:
 
@@ -455,13 +457,13 @@ It prints what Keycloak said and whether an account would be made. Try a person 
 ON_BEHALF_LOOKUP_ENABLED=true
 ```
 
-The log says `On-behalf lookup: a named user without an account is looked up at Keycloak` at startup, or why nobody is looked up. It needs the three `OFFBOARDING_KEYCLOAK_*` connection settings (and, for anybody to hold a role, the sign-in client of step 2); `OFFBOARDING_MODE` may stay off.
+The log says `On-behalf lookup: a named user without an account is looked up at the AD detector's API` at startup, or why nobody is looked up (the AD detector module not served, or a setting of its API missing: an error line, never a failed start). Admin → *Status* → *Outside services and files* has its row, *On-behalf lookup*, right after the AD detector's API. `OFFBOARDING_MODE` has nothing to do with it.
 
 Things to know:
 
-- **What the application gets.** `200` once the account is made. `403` for a name Keycloak does not know, knows under another spelling, has disabled, or that holds no role: one message for all four, so an application's key cannot be used to find out who is disabled; which it was is in the gateway's log. `503` with `Retry-After` when Keycloak cannot be asked: nobody is given an account on a failed read.
-- **The account** is what a first sign-in makes: the default daily limit, no cloud access, the person's name, and the department when `OFFBOARDING_KEYCLOAK_ORG_ATTR` names its attribute. Each one is in the audit log under the service account that caused it. The person later signs in to that same account.
-- **Keycloak is asked once per person**, at their first request through an application. People who already have an account are never looked up, and are served as ever while Keycloak is down. A "no" is remembered for 5 minutes, so a person just given the role may wait that long.
-- **What it does not prove.** Keycloak confirms the name is one of the company's people; it cannot confirm that person is the one using the application. With this on, whoever holds a service account's key can spend the daily limit of **anyone** who may use the gateway, not only of the people who already signed in. Give the application's server an IP allowlist rule.
-- **The role is checked when the account is made, not again.** A person whose role is removed later keeps their account until an admin disables it. A person whose sign-in is disabled is caught by the leaver check (step 8).
+- **What the application gets.** `200` once the account is made. `403` for a name the directory does not list, a name spelt with capitals, a person who is disabled, outside what the detector shows the client, or without a role: one message for all of them ("the company's directory does not list that name"), so an application's key cannot be used to find out who is disabled; which it was is in the gateway's log. `503` with `Retry-After` when the detector cannot be asked (not reached, refusing the client, an answer without the person's roles or `enabled` field, two people of one name): nobody is given an account on a failed read.
+- **The account** is what a first sign-in makes: the default daily limit, no cloud access, the person's name, and the department the detector reports (never an org code of `AD_DETECTOR_LEAVER_ORG_CODES`: the leavers' unit is nobody's department). Each one is in the audit log under the service account that caused it. The person later signs in to that same account.
+- **The detector is asked once per person**, at their first request through an application (two calls: the module's client signs in at Keycloak, then the API). People who already have an account are never looked up, and are served as ever while the detector is down. A "no" is remembered for 5 minutes, so a person just given the role may wait that long.
+- **What it does not prove.** The directory confirms the name is one of the company's people; it cannot confirm that person is the one using the application. With this on, whoever holds a service account's key can spend the daily limit of **anyone** who may use the gateway, not only of the people who already signed in. Give the application's server an IP allowlist rule.
+- **The role is checked when the account is made, not again.** A person whose role is removed later keeps their account until an admin disables it, or until the AD detector's role check, where that is on (`AD_DETECTOR_ROLE_CHECK_ENABLED`), sees the role gone and acts by its mode. A person whose sign-in is disabled is caught by the leaver check (step 8).
 - To switch it off, remove `ON_BEHALF_LOOKUP_ENABLED` and restart. Accounts already made stay.

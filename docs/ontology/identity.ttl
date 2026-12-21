@@ -39,8 +39,8 @@ gw:PersonalAccount a owl:Class ;
     rdfs:subClassOf gw:Account ;
     rdfs:label "Personal account"@en , "個人帳號"@zh-TW ;
     skos:altLabel "Person"@en , "使用者（人）"@zh-TW ;
-    rdfs:comment "The account of a human: created on the first SSO sign-in (or, where the on-behalf lookup is on, when an application names the person and Keycloak confirms them), by auth._sync_user and nowhere else. The account, not the human: the code and the rules say person for it."@en ,
-                 "某個人的帳號：第一次 SSO 登入時建立（有開 on-behalf 查詢時，也可能是應用程式指名這個人、Keycloak 確認之後），都是由 auth._sync_user 建立，沒有別的建立方式。指的是帳號而不是那個人本身；程式碼和規則稱它 person。"@zh-TW ;
+    rdfs:comment "The account of a human: created on the first SSO sign-in (or, where the on-behalf lookup is on, when an application names the person and the directory confirms them), by auth._sync_user and nowhere else. The account, not the human: the code and the rules say person for it."@en ,
+                 "某個人的帳號：第一次 SSO 登入時建立（有開 on-behalf 查詢時，也可能是應用程式指名這個人、目錄確認之後），都是由 auth._sync_user 建立，沒有別的建立方式。指的是帳號而不是那個人本身；程式碼和規則稱它 person。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users.is_service_account" , "users.display_name" ;
     gw:code "app/core/auth.py" ;
@@ -105,18 +105,18 @@ gw:Affiliation a owl:Class ;
 
 gw:OnBehalfLookup a owl:Class ;
     rdfs:label "On-behalf lookup"@en , "on-behalf 查詢"@zh-TW ;
-    skos:altLabel "lookup at Keycloak"@en , "向 Keycloak 查證使用者"@zh-TW ;
-    rdfs:comment "A person an application names in X-On-Behalf-Of who has no account yet is asked about at Keycloak: an enabled user of exactly that name, holding a role that lets them use the gateway, gets the account a first sign-in would make. Off by default."@en ,
-                 "應用程式在 X-On-Behalf-Of 指名、但還沒有帳號的人，gateway 會去問 Keycloak：名稱完全相同、啟用中、而且有可以使用 gateway 的角色，就建立和第一次登入一樣的帳號。預設關閉。"@zh-TW ;
+    skos:altLabel "lookup at the AD detector"@en , "lookup in the directory"@en , "向偵測服務查證使用者"@zh-TW ;
+    rdfs:comment "A person an application names in X-On-Behalf-Of who has no account yet is asked about at the AD detector's API, as the AD detector module's own client: one enabled person of exactly that name, holding a role that lets them use the gateway, gets the account a first sign-in would make. Off by default, and only while the AD detector module is served."@en ,
+                 "應用程式在 X-On-Behalf-Of 指名、但還沒有帳號的人，gateway 會以 AD detector 模組自己的 client 去問偵測服務的 API：名稱完全相同、啟用中、而且有可以使用 gateway 的角色的那一個人，就建立和第一次登入一樣的帳號。預設關閉，而且只在 AD detector 模組有啟用時運作。"@zh-TW ;
     gw:area "identity" ;
     gw:setting "ON_BEHALF_LOOKUP_ENABLED" ;
-    gw:code "app/services/on_behalf_lookup.py" , "app/core/deps.py" ;
+    gw:code "app/services/on_behalf_lookup.py" , "app/core/deps.py" , "scripts/ad_detector_preflight.py" ;
     gw:doc "docs/architecture.md#acting-for-a-user-x-on-behalf-of" ;
     gw:test "tests/test_on_behalf_lookup.py" ;
-    gw:caution "Keycloak confirms the name is one of the company's people, not that the person is at the application: with it on, a service account's key can spend the daily limit of anyone who may use the gateway. The role is checked when the account is made, not again. Keycloak not reached is a 503, never an account."@en ,
-               "Keycloak 只確認這個名字是公司裡的人，不能確認用應用程式的就是他：打開後，拿到 service account key 的人可以花掉任何可以用 gateway 的人的每日額度。角色只在建立帳號時檢查，之後不再查。問不到 Keycloak 是 503，絕不會建立帳號。"@zh-TW ;
-    gw:rationale "Without it, a person an application named had to have an account already, because the owner decided nobody is provisioned on an application's word. The lookup keeps that by making the account only when Keycloak confirms an enabled user of exactly that name with a role, and never when Keycloak cannot be asked. It is bounded per worker because it is the only read of Keycloak's Admin API on the request path."@en ,
-                 "沒有這項功能時，應用程式指名的人必須已經有帳號，因為 owner 決定不能只憑應用程式的一句話建立帳號。這項查詢維持這一點：只有 Keycloak 確認是名稱完全相同、啟用中、有角色的使用者才建立帳號，問不到 Keycloak 時絕不建立。它在每個 worker 有上限，因為這是請求路徑上唯一會讀 Keycloak Admin API 的地方。"@zh-TW ;
+    gw:caution "The directory confirms the name is one of the company's people, not that the person is at the application: with it on, a service account's key can spend the daily limit of anyone who may use the gateway. The role is checked when the account is made, not again by the lookup. It needs the AD detector module served and its API settings; nothing of the leaver check's client is read. The detector not reached, or an answer that cannot be relied on, is a 503, never an account."@en ,
+               "目錄只確認這個名字是公司裡的人，不能確認用應用程式的就是他：打開後，拿到 service account key 的人可以花掉任何可以用 gateway 的人的每日額度。角色只在建立帳號時檢查，這項查詢之後不再查。它需要 AD detector 模組有啟用、API 設定齊全；完全不讀離職檢查的 client。問不到偵測服務、或回答不可靠，是 503，絕不會建立帳號。"@zh-TW ;
+    gw:rationale "Without it, a person an application named had to have an account already, because the owner decided nobody is provisioned on an application's word. The lookup keeps that by making the account only when the directory confirms an enabled person of exactly that name with a role, and never when it cannot be asked. It first read Keycloak's Admin API with the leaver check's client; the owner moved it to the AD detector's API, so one module and one client know the directory. It is bounded per worker because it is the only call to the detector's API on a request to the model API."@en ,
+                 "沒有這項功能時，應用程式指名的人必須已經有帳號，因為 owner 決定不能只憑應用程式的一句話建立帳號。這項查詢維持這一點：只有目錄確認是名稱完全相同、啟用中、有角色的人才建立帳號，問不到時絕不建立。它原本用離職檢查的 client 讀 Keycloak Admin API；owner 把它改成問偵測服務的 API，讓目錄只由一個模組、一個 client 負責。它在每個 worker 有上限，因為這是 model API 請求上唯一會呼叫偵測服務 API 的地方。"@zh-TW ;
     gw:history "#170" , "#203" .
 
 gw:Credential a owl:Class ;

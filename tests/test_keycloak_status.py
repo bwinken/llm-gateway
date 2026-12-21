@@ -41,6 +41,8 @@ _ENV = (
     "ON_BEHALF_LOOKUP_ENABLED", "API_KEYCLOAK_TOKEN_ENABLED", "API_TOKEN_ENABLED",
     "MCP_GATEWAY_ENABLED", "MCP_ALLOWED_CLIENTS", "MCP_KEYCLOAK_CLIENT_ID", "MCP_KEYCLOAK_CLIENT_SECRET",
     "MCP_KEYCLOAK_TOKEN_URL",
+    "AD_DETECTOR_ENABLED", "AD_DETECTOR_WEBHOOK_SECRET", "AD_DETECTOR_WEBHOOK_SECRET_NEXT", "AD_DETECTOR_API_URL",
+    "AD_DETECTOR_KEYCLOAK_URL", "AD_DETECTOR_KEYCLOAK_CLIENT_ID", "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET",
 )
 
 
@@ -66,6 +68,25 @@ def _directory(env) -> None:
     env.setenv("OFFBOARDING_KEYCLOAK_URL", ISSUER)
     env.setenv("OFFBOARDING_KEYCLOAK_CLIENT_ID", "llm-gateway-directory")
     env.setenv("OFFBOARDING_KEYCLOAK_CLIENT_SECRET", DIRECTORY_SECRET)
+
+
+def _detector(env) -> None:
+    """The AD detector module, served, with its API: what the on-behalf lookup asks."""
+    env.setenv("AD_DETECTOR_ENABLED", "true")
+    env.setenv("AD_DETECTOR_WEBHOOK_SECRET", "test-webhook-secret-0123456789")
+    env.setenv("AD_DETECTOR_KEYCLOAK_URL", ISSUER)
+    env.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_ID", "llm-gateway-directory")
+    env.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_SECRET", DIRECTORY_SECRET)
+    env.setenv("AD_DETECTOR_API_URL", "https://directory.test/directory/v1")
+
+
+def _lookup_row() -> dict:
+    """The on-behalf lookup's row: beside the AD detector's on the outside
+    services card, whose API it asks (no longer a Keycloak connection)."""
+    from app.services import system_status
+
+    (row,) = system_status._rows((("lookup", "On-behalf lookup", system_status._on_behalf_lookup_row),))
+    return row
 
 
 def _view(leavers: dict | None = None, probe: dict | None = None) -> dict:
@@ -148,22 +169,29 @@ class TestLookup:
     def test_on_where_it_cannot_work(self, env):
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         status = lookup.status()
-        assert status["asked"] is True and status["reason"].startswith("not set: OFFBOARDING_KEYCLOAK_")
+        # It is the AD detector module's: with the module off it cannot work.
+        assert status["asked"] is True and status["reason"].startswith("the AD detector module is not served")
+        _detector(env)
+        env.delenv("AD_DETECTOR_API_URL")
+        assert lookup.status()["reason"] == "not set: AD_DETECTOR_API_URL"
+        # The leaver check's client does not stand in for the module's.
+        _directory(env)
+        assert lookup.status()["reason"] == "not set: AD_DETECTOR_API_URL"
 
     def test_an_answer_and_a_failure(self, env):
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         _keycloak_sign_in(env)
-        _directory(env)
+        _detector(env)
         assert lookup.status()["reason"] == "" and lookup.status()["answered_s_ago"] is None
-        # Any verdict is an answer: Keycloak was reached.
+        # Any verdict is an answer: the detector was reached.
         with patch.object(lookup, "ask", return_value=lookup.Verdict(lookup.UNKNOWN)):
             lookup.resolve("nobody")
         status = lookup.status()
         assert status["answered_s_ago"] is not None and status["failed_s_ago"] is None and not status["paused"]
-        with patch.object(lookup, "ask", side_effect=lookup.LookupFailed("Keycloak not reached: ConnectTimeout")):
+        with patch.object(lookup, "ask", side_effect=lookup.LookupFailed("the detector's API was not reached: ConnectTimeout")):
             lookup.resolve("somebody")
         status = lookup.status()
-        assert status["failed_s_ago"] is not None and status["failure"] == "Keycloak not reached: ConnectTimeout"
+        assert status["failed_s_ago"] is not None and status["failure"] == "the detector's API was not reached: ConnectTimeout"
         assert status["paused"] is True
 
     def test_it_never_raises(self):
@@ -228,8 +256,9 @@ class TestExchange:
 class TestView:
     def test_with_no_realm_and_nothing_switched_on_every_row_is_off(self):
         view = _view()
-        assert [row["id"] for row in view["rows"]] == ["sign-in", "directory", "lookup", "api-tokens"]
+        assert [row["id"] for row in view["rows"]] == ["sign-in", "directory", "api-tokens"]
         assert {row["state"] for row in view["rows"]} == {"off"} and _mcp_row()["state"] == "off"
+        assert _lookup_row()["state"] == "off"
         assert view["problems"] == [] and "keycloak_sign_in" not in view
         sign_in = _row(view, "sign-in")
         assert sign_in["label"] == "Not set" and "KEYCLOAK_ISSUER_URL" in sign_in["lines"][0]
@@ -296,32 +325,49 @@ class TestView:
         # The check's own trouble is already in Needs attention (leavers.problem): not counted twice.
         assert _view({"problem": "Keycloak answered 401 to the sign-in"})["problems"] == []
 
-    def test_the_directory_client_used_by_the_lookup_alone(self, env):
+    def test_the_lookup_is_the_ad_detectors_and_not_the_directory_clients(self, env):
+        # It asks the detector's API as the module's client: the leaver
+        # check's client is the leaver check's alone, and off with it.
         _keycloak_sign_in(env)
         _directory(env)
+        _detector(env)
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         view = _view()
-        assert _row(view, "directory")["label"] == "Lookup only"
-        assert _row(view, "lookup")["state"] == "idle" and view["problems"] == []
-        with patch.object(lookup, "ask", side_effect=lookup.LookupFailed("Keycloak not reached: ConnectTimeout")):
+        assert _row(view, "directory")["state"] == "off" and "lookup" not in [row["id"] for row in view["rows"]]
+        row = _lookup_row()
+        assert row["state"] == "idle" and row["problems"] == []
+        with patch.object(lookup, "ask", return_value=lookup.Verdict(lookup.UNKNOWN)):
+            lookup.resolve("nobody")
+        row = _lookup_row()
+        assert row["state"] == "ok" and "The detector's API answered" in row["lines"][-1]
+        lookup.reset()
+        with patch.object(lookup, "ask", side_effect=lookup.LookupFailed("the detector's API was not reached: ConnectTimeout")):
             lookup.resolve("somebody")
-        row = _row(_view(), "lookup")
+        row = _lookup_row()
         assert row["state"] == "attention" and "ConnectTimeout" in row["lines"][-1] and "503" in row["lines"][-1]
         # What one worker saw is in its row, never in Needs attention: the next worker may not have seen it.
-        assert _view()["problems"] == []
+        assert row["problems"] == []
+
+    def test_the_lookups_row_is_on_the_outside_services_card(self, db_session):
+        from app.services import system_status
+
+        ids = [row["id"] for row in system_status.services_card(db_session, {})["rows"]]
+        assert ids.index("ad-detector-api") + 1 == ids.index("lookup")
+        # The AD detector page keeps its own two rows.
+        assert [row["id"] for row in system_status.ad_detector_rows(db_session)] == ["ad-detector", "ad-detector-api"]
 
     def test_switched_on_where_it_cannot_work_is_a_setting_to_fix(self, env):
-        # No realm and no directory client: none of the three can work.
+        # No realm and no AD detector module: none of the three can work.
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         env.setenv("API_KEYCLOAK_TOKEN_ENABLED", "true")
         env.setenv("MCP_GATEWAY_ENABLED", "true")
-        view, mcp = _view(), _mcp_row()
-        for row in (_row(view, "lookup"), _row(view, "api-tokens"), mcp):
+        view, mcp, looked_up = _view(), _mcp_row(), _lookup_row()
+        for row in (looked_up, _row(view, "api-tokens"), mcp):
             assert row["state"] == "attention" and row["label"] == "Cannot work"
-        problems = view["problems"] + mcp["problems"]
+        problems = view["problems"] + mcp["problems"] + looked_up["problems"]
         assert len(problems) == 3
         assert sum("KEYCLOAK_ISSUER_URL is not set" in problem for problem in problems) == 2
-        assert sum("not set: OFFBOARDING_KEYCLOAK_" in problem for problem in problems) == 1
+        assert sum("the AD detector module is not served" in problem for problem in problems) == 1
 
     def test_settings_that_are_set_and_not_read(self, env):
         _keycloak_sign_in(env)
@@ -365,11 +411,14 @@ class TestView:
 
     def test_a_row_that_cannot_be_put_together_spares_the_others(self, env):
         _keycloak_sign_in(env)
-        with patch.object(lookup, "status", side_effect=RuntimeError("boom")):
+        with patch.object(keycloak, "keys_status", side_effect=RuntimeError("boom")):
             view = _view()
-        assert len(view["rows"]) == 4
-        assert _row(view, "lookup")["state"] == "attention" and "RuntimeError" in _row(view, "lookup")["lines"][0]
-        assert _row(view, "sign-in")["state"] == "idle"
+        assert len(view["rows"]) == 3
+        assert _row(view, "sign-in")["state"] == "attention" and "RuntimeError" in _row(view, "sign-in")["lines"][0]
+        assert _row(view, "api-tokens")["state"] == "off"
+        with patch.object(lookup, "status", side_effect=RuntimeError("boom")):
+            row = _lookup_row()
+        assert row["state"] == "attention" and "RuntimeError" in row["lines"][0]
 
     def test_no_secret_is_in_it(self, env):
         _keycloak_sign_in(env)
@@ -396,13 +445,19 @@ class TestPage:
         body = client.get("/admin", headers=_admin()).text
         assert body.index('data-panel="status"') < body.index('id="keycloak-status"') < body.index('data-panel="users"')
         card = _card(body)
-        for row_id in ("sign-in", "directory", "lookup", "api-tokens"):
+        for row_id in ("sign-in", "directory", "api-tokens"):
             assert f'data-status-row="{row_id}" data-state="off"' in card
         assert "/admin/guide#keycloak-connections" in card
         # Every row names the script that proves it from end to end.
-        assert card.count("uv run python scripts/") == 4
-        for script in ("keycloak_preflight.py --token FILE", "offboarding_check.py --lookup USERNAME"):
+        assert card.count("uv run python scripts/") == 3
+        for script in ("keycloak_preflight.py --token FILE", "offboarding_check.py"):
             assert script in card
+        # The on-behalf lookup asks the AD detector's API: its row is beside
+        # the AD detector's, with the script that asks about one name.
+        assert 'data-status-row="lookup"' not in card
+        services = body[body.index('id="status-services"'):body.index('id="keycloak-status"')]
+        assert services.index('data-status-row="ad-detector-api"') < services.index('data-status-row="lookup" data-state="off"')
+        assert "ad_detector_preflight.py --lookup USERNAME" in services
         # The MCP gateway's own connection is on its panel, with its script.
         assert 'data-status-row="mcp"' not in body
         mcp = client.get("/admin/mcp", headers=_admin()).text
@@ -415,13 +470,13 @@ class TestPage:
         assert 'id="statusAttention"' not in body and "system status item" not in body
 
     def test_a_setting_that_cannot_work_is_under_needs_attention(self, client, admin_user, env):
-        env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")   # with no directory client set
+        env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")   # with the AD detector module off
         body = client.get("/admin", headers=_admin()).text
         strip = body[body.index('id="adminAttention"'):body.index('data-panel="overview"')]
         assert "1 system status item" in strip and 'id="statusAttention"' in strip
-        assert "On-behalf lookup is on but cannot work: not set: OFFBOARDING_KEYCLOAK_" in strip
-        assert "gwAdminReveal(&#39;keycloak-status&#39;)" in strip or "gwAdminReveal('keycloak-status')" in strip
-        assert 'data-status-row="lookup" data-state="attention"' in _card(body)
+        assert "On-behalf lookup is on but cannot work: the AD detector module is not served" in strip
+        assert "gwAdminReveal(&#39;status-services&#39;)" in strip or "gwAdminReveal('status-services')" in strip
+        assert 'data-status-row="lookup" data-state="attention"' in body
 
     def test_opening_the_page_asks_keycloak_nothing(self, client, admin_user, env):
         _keycloak_sign_in(env)

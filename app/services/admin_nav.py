@@ -72,8 +72,8 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("status", "status-cloud", "Cloud backends", "azure openai aws bedrock last request failed 雲端 後端"),
     NavSection("status", "status-database", "Database", "postgresql pool connections migration alembic schema 資料庫"),
     NavSection("status", "status-jobs", "Background jobs", "scheduled job rollup anomaly scan retention mail weekly reports last run failed 排程 背景工作"),
-    NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrails judge config.toml client_settings prometheus metrics 外部服務"),
-    NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory lookup api tokens 連線 登入"),
+    NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrails judge ad detector directory events on-behalf lookup config.toml client_settings prometheus metrics 外部服務"),
+    NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory client leaver check api tokens 連線 登入"),
     # Users
     NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),
     NavSection("users", "user-management", "Accounts", "users service accounts api key daily limit search bulk 帳號 使用者 額度", fold=False),
