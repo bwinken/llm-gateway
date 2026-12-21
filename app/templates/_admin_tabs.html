@@ -1,4 +1,4 @@
-{# The admin's side navigation, shared by /admin, /admin/models, /admin/guide and /admin/mcp
+{# The admin's side navigation, shared by /admin, /admin/models, /admin/guide, /admin/ad-detector and /admin/mcp
    (base.html's gwSideNav and its .gw-shell / .gw-side-* styles). The page puts it first
    inside <div class="gw-shell">, and its own content in <div class="gw-shell-main">.
 
@@ -8,7 +8,9 @@
    (admin_nav.SECTIONS, data-jump: gwAdminReveal). On /admin/models and /admin/guide the
    same items are links back to /admin#<tab>, so they read as one menu while Model
    Config keeps its own page: its URL-hash routing, unsaved-changes bar and leave-page
-   guard stay untouched. On the Guide its sections are listed under Guide.
+   guard stay untouched. On the Guide its sections are listed under Guide. The AD
+   detector page (/admin/ad-detector, admin_section = 'ad-detector') is a page of its
+   own in the same way, its parts listed under it (admin_nav.AD_SECTIONS).
 
    Badges render only where their data exists (the /admin context).
 
@@ -24,7 +26,8 @@
 {# admin_section: 'guide' on /admin/guide; otherwise a page that is not /admin is Models. #}
 {% set guide_active = admin_section is defined and admin_section == 'guide' %}
 {% set mcp_active = admin_section is defined and admin_section == 'mcp' %}
-{% set models_active = not on_admin_page and not guide_active and not mcp_active %}
+{% set ad_active = admin_section is defined and admin_section == 'ad-detector' %}
+{% set models_active = not on_admin_page and not guide_active and not mcp_active and not ad_active %}
 {% set nav_index = admin_nav_index() %}
 {# Folded to its icons before the page is drawn, when that is what this browser chose. #}
 <script>try { if (localStorage.getItem('gw-side') === 'rail') document.currentScript.parentNode.classList.add('gw-shell-rail'); } catch (e) {}</script>
@@ -124,6 +127,21 @@
                 {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="Opens the model configuration editor (routing, pricing, fallbacks)">config</span>{% endif %}
             </a>
         </div>
+        <div class="gw-side-group {{ 'gw-side-open' if ad_active }}">
+            <a class="gw-side-tab {{ 'gw-tab-on' if ad_active }}" href="/admin/ad-detector" role="tab"
+               aria-selected="{{ 'true' if ad_active else 'false' }}">
+                {{ icon('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 11l2 2 4-4"/>') }}
+                <span class="gw-side-label">AD detector</span>
+                {% if on_admin_page %}<span class="gw-tab-count gw-tip" data-tip="Changes in the directory: the webhook, monitor or enforce, a resync, who changed">directory</span>{% endif %}
+            </a>
+            {% if ad_active %}
+            <div class="gw-side-subs">
+                {% for s in nav_index.sections if s.tab == 'ad-detector' %}
+                <button type="button" class="gw-side-sub" data-jump="{{ s.id }}">{{ s.title }}</button>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
         {% endif %}
         <div class="gw-side-group {{ 'gw-side-open' if guide_active }}">
             <a class="gw-side-tab {{ 'gw-tab-on' if guide_active }}" href="/admin/guide" role="tab"
@@ -220,6 +238,7 @@
     var ON_ADMIN = {{ 'true' if on_admin_page else 'false' }};
     var ON_MODELS = {{ 'true' if models_active else 'false' }};
     var ON_MCP = {{ 'true' if mcp_active else 'false' }};
+    var ON_AD = {{ 'true' if ad_active else 'false' }};
     var bar = document.getElementById('adminTabs');
 
     function store(kind, key, value) {
@@ -339,7 +358,7 @@
         // fold toggle and, on the Guide and the MCP panel, the page's parts (plain jumps)
         // are the script's.
         gwSideNav('adminTabs', null, null);
-        if (ON_MCP) document.addEventListener('DOMContentLoaded', function () {
+        if (ON_MCP || ON_AD) document.addEventListener('DOMContentLoaded', function () {
             // A jump asked for on another page (the quick search, a link on /admin).
             var goto = store('session', 'adminGoto');
             store('session', 'adminGoto', null);
@@ -498,10 +517,12 @@
     function go(item) {
         close();
         if (item.kind === 'section') {
-            // A part of the MCP gateway panel is on its own page.
-            var there = item.data.tab === 'mcp' ? ON_MCP : ON_ADMIN;
+            // A part of the MCP gateway panel, or of the AD detector page, is on its own page.
+            var ofAd = item.data.tab === 'ad-detector';
+            var there = ofAd ? ON_AD : item.data.tab === 'mcp' ? ON_MCP : ON_ADMIN;
             if (there) return void window.gwAdminReveal(item.data.id);
             store('session', 'adminGoto', item.data.id);
+            if (ofAd) return void (location.href = '/admin/ad-detector');
             location.href = item.data.tab === 'mcp' ? '/admin/mcp' : '/admin#' + item.data.tab;
         } else if (item.kind === 'account') {
             if (ON_ADMIN && window.gwOpenAccount) return void window.gwOpenAccount(item.data.id, null);

@@ -901,9 +901,13 @@ class AdDetectorEvent(SQLModel, table=True):
     """An event the directory's change detector sent and the gateway took
     (app/services/ad_detector.py), by the detector's own event id: the
     detector delivers at least once, so a second copy is answered without
-    being applied again. ``detail`` is a short note for the admin's page
-    (when a webhook that was switched back on had been switched off), never
-    the event's body. Rows older than the module keeps are deleted by it.
+    being applied again. ``username`` is the person an event about one
+    person named (empty for every other event, and for rows taken before the
+    column existed), and ``detail`` a short note for the admin's page: for a
+    person, what differed from the state the gateway kept (``disabled``,
+    ``department RD1 → RD2``); for a webhook switched back on, when it had
+    been switched off. Neither is the event's body, and nothing else of it
+    is kept. Rows older than the module keeps are deleted by it.
     Timestamps are naive UTC."""
     __tablename__ = "ad_detector_events"
     __table_args__ = (
@@ -915,6 +919,7 @@ class AdDetectorEvent(SQLModel, table=True):
     type: str = Field(default="")
     received_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
     detail: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+    username: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
 
 
 class AdDetectorUser(SQLModel, table=True):

@@ -52,7 +52,7 @@ class TestWhichPagesOfferBothThemes:
             assert f'data-theme-choice="{choice}"' in html
 
     def test_the_admin_pages_are_drawn_for_both(self, client, admin_user):
-        for path in ("/admin", "/admin/models", "/admin/guide"):
+        for path in ("/admin", "/admin/models", "/admin/guide", "/admin/ad-detector"):
             html = _page(client, path, sub="admin", scopes=["read", "admin"])
             assert 'data-themes="light dark"' in html, path
             assert 'data-theme-choice="system"' in html, path
@@ -63,7 +63,7 @@ class TestWhichPagesOfferBothThemes:
         read theirs with gwColor)."""
         import re
         for name in ("dashboard.html", "_client_notices.html", "_model_changes.html",
-                     "admin.html", "admin_models.html", "admin_guide.html", "_admin_tabs.html",
+                     "admin.html", "admin_models.html", "admin_guide.html", "admin_ad_detector.html", "_admin_tabs.html",
                      "_admin_user_table.html", "_admin_user_detail.html", "_admin_macros.html", "setup.html"):
             text = (TEMPLATES / name).read_text()
             assert not re.search(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![\w-])", re.sub(r"\{#.*?#\}", "", text, flags=re.S).replace("href=\"#", "")), name
@@ -104,8 +104,8 @@ class TestWhichPagesOfferBothThemes:
         the change that turns its last colour into a variable."""
         both = sorted(p.name for p in TEMPLATES.glob("*.html")
                       if p.name != "base.html" and '{% set page_themes = "light dark" %}' in p.read_text())
-        assert both == ["admin.html", "admin_guide.html", "admin_mcp.html", "admin_models.html", "dashboard.html", "disabled.html",
-                        "setup.html"]
+        assert both == ["admin.html", "admin_ad_detector.html", "admin_guide.html", "admin_mcp.html", "admin_models.html",
+                        "dashboard.html", "disabled.html", "setup.html"]
 
 
 class TestTheThemeIsSetBeforeAnythingIsDrawn:

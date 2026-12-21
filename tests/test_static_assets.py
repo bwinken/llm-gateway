@@ -111,6 +111,7 @@ _PAGE_PARTS = {
                    "_admin_status.html"],
     "admin_mcp.html": ["_admin_tabs.html", "_admin_status.html", "_admin_mcp_servers.html"],
     "admin_models.html": ["_admin_tabs.html"],
+    "admin_ad_detector.html": ["_admin_tabs.html"],
     "admin_guide.html": ["_admin_tabs.html"],
     "dashboard.html": ["_client_notices.html", "_model_changes.html"],
     "setup.html": [],

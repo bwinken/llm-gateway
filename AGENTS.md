@@ -69,6 +69,7 @@ Client (Keycloak access token of the gateway's sign-in client; on the model API,
 
 Terminal tool (AuthCenter access token) → POST /auth/api-key → its account's API key, then the flow above
 Browser (SSO cookie → JWT) → /dashboard (the page → dashboard_view), its actions and downloads, /dashboard/api/* (a key in full)
+Browser (SSO cookie → JWT, admin scope) → /admin (its tabs), /admin/models, /admin/ad-detector (the directory's changes; its button → ad_detector.resync → the detector's API), /admin/guide, /admin/mcp
 Any client, before it signs in → GET /v1/version → the API versions served, each stable / deprecated / nightly
 MCP client (Keycloak access token for the gateway's own client: the sign-in's token) → POST /mcp → mcp_api.get_mcp_caller: keycloak.decode_for, the gateway's `read` role, auth._sync_user → mcp_gateway.handle   (beta; a 404 unless switched on)
 The directory's change detector (no key: an HMAC signature over the body) → POST /v1/webhooks/ad-detector → webhooks_api → ad_detector.handle: the signature, then the event → the accounts follow what the directory reports   (a 404 unless switched on)
@@ -90,7 +91,7 @@ Every route also exists without the `/v1` prefix, except the account endpoints o
 | [`mcp-gateway.md`](.claude/rules/mcp-gateway.md) | *MCP gateway (beta)* | `app/services/mcp_*.py`, `app/routers/mcp_api.py`, `app/routers/admin/mcp_panel.py`, `app/templates/admin_mcp.html` |
 | [`ip-allowlist.md`](.claude/rules/ip-allowlist.md) | *IP allowlist* | `app/services/ip_allowlist.py`, `app/core/deps.py`, `app/routers/admin/security.py` |
 | [`offboarding.md`](.claude/rules/offboarding.md) | *People who left or moved (offboarding)* | `app/services/offboarding.py`, `scripts/offboarding_check.py` |
-| [`ad-detector.md`](.claude/rules/ad-detector.md) | *AD detector* | `app/services/ad_detector.py`, `app/services/ad_detector_preflight.py`, `app/routers/webhooks_api.py`, `scripts/ad_detector_preflight.py` |
+| [`ad-detector.md`](.claude/rules/ad-detector.md) | *AD detector* | `app/services/ad_detector.py`, `app/services/ad_detector_preflight.py`, `app/routers/webhooks_api.py`, `app/routers/admin/ad_detector_panel.py` |
 | [`unused-keys.md`](.claude/rules/unused-keys.md) | *Unused API keys* | `app/services/unused_keys.py` |
 | [`keycloak-preflight.md`](.claude/rules/keycloak-preflight.md) | *Keycloak preflight* | `app/services/sso_preflight.py`, `scripts/keycloak_preflight.py`, `docs/keycloak-setup.md` |
 | [`status-tab.md`](.claude/rules/status-tab.md) | *Admin Status tab and the MCP panel's status* | `app/services/system_status.py`, `app/services/status_probe.py`, `app/routers/admin/overview.py`, `app/routers/admin/mcp_panel.py` |

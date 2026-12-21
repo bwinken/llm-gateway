@@ -626,7 +626,7 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
            else "marked for an admin to disable (AD_DETECTOR_MODE=monitor)")
         + "; a department that changed there is written here."
     )
-    resync = "uv run python scripts/ad_detector_resync.py"
+    resync = "the AD detector page's button (/admin/ad-detector), or uv run python scripts/ad_detector_resync.py"
     look: list[str] = []
     if st["mode_invalid"]:
         look.append("AD_DETECTOR_MODE is neither monitor nor enforce: it is taken as monitor, so accounts are "
@@ -826,6 +826,30 @@ def _metrics_row() -> dict[str, Any]:
     if not metrics.enabled():
         return _set(row, OFF, "Off", "METRICS_ENABLED is not on: GET /metrics answers 404.")
     return _set(row, OK, "On", "Served at GET /metrics, summed over the workers.")
+
+
+def ad_detector_rows(session: Session) -> list[dict[str, Any]]:
+    """The AD detector's two rows as the Status tab draws them (what the
+    detector posts, and the detector's API), for the admin's AD detector
+    page: the same records and the same words in both places. Asks nothing:
+    the API's row is what the status check last heard. Never raises."""
+    try:
+        probes = status_probe.fresh_results(session)
+    except Exception as exc:   # e.g. before `alembic upgrade`
+        logger.warning("Status check results not read | error={}", type(exc).__name__)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        probes = {}
+    rows = _rows((
+        ("ad-detector", "AD detector (directory change events)", lambda: _ad_detector_row(session)),
+        ("ad-detector-api", "AD detector (its API)",
+         lambda: _ad_detector_api_row(session, probes.get(status_probe.AD_DETECTOR_API))),
+    ))
+    for row in rows:
+        row["tip"] = _tip(row)
+    return rows
 
 
 def services_card(session: Session, known: dict) -> dict[str, Any]:
