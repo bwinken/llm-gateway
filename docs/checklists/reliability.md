@@ -12,7 +12,7 @@
 | Gateway 程序 | 該主機上的請求失敗 | 🟡 | 2 個 worker；systemd `Restart=on-failure`。重啟時進行中的 stream 會斷 → HA-4 |
 | PostgreSQL | API key 認證、計費、lease 全部失敗，等於全部停止 | ⬜ | 單一容器、沒有 replica。→ HA-1 |
 | nginx / oauth2-proxy | nginx 壞：全部停止。oauth2-proxy 壞：網頁登不進去，API 不受影響 | ⬜ | 和 gateway 同一台。→ HA-3 |
-| AuthCenter | 網頁無法登入、`POST /auth/api-key` 無法換 key；**已有 key 的 API 請求不受影響**（JWT 公鑰是本機檔案） | 🟡 | 外部相依，gateway 無法改善。公鑰更換的流程 → REL-4 |
+| Keycloak | 網頁無法登入、`POST /auth/api-key` 無法換 key；**已有 key 的 API 請求不受影響**（驗證 key 不問 Keycloak） | 🟡 | 外部相依，gateway 無法改善。簽章金鑰由 gateway 自己向 realm 讀取，讀不到時沿用已讀到的 |
 | TLS 憑證到期 | 全部 client 連線失敗 | ⬜ | 沒有到期監控。→ REL-4 |
 | 單一 vLLM 主機 | 該主機上的模型不可用 | 🟡 | 有同類型主機時自動 failover（連不上或 502 / 503 / 504，一次）；30 秒健康檢查。❓ 哪些模型類型只有一台 |
 | Azure / Bedrock | 該雲端模型不可用或被限流 | 🟡 | 429 時可在同一個後端換模型（`rate_limit_fallback`，最多 3 次）。雲端沒有健康檢查；不會跨後端切換（刻意的） |

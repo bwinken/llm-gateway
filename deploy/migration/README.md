@@ -58,9 +58,8 @@ The container binds `127.0.0.1` only. It keeps the host's hostname, so concurren
 | Host path | In the container | Notes |
 |---|---|---|
 | `config/config.toml` | `/app/config` (`CONFIG_DIR`) | The admin page rewrites it with a temp file and a rename, so the **directory** is mounted; a single-file mount would make every admin save fail |
-| `keys/public.pem` | `/app/keys` (read-only) | |
 | `logs/` | `/app/logs` (`LOG_DIR`) | `docker logs llm-gateway` has the same lines |
-| `.env` | environment | Compose overrides `CONFIG_DIR`, `LOG_DIR`, `AUTH_CENTER_PUBLIC_KEY_PATH` and `METRICS_DIR` with the container's paths, so host paths in `.env` don't matter |
+| `.env` | environment | Compose overrides `CONFIG_DIR`, `LOG_DIR` and `METRICS_DIR` with the container's paths, so host paths in `.env` don't matter |
 
 The container runs as `GATEWAY_UID:GATEWAY_GID` (`deploy/.env`, default `1000:1000`), which must own `config/` and `logs/`. Create both before the first start: a missing directory is created by Docker as root, and admin saves would then fail.
 
@@ -91,7 +90,7 @@ Run the [drill](#the-drill) below first: it performs the same steps and measures
 ### Prepare the new server (no downtime)
 
 1. Put the code and the image there: a checkout of the same version, then `docker build` or `docker load`.
-2. Create `config/config.toml`, `keys/public.pem`, `.env` and `deploy/.env`:
+2. Create `config/config.toml`, `.env` and `deploy/.env`:
    - copy `deploy/.env` from `deploy/.env.example`, set a new `PG_PASSWORD`, and append the contents of `gateway.env.example` (`GATEWAY_IMAGE`, `GATEWAY_UID` / `GATEWAY_GID`);
    - `DATABASE_URL` in `.env` uses the new password.
 3. Start everything on an empty database:
@@ -100,7 +99,7 @@ Run the [drill](#the-drill) below first: it performs the same steps and measures
 bash deploy/migration/compose.sh up -d
 ```
 
-4. Set up nginx and the certificate. If the hostname changes, register the new callback URL in AuthCenter.
+4. Set up nginx and the certificate. If the hostname changes, register the new callback URL on the Keycloak sign-in client.
 5. Check it: `/readyz`, the login page, and that the **new server's address** can reach vLLM, Azure, Bedrock, Exchange and Langfuse. Firewalls and allowlists on those sides often name the old server.
 
 Until the switch the new server's database is empty. **Do not load production data into it for testing while the old server is still serving:** the new server's scheduled jobs would act on it, and client-rule mail would go out from both. To test with real data, use the drill, which strips the mail settings.
@@ -208,7 +207,7 @@ It writes `~/backup/llm-gateway/migration-bundle-<time>/`:
 | File | Contents |
 |---|---|
 | `llm-gateway-<time>.dump.gpg` | The database backup (made by `deploy/backup-db.sh`, so it is also a normal daily backup) |
-| `state.tar.gz.gpg` | `config.toml`, `guardrails.toml` if there is one, `keys/public.pem`, the cleaned `.env` |
+| `state.tar.gz.gpg` | `config.toml`, `guardrails.toml` if there is one, the cleaned `.env` |
 | `snapshot.env` | The state at backup time: row counts, schema version, PostgreSQL version, the hash of `config.toml`. No secrets |
 | `SHA256SUMS` | Lets the drill machine confirm nothing was damaged in transit |
 
@@ -285,7 +284,7 @@ Step 6 ends with the figure "backup + data load". "Data load" is the measured ti
 bash deploy/migration/7-teardown.sh
 ```
 
-The drill environment is a full copy of production's data (every API key): **always run this when done**. It removes the containers, volumes, the restored database, `config/`, `keys/`, `logs/`, `.env` and `deploy/.env`, then confirms nothing is left. `--image` removes the image too.
+The drill environment is a full copy of production's data (every API key): **always run this when done**. It removes the containers, volumes, the restored database, `config/`, `logs/`, `.env` and `deploy/.env`, then confirms nothing is left. `--image` removes the image too.
 
 Only the records stay (`drill.log`, `restore-drill.log`); they hold no data and no secrets. **The bundle and the private key file live outside this directory: delete them separately.**
 

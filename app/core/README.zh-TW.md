@@ -38,10 +38,6 @@ graph TD
 |---|---|---|---|
 | `APP_TITLE` | `str` | `.env` | 服務名稱，顯示於 UI 標題和 navbar（預設 `LLM Gateway`） |
 | `DATABASE_URL` | `str` | `.env` | PostgreSQL 連線字串 |
-| `AUTH_CENTER_APP_ID` | `str` | `.env` | JWT audience 驗證值 |
-| `AUTH_CENTER_PUBLIC_KEY_PATH` | `str` | `.env` | RS256 公鑰路徑 |
-| `AUTH_BASE_URL` | `str` | `.env` | JWT issuer 驗證值（預設 `auth-center`） |
-| `SSO_PROVIDER` | 環境變數 | `.env` | SSO 提供者：`authcenter`（預設）或 `keycloak`。由 `auth.sso_provider()` 在呼叫時讀取；`keycloak` 時改讀 `KEYCLOAK_*`（`app/core/keycloak.py`），不讀上面三個 `AUTH_*` |
 | `APP_CONFIG` | `dict` | `config.toml` `[app]` | App 層級設定：`default_daily_limit_usd`、`cloud_daily_limit_usd`、`cloud_budget_fallback`、`concurrency_limit_mode` / `concurrency_limit`、`ip_allowlist_mode`、`support_bot_url` / `install_guide_url`。請透過下方 getter 讀取 |
 | `MODEL_ROUTING` | `dict[str, dict]` | `config.toml` `[models.<type>.*]` | vLLM 路由表：alias → `{base_url, real_model, api_key, type}`，加上可選的 per-model 欄位 |
 | `PRICING_MAP` | `dict[str, dict]` | `config.toml` `[pricing]` | 定價表：type → `{input_price_per_1m, output_price_per_1m}`（包含 `_default`） |
@@ -91,7 +87,8 @@ Alias 在 `[models.*]`、`[azure_models.*]`、`[bedrock_models.*]` 之間必須�
 
 | 變數 | 讀取位置 | 預設 | 說明 |
 |---|---|---|---|
-| `APP_TITLE`、`DATABASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH`、`AUTH_BASE_URL` | `config.py` | 見上表 | 核心設定 |
+| `APP_TITLE`、`DATABASE_URL` | `config.py` | 見上表 | 核心設定 |
+| `KEYCLOAK_ISSUER_URL` / `KEYCLOAK_CLIENT_ID` | `keycloak.py`（`settings()`，每次呼叫時讀取） | 未設定 / `llm_gateway` | Web UI 的登入：Keycloak 的 realm 網址（必填：沒設的話 lifespan 拒絕啟動），以及 gateway 在裡面登入用的 client。其他 `KEYCLOAK_*` 見 `.env.example` |
 | `LOG_DIR` / `LOG_LEVEL` / `LOG_ROTATION` / `LOG_RETENTION` | `logger.py` | `./logs` / `WARNING` / `100 MB` / `14 days` | 檔案 sink 設定（直接傳給 loguru） |
 | `AUTH_FAIL_DISTINCT_KEYS` / `AUTH_FAIL_WINDOW_S` / `AUTH_LOCKOUT_S` | `services/auth_throttle.py` | `10` / `600` / `900` | 同一個位址在時間窗內送出這麼多把**不同**的錯誤 API key，就在鎖定期間一律回 429，即使 key 正確也一樣。每個 worker 各自記在記憶體；loopback 永不鎖定；設 `0` 關閉 |
 | `ENFORCE_DAILY_LIMIT` | `deps.py`（每次呼叫時讀取） | `true` | `false` = 軟性模式：每日與雲端超額只記錄 WARNING，不拒絕。這是唯一的豁免開關，沒有 per-user「無上限」 |
@@ -121,9 +118,8 @@ Browser → nginx → oauth2-proxy (驗證 session cookie)
 | 函式 | 回傳 | 說明 |
 |---|---|---|
 | `get_web_user(security_scopes, request, session, credentials)` | `User` | FastAPI `Security` dependency：解析 JWT，檢查 scope，自動建立新使用者；若 `user.is_disabled` 則丟出 `AccountDisabledError`（admin 免檢查）。使用 `Depends(get_session)`，web/admin router 可以這樣用 |
-| `_decode_jwt(token)` | `dict \| None` | 唯一的 SSO token 檢查。AuthCenter（預設）：RS256 解碼 + audience/issuer 驗證（5 秒 leeway）。`SSO_PROVIDER=keycloak` 時改走 `keycloak.decode`，回傳相同形狀的 payload |
-| `sso_provider()` / `check_sso_settings()` | `str` / `None` | 呼叫時讀取 `SSO_PROVIDER`；設定值不認得、或 Keycloak 沒有 `KEYCLOAK_ISSUER_URL` 時，lifespan 拒絕啟動 |
-| `_load_public_key()` | `str` | 讀取公鑰，mtime 改變時重新讀取（輪替金鑰不必重啟） |
+| `_decode_jwt(token)` | `dict \| None` | 唯一的 SSO token 檢查：`keycloak.decode`（realm 的簽章金鑰、issuer、到期時間、gateway 的 client），回傳 gateway 自己的 payload（`sub`、`scopes`、`display_name`、`org_code`、`affiliation`） |
+| `check_sso_settings()` / `retired_provider()` | `None` / `str` | 沒有 `KEYCLOAK_ISSUER_URL`、或 `.env` 還留著指向別的提供者的 `SSO_PROVIDER`（`retired_provider()` 回傳的就是那個值；不設、空值、`keycloak` 都可以）時，lifespan 拒絕啟動。AuthCenter 那套檢查讀過的三個設定（`RETIRED_SETTINGS`）還在的話，啟動時會有一行警告 |
 | `_sync_user(session, username, display_name, org_code, *, affiliation="", source="JWT")` | `User` | 查找或建立使用者（新使用者額度為 `get_default_daily_limit()`），同步 IdP 欄位。`affiliation` 是依這個人的 Keycloak 角色判定的 `parent` / `subsidiary`（`keycloak.access_of`；空值不會覆蓋既有的）；`source` 只用在 log，說明新帳號是怎麼來的 |
 | `AccountDisabledError(username)` | 例外類別 | 由 `get_web_user` 與 `deps.py` 的每個 API key dependency 在 `user.is_disabled=True` 時丟出。`app/main.py` 內的全域 handler 在 `Accept: text/html` 時 render `templates/disabled.html`，其他則回 JSON 403 |
 

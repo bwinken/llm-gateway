@@ -88,6 +88,12 @@
     gw:path "/" ;
     rdfs:label "GET /" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/ad-detector> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.ad_detector_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/ad-detector" ;
+    rdfs:label "GET /admin/ad-detector" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/api/account-search> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.users ;
     gw:onSurface gw:AdminPanel ;
@@ -405,6 +411,12 @@
     gw:onSurface gw:AdminPanel ;
     gw:path "/admin/users/{user_id}" ;
     rdfs:label "PATCH /admin/users/{user_id}" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/ad-detector/resync> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.ad_detector_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/ad-detector/resync" ;
+    rdfs:label "POST /admin/ad-detector/resync" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/api/anomalies/%7Bevent_id%7D/ack> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.overview ;
@@ -1119,7 +1131,8 @@ gw:Dashboard gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/o
 gw:Department gw:implementedIn gw:mod.app.core.auth , gw:mod.app.routers.admin.users , gw:mod.app.services.offboarding ;
     gw:inTable gw:table.users .
 
-gw:DirectoryReport gw:implementedIn gw:mod.app.services.ad_detector , gw:mod.app.services.ad_detector_preflight , gw:mod.app.services.ad_detector_roles ;
+gw:DirectoryReport gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/ad-detector> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/ad-detector/resync> ;
+    gw:implementedIn gw:mod.app.routers.admin.ad_detector_panel , gw:mod.app.services.ad_detector , gw:mod.app.services.ad_detector_preflight , gw:mod.app.services.ad_detector_roles ;
     gw:inTable gw:table.ad_detector_access , gw:table.ad_detector_events , gw:table.ad_detector_refusals , gw:table.ad_detector_syncs , gw:table.ad_detector_users .
 
 gw:DirectoryWebhook gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/webhooks/ad-detector> ;
@@ -1542,6 +1555,11 @@ gw:mod.app.routers.account_api a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers ;
     gw:path "app/routers/account_api.py" ;
     rdfs:label "app/routers/account_api.py" .
+
+gw:mod.app.routers.admin.ad_detector_panel a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers.admin ;
+    gw:path "app/routers/admin/ad_detector_panel.py" ;
+    rdfs:label "app/routers/admin/ad_detector_panel.py" .
 
 gw:mod.app.routers.admin.clients a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers.admin ;

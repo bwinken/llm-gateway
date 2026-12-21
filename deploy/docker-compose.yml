@@ -2,7 +2,7 @@
 # Docker Compose — LLM Gateway
 # ============================================================
 # 架構:
-#   AuthCenter 獨立部署（OIDC Provider + 管理後台）
+#   Keycloak 獨立部署（OIDC Provider：使用者在它的 realm 登入）
 #   Nginx (Host，自行安裝) — llm-gateway.your-domain.com
 #     ├── /oauth2/*  -> OAuth2 Proxy  (127.0.0.1:4180) — 認證判斷
 #     ├── /v1/*      -> Gateway API   (127.0.0.1:8050) — Bearer API key 認證
@@ -42,7 +42,7 @@ services:
     environment:
       # ─── OIDC Provider ───
       OAUTH2_PROXY_PROVIDER: "oidc"
-      OAUTH2_PROXY_PROVIDER_DISPLAY_NAME: "AuthCenter"
+      OAUTH2_PROXY_PROVIDER_DISPLAY_NAME: "Keycloak"
       OAUTH2_PROXY_OIDC_ISSUER_URL: "${OIDC_ISSUER_URL}"
 
       # ─── Client 憑證 ───
@@ -64,8 +64,8 @@ services:
       OAUTH2_PROXY_COOKIE_SAMESITE: "lax"
       OAUTH2_PROXY_COOKIE_NAME: "${OAUTH2_COOKIE_NAME:-_llm_gw_oauth2}"
       # 必須短於 SSO 發的 access token 壽命：oauth2-proxy 到這個時間才換新 token，
-      # 過期的 token 送到 Gateway 會是 401。AuthCenter 用預設的 1h；Keycloak 的
-      # access token 預設只有 5 分鐘，要在 deploy/.env 設 OAUTH2_COOKIE_REFRESH=4m。
+      # 過期的 token 送到 Gateway 會是 401。Keycloak 的 access token 預設只有
+      # 5 分鐘，要在 deploy/.env 設 OAUTH2_COOKIE_REFRESH=4m（沒設定時是 1h）。
       OAUTH2_PROXY_COOKIE_REFRESH: "${OAUTH2_COOKIE_REFRESH:-1h}"
       # 登入 cookie 的有效期：過了就要重新登入。預設 168h（7 天），和 oauth2-proxy
       # 自己的預設相同，所以沒設定時行為和原本一樣。要改就在 deploy/.env 設
@@ -117,6 +117,6 @@ services:
       # 沒設定時掛的是 /dev/null（一個空檔案，沒有任何作用）。
       - ${OAUTH2_PROXY_PROVIDER_CA_FILES:-/dev/null}:${OAUTH2_PROXY_PROVIDER_CA_FILES:-/tmp/no-provider-ca}:ro
 
-    # ─── 內網 DNS 解析（如果容器無法解析 AuthCenter 域名）───
+    # ─── 內網 DNS 解析（如果容器無法解析 Keycloak 的域名）───
     # extra_hosts:
     #   - "auth.company.com:192.168.x.x"

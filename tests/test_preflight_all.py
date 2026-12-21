@@ -34,7 +34,7 @@ def _load_script():
 
 
 preflight_all = _load_script()
-ON, PREPARED, OFF = preflight_all.ON, preflight_all.PREPARED, preflight_all.OFF
+ON, OFF = preflight_all.ON, preflight_all.OFF
 
 
 class Preflights:
@@ -70,34 +70,33 @@ def _by_key(results):
 class TestWhichAreOn:
     def test_a_module_that_is_off_is_listed_and_not_run(self, preflights):
         results = preflight_all.run()
-        assert [(r.key, r.state) for r in results] == [("keycloak", OFF), ("mcp", OFF), ("ad-detector", OFF)]
-        assert preflights.calls == {"keycloak": [], "mcp": [], "ad-detector": []}
+        # Sign-in is Keycloak's and nothing else: its preflight always runs.
+        assert [(r.key, r.state) for r in results] == [("keycloak", ON), ("mcp", OFF), ("ad-detector", OFF)]
+        assert [len(calls) for calls in preflights.calls.values()] == [1, 0, 0]
         assert preflight_all.holds_up(results) == []
         assert "AD_DETECTOR_ENABLED" in _by_key(results)["ad-detector"].why
 
     def test_each_switch_runs_its_own_preflight_and_no_other(self, preflights, monkeypatch):
         monkeypatch.setenv("AD_DETECTOR_ENABLED", "true")
         by = _by_key(preflight_all.run())
-        assert (by["keycloak"].state, by["mcp"].state, by["ad-detector"].state) == (OFF, OFF, ON)
-        assert [len(calls) for calls in preflights.calls.values()] == [0, 0, 1]
+        assert (by["keycloak"].state, by["mcp"].state, by["ad-detector"].state) == (ON, OFF, ON)
+        assert [len(calls) for calls in preflights.calls.values()] == [1, 0, 1]
 
         monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
-        monkeypatch.setenv("SSO_PROVIDER", "keycloak")
         by = _by_key(preflight_all.run())
         assert (by["keycloak"].state, by["mcp"].state, by["ad-detector"].state) == (ON, ON, ON)
         assert all(result.ran and not result.failed for result in by.values())
 
-    def test_keycloak_set_up_and_not_switched_to_is_run_and_holds_nothing_up(self, preflights, monkeypatch):
-        monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/corp")
+    def test_keycloak_is_always_in_use_and_its_failure_holds_up(self, preflights, monkeypatch):
+        # There is no "set up, not switched to" any more: Keycloak is the
+        # only sign-in, so what fails there is a reason not to restart,
+        # whatever a leftover SSO_PROVIDER says.
         preflights.answers["keycloak"] = [Check("realm", "the issuer", FAIL, "does not match")]
-        [keycloak, *_] = results = preflight_all.run()
-        assert keycloak.state == PREPARED and "authcenter" in keycloak.why
-        assert keycloak.failed and not keycloak.holds_up
-        assert preflight_all.holds_up(results) == []
-
-        monkeypatch.setenv("SSO_PROVIDER", "keycloak")
-        [keycloak, *_] = results = preflight_all.run()
-        assert keycloak.state == ON and preflight_all.holds_up(results) == [keycloak]
+        for leftover in ("", "keycloak", "authcenter"):
+            monkeypatch.setenv("SSO_PROVIDER", leftover)
+            [keycloak, *_] = results = preflight_all.run()
+            assert keycloak.state == ON and preflight_all.holds_up(results) == [keycloak]
+        assert not hasattr(preflight_all, "PREPARED")
 
 
 class TestWhatIsSaidOfEach:
@@ -140,7 +139,6 @@ class TestWhatIsSaidOfEach:
     def test_each_preflight_is_run_as_it_is_without_its_options(self, preflights, monkeypatch, db_session):
         for name in ("AD_DETECTOR_ENABLED", "MCP_GATEWAY_ENABLED"):
             monkeypatch.setenv(name, "true")
-        monkeypatch.setenv("SSO_PROVIDER", "keycloak")
         preflight_all.run(db_session.get_bind(), repo_root=ROOT, before_restart=True)
         [(args, kwargs)] = preflights.calls["ad-detector"]
         # No --url: before a restart the address is answered by the gateway that was running.

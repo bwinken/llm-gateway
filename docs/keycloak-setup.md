@@ -2,9 +2,9 @@
 
 [繁體中文](keycloak-setup.zh-TW.md)
 
-From the first button in Keycloak's admin console to the day of the switch. Afterwards:
+From the first button in Keycloak's admin console to the day sign-in goes live there ("the switch" below: the day oauth2-proxy and the gateway are pointed at the realm). Keycloak is the gateway's only SSO provider. Afterwards:
 
-- the web pages (dashboard, admin) sign in through Keycloak instead of AuthCenter;
+- the web pages (dashboard, admin) sign in through Keycloak;
 - the gateway asks Keycloak every hour who left and who changed department.
 
 API users notice nothing: they use API keys, and accounts, keys, limits and usage stay as they are.
@@ -23,7 +23,7 @@ Two **clients** in Keycloak, for two purposes. Don't share one:
 **Suggested order**: set Keycloak up in one go (steps 1 to 6), get the preflight clean, then go live in two moves.
 
 1. The leaver check first (step 8). It does not touch sign-in, nobody notices it, and it proves the connection and the usernames with real data.
-2. Then sign-in (step 9). Everyone signs in once more, and it can be undone at any time (step 10).
+2. Then sign-in (step 9). On a site that signed in elsewhere before (step 10), everyone signs in once more.
 
 With no `FAIL` in the preflight both can be done on one day; doing them apart only leaves one thing less to go wrong at the switch.
 
@@ -142,7 +142,7 @@ Renaming a role **in place** in Keycloak (editing the role's name) also works, a
 | **Those who ask** | A group `llm-gateway-users` with `read`; add people to it |
 | **Everyone** | *Realm settings* → *User registration* → *Default roles* → *Assign role* → *Filter by clients* → `read` of `llm_gateway`. Everyone in the realm then has it |
 
-With everyone, anybody's first sign-in creates their gateway account (with the default daily limit). Check that this is what AuthCenter does today.
+With everyone, anybody's first sign-in creates their gateway account (with the default daily limit). Make sure that is what you want.
 
 An admin needs no `read` as well: `admin` includes it.
 
@@ -209,10 +209,10 @@ All three only read. Without the last two the preflight marks those checks `skip
 
 ## 7. Settings, and the preflight
 
-In the gateway's `.env` (**leave `SSO_PROVIDER` alone**: sign-in stays with AuthCenter):
+In the gateway's `.env`:
 
 ```bash
-# Sign-in (takes effect on the day of the switch)
+# Sign-in (the gateway does not start without the realm URL)
 KEYCLOAK_ISSUER_URL=https://<keycloak>/realms/<realm>
 KEYCLOAK_CLIENT_ID=llm_gateway
 
@@ -242,7 +242,7 @@ A line is `ok`; `FAIL` (must be fixed); `WARN` (have a look); `todo` (to do on t
 
 ### Do the signing keys (JWKS) need setting up?
 
-No. Every realm publishes its public signing keys at `<realm URL>/protocol/openid-connect/certs`; the gateway reads them itself and follows a key rotation by itself. There is no key file to copy (AuthCenter's `keys/public.pem` is no longer read after the switch).
+No. Every realm publishes its public signing keys at `<realm URL>/protocol/openid-connect/certs`; the gateway reads them itself and follows a key rotation by itself. There is no key file to copy.
 
 The one case with something to set: the gateway reaches Keycloak at another address than the one in the tokens' `iss` (public `login.company.com`, internal address for the gateway). Then `KEYCLOAK_ISSUER_URL` is the one in the token and `KEYCLOAK_JWKS_URL` the one the gateway can reach. The preflight's *The realm* part says whether you need it.
 
@@ -352,9 +352,7 @@ Then `sudo nginx -t` and `sudo systemctl reload nginx`. Without the buffers the 
 
 **(2) The gateway: `.env`**
 
-```bash
-SSO_PROVIDER=keycloak
-```
+Nothing to add: `KEYCLOAK_ISSUER_URL` and `KEYCLOAK_CLIENT_ID` of step 7 are the gateway's half, and they name the same realm and the same client as (1). A site that signed in through AuthCenter before has lines to delete here: step 10.
 
 **(3) Apply both** (the pages answer 401 for the seconds in between)
 
@@ -370,22 +368,24 @@ bash deploy/rolling-restart.sh
 - [ ] wait longer than the Access Token Lifespan and reload: still signed in
 - [ ] *Logout*, then open the dashboard again: Keycloak asks for the password
 - [ ] an API request works as before
-- [ ] `scripts/keycloak_preflight.py` once more: `SSO_PROVIDER` says `keycloak` and the oauth2-proxy part is all `ok`
+- [ ] `scripts/keycloak_preflight.py` once more: no `FAIL`, and the oauth2-proxy part is all `ok`
 - [ ] Admin → *Status* → *Keycloak connections*: the *Sign-in* row says `OK` with the signing keys it read, and nothing about Keycloak is under *Needs attention*
 
 That card is where to look afterwards too: it shows every connection the gateway has to Keycloak (sign-in, the checking client, the lookup of step 12, the API tokens of step 11, the MCP gateway), whether each is on, why one cannot work, and what was last seen of it. It asks Keycloak nothing when it opens, so a connection nothing has used yet says so; the scripts stay the proof.
 
-Errors and what they mean are at the end of [deploy/README.md](../deploy/README.md#switching-sso-to-keycloak).
+Errors and what they mean are at the end of [deploy/README.md](../deploy/README.md#sign-in-at-keycloak).
 
 Afterwards `view-clients` and `view-realm` can be taken off the checking client (step 6).
 
-## 10. Going back to AuthCenter
+## 10. Coming from a version that signed in through AuthCenter
 
-1. Remove `SSO_PROVIDER=keycloak` from `.env` (the `KEYCLOAK_*` values may stay).
-2. Put AuthCenter's values back in `deploy/.env` (`OIDC_ISSUER_URL`, `OAUTH2_CLIENT_ID`, `OAUTH2_CLIENT_SECRET`) and remove `OAUTH2_COOKIE_REFRESH` and `OAUTH2_PROXY_BACKEND_LOGOUT_URL`.
-3. Apply with the same two commands.
+AuthCenter's token check is no longer in the gateway, and no setting brings it back. On a site that still runs such a version, steps 1 to 8 can all be done there, before anything changes for anybody. Then, on the day of the switch:
 
-Neither the switch nor going back changes an account, a key or usage. The leaver check is not affected and can stay on.
+1. Update the gateway's code to this version (`alembic upgrade head` as for any update).
+2. In `.env`, delete `SSO_PROVIDER`, `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID` and `AUTH_CENTER_PUBLIC_KEY_PATH`. A `SSO_PROVIDER` that still names another provider stops the gateway from starting and is a `FAIL` in the preflight (unset or `keycloak` is fine); the three `AUTH_*` are no longer read (a warning line at startup), and neither is `keys/public.pem`.
+3. Step 9: `deploy/.env` for oauth2-proxy, then apply both.
+
+The switch changes no account, key or usage: an account is found again by its username. The leaver check is not affected and stays on.
 
 ## 11. API tokens (optional)
 
@@ -455,7 +455,7 @@ It prints what Keycloak said and whether an account would be made. Try a person 
 ON_BEHALF_LOOKUP_ENABLED=true
 ```
 
-The log says `On-behalf lookup: a named user without an account is looked up at Keycloak` at startup, or why nobody is looked up. It needs sign-in on Keycloak (step 9) and the three `OFFBOARDING_KEYCLOAK_*` connection settings; `OFFBOARDING_MODE` may stay off.
+The log says `On-behalf lookup: a named user without an account is looked up at Keycloak` at startup, or why nobody is looked up. It needs the three `OFFBOARDING_KEYCLOAK_*` connection settings (and, for anybody to hold a role, the sign-in client of step 2); `OFFBOARDING_MODE` may stay off.
 
 Things to know:
 

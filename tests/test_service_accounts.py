@@ -120,7 +120,7 @@ class TestNaming:
 
 class TestNoSignIn:
     """A service account's name is no longer set apart by a prefix, so a
-    person whose AuthCenter username equals it must not become it."""
+    person whose sign-in username equals it must not become it."""
 
     def test_the_dashboard_refuses(self, client, db_session):
         _service(db_session, "billing-etl")

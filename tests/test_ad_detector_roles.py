@@ -57,7 +57,6 @@ def directory(monkeypatch):
     monkeypatch.setenv("AD_DETECTOR_WEBHOOK_SECRET", "test-webhook-secret-0123456789")
     monkeypatch.setenv("AD_DETECTOR_ROLE_CHECK_ENABLED", "true")
     monkeypatch.setenv("AD_DETECTOR_MODE", "enforce")
-    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
     monkeypatch.setenv("AD_DETECTOR_KEYCLOAK_URL", "https://keycloak.test/realms/company")
     monkeypatch.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_ID", "llm-gateway-directory")
     monkeypatch.setenv("AD_DETECTOR_KEYCLOAK_CLIENT_SECRET", "s3cret-value")
@@ -120,7 +119,6 @@ class TestOffUnlessAskedFor:
     @pytest.mark.parametrize("name, value, says", [
         ("AD_DETECTOR_ENABLED", "", "AD detector module"),
         ("AD_DETECTOR_WEBHOOK_SECRET", "short", "AD detector module"),
-        ("SSO_PROVIDER", "authcenter", "not Keycloak"),
         ("AD_DETECTOR_API_URL", "", "AD_DETECTOR_API_URL"),
         ("AD_DETECTOR_KEYCLOAK_CLIENT_SECRET", "", "AD_DETECTOR_KEYCLOAK_CLIENT_SECRET"),
     ])

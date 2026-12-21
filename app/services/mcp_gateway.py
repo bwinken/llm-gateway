@@ -30,8 +30,8 @@ answers, is ``mcp_downstream``.
   ``<server>__<tool>``, and a call is forwarded with a token Keycloak
   exchanged for that application, never with the caller's own.
 
-Off unless ``MCP_GATEWAY_ENABLED`` is on and sign-in is Keycloak
-(``SSO_PROVIDER=keycloak``): the accounts are the ones the web UI's sign-in
+Off unless ``MCP_GATEWAY_ENABLED`` is on and the realm is set
+(``KEYCLOAK_ISSUER_URL``): the accounts are the ones the web UI's sign-in
 makes, under the same usernames.
 
 This module knows no request and no router: it takes a ``Caller`` and a
@@ -55,7 +55,7 @@ from urllib.parse import urlsplit
 import httpx
 import jwt
 
-from app.core import auth, keycloak
+from app.core import keycloak
 from app.core.api_versions import GATEWAY_VERSION
 from app.core.logger import logger
 from app.services import mcp_downstream, mcp_servers
@@ -157,8 +157,6 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
     s = s or settings()
     if not s["enabled"]:
         return "MCP_GATEWAY_ENABLED is not on"
-    if auth.sso_provider() != "keycloak":
-        return "sign-in is not Keycloak (SSO_PROVIDER)"
     if not s["issuer"]:
         return "KEYCLOAK_ISSUER_URL is not set"
     return None

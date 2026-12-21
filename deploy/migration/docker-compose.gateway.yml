@@ -27,7 +27,6 @@
 #
 # 主機上的目錄（在安裝目錄 ~/opt/llm-gateway/ 底下）：
 #   config/   config.toml 所在目錄（admin 頁面會寫入；必須掛目錄，不能掛單一檔案）
-#   keys/     AuthCenter 公鑰（唯讀）
 #   logs/     每個 worker 的 log 檔
 #   .env      gateway 的設定與密鑰（DATABASE_URL 等），以環境變數傳入
 # config/ 和 logs/ 要屬於 GATEWAY_UID。
@@ -38,13 +37,11 @@
 x-gateway-paths: &gateway-paths
   CONFIG_DIR: /app/config
   LOG_DIR: /app/logs
-  AUTH_CENTER_PUBLIC_KEY_PATH: /app/keys/public.pem
   # tmpfs：每次啟動從零開始（容器內主程序 pid 固定，放在保留的目錄會混到上一輪）
   METRICS_DIR: /tmp/llm-gateway-metrics
 
 x-gateway-volumes: &gateway-volumes
   - ../config:/app/config
-  - ../keys:/app/keys:ro
   - ../logs:/app/logs
 
 x-gateway-build: &gateway-build

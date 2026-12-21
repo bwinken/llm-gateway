@@ -38,10 +38,6 @@ Parses `config.toml` and `.env`, producing global configuration objects. `config
 |---|---|---|---|
 | `APP_TITLE` | `str` | `.env` | Service name shown in UI title and navbar (default `LLM Gateway`) |
 | `DATABASE_URL` | `str` | `.env` | PostgreSQL connection string |
-| `AUTH_CENTER_APP_ID` | `str` | `.env` | JWT audience validation value |
-| `AUTH_CENTER_PUBLIC_KEY_PATH` | `str` | `.env` | RS256 public key path |
-| `AUTH_BASE_URL` | `str` | `.env` | JWT issuer validation value (default `auth-center`) |
-| `SSO_PROVIDER` | env | `.env` | The SSO provider: `authcenter` (default) or `keycloak`. Read at call time by `auth.sso_provider()`; with `keycloak` the `KEYCLOAK_*` settings are read (`app/core/keycloak.py`) and the three `AUTH_*` above are not |
 | `APP_CONFIG` | `dict` | `config.toml` `[app]` | App-level settings: `default_daily_limit_usd`, `cloud_daily_limit_usd`, `cloud_budget_fallback`, `concurrency_limit_mode` / `concurrency_limit`, `ip_allowlist_mode`, `support_bot_url` / `install_guide_url`. Read through the getters below |
 | `MODEL_ROUTING` | `dict[str, dict]` | `config.toml` `[models.<type>.*]` | vLLM routing table: alias → `{base_url, real_model, api_key, type}` plus optional per-model fields |
 | `PRICING_MAP` | `dict[str, dict]` | `config.toml` `[pricing]` | Pricing table: type → `{input_price_per_1m, output_price_per_1m}` (with `_default` entry) |
@@ -91,7 +87,8 @@ See `.env.example`. Read once at startup unless noted.
 
 | Variable | Read in | Default | Description |
 |---|---|---|---|
-| `APP_TITLE`, `DATABASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH`, `AUTH_BASE_URL` | `config.py` | see table above | Core settings |
+| `APP_TITLE`, `DATABASE_URL` | `config.py` | see table above | Core settings |
+| `KEYCLOAK_ISSUER_URL` / `KEYCLOAK_CLIENT_ID` | `keycloak.py` (`settings()`, per call) | unset / `llm_gateway` | The web UI's sign-in: the Keycloak realm URL (required: the lifespan refuses to start without it) and the gateway's sign-in client in it. The other `KEYCLOAK_*` are in `.env.example` |
 | `LOG_DIR` / `LOG_LEVEL` / `LOG_ROTATION` / `LOG_RETENTION` | `logger.py` | `./logs` / `WARNING` / `100 MB` / `14 days` | File-sink settings (passed through to loguru) |
 | `AUTH_FAIL_DISTINCT_KEYS` / `AUTH_FAIL_WINDOW_S` / `AUTH_LOCKOUT_S` | `services/auth_throttle.py` | `10` / `600` / `900` | An address that sends this many **distinct** invalid API keys within the window is refused (429) for the lockout, valid key or not. Per worker, in memory; loopback is never locked; `0` turns it off |
 | `ENFORCE_DAILY_LIMIT` | `deps.py` (per call) | `true` | `false` = soft mode: daily and cloud overages are logged as WARNING but not refused. The only escape hatch; there is no per-user "unlimited" |
@@ -121,9 +118,8 @@ Browser → nginx → oauth2-proxy (validates session cookie)
 | Function | Returns | Description |
 |---|---|---|
 | `get_web_user(security_scopes, request, session, credentials)` | `User` | FastAPI `Security` dependency: decodes JWT, checks scopes, auto-creates new users; raises `AccountDisabledError` if `user.is_disabled` (admins bypass). Uses `Depends(get_session)`, which is fine for the web/admin routers |
-| `_decode_jwt(token)` | `dict \| None` | The one SSO token check. AuthCenter (default): RS256 decode + audience/issuer validation (5 s leeway). With `SSO_PROVIDER=keycloak`: `keycloak.decode`, which returns the same payload shape |
-| `sso_provider()` / `check_sso_settings()` | `str` / `None` | `SSO_PROVIDER` read at call time; the lifespan's refusal to start on an unknown provider or a Keycloak without `KEYCLOAK_ISSUER_URL` |
-| `_load_public_key()` | `str` | Reads the public key, re-reading when its mtime changes (key rotation without restart) |
+| `_decode_jwt(token)` | `dict \| None` | The one SSO token check: `keycloak.decode` (the realm's signing keys, issuer, expiry, the gateway's client), which returns the gateway's own payload (`sub`, `scopes`, `display_name`, `org_code`, `affiliation`) |
+| `check_sso_settings()` / `retired_provider()` | `None` / `str` | The lifespan's refusal to start without `KEYCLOAK_ISSUER_URL`, or with a leftover `SSO_PROVIDER` that names another provider (what `retired_provider()` returns; unset, empty and `keycloak` are fine). The three settings AuthCenter's check read (`RETIRED_SETTINGS`) are a warning line when still set |
 | `_sync_user(session, username, display_name, org_code, *, affiliation="", source="JWT")` | `User` | Find or create user (new users get `get_default_daily_limit()`), sync IdP fields. `affiliation` is `parent` / `subsidiary` by the person's Keycloak role (`keycloak.access_of`; an empty one never overwrites); `source` only names in the log how a new account came to be |
 | `AccountDisabledError(username)` | exception | Raised by `get_web_user` and by every API-key dependency in `deps.py` when `user.is_disabled=True`. Caught by a global handler in `app/main.py` that renders `templates/disabled.html` for `Accept: text/html` requests and returns JSON 403 otherwise |
 

@@ -127,8 +127,8 @@ gw:McpGateway a owl:Class ;
     gw:route "POST /mcp" ;
     gw:doc "docs/architecture.md#mcp-gateway-appservicesmcp_gatewaypy" ;
     gw:test "tests/test_mcp_gateway.py" , "tests/test_mcp_preflight.py" ;
-    gw:caution "An API key is a 401, and so is a token of another client: the token must be issued for the gateway's client (in aud, or as azp). It is the web sign-in's token, so one that opens MCP also reads the person's account endpoints and gets their key at POST /auth/api-key. A person without the read role of the gateway's client is a 403 and gets no account. Served only while SSO_PROVIDER is keycloak. Not part of the v1 promise."@en ,
-               "API key 是 401，別的 client 的 token 也是：token 必須是發給 gateway 那個 client 的（寫在 aud，或它就是 azp）。它就是網頁登入的 token，所以能進 MCP 的 token 也能讀這個人的帳號端點、在 POST /auth/api-key 拿到他的 key。沒有 gateway client 的 read 角色的人是 403，也不建帳號。只有 SSO_PROVIDER 是 keycloak 時才提供。不在 v1 的承諾內。"@zh-TW ;
+    gw:caution "An API key is a 401, and so is a token of another client: the token must be issued for the gateway's client (in aud, or as azp). It is the web sign-in's token, so one that opens MCP also reads the person's account endpoints and gets their key at POST /auth/api-key. A person without the read role of the gateway's client is a 403 and gets no account. Served only while MCP_GATEWAY_ENABLED is on and the realm is set. Not part of the v1 promise."@en ,
+               "API key 是 401，別的 client 的 token 也是：token 必須是發給 gateway 那個 client 的（寫在 aud，或它就是 azp）。它就是網頁登入的 token，所以能進 MCP 的 token 也能讀這個人的帳號端點、在 POST /auth/api-key 拿到他的 key。沒有 gateway client 的 read 角色的人是 403，也不建帳號。只有 MCP_GATEWAY_ENABLED 開啟且設定了 realm 時才提供。不在 v1 的承諾內。"@zh-TW ;
     gw:rationale "It puts one MCP endpoint, for every MCP client, in front of the applications' own MCP servers, with the gateway only routing and controlling access. A client is listed three meta-tools of the gateway's own so that the tool list does not grow with the number of data sources behind it."@en ,
                  "它為所有 MCP client 提供單一 MCP 端點，擋在各應用程式自己的 MCP server 前面，gateway 只負責導流與管控。client 只看到 gateway 自己的三個 meta-tool，讓工具清單不會隨背後資料來源的數量變大。"@zh-TW ;
     gw:history "#193" , "4e88fad" .

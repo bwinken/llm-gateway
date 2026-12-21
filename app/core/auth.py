@@ -7,24 +7,24 @@ With oauth2-proxy in front of nginx, the flow is:
 This module decodes the JWT from the Authorization header (injected by nginx)
 and returns the authenticated user.
 
-Who signs that JWT is ``SSO_PROVIDER`` (``.env``): ``authcenter`` (the
-default) or ``keycloak``. Only ``_decode_jwt`` knows the difference: both
-providers' tokens come out of it as the same payload (``sub``, ``scopes``,
-``display_name``, ``org_code``), so everything after it is one code path.
+The JWT is a Keycloak access token of the gateway's sign-in client
+(``app/core/keycloak.py``); Keycloak is the only SSO provider (AuthCenter's
+token check was taken out, the owner's decision, 2026-12). ``_decode_jwt``
+is the one token check: a token comes out of it as the gateway's own payload
+(``sub``, ``scopes``, ``display_name``, ``org_code``), and nothing after it
+reads a Keycloak claim.
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
-import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, SecurityScopes
 from sqlmodel import Session, select
 
 from app.core import keycloak
-from app.core.config import AUTH_BASE_URL, AUTH_CENTER_APP_ID, AUTH_CENTER_PUBLIC_KEY_PATH, get_default_daily_limit
+from app.core.config import get_default_daily_limit
 from app.core.database import get_session
 from app.core.logger import logger
 from app.models.schema import User
@@ -40,103 +40,68 @@ class AccountDisabledError(Exception):
         self.username = username
         super().__init__(f"Account '{username}' is disabled.")
 
-_ALGORITHM = "RS256"
 _bearer = HTTPBearer(auto_error=False)
 
-# Cache public key with mtime check so key rotation takes effect without restart.
-_pk_cache: tuple[float, str] = (0.0, "")
+# ``SSO_PROVIDER`` chose between AuthCenter and Keycloak until AuthCenter's
+# check was taken out. It is no longer read as a switch; a ``.env`` that still
+# names another provider is a site that has not moved, and is refused.
+_PROVIDER = "keycloak"
+# The settings only AuthCenter's check read: said at startup when still set.
+RETIRED_SETTINGS = ("AUTH_CENTER_APP_ID", "AUTH_CENTER_PUBLIC_KEY_PATH", "AUTH_BASE_URL")
 
 
-def _load_public_key() -> str:
-    global _pk_cache
-    p = Path(AUTH_CENTER_PUBLIC_KEY_PATH)
-    try:
-        mtime = os.path.getmtime(p)
-    except OSError:
-        # File missing — return cached value if any, otherwise raise
-        if _pk_cache[1]:
-            return _pk_cache[1]
-        raise
-    if mtime != _pk_cache[0]:
-        _pk_cache = (mtime, p.read_text())
-    return _pk_cache[1]
-
-
-SSO_PROVIDERS = ("authcenter", "keycloak")
-
-
-def sso_provider() -> str:
-    """Whose tokens the gateway accepts: ``SSO_PROVIDER``, read at call time.
-    Unset or empty is AuthCenter."""
-    return os.getenv("SSO_PROVIDER", "").strip().lower() or "authcenter"
+def retired_provider() -> str:
+    """What a leftover ``SSO_PROVIDER`` names when it is not Keycloak, else
+    empty (unset, empty and ``keycloak`` are all fine)."""
+    named = os.getenv("SSO_PROVIDER", "").strip().lower()
+    return "" if named in ("", _PROVIDER) else named
 
 
 def check_sso_settings() -> None:
     """Refuse to start on an SSO setting that cannot work, instead of
     starting and answering 401 to every sign-in. Called from the lifespan."""
-    provider = sso_provider()
-    if provider not in SSO_PROVIDERS:
+    named = retired_provider()
+    if named:
         raise RuntimeError(
-            f"SSO_PROVIDER={provider!r} is not one of {', '.join(SSO_PROVIDERS)}."
+            f"SSO_PROVIDER={named!r}: sign-in is Keycloak's and nothing else (AuthCenter's was taken out). "
+            "Set up the realm (KEYCLOAK_ISSUER_URL, docs/keycloak-setup.md), then delete SSO_PROVIDER from .env."
         )
-    if provider == "keycloak":
-        missing = keycloak.missing_settings()
-        if missing:
-            raise RuntimeError(f"SSO_PROVIDER=keycloak needs {', '.join(missing)} in .env.")
-        s = keycloak.settings()
-        logger.info("SSO provider: Keycloak | issuer={} client={}", s["issuer"], s["client_id"])
-        roles = keycloak.role_settings()
-        # Which roles of the client let whom in, as they are read: a list
-        # that is not what was meant shows here, not at the first refusal.
-        logger.info(
-            "Keycloak roles of '{}': admin={} | users (parent company)={} | users (subsidiary)={}",
-            s["client_id"], ",".join(roles["admin"]) or "-", ",".join(roles["user"]) or "-",
-            ",".join(roles["subsidiary"]) or "-",
-        )
-        for problem in roles["problems"]:
-            logger.error("Keycloak role lists: {}", problem)
-    else:
-        logger.info("SSO provider: AuthCenter | issuer={} audience={}", AUTH_BASE_URL, AUTH_CENTER_APP_ID)
+    missing = keycloak.missing_settings()
+    if missing:
+        raise RuntimeError(f"Sign-in (Keycloak) needs {', '.join(missing)} in .env.")
+    s = keycloak.settings()
+    logger.info("Sign-in: Keycloak | issuer={} client={}", s["issuer"], s["client_id"])
+    roles = keycloak.role_settings()
+    # Which roles of the client let whom in, as they are read: a list
+    # that is not what was meant shows here, not at the first refusal.
+    logger.info(
+        "Keycloak roles of '{}': admin={} | users (parent company)={} | users (subsidiary)={}",
+        s["client_id"], ",".join(roles["admin"]) or "-", ",".join(roles["user"]) or "-",
+        ",".join(roles["subsidiary"]) or "-",
+    )
+    for problem in roles["problems"]:
+        logger.error("Keycloak role lists: {}", problem)
+    unread = [name for name in RETIRED_SETTINGS if os.getenv(name, "").strip()]
+    if unread:
+        logger.warning("No longer read (AuthCenter's settings; delete them from .env): {}", ", ".join(unread))
 
 
 def _decode_jwt(token: str) -> dict | None:
-    """Decode and verify an access token of the configured SSO provider.
-    Returns the payload (``sub``, ``scopes``, ``display_name``, ``org_code``
-    / ``org_id``) or None.
+    """Decode and verify an access token of the gateway's sign-in client.
+    Returns the payload (``sub``, ``scopes``, ``display_name``, ``org_code``,
+    ``affiliation``) or None.
 
-    The one token check there is: the web UI, ``POST /auth/api-key`` and the
-    audit log's actor all go through it, so a provider is switched here and
-    nowhere else.
+    The one token check there is: the web UI, ``POST /auth/api-key``, an API
+    token and the audit log's actor all go through it, and it is
+    ``keycloak.decode``.
     """
-    provider = sso_provider()
-    if provider == "keycloak":
-        return keycloak.decode(token)
-    if provider != "authcenter":
+    named = retired_provider()
+    if named:
         # The lifespan refuses to start like this; a token must never be
-        # checked by a provider the setting did not name.
-        logger.error("SSO_PROVIDER={!r} is not a known provider: sign-in refused", provider)
+        # checked for a site whose setting says it signs in somewhere else.
+        logger.error("SSO_PROVIDER={!r} is not Keycloak: sign-in refused", named)
         return None
-    try:
-        return jwt.decode(
-            token,
-            _load_public_key(),
-            algorithms=[_ALGORITHM],
-            audience=AUTH_CENTER_APP_ID,
-            issuer=AUTH_BASE_URL,
-            leeway=5,
-        )
-    except jwt.ExpiredSignatureError:
-        logger.warning("JWT expired")
-        return None
-    except jwt.InvalidAudienceError:
-        logger.warning("JWT audience mismatch")
-        return None
-    except jwt.InvalidIssuerError:
-        logger.warning("JWT issuer mismatch")
-        return None
-    except jwt.PyJWTError as e:
-        logger.warning("JWT validation failed: {}", e)
-        return None
+    return keycloak.decode(token)
 
 
 def _sync_user(
@@ -168,7 +133,7 @@ def _sync_user(
     else:
         if user.is_service_account:
             # A service account is a program's: API key only. Its name is no
-            # longer set apart by a prefix, so a person whose AuthCenter
+            # longer set apart by a prefix, so a person whose Keycloak
             # username equals it must not be signed in as it (and, through
             # POST /auth/api-key, be handed its key).
             logger.warning("SSO sign-in refused: '{}' is a service account", username)

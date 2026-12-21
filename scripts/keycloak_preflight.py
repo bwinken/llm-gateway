@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check everything a switch of sign-in to Keycloak depends on, before it.
+"""Check everything sign-in at Keycloak depends on.
 
-Run it on the gateway host, with the ``KEYCLOAK_*`` settings already in
-``.env`` and ``SSO_PROVIDER`` still what it is: nothing here changes how
-people sign in, and nothing is written (not the database, not Keycloak, not
+Run it on the gateway host, with the ``KEYCLOAK_*`` settings in ``.env``,
+before a site moves its sign-in to Keycloak and after any change to the
+realm or the client: nothing here changes how people sign in, and nothing is written (not the database, not Keycloak, not
 a setting). It reads:
 
 - the settings, and Keycloak's certificate: whether this host trusts it,

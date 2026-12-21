@@ -21,6 +21,7 @@ from app.routers.admin import (  # noqa: F401  (imported to register their route
     security,
     settings,
     mcp_panel,
+    ad_detector_panel,
     model_config,
     guide,
 )

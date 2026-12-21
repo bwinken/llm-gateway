@@ -111,7 +111,7 @@
     {% if card.note %}<p class="text-[11px] text-t4 mt-3">{{ card.note }}</p>{% endif %}
     {% if card.id == 'keycloak-status' %}
     <p class="text-[11px] text-t4 mt-3">
-        Not seen from here: the browser sign-in is oauth2-proxy's own connection to Keycloak{{ '' if card.keycloak_sign_in else ' (once sign-in is switched to it)' }}, and a person's roles are Keycloak's to say.
+        Not seen from here: the browser sign-in is oauth2-proxy's own connection to Keycloak, and a person's roles are Keycloak's to say.
         <span class="font-mono">scripts/keycloak_preflight.py</span> checks both.
     </p>
     {% endif %}

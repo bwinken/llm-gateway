@@ -43,7 +43,7 @@ _templates.env.globals["static_url"] = static_assets.static_url
 async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting {}...", APP_TITLE)
-    # A wrong SSO_PROVIDER or a Keycloak without its issuer stops the start.
+    # Sign-in without its realm (or a .env still naming another provider) stops the start.
     from app.core.auth import check_sso_settings
     check_sso_settings()
     # The MCP gateway (beta): says whether it is served. Never stops the start.

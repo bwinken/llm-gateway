@@ -135,7 +135,7 @@ def parse_version(user_agent: str | None) -> str:
 
 def audience_of(user: User) -> tuple[bool, bool]:
     """``(azure, aws)``: which cloud backends the account may use, for the
-    person looking at their own dashboard or API: an AuthCenter admin on the
+    person looking at their own dashboard or API: an admin by the sign-in's token on the
     web UI (``user.is_admin`` as ``get_web_user`` set it from the token)
     sees both, as on the rest of the dashboard."""
     return bool(user.can_use_azure or user.is_admin), bool(user.can_use_bedrock or user.is_admin)

@@ -45,9 +45,15 @@ There is no cap on how many accounts an event, or an hour of them, may
 change: what the detector reports is taken as it is (the owner's decision).
 
 A *resync* (``sync.started`` → ``sync.users`` … → ``sync.completed``) is the
-detector sending everybody again, asked for with ``scripts/ad_detector_resync.py``
-after events were missed. People the gateway knew who are not in a resync it
-saw whole are taken as deleted.
+detector sending everybody again, asked for by an admin after events were
+missed: the button of the admin's AD detector page, or
+``scripts/ad_detector_resync.py``. People the gateway knew who are not in a
+resync it saw whole are taken as deleted.
+
+What the admin's AD detector page (``GET /admin/ad-detector``) lists is read
+here too: who changed in the directory and what (``changes``: the events
+taken, each with the person it named and what differed from the state kept),
+and the accounts of the people it reports as having left (``left``).
 
 The handling is blocking (the database): the route runs it in the
 threadpool, with its own short-lived session.
@@ -106,6 +112,35 @@ USER_STATE_TYPES = frozenset({
     "user.created", "user.disabled", "user.enabled", "user.dept_changed", "user.groups_changed",
     "user.renamed", "user.email_changed", "user.display_name_changed", "user.upn_changed", "user.deleted",
 })
+
+# An event's type as the admin's page names it. A type that is not here is
+# shown as it was sent.
+EVENT_LABELS = {
+    "user.created": "New in the directory",
+    "user.disabled": "Disabled",
+    "user.enabled": "Enabled again",
+    "user.dept_changed": "Department changed",
+    "user.groups_changed": "Groups changed",
+    "user.renamed": "Renamed",
+    "user.email_changed": "Mail address changed",
+    "user.display_name_changed": "Display name changed",
+    "user.upn_changed": "Sign-in name (UPN) changed",
+    "user.deleted": "Deleted from the directory",
+    "user.roles_changed": "Roles changed",
+    "webhook.disabled": "Webhook switched off at the detector",
+    "webhook.enabled": "Webhook switched back on",
+    "webhook.removed": "Webhook removed at the detector",
+    "sync.started": "Resync started",
+    "sync.users": "Resync: a batch of people",
+    "sync.groups": "Resync: a batch of groups",
+    "sync.roles": "Resync: a batch of roles",
+    "sync.completed": "Resync completed",
+}
+# What the page's list of changes can be narrowed to: events about a person
+# who has an account here, about any person, or everything taken.
+SHOW = ("accounts", "people", "all")
+CHANGES_SHOWN = 200
+_NOTE_MAX = 240
 
 # A delivery the gateway did not take, by kind (``note_refusal``). The first
 # three come from a sender whose signature was not found right, which is
@@ -341,7 +376,8 @@ class _Outcome:
     disabled: list[tuple[int, str, datetime]] = field(default_factory=list)   # (user id, username, marked since)
     moved: list[tuple[int, str, str, str]] = field(default_factory=list)     # (user id, username, from, to)
     eligible: list[Candidate] = field(default_factory=list)                  # people who may get an account
-    detail: str = ""
+    detail: str = ""       # a short note for the admin's page, never the body
+    subject: str = ""      # the person an event about one person named
 
 
 def _utcnow() -> datetime:
@@ -398,7 +434,9 @@ def handle(raw: bytes, signature: str, *, now: datetime | None = None) -> tuple[
             if session.get(AdDetectorEvent, event_id) is not None:
                 return _OK  # delivered before: the detector sends at least once
             outcome = _apply(session, event, kind, s, now)
-            session.add(AdDetectorEvent(id=event_id, type=kind, received_at=now, detail=outcome.detail))
+            session.add(AdDetectorEvent(
+                id=event_id, type=kind, received_at=now, detail=outcome.detail[:_NOTE_MAX], username=outcome.subject,
+            ))
             _prune(session, now)
             session.commit()
     except _Invalid as exc:
@@ -434,10 +472,12 @@ def handle(raw: bytes, signature: str, *, now: datetime | None = None) -> tuple[
 def _apply(session: Session, event: dict, kind: str, s: dict[str, Any], now: datetime) -> _Outcome:
     out = _Outcome()
     if kind in USER_STATE_TYPES:
-        _take_user(session, _dict(event.get("user"), "user"), now, deleted=kind == "user.deleted")
+        user = _dict(event.get("user"), "user")
+        out.detail = _take_user(session, user, now, deleted=kind == "user.deleted")
+        out.subject = _text(user.get("username"))
         _reconcile(session, s, now, out)
     elif kind == "sync.started":
-        _sync_started(session, event, now)
+        out.detail = _sync_started(session, event, now)
     elif kind == "sync.users":
         sync_id = _sync_id(event)
         users = event.get("users")
@@ -449,19 +489,29 @@ def _apply(session: Session, event: dict, kind: str, s: dict[str, Any], now: dat
             found = candidate(user, client)
             if found is not None:
                 out.eligible.append(found)
+        out.detail = f"{len(users)} people"
     elif kind == "sync.completed":
-        _sync_completed(session, event, now)
+        out.detail = _sync_completed(session, event, now)
         _reconcile(session, s, now, out)
     elif kind == "webhook.enabled":
         change = event.get("change")
         out.detail = _text(change.get("disabled_at"), 40) if isinstance(change, dict) else ""
+    elif kind.startswith("user.") and isinstance(event.get("user"), dict):
+        # About one person, without their whole state (``user.roles_changed``,
+        # a type this gateway does not know yet): named on the page, not applied.
+        out.subject = _text(event["user"].get("username"))
     # Every other type (groups, roles, a webhook switched off or removed, one
     # this gateway does not know yet) is answered and kept by its id alone.
     return out
 
 
-def _take_user(session: Session, user: dict, now: datetime, *, deleted: bool = False, sync_id: str = "") -> None:
-    """Keep a person's state when it is newer than the one kept."""
+_STATE_NOTES = {ENABLED: "enabled again", DISABLED: "disabled", DELETED: "deleted"}
+
+
+def _take_user(session: Session, user: dict, now: datetime, *, deleted: bool = False, sync_id: str = "") -> str:
+    """Keep a person's state when it is newer than the one kept. Returns a
+    short note of what differed from the state kept, for the admin's page:
+    read from the two states, never from the event's ``change``."""
     guid, username, rev = _text(user.get("guid"), 64), _text(user.get("username")), user.get("rev")
     if not guid or not username or type(rev) is not int:
         raise _Invalid("user.guid, user.username or user.rev")
@@ -479,10 +529,11 @@ def _take_user(session: Session, user: dict, now: datetime, *, deleted: bool = F
         session.add(AdDetectorUser(
             guid=guid, username=username, state=state, org_code=org, rev=rev, sync_id=sync_id, seen_at=now,
         ))
-        return
+        return f"first seen: {state}" + (f", department {org}" if org and state == ENABLED else "")
     row.seen_at = now
     if sync_id:
         row.sync_id = sync_id
+    note = ""
     # The same ``rev`` says the same state, except where one side is a
     # deletion: a person deleted and one listed again are both news.
     newer = rev > row.rev or (rev == row.rev and state != row.state and DELETED in (state, row.state))
@@ -494,10 +545,20 @@ def _take_user(session: Session, user: dict, now: datetime, *, deleted: bool = F
             if account is not None and account.sso_disabled_at is not None:
                 account.sso_disabled_at = None
                 session.add(account)
+        said = [_STATE_NOTES[state]] if state != row.state else []
         if username.lower() != row.username.strip().lower():
+            said.append(f"renamed from {row.username}")
             row.renamed_from, row.renamed_at = row.username, now
+        if state != DELETED and org != (row.org_code or ""):
+            said.append(f"department {row.org_code or '(none)'} → {org or '(none)'}")
+        note = "; ".join(said)
         row.username, row.state, row.org_code, row.rev = username, state, org, rev
+    elif rev < row.rev:
+        note = "older than the state kept: not applied"
+    else:
+        note = "nothing new: already taken from another event of the same change"
     session.add(row)
+    return note
 
 
 def _person(session: Session, username: str) -> User | None:
@@ -587,9 +648,8 @@ def _reconcile(session: Session, s: dict[str, Any], now: datetime, out: _Outcome
 
 def gateway_client() -> str:
     """The client whose roles let a person in: the one people sign in with
-    (``KEYCLOAK_CLIENT_ID``). Empty while sign-in is not Keycloak's, whose
-    roles these are: nothing is then read from anybody's roles."""
-    return keycloak.settings()["client_id"] if auth.sso_provider() == "keycloak" else ""
+    (``KEYCLOAK_CLIENT_ID``)."""
+    return keycloak.settings()["client_id"]
 
 
 def access_by_roles(roles: Any, client: str) -> tuple[bool, str] | None:
@@ -678,7 +738,7 @@ def _sync_id(event: dict) -> str:
     return sync_id
 
 
-def _sync_started(session: Session, event: dict, now: datetime) -> None:
+def _sync_started(session: Session, event: dict, now: datetime) -> str:
     sync_id = _sync_id(event)
     users = _dict(_dict(event.get("resources"), "resources").get("users"), "resources.users")
     total = users.get("total")
@@ -687,9 +747,10 @@ def _sync_started(session: Session, event: dict, now: datetime) -> None:
     row = session.get(AdDetectorSync, sync_id) or AdDetectorSync(sync_id=sync_id)
     row.started_at, row.users_total, row.completed_at, row.aligned = now, total, None, False
     session.add(row)
+    return f"{total} people announced"
 
 
-def _sync_completed(session: Session, event: dict, now: datetime) -> None:
+def _sync_completed(session: Session, event: dict, now: datetime) -> str:
     """Whether the resync was seen whole, and if it was, the people the
     gateway knew who were not in it: deleted while events were not arriving.
     Without a start that was seen and as many people as it announced,
@@ -697,7 +758,7 @@ def _sync_completed(session: Session, event: dict, now: datetime) -> None:
     sync_id = _sync_id(event)
     row = session.get(AdDetectorSync, sync_id)
     if row is None:
-        return
+        return "its start was not seen: nothing is concluded from it"
     session.flush()
     seen = int(session.exec(
         select(func.count()).select_from(AdDetectorUser).where(AdDetectorUser.sync_id == sync_id)
@@ -721,6 +782,9 @@ def _sync_completed(session: Session, event: dict, now: datetime) -> None:
         logger.warning("AD detector | resync {} was not seen whole: {} of {} people; nothing is concluded from it",
                        sync_id, seen, row.users_total)
     session.add(row)
+    if not row.aligned:
+        return f"not seen whole: {seen} of {row.users_total} people; nothing is concluded from it"
+    return f"seen whole: {seen} people" + (f"; {row.absent} not in it, taken as deleted" if row.absent else "")
 
 
 def _prune(session: Session, now: datetime) -> None:
@@ -794,8 +858,61 @@ def status(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
     return out
 
 
+def changes(session: Session, *, show: str = "accounts", limit: int = CHANGES_SHOWN) -> list[dict[str, Any]]:
+    """The events taken, newest first, for the admin's AD detector page:
+    ``{at, type, label, username, detail, account}``. ``show`` narrows them
+    (``SHOW``): events about a person who has an account here, about any
+    person, or everything taken. ``account`` is the person's account as it
+    is now (``{id, username, is_disabled, marked}``), or None. Reads only."""
+    query = select(AdDetectorEvent)
+    if show != "all":
+        query = query.where(AdDetectorEvent.username != "")
+    if show == "accounts":
+        query = query.where(func.lower(AdDetectorEvent.username).in_(
+            select(func.lower(User.username)).where(~service_account_clause())
+        ))
+    rows = session.exec(
+        query.order_by(AdDetectorEvent.received_at.desc(), AdDetectorEvent.id).limit(limit)  # type: ignore[attr-defined]
+    ).all()
+    accounts: dict[str, User | None] = {}
+    out = []
+    for row in rows:
+        name = row.username.strip().lower()
+        if name and name not in accounts:
+            accounts[name] = _person(session, name)
+        account = accounts.get(name) if name else None
+        out.append({
+            "at": row.received_at, "type": row.type, "label": EVENT_LABELS.get(row.type, row.type),
+            "username": row.username, "detail": row.detail,
+            "account": None if account is None else {
+                "id": int(account.id), "username": account.username, "is_disabled": bool(account.is_disabled),
+                "marked": account.sso_disabled_at is not None,
+            },
+        })
+    return out
+
+
+def left(session: Session) -> list[dict[str, Any]]:
+    """The accounts of the people the directory reports disabled or deleted,
+    those still active first: ``{id, username, display_name, state,
+    marked_at, is_disabled}``. In ``monitor`` the active ones are the
+    admin's to disable. Reads only; never a service account."""
+    verdicts = _verdicts(session)
+    if not any(state != ENABLED for state, _ in verdicts.values()):
+        return []
+    out = []
+    for person in session.exec(select(User).where(~service_account_clause()).order_by(User.username)).all():
+        state, _ = verdicts.get(person.username.strip().lower(), (ENABLED, ""))
+        if state != ENABLED:
+            out.append({
+                "id": int(person.id), "username": person.username, "display_name": person.display_name or "",
+                "state": state, "marked_at": person.sso_disabled_at, "is_disabled": bool(person.is_disabled),
+            })
+    return sorted(out, key=lambda entry: entry["is_disabled"])
+
+
 # ---------------------------------------------------------------------------
-# The detector's API (the scripts and the role check's job: nothing on a request asks it)
+# The detector's API (the role check's job, the scripts, and the admin's resync button: nothing else asks it)
 # ---------------------------------------------------------------------------
 
 def missing_for_api(s: dict[str, Any] | None = None) -> list[str]:
@@ -865,11 +982,18 @@ def api_call(method: str, path: str, token: str, s: dict[str, Any] | None = None
     return resp.status_code, body
 
 
+def missing_for_resync(s: dict[str, Any] | None = None) -> list[str]:
+    """Names of the settings a resync cannot be asked for without."""
+    s = s or settings()
+    return [*missing_for_api(s), *(["AD_DETECTOR_WEBHOOK_NAME"] if not s["webhook_name"] else [])]
+
+
 def resync(s: dict[str, Any] | None = None) -> dict[str, Any]:
     """Ask the detector to send everybody again to this gateway's webhook.
-    Blocking. Raises ``DirectoryError``."""
+    Blocking. Raises ``DirectoryError``. Called only when an admin asks:
+    the script, or the button of the admin's AD detector page."""
     s = s or settings()
-    missing = [*missing_for_api(s), *(["AD_DETECTOR_WEBHOOK_NAME"] if not s["webhook_name"] else [])]
+    missing = missing_for_resync(s)
     if missing:
         raise DirectoryError("not set: " + ", ".join(missing))
     status_code, body = api_call("POST", f"webhooks/{s['webhook_name']}/resync", api_sign_in(s), s)

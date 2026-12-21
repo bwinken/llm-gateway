@@ -146,7 +146,7 @@ class User(SQLModel, table=True):
     # "no cap": it follows [app].cloud_daily_limit_usd, the gateway-wide
     # default (deps.effective_cloud_limit).
     cloud_daily_limit_usd: float | None = Field(default=None)
-    # Retired as a stored permission: who is an admin is AuthCenter's to say
+    # Retired as a stored permission: who is an admin is the sign-in's to say
     # (the ``admin`` scope of the access token). The column stays, but nothing
     # grants anything from its value: API-key auth clears the attribute
     # (``deps._authenticate``), the admin API refuses the field and no listing
@@ -200,7 +200,7 @@ class User(SQLModel, table=True):
     # ``parent`` (a role in KEYCLOAK_USER_ROLES) or ``subsidiary`` (one in
     # KEYCLOAK_SUBSIDIARY_ROLES); see ``keycloak.access_of``. Written where
     # the provider says it (a sign-in, an on-behalf lookup), never by an
-    # admin. Empty until then, for a service account and under AuthCenter.
+    # admin. Empty until then, and for a service account.
     # A record only: both are let in alike, and nothing on the request path
     # reads it to decide anything.
     affiliation: str = Field(default="", sa_column_kwargs={"server_default": ""})
@@ -901,9 +901,13 @@ class AdDetectorEvent(SQLModel, table=True):
     """An event the directory's change detector sent and the gateway took
     (app/services/ad_detector.py), by the detector's own event id: the
     detector delivers at least once, so a second copy is answered without
-    being applied again. ``detail`` is a short note for the admin's page
-    (when a webhook that was switched back on had been switched off), never
-    the event's body. Rows older than the module keeps are deleted by it.
+    being applied again. ``username`` is the person an event about one
+    person named (empty for every other event, and for rows taken before the
+    column existed), and ``detail`` a short note for the admin's page: for a
+    person, what differed from the state the gateway kept (``disabled``,
+    ``department RD1 → RD2``); for a webhook switched back on, when it had
+    been switched off. Neither is the event's body, and nothing else of it
+    is kept. Rows older than the module keeps are deleted by it.
     Timestamps are naive UTC."""
     __tablename__ = "ad_detector_events"
     __table_args__ = (
@@ -915,6 +919,7 @@ class AdDetectorEvent(SQLModel, table=True):
     type: str = Field(default="")
     received_at: NaiveDatetime = Field(default_factory=_naive_utcnow)
     detail: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
+    username: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
 
 
 class AdDetectorUser(SQLModel, table=True):

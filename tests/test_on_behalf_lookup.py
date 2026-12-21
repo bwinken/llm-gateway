@@ -87,7 +87,6 @@ class Keycloak:
 def env(monkeypatch):
     for name, value in {
         "ON_BEHALF_LOOKUP_ENABLED": "true",
-        "SSO_PROVIDER": "keycloak",
         "KEYCLOAK_ISSUER_URL": REALM,
         "KEYCLOAK_CLIENT_ID": GATEWAY_CLIENT,
         "OFFBOARDING_KEYCLOAK_URL": REALM,
@@ -166,11 +165,11 @@ class TestOffUnlessSwitchedOn:
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", raw)
         assert lookup.is_enabled() is False
 
-    def test_it_needs_sign_in_to_be_keycloak(self, env):
-        # The account it makes is the one the person's sign-in will find.
+    def test_no_setting_names_the_provider(self, env):
+        # The account it makes is the one the person's sign-in will find,
+        # and sign-in is Keycloak's: the switch and the client are all it needs.
+        env.delenv("SSO_PROVIDER", raising=False)
         assert lookup.unavailable_reason() is None
-        env.setenv("SSO_PROVIDER", "authcenter")
-        assert "SSO_PROVIDER" in lookup.unavailable_reason()
 
     def test_it_needs_the_checking_client(self, env):
         env.delenv("OFFBOARDING_KEYCLOAK_CLIENT_SECRET")
@@ -181,7 +180,7 @@ class TestOffUnlessSwitchedOn:
         assert lookup.is_enabled() is True
 
     def test_a_setting_that_cannot_work_is_said_at_startup_and_does_not_stop_it(self, env):
-        env.setenv("SSO_PROVIDER", "authcenter")
+        env.delenv("OFFBOARDING_KEYCLOAK_CLIENT_SECRET")
         with patch.object(lookup.logger, "error") as error:
             lookup.log_status()
         assert "nobody is looked up" in error.call_args.args[0]

@@ -52,7 +52,7 @@ from typing import Any, Callable
 from sqlalchemy import func, text
 from sqlmodel import Session, select
 
-from app.core import api_token, auth, config, keycloak, server_state
+from app.core import api_token, config, keycloak, server_state
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ, local_day_start_utc
 from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
@@ -626,7 +626,7 @@ def _ad_detector_row(session: Session) -> dict[str, Any]:
            else "marked for an admin to disable (AD_DETECTOR_MODE=monitor)")
         + "; a department that changed there is written here."
     )
-    resync = "uv run python scripts/ad_detector_resync.py"
+    resync = "the AD detector page's button (/admin/ad-detector), or uv run python scripts/ad_detector_resync.py"
     look: list[str] = []
     if st["mode_invalid"]:
         look.append("AD_DETECTOR_MODE is neither monitor nor enforce: it is taken as monitor, so accounts are "
@@ -828,6 +828,30 @@ def _metrics_row() -> dict[str, Any]:
     return _set(row, OK, "On", "Served at GET /metrics, summed over the workers.")
 
 
+def ad_detector_rows(session: Session) -> list[dict[str, Any]]:
+    """The AD detector's two rows as the Status tab draws them (what the
+    detector posts, and the detector's API), for the admin's AD detector
+    page: the same records and the same words in both places. Asks nothing:
+    the API's row is what the status check last heard. Never raises."""
+    try:
+        probes = status_probe.fresh_results(session)
+    except Exception as exc:   # e.g. before `alembic upgrade`
+        logger.warning("Status check results not read | error={}", type(exc).__name__)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        probes = {}
+    rows = _rows((
+        ("ad-detector", "AD detector (directory change events)", lambda: _ad_detector_row(session)),
+        ("ad-detector-api", "AD detector (its API)",
+         lambda: _ad_detector_api_row(session, probes.get(status_probe.AD_DETECTOR_API))),
+    ))
+    for row in rows:
+        row["tip"] = _tip(row)
+    return rows
+
+
 def services_card(session: Session, known: dict) -> dict[str, Any]:
     probes = _probes(known)
     return {
@@ -853,12 +877,13 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
 
 def _kc_sign_in(leavers: dict, probe: dict | None = None) -> dict[str, Any]:
     row = _row("sign-in", "Sign-in (token check)")
-    provider = auth.sso_provider()
-    if provider != "keycloak":
-        return _set(row, OFF, "AuthCenter" if provider == "authcenter" else provider,
-                    "Sign-in is AuthCenter's (SSO_PROVIDER): no Keycloak token is checked.")
     kc = keycloak.settings()
-    row["lines"].append(f"Realm {kc['issuer'] or '(KEYCLOAK_ISSUER_URL is not set)'} · client {kc['client_id']}")
+    if not kc["issuer"]:
+        # Not a state a running gateway is in: the start is refused without
+        # the realm (``auth.check_sso_settings``).
+        return _set(row, OFF, "Not set",
+                    "KEYCLOAK_ISSUER_URL is not set: no sign-in token can be checked.")
+    row["lines"].append(f"Realm {kc['issuer']} · client {kc['client_id']}")
     roles = keycloak.role_settings()
     row["lines"].append(
         "Roles of the client: admin = " + (", ".join(roles["admin"]) or "none")
@@ -1026,7 +1051,6 @@ def keycloak_card(session: Session | None = None, known: dict | None = None) -> 
             ("lookup", "On-behalf lookup", lambda: _kc_lookup(leavers)),
             ("api-tokens", "API tokens (model API)", lambda: _kc_api_tokens(leavers)),
         )),
-        "keycloak_sign_in": auth.sso_provider() == "keycloak",
     }
 
 

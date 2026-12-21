@@ -52,11 +52,6 @@ _EXAMPLE_CONFIG_PATH = _PROJECT_ROOT / "config.toml.example"
 APP_TITLE: str = os.getenv("APP_TITLE", "LLM Gateway")
 DATABASE_URL: str = os.getenv("DATABASE_URL", "postgresql://llm_gateway:password@localhost:5432/llm_gateway")
 
-# AuthCenter JWT validation (oauth2-proxy handles login flow)
-AUTH_CENTER_APP_ID: str = os.getenv("AUTH_CENTER_APP_ID", "llm_gateway")
-AUTH_CENTER_PUBLIC_KEY_PATH: str = os.getenv("AUTH_CENTER_PUBLIC_KEY_PATH", "./keys/public.pem")
-AUTH_BASE_URL: str = os.getenv("AUTH_BASE_URL", "auth-center")
-
 
 # Optional per-model metadata that can be declared in config.toml and is
 # surfaced to clients via GET /v1/models. Unknown/unspecified keys are

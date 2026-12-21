@@ -58,9 +58,8 @@ bash deploy/migration/compose.sh logs -f gateway
 | 主機路徑 | 容器內 | 說明 |
 |---|---|---|
 | `config/config.toml` | `/app/config`（`CONFIG_DIR`） | admin 頁面用暫存檔加 rename 改寫它，所以掛的是**目錄**；只掛單一檔案會讓 admin 每次存檔都失敗 |
-| `keys/public.pem` | `/app/keys`（唯讀） | |
 | `logs/` | `/app/logs`（`LOG_DIR`） | `docker logs llm-gateway` 也有同樣的內容 |
-| `.env` | 環境變數 | compose 會用容器內路徑覆蓋 `CONFIG_DIR`、`LOG_DIR`、`AUTH_CENTER_PUBLIC_KEY_PATH`、`METRICS_DIR`，所以 `.env` 裡寫主機路徑也沒關係 |
+| `.env` | 環境變數 | compose 會用容器內路徑覆蓋 `CONFIG_DIR`、`LOG_DIR`、`METRICS_DIR`，所以 `.env` 裡寫主機路徑也沒關係 |
 
 容器以 `GATEWAY_UID:GATEWAY_GID`（`deploy/.env`，預設 `1000:1000`）執行，這個使用者必須擁有 `config/` 和 `logs/`。第一次啟動前先建立這兩個目錄：目錄不存在時 Docker 會以 root 身分建立，之後 admin 存檔就會失敗。
 
@@ -91,7 +90,7 @@ docker load < llm-gateway-2026.11.1.tar.gz
 ### 準備新主機（不停機）
 
 1. 把程式和映像放上去：同一版的 checkout，然後 `docker build` 或 `docker load`。
-2. 建立 `config/config.toml`、`keys/public.pem`、`.env`、`deploy/.env`：
+2. 建立 `config/config.toml`、`.env`、`deploy/.env`：
    - `deploy/.env` 從 `deploy/.env.example` 複製，設新的 `PG_PASSWORD`，再把 `gateway.env.example` 的內容加進去（`GATEWAY_IMAGE`、`GATEWAY_UID` / `GATEWAY_GID`）；
    - `.env` 的 `DATABASE_URL` 用新密碼。
 3. 在空的資料庫上把全部服務開起來：
@@ -100,7 +99,7 @@ docker load < llm-gateway-2026.11.1.tar.gz
 bash deploy/migration/compose.sh up -d
 ```
 
-4. 設定 nginx 和憑證。網域有變的話，到 AuthCenter 登記新的 callback URL。
+4. 設定 nginx 和憑證。網域有變的話，到 Keycloak 登入用的 client 登記新的 callback URL。
 5. 確認：`/readyz`、登入頁，以及**從新主機的位址**連得到 vLLM、Azure、Bedrock、Exchange、Langfuse。對方的防火牆和白名單常常只寫了舊主機。
 
 切換之前，新主機的資料庫是空的。**舊主機還在服務時，不要把正式資料載入新主機來測試：** 新主機的排程工作會開始處理這些資料，client-rule 的信會從兩邊各寄一次。要用真實資料測試，請用演練（它會拿掉寄信設定）。
@@ -208,7 +207,7 @@ BACKUP_GPG_RECIPIENT_FILE=~/opt/llm-gateway/keys/backup.pub.asc bash deploy/migr
 | 檔案 | 內容 |
 |---|---|
 | `llm-gateway-<時間>.dump.gpg` | 資料庫備份（`deploy/backup-db.sh` 產生，同時也是一份正常的每日備份） |
-| `state.tar.gz.gpg` | `config.toml`、`guardrails.toml`（有的話）、`keys/public.pem`、清理過的 `.env` |
+| `state.tar.gz.gpg` | `config.toml`、`guardrails.toml`（有的話）、清理過的 `.env` |
 | `snapshot.env` | 備份當下的快照：各表筆數、schema 版本、PostgreSQL 版本、`config.toml` 的雜湊。沒有密鑰 |
 | `SHA256SUMS` | 讓演練機器確認檔案沒有在搬運途中損毀 |
 
@@ -285,7 +284,7 @@ bash deploy/migration/6-verify.sh
 bash deploy/migration/7-teardown.sh
 ```
 
-演練環境裡是一份完整的正式資料（所有 API key），**演練完一定要跑**。它會刪除容器、volume、還原出來的資料庫、`config/`、`keys/`、`logs/`、`.env`、`deploy/.env`，並確認沒有東西留下。加 `--image` 連映像一起刪。
+演練環境裡是一份完整的正式資料（所有 API key），**演練完一定要跑**。它會刪除容器、volume、還原出來的資料庫、`config/`、`logs/`、`.env`、`deploy/.env`，並確認沒有東西留下。加 `--image` 連映像一起刪。
 
 留下來的只有紀錄（`drill.log`、`restore-drill.log`），裡面沒有資料或密鑰。**演練包和私鑰檔不在這個目錄裡，要另外刪除。**
 

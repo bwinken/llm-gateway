@@ -318,21 +318,34 @@ class TestTls:
 
 class TestSettings:
     def test_no_issuer(self):
-        checks = preflight.check_settings({**KC, "issuer": ""}, "authcenter")
+        checks = preflight.check_settings({**KC, "issuer": ""})
         assert _statuses(checks)["KEYCLOAK_ISSUER_URL"] == "fail"
 
     @pytest.mark.parametrize("issuer", ["https://sso.example.test", "https://sso.example.test/realms/a/b"])
     def test_not_a_realm_url(self, issuer):
-        assert _statuses(preflight.check_settings({**KC, "issuer": issuer}, "authcenter"))["KEYCLOAK_ISSUER_URL"] == "fail"
+        assert _statuses(preflight.check_settings({**KC, "issuer": issuer}))["KEYCLOAK_ISSUER_URL"] == "fail"
 
     def test_as_it_should_be(self, monkeypatch):
         monkeypatch.setenv("KEYCLOAK_CLIENT_ID", CLIENT)
-        statuses = _statuses(preflight.check_settings(KC, "authcenter"))
-        assert statuses == {"SSO_PROVIDER": "ok", "KEYCLOAK_ISSUER_URL": "ok", "KEYCLOAK_CLIENT_ID": "ok"}
+        statuses = _statuses(preflight.check_settings(KC))
+        # No line of the provider: Keycloak is the only one.
+        assert statuses == {"KEYCLOAK_ISSUER_URL": "ok", "KEYCLOAK_CLIENT_ID": "ok"}
+
+    def test_a_leftover_setting_that_names_another_provider_fails(self, monkeypatch):
+        # The gateway does not start with it (auth.check_sso_settings).
+        monkeypatch.setenv("KEYCLOAK_CLIENT_ID", CLIENT)
+        checks = _by_name(preflight.check_settings(KC, "authcenter"))
+        assert checks["SSO_PROVIDER"].status == "fail" and "authcenter" in checks["SSO_PROVIDER"].detail
+        assert "Delete SSO_PROVIDER" in checks["SSO_PROVIDER"].fix
+        monkeypatch.delenv("KEYCLOAK_ISSUER_URL", raising=False)    # run() then stops at the settings
+        monkeypatch.setenv("SSO_PROVIDER", "authcenter")
+        assert _by_name(preflight.run(None))["SSO_PROVIDER"].status == "fail"
+        monkeypatch.setenv("SSO_PROVIDER", "keycloak")
+        assert "SSO_PROVIDER" not in _by_name(preflight.run(None))
 
     def test_the_client_id_left_at_its_default_is_pointed_out(self, monkeypatch):
         monkeypatch.delenv("KEYCLOAK_CLIENT_ID", raising=False)
-        assert _statuses(preflight.check_settings(KC, "authcenter"))["KEYCLOAK_CLIENT_ID"] == "warn"
+        assert _statuses(preflight.check_settings(KC))["KEYCLOAK_CLIENT_ID"] == "warn"
 
 
 # ── The realm ──
@@ -709,7 +722,7 @@ class TestToken:
 # ── oauth2-proxy ──
 
 class TestOauth2Proxy:
-    def test_still_authcenters_values_are_a_to_do_not_a_fault(self):
+    def test_still_another_providers_values_are_a_to_do_not_a_fault(self):
         env = {"OIDC_ISSUER_URL": "http://auth.company.test", "OAUTH2_CLIENT_ID": "llm_gateway_old"}
         checks = _by_name(preflight.check_oauth2_proxy(env, KC))
         assert checks["OIDC_ISSUER_URL"].status == "todo" and ISSUER in checks["OIDC_ISSUER_URL"].fix
@@ -879,7 +892,7 @@ class TestRun:
     def test_without_an_issuer_it_stops_at_the_settings(self, monkeypatch):
         monkeypatch.delenv("KEYCLOAK_ISSUER_URL", raising=False)
         checks = preflight.run(None)
-        assert [c.area for c in checks] == ["settings", "settings"] and checks[-1].status == "fail"
+        assert [c.area for c in checks] == ["settings"] and checks[-1].status == "fail"
 
     def test_what_cannot_be_checked_is_a_skip_never_a_pass(self, realm, monkeypatch, db_session):
         for name in ("OFFBOARDING_KEYCLOAK_URL", "OFFBOARDING_KEYCLOAK_CLIENT_ID", "OFFBOARDING_KEYCLOAK_CLIENT_SECRET"):

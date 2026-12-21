@@ -156,8 +156,8 @@ gw:ClientMail a owl:Class ;
     gw:test "tests/test_client_rules.py" ;
     gw:caution "Nothing is mailed unasked: only an admin's click or the monthly reminder queues mail."@en ,
                "不會自己寄信：只有管理員按下按鈕或每月提醒才會排入寄送。"@zh-TW ;
-    gw:rationale "The fix for a client problem is on the user's machine, so mail is one of the ways the gateway tells the people concerned, sent the way AuthCenter already sends mail (Exchange EWS). It became one mail per account because an account that violated three checks got three mails and three patches, and every send became a paced batch so that mail never reaches the mail server as one burst."@en ,
-                 "client 問題的修法在使用者機器上，所以寄信是 gateway 通知當事人的方式之一，做法沿用 AuthCenter 已在用的 Exchange EWS。後來改成一個帳號一封信，因為違反三條檢查的帳號會收到三封信和三份 patch；所有寄送也改成分批、有間隔，讓信件不會一次大量湧進郵件伺服器。"@zh-TW ;
+    gw:rationale "The fix for a client problem is on the user's machine, so mail is one of the ways the gateway tells the people concerned, sent through the company's Exchange server (EWS). It became one mail per account because an account that violated three checks got three mails and three patches, and every send became a paced batch so that mail never reaches the mail server as one burst."@en ,
+                 "client 問題的修法在使用者機器上，所以寄信是 gateway 通知當事人的方式之一，透過公司的 Exchange 伺服器（EWS）寄出。後來改成一個帳號一封信，因為違反三條檢查的帳號會收到三封信和三份 patch；所有寄送也改成分批、有間隔，讓信件不會一次大量湧進郵件伺服器。"@zh-TW ;
     gw:history "#145" , "4ecc040" , "676ecfa" .
 
 gw:ClientEventType a owl:Class ;

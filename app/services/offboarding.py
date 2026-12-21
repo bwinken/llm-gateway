@@ -16,9 +16,9 @@ either tells the admin (``monitor``) or disables the account (``enforce``).
   a run: above that nothing is disabled and the admin is told, because a
   list that long is more likely a mistake at the source than a real day.
 
-It is independent of ``SSO_PROVIDER``: Keycloak is asked with a client of
-its own (client credentials, ``realm-management`` → ``view-users``), whoever
-signs the web UI's tokens. Accounts are matched by username, without regard
+It is independent of the web sign-in: Keycloak is asked with a client of
+its own (client credentials, ``realm-management`` → ``view-users``), never
+the client people sign in with. Accounts are matched by username, without regard
 to case.
 
 Departments (optional: ``OFFBOARDING_KEYCLOAK_ORG_ATTR`` names the user
@@ -347,7 +347,7 @@ def reconcile(
 
 def _same_department(a: str, b: str) -> bool:
     """Without regard to case or surrounding blanks, as ``schema.in_department``
-    compares: AuthCenter's token and Keycloak's attribute may spell one code
+    compares: a sign-in's token and Keycloak's attribute may spell one code
     two ways, and the two must not keep overwriting each other."""
     return (a or "").strip().lower() == (b or "").strip().lower()
 

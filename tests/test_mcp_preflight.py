@@ -63,26 +63,29 @@ class TestSettings:
     def test_ready(self, mcp_env):
         mcp_env.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
         mcp_env.setenv("MCP_PUBLIC_URL", URL)
-        checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
+        checks = pf.check_settings(mcp_gateway.settings())
         assert {c.status for c in checks} == {pf.OK}
         assert _by(checks, "served").status == pf.OK
 
     def test_not_switched_on_yet_is_a_to_do_not_a_fault(self, mcp_env):
         mcp_env.setenv("MCP_GATEWAY_ENABLED", "")
-        checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
+        checks = pf.check_settings(mcp_gateway.settings())
         assert _by(checks, "MCP_GATEWAY_ENABLED").status == pf.TODO
         assert pf.FAIL not in {c.status for c in checks}
 
-    def test_authcenter_before_the_switch_is_a_to_do_and_once_switched_on_a_fault(self, mcp_env):
+    def test_no_realm_before_the_switch_is_a_to_do_and_once_switched_on_a_fault(self, mcp_env):
+        mcp_env.setenv("KEYCLOAK_ISSUER_URL", "")
         mcp_env.setenv("MCP_GATEWAY_ENABLED", "")
-        assert _by(pf.check_settings(mcp_gateway.settings(), "authcenter"), "SSO_PROVIDER").status == pf.TODO
+        assert _by(pf.check_settings(mcp_gateway.settings()), "KEYCLOAK_ISSUER_URL").status == pf.TODO
         mcp_env.setenv("MCP_GATEWAY_ENABLED", "true")
-        assert _by(pf.check_settings(mcp_gateway.settings(), "authcenter"), "SSO_PROVIDER").status == pf.FAIL
+        assert _by(pf.check_settings(mcp_gateway.settings()), "KEYCLOAK_ISSUER_URL").status == pf.FAIL
+        # No line of the provider: Keycloak is the only one.
+        assert "SSO_PROVIDER" not in {c.name for c in pf.check_settings(mcp_gateway.settings())}
 
     def test_the_gateways_own_client_and_no_other(self, mcp_env):
         """One client for the gateway: the audience is the sign-in's client,
         whatever the retired setting says."""
-        checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
+        checks = pf.check_settings(mcp_gateway.settings())
         own = _by(checks, "the gateway's client")
         assert own.status == pf.OK and SIGN_IN_CLIENT in own.detail
         assert "MCP_KEYCLOAK_CLIENT_ID" not in _statuses(checks)
@@ -93,7 +96,7 @@ class TestSettings:
         endpoint is served as before."""
         mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", "gateway-mcp")
         s = mcp_gateway.settings()
-        checks = pf.check_settings(s, "keycloak")
+        checks = pf.check_settings(s)
         retired = _by(checks, "MCP_KEYCLOAK_CLIENT_ID")
         assert retired.status == pf.WARN and "no longer read" in retired.detail
         assert "Audience mapper" in retired.fix and SIGN_IN_CLIENT in retired.fix
@@ -102,22 +105,22 @@ class TestSettings:
 
     def test_the_retired_setting_naming_the_same_client_is_not_mentioned(self, mcp_env):
         mcp_env.setenv("MCP_KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
-        assert "MCP_KEYCLOAK_CLIENT_ID" not in _statuses(pf.check_settings(mcp_gateway.settings(), "keycloak"))
+        assert "MCP_KEYCLOAK_CLIENT_ID" not in _statuses(pf.check_settings(mcp_gateway.settings()))
 
     def test_the_secret_under_its_earlier_name_is_pointed_out_and_not_used(self, mcp_env):
         mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
         mcp_env.setenv("MCP_KEYCLOAK_CLIENT_SECRET", "s3cret-of-gateway-mcp")
-        checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
+        checks = pf.check_settings(mcp_gateway.settings())
         assert _by(checks, "KEYCLOAK_CLIENT_SECRET").status == pf.TODO
         old = _by(checks, "MCP_KEYCLOAK_CLIENT_SECRET")
         assert old.status == pf.WARN and "no longer read" in old.detail and "KEYCLOAK_CLIENT_SECRET" in old.fix
         assert "s3cret-of-gateway-mcp" not in repr(checks)
         mcp_env.delenv("MCP_KEYCLOAK_CLIENT_SECRET")
-        assert "MCP_KEYCLOAK_CLIENT_SECRET" not in _statuses(pf.check_settings(mcp_gateway.settings(), "keycloak"))
+        assert "MCP_KEYCLOAK_CLIENT_SECRET" not in _statuses(pf.check_settings(mcp_gateway.settings()))
 
     def test_what_is_optional_is_said_not_failed(self, mcp_env):
         mcp_env.setenv("KEYCLOAK_CLIENT_SECRET", "")
-        checks = pf.check_settings(mcp_gateway.settings(), "keycloak")
+        checks = pf.check_settings(mcp_gateway.settings())
         assert _by(checks, "KEYCLOAK_CLIENT_SECRET").status == pf.TODO
         assert _by(checks, "MCP_ALLOWED_CLIENTS").status == pf.WARN
         assert _by(checks, "MCP_PUBLIC_URL").status == pf.WARN
@@ -125,7 +128,7 @@ class TestSettings:
 
     def test_a_plain_http_address_is_pointed_out(self, mcp_env):
         mcp_env.setenv("MCP_PUBLIC_URL", "http://gateway.example.test/mcp")
-        assert _by(pf.check_settings(mcp_gateway.settings(), "keycloak"), "MCP_PUBLIC_URL").status == pf.WARN
+        assert _by(pf.check_settings(mcp_gateway.settings()), "MCP_PUBLIC_URL").status == pf.WARN
 
     def test_it_agrees_with_the_gateway_on_whether_it_is_served(self, mcp_env):
         """The preflight asks the gateway's own function, so the two cannot
@@ -135,7 +138,7 @@ class TestSettings:
             with pytest.MonkeyPatch.context() as mp:
                 mp.setenv(name, value)
                 s = mcp_gateway.settings()
-                served = _statuses(pf.check_settings(s, "keycloak")).get("served") == pf.OK
+                served = _statuses(pf.check_settings(s)).get("served") == pf.OK
                 assert served == (mcp_gateway.unavailable_reason(s) is None), name
 
 

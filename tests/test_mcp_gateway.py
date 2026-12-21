@@ -114,7 +114,6 @@ def mcp_env(monkeypatch):
         "MCP_PUBLIC_URL", "MCP_SCOPES", "MCP_DIAGNOSTIC_TOOLS",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", ISSUER)
     monkeypatch.setenv("KEYCLOAK_CLIENT_ID", SIGN_IN_CLIENT)
     monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
@@ -139,16 +138,17 @@ class TestOffUnlessSwitchedOn:
         mcp_env.setenv("MCP_GATEWAY_ENABLED", value)
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
 
-    def test_not_while_sign_in_is_another_providers(self, client, mcp_env):
-        # The accounts are the ones the web sign-in makes: one provider names them.
-        mcp_env.setenv("SSO_PROVIDER", "authcenter")
-        assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
-        assert client.get(self.PATHS[0]).status_code == 404
-        assert "SSO_PROVIDER" in mcp_gateway.unavailable_reason()
+    def test_no_setting_names_the_provider(self, client, mcp_env):
+        # Keycloak is the only sign-in: the switch and the realm are all it needs.
+        mcp_env.delenv("SSO_PROVIDER", raising=False)
+        assert mcp_gateway.unavailable_reason() is None
+        assert _call(client, "ping").status_code == 200
 
     def test_not_without_the_realm(self, client, mcp_env):
         mcp_env.setenv("KEYCLOAK_ISSUER_URL", "")
         assert client.post("/mcp", json=_rpc("ping"), headers=_bearer()).status_code == 404
+        assert client.get(self.PATHS[0]).status_code == 404
+        assert "KEYCLOAK_ISSUER_URL" in mcp_gateway.unavailable_reason()
 
     def test_no_client_of_its_own(self, client, mcp_env):
         """The owner's decision: one client for the gateway. The setting
@@ -168,7 +168,7 @@ class TestOffUnlessSwitchedOn:
         assert not log.warning.called
 
     def test_a_setting_that_cannot_work_is_said_at_startup_and_stops_nothing(self, mcp_env):
-        mcp_env.setenv("SSO_PROVIDER", "authcenter")
+        mcp_env.setenv("KEYCLOAK_ISSUER_URL", "")
         with patch.object(mcp_gateway, "logger") as log:
             mcp_gateway.log_status()
         assert log.error.called and not log.info.called

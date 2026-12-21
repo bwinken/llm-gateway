@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-17，共 **152** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-21，共 **154** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -11,7 +11,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | 類別 | 條數 | 處理 |
 |---|---|---|
 | 已刪除 | 12 | `POST /admin/guardrail`、`POST /admin/guardrail/test`（Qwen3Guard guardrail 移除，由 Guardrails 取代）、`GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 15 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字），以及 AD 偵測服務的 webhook `POST /v1/webhooks/ad-detector`（預設關閉） |
+| 新增 | 17 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字），以及 AD 偵測服務的 webhook `POST /v1/webhooks/ad-detector`（預設關閉），和 admin 的 AD detector 頁面兩條（`GET /admin/ad-detector`、`POST /admin/ad-detector/resync`） |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -356,6 +356,15 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 | `POST /admin/mcp-servers/{server_id}/enabled` | `admin.mcp_panel.switch_mcp_server` |
 | `POST /admin/mcp-servers/{server_id}/delete` | `admin.mcp_panel.delete_mcp_server` |
 | `POST /admin/mcp-servers/{server_id}/test` | `admin.mcp_panel.test_mcp_server` |
+
+### AD detector 頁面
+
+AD 偵測服務（目錄的異動偵測）在管理介面上的一頁，和 Models、Guide 一樣是 LLM gateway 面板裡自己的頁面：webhook 有沒有在服務、目前是 `monitor` 還是 `enforce`（`AD_DETECTOR_MODE`）、Status 分頁上同樣的兩列狀態、上一次 resync 有沒有完整對齊、目錄回報已停用或刪除而這裡還有帳號的人，以及人員異動清單（收到的事件：誰、哪一種異動、和 gateway 原本記的狀態差在哪）。`GET` 只讀模組自己的資料表，不問偵測服務也不問 Keycloak；`show=accounts|people|all` 篩選異動清單。`POST .../resync` 是頁面上「Ask for everybody again」按鈕：以模組自己的 Keycloak client 向偵測服務的 API 要求把所有人重送一次，和 `scripts/ad_detector_resync.py` 做的是同一件事，會寫稽核紀錄；偵測服務拒絕時只回狀態碼（webhook 沒在服務或設定不齊是 409，偵測服務或 Keycloak 拒絕是 502）。行為見 [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)。
+
+| 端點 | Handler |
+|---|---|
+| `GET /admin/ad-detector` | `admin.ad_detector_panel.ad_detector_page` |
+| `POST /admin/ad-detector/resync` | `admin.ad_detector_panel.ask_for_resync` |
 
 ### Models 與 Guide
 

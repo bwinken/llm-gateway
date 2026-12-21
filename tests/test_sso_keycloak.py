@@ -1,6 +1,6 @@
-"""Keycloak as the SSO provider (``SSO_PROVIDER=keycloak``,
-app/core/keycloak.py): the token check, the signing keys, and that the
-switch is one setting in front of one function (``auth._decode_jwt``).
+"""Keycloak, the gateway's only SSO provider (app/core/keycloak.py): the
+token check, the signing keys, and that there is one token check
+(``auth._decode_jwt``) with no other provider behind it.
 
 Tokens here are really signed (RS256) and really verified; only the HTTP
 read of the realm's key set is replaced."""
@@ -82,7 +82,7 @@ def _keycloak(monkeypatch):
     """Keycloak configured, nothing cached, the realm's key set served."""
     for name in ("KEYCLOAK_JWKS_URL", "KEYCLOAK_USERNAME_CLAIM", "KEYCLOAK_ORG_CLAIM", "KEYCLOAK_CA_FILE"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
+    monkeypatch.delenv("SSO_PROVIDER", raising=False)
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", ISSUER)
     monkeypatch.setenv("KEYCLOAK_CLIENT_ID", CLIENT)
     keycloak.reset_keys()
@@ -92,7 +92,7 @@ def _keycloak(monkeypatch):
 
 
 class TestToken:
-    def test_an_access_token_comes_out_in_authcenters_shape(self):
+    def test_an_access_token_comes_out_as_the_gateways_own_payload(self):
         # Callers read sub / scopes / display_name / org_code, and the
         # affiliation Keycloak's roles give beside them.
         assert keycloak.decode(_token()) == {
@@ -401,43 +401,71 @@ class TestSigningKeys:
         assert _keycloak.call_count == 1
 
 
-class TestTheSwitch:
-    def test_authcenter_is_the_default(self, monkeypatch):
-        monkeypatch.delenv("SSO_PROVIDER")
-        assert auth.sso_provider() == "authcenter"
-        monkeypatch.setenv("SSO_PROVIDER", "  ")
-        assert auth.sso_provider() == "authcenter"
-        monkeypatch.setenv("SSO_PROVIDER", " KeyCloak ")
-        assert auth.sso_provider() == "keycloak"
+class TestKeycloakOnly:
+    """AuthCenter's token check was taken out (the owner's decision,
+    2026-12): Keycloak's is the only one, and ``SSO_PROVIDER`` is no switch."""
 
-    def test_by_default_a_keycloak_token_is_not_accepted(self, monkeypatch, _keycloak, tmp_path):
-        # AuthCenter's check, with AuthCenter's key file: Keycloak is not asked.
-        monkeypatch.delenv("SSO_PROVIDER")
-        pem = tmp_path / "public.pem"
-        pem.write_bytes(pyjwt.algorithms.RSAAlgorithm.to_jwk(_OTHER_KEY.public_key()).encode())
-        with patch.object(auth, "AUTH_CENTER_PUBLIC_KEY_PATH", str(pem)), patch.object(auth, "_pk_cache", (0.0, "")):
+    def test_the_one_check_is_keycloaks_with_no_setting_to_say_so(self, monkeypatch):
+        for value in (None, "", "  ", "keycloak", " KeyCloak "):
+            if value is None:
+                monkeypatch.delenv("SSO_PROVIDER", raising=False)
+            else:
+                monkeypatch.setenv("SSO_PROVIDER", value)
+            assert auth.retired_provider() == ""
+            assert _REAL_DECODE(_token())["sub"] == "alice"
+        assert _REAL_DECODE(_token(iss="https://elsewhere.test/realms/company")) is None
+
+    def test_nothing_of_authcenters_check_is_left(self):
+        from app.core import config
+
+        for name in ("sso_provider", "SSO_PROVIDERS", "_load_public_key", "_pk_cache", "_ALGORITHM"):
+            assert not hasattr(auth, name), name
+        for name in auth.RETIRED_SETTINGS:
+            assert not hasattr(config, name), name
+        # A token signed with a key of the gateway's own choosing (what a key
+        # file was) is nobody's: only the realm's keys verify one.
+        other = pyjwt.encode(
+            {"sub": "alice", "scopes": ["admin"], "aud": CLIENT, "iss": ISSUER, "exp": int(time.time()) + 60},
+            _OTHER_KEY, algorithm="RS256", headers={"kid": "elsewhere"},
+        )
+        assert _REAL_DECODE(other) is None
+
+    def test_a_leftover_setting_that_names_another_provider_accepts_nothing(self, monkeypatch, _keycloak):
+        # A site whose .env still says AuthCenter has not moved: no token is
+        # checked for it, Keycloak's either, and Keycloak is not asked.
+        for leftover in ("authcenter", "okta"):
+            monkeypatch.setenv("SSO_PROVIDER", leftover)
+            assert auth.retired_provider() == leftover
             assert _REAL_DECODE(_token()) is None
         _keycloak.assert_not_called()
 
-    def test_with_keycloak_the_one_check_is_keycloaks(self):
-        assert _REAL_DECODE(_token())["sub"] == "alice"
-        assert _REAL_DECODE(_token(iss="https://elsewhere.test/realms/company")) is None
-
-    def test_an_unknown_provider_accepts_nothing(self, monkeypatch, _keycloak):
-        monkeypatch.setenv("SSO_PROVIDER", "okta")
-        assert _REAL_DECODE(_token()) is None
-        _keycloak.assert_not_called()
-
     def test_the_gateway_does_not_start_on_a_setting_that_cannot_work(self, monkeypatch):
-        auth.check_sso_settings()  # keycloak, with its issuer
+        auth.check_sso_settings()  # the realm is set
+        monkeypatch.setenv("SSO_PROVIDER", "keycloak")
+        auth.check_sso_settings()  # a line from before the removal that says what is so
+        for leftover in ("authcenter", "okta"):
+            monkeypatch.setenv("SSO_PROVIDER", leftover)
+            with pytest.raises(RuntimeError, match=leftover):
+                auth.check_sso_settings()
+        monkeypatch.delenv("SSO_PROVIDER")
         monkeypatch.delenv("KEYCLOAK_ISSUER_URL")
         with pytest.raises(RuntimeError, match="KEYCLOAK_ISSUER_URL"):
             auth.check_sso_settings()
-        monkeypatch.setenv("SSO_PROVIDER", "okta")
-        with pytest.raises(RuntimeError, match="okta"):
+
+    def test_authcenters_settings_still_in_env_are_said_and_not_read(self, monkeypatch):
+        from loguru import logger as loguru_logger
+
+        monkeypatch.setenv("AUTH_BASE_URL", "http://auth.company.test")
+        monkeypatch.setenv("AUTH_CENTER_PUBLIC_KEY_PATH", "/nowhere/public.pem")
+        lines: list[str] = []
+        sink = loguru_logger.add(lambda message: lines.append(str(message)), level="WARNING")
+        try:
             auth.check_sso_settings()
-        monkeypatch.delenv("SSO_PROVIDER")
-        auth.check_sso_settings()  # authcenter needs nothing new
+        finally:
+            loguru_logger.remove(sink)
+        [line] = [line for line in lines if "No longer read" in line]
+        assert "AUTH_BASE_URL" in line and "AUTH_CENTER_PUBLIC_KEY_PATH" in line and "AUTH_CENTER_APP_ID" not in line
+        assert _REAL_DECODE(_token())["sub"] == "alice"
 
 
 def _bearer(**over) -> dict[str, str]:

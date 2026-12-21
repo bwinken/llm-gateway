@@ -97,8 +97,8 @@ gw:Affiliation a owl:Class ;
     gw:code "app/core/keycloak.py" , "app/core/auth.py" , "app/routers/admin/users.py" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_sso_keycloak.py" ;
-    gw:caution "A record only: both are let in alike, and nothing routes, limits or bills by it. A person holding a role of each list is a subsidiary's; empty until the person is next seen with a role, and always with AuthCenter."@en ,
-               "只是紀錄：兩種人的權限完全一樣，沒有任何路由、限制或計費依它決定。同時有兩份清單裡的角色的人算子公司；在這個人下次帶著角色出現之前是空的，用 AuthCenter 時永遠是空的。"@zh-TW ;
+    gw:caution "A record only: both are let in alike, and nothing routes, limits or bills by it. A person holding a role of each list is a subsidiary's; empty until the person is next seen with a role."@en ,
+               "只是紀錄：兩種人的權限完全一樣，沒有任何路由、限制或計費依它決定。同時有兩份清單裡的角色的人算子公司；在這個人下次帶著角色出現之前是空的。"@zh-TW ;
     gw:rationale "It is recorded first and acted on by nothing: people of the parent company and of a subsidiary have exactly the same rights for now, and the pull request that added it says the data is only being written down."@en ,
                  "先記錄下來，目前沒有任何地方依它行動：主公司和子公司的人現在權限完全相同，加入它的 PR 說明這只是先把資料記下來。"@zh-TW ;
     gw:history "#203" .
@@ -162,8 +162,8 @@ gw:ApiToken a owl:Class ;
     gw:code "app/core/api_token.py" , "app/core/deps.py" , "app/core/auth.py" ;
     gw:doc "docs/architecture.md#authentication" , "docs/keycloak-setup.md#11-api-tokens-optional" ;
     gw:test "tests/test_api_token.py" ;
-    gw:caution "The same token as an SSO sign-in, judged differently: on the model API as the key (IP allowlist, a disabled account refused), on the account endpoints as the sign-in it always was. A write another site's page sent is refused, since a browser's session is such a token. Another client's token (the MCP gateway's) is none. A dead token is a 401 and is not counted as a wrong key. Served only while SSO_PROVIDER is keycloak; the gateway issues and renews none."@en ,
-               "和 SSO 登入是同一張 token，只是待遇不同：在模型 API 上照 key 的規則（IP 白名單、停用的帳號拒絕），在帳號端點上仍是原本的登入。瀏覽器的 session 就是這種 token，所以別的網站的網頁送來的寫入請求會被拒絕。別的 client 的 token（例如 MCP gateway 的）不算。失效的 token 是 401，不算成錯誤的 key。只有 SSO_PROVIDER 是 keycloak 時才提供；gateway 不核發也不換新。"@zh-TW ;
+    gw:caution "The same token as an SSO sign-in, judged differently: on the model API as the key (IP allowlist, a disabled account refused), on the account endpoints as the sign-in it always was. A write another site's page sent is refused, since a browser's session is such a token. Another client's token (the MCP gateway's) is none. A dead token is a 401 and is not counted as a wrong key. The gateway issues and renews none."@en ,
+               "和 SSO 登入是同一張 token，只是待遇不同：在模型 API 上照 key 的規則（IP 白名單、停用的帳號拒絕），在帳號端點上仍是原本的登入。瀏覽器的 session 就是這種 token，所以別的網站的網頁送來的寫入請求會被拒絕。別的 client 的 token（例如 MCP gateway 的）不算。失效的 token 是 401，不算成錯誤的 key。gateway 不核發也不換新。"@zh-TW ;
     gw:notToConfuseWith gw:SsoSignIn , gw:ApiKey ;
     gw:rationale "The token taken in the key's place is the gateway's own sign-in token, by the owner's decision that whoever holds the gateway's access token is signed in, which relies on the token being short-lived. The gateway has one Keycloak client, so the separate MCP client was removed and keys keep working beside tokens."@en ,
                  "放在 API key 位置的 token 就是 gateway 自己的登入 token，這是 owner 的決定：拿到 gateway 的 access token 就代表登入了，靠的是 token 短效。gateway 在 Keycloak 只有一個 client，所以 MCP 另外的 client 被拿掉，API key 照常與 token 並存。"@zh-TW ;
@@ -173,25 +173,25 @@ gw:SsoSignIn a owl:Class ;
     rdfs:subClassOf gw:Credential ;
     rdfs:label "SSO sign-in"@en , "SSO 登入"@zh-TW ;
     skos:altLabel "access token"@en , "JWT"@en , "AuthCenter token"@en , "Keycloak token"@en ;
-    rdfs:comment "A person's access token from AuthCenter or Keycloak (SSO_PROVIDER). A browser holds it in oauth2-proxy's cookie; nginx turns that into Authorization: Bearer."@en ,
-                 "AuthCenter 或 Keycloak 發的 access token（看 SSO_PROVIDER）。瀏覽器把它放在 oauth2-proxy 的 cookie 裡，由 nginx 轉成 Authorization: Bearer。"@zh-TW ;
+    rdfs:comment "A person's access token from Keycloak, the gateway's only SSO provider: an access token of the gateway's sign-in client (KEYCLOAK_CLIENT_ID) in the realm KEYCLOAK_ISSUER_URL names. A browser holds it in oauth2-proxy's cookie; nginx turns that into Authorization: Bearer."@en ,
+                 "Keycloak 發的 access token（Keycloak 是 gateway 唯一的 SSO）：KEYCLOAK_ISSUER_URL 那個 realm 裡、gateway 登入用的 client（KEYCLOAK_CLIENT_ID）的 access token。瀏覽器把它放在 oauth2-proxy 的 cookie 裡，由 nginx 轉成 Authorization: Bearer。"@zh-TW ;
     gw:area "identity" ;
-    gw:setting "SSO_PROVIDER" , "OAUTH2_PROXY_BACKEND_LOGOUT_URL" ;
+    gw:setting "KEYCLOAK_ISSUER_URL" , "OAUTH2_PROXY_BACKEND_LOGOUT_URL" ;
     gw:code "app/core/auth.py" , "app/core/keycloak.py" , "deploy/docker-compose.yml" ,
             "app/core/browser_security.py" , "app/services/sso_preflight.py" , "scripts/keycloak_preflight.py" ;
     gw:doc "docs/architecture.md#authentication" ;
     gw:test "tests/test_account_sign_in.py" , "tests/test_sso_keycloak.py" , "tests/test_browser_security.py" , "tests/test_sso_preflight.py" ;
     gw:caution "Taken by the web UI, the account endpoints and POST /auth/api-key; the model API takes it only where a site has switched API tokens on, and then in the key's place. The MCP gateway takes this same token (it has no client of its own): a token that opens one opens the other. Logout deletes the gateway's cookie; the provider's own session ends only with OAUTH2_PROXY_BACKEND_LOGOUT_URL."@en ,
                "網頁、帳號端點和 POST /auth/api-key 收它，模型 API 只有站台開啟 API token 時才收，而且是當成 key 的替代品。MCP gateway 收的也是這張 token（它沒有自己的 client）：能進其中一個的 token 就能進另一個。登出只刪 gateway 的 cookie；SSO 那邊的登入要設 OAUTH2_PROXY_BACKEND_LOGOUT_URL 才會一起結束。"@zh-TW ;
-    gw:rationale "Keycloak was added as a second SSO provider behind one setting, so a deployment that changes no setting behaves as before. With Keycloak the account is the username claim, not the sub UUID, so existing accounts, API keys and usage are found again. Logout also ends the Keycloak session, because deleting only the gateway's cookie let Keycloak sign the person straight back in and Logout looked as if it did nothing."@en ,
-                 "Keycloak 以一個設定開關加入成為第二個 SSO provider，不改設定的部署行為與之前相同。用 Keycloak 時帳號是 username claim，而不是 sub UUID，這樣既有的帳號、API key 與用量都能以同樣的 username 找回。登出也會結束 Keycloak 的 session，因為只刪 gateway 的 cookie 時，Keycloak 會直接把人登入回來，登出看起來像沒作用。"@zh-TW ;
+    gw:rationale "Keycloak was added as a second SSO provider behind one setting (SSO_PROVIDER), and became the only one when the owner had AuthCenter's token check taken out (2026-12): one provider, one token check, no switch to get wrong. The gateway does not start without the realm, nor with a setting that still names another provider. The account is the username claim, not the sub UUID, so existing accounts, API keys and usage are found again. Logout also ends the Keycloak session, because deleting only the gateway's cookie let Keycloak sign the person straight back in and Logout looked as if it did nothing."@en ,
+                 "Keycloak 原本是以一個設定開關（SSO_PROVIDER）加入的第二個 SSO provider；owner 決定把 AuthCenter 的 token 檢查拿掉之後（2026-12），它是唯一的一個：一個 provider、一個 token 檢查、沒有可能設錯的開關。沒有設定 realm，或設定還指著別的 provider，gateway 都不會啟動。帳號是 username claim，而不是 sub UUID，這樣既有的帳號、API key 與用量都能以同樣的 username 找回。登出也會結束 Keycloak 的 session，因為只刪 gateway 的 cookie 時，Keycloak 會直接把人登入回來，登出看起來像沒作用。"@zh-TW ;
     gw:history "#155" , "24aeb54" .
 
 gw:AdminScope a owl:Class ;
     rdfs:label "Admin scope"@en , "管理員權限"@zh-TW ;
     skos:altLabel "admin client role"@en , "users.is_admin (retired)"@en ;
-    rdfs:comment "The admin right: the admin scope in an AuthCenter token, or, in a Keycloak token, a role of the sign-in client that KEYCLOAK_ADMIN_ROLES names (admin by default). Nothing else grants it."@en ,
-                 "管理員權限：AuthCenter token 的 admin scope，或 Keycloak token 裡登入 client 底下、列在 KEYCLOAK_ADMIN_ROLES 的角色（預設是 admin）。沒有別的來源。"@zh-TW ;
+    rdfs:comment "The admin right: the admin scope of the sign-in's token, which a person has by a role of the sign-in client that KEYCLOAK_ADMIN_ROLES names (admin by default). Nothing else grants it."@en ,
+                 "管理員權限：登入 token 的 admin scope，來自 Keycloak token 裡登入 client 底下、列在 KEYCLOAK_ADMIN_ROLES 的角色（預設是 admin）。沒有別的來源。"@zh-TW ;
     gw:area "identity" ;
     gw:storedIn "users.is_admin" ;
     gw:setting "KEYCLOAK_ADMIN_ROLES" ;

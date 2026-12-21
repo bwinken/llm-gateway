@@ -38,7 +38,7 @@
 > Accountability structures are in place so that the appropriate teams and individuals are empowered, responsible, and trained for mapping, measuring, and managing AI risks.
 
 - **意思**：權責分明，負責的人有權限、有責任、受過訓練。
-- **現況**：系統內的權責很單純：admin 由 AuthCenter 授予，所有管理操作可追溯到個人。誰負責決定模型上架、Guardrails 政策、風險接受，沒有寫下來。
+- **現況**：系統內的權責很單純：admin 由 Keycloak 的 client role 授予，所有管理操作可追溯到個人。誰負責決定模型上架、Guardrails 政策、風險接受，沒有寫下來。
 - **缺口**：AUD-3（每項風險的負責人）、AUD-5（上架的核准人）。
 
 ### GOVERN 3　🏢

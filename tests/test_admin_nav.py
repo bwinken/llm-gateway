@@ -80,7 +80,8 @@ class TestTwoPanels:
     links at the top of the side navigation, which every admin page has."""
 
     def test_every_admin_page_switches_between_the_two(self, client, admin_user):
-        for path, on in (("/admin", "llm"), ("/admin/models", "llm"), ("/admin/guide", "llm"), ("/admin/mcp", "mcp")):
+        for path, on in (("/admin", "llm"), ("/admin/models", "llm"), ("/admin/guide", "llm"),
+                         ("/admin/ad-detector", "llm"), ("/admin/mcp", "mcp")):
             body = client.get(path, headers=_admin()).text
             for panel, href in (("llm", "/admin"), ("mcp", "/admin/mcp")):
                 link = re.search(rf'<a [^>]*data-admin-panel="{panel}"[^>]*>', body)
@@ -108,7 +109,7 @@ class TestTwoPanels:
         found = [re.search(r'id="([^"]+)"', tag).group(1)
                  for tag in re.findall(r"<[a-z]+\b[^>]*\bdata-section\b[^>]*>", main)]
         assert found == [s.id for s in admin_nav.MCP_SECTIONS]
-        ids = [s.id for s in (*admin_nav.SECTIONS, *admin_nav.MCP_SECTIONS)]
+        ids = [s.id for s in (*admin_nav.SECTIONS, *admin_nav.MCP_SECTIONS, *admin_nav.AD_SECTIONS)]
         assert len(ids) == len(set(ids))
 
     def test_the_search_goes_to_the_mcp_panel(self, client, admin_user):
@@ -118,6 +119,41 @@ class TestTwoPanels:
         assert {s["tabLabel"] for s in mcp} == {"MCP gateway"}
         body = client.get("/admin/mcp", headers=_admin()).text
         assert 'id="adminSearchBtn"' in body and "location.href = item.data.tab === 'mcp' ? '/admin/mcp'" in body
+
+
+class TestTheAdDetectorPage:
+    """The AD detector page (/admin/ad-detector) is a page of its own in the
+    LLM gateway's panel, as Models and the Guide are: its parts are its list,
+    and the menu and the quick search lead to it."""
+
+    def test_the_page_is_its_list(self, client, admin_user):
+        from app.services import admin_nav
+
+        body = client.get("/admin/ad-detector", headers=_admin()).text
+        main = body[body.index('class="gw-shell-main"'):]
+        found = [re.search(r'id="([^"]+)"', tag).group(1)
+                 for tag in re.findall(r"<[a-z]+\b[^>]*\bdata-section\b[^>]*>", main)]
+        assert found == [s.id for s in admin_nav.AD_SECTIONS]
+        menu = body[body.index('id="adminTabs"'):body.index("</nav>", body.index('id="adminTabs"'))]
+        assert re.findall(r'data-jump="([^"]+)"', menu) == [s.id for s in admin_nav.AD_SECTIONS]
+
+    def test_the_llm_gateways_pages_link_to_it_and_the_mcp_panel_does_not(self, client, admin_user):
+        for path in ("/admin", "/admin/models", "/admin/guide"):
+            body = client.get(path, headers=_admin()).text
+            menu = body[body.index('id="adminTabs"'):body.index("</nav>", body.index('id="adminTabs"'))]
+            assert 'href="/admin/ad-detector"' in menu, path
+            assert 'data-jump="ad-resync"' not in menu, path   # its parts are listed on the page itself only
+        mcp = client.get("/admin/mcp", headers=_admin()).text
+        assert 'href="/admin/ad-detector"' not in mcp[mcp.index('id="adminTabs"'):mcp.index("</nav>", mcp.index('id="adminTabs"'))]
+
+    def test_the_search_goes_to_it(self, client, admin_user):
+        from app.services import admin_nav
+
+        body = client.get("/admin", headers=_admin()).text
+        own = [s for s in _index(body)["sections"] if s["tab"] == "ad-detector"]
+        assert [s["id"] for s in own] == [s.id for s in admin_nav.AD_SECTIONS]
+        assert {s["tabLabel"] for s in own} == {"AD detector"}
+        assert "location.href = '/admin/ad-detector'" in body
 
 
 class TestTheIndex:
@@ -142,7 +178,9 @@ class TestTheIndex:
         models = {(m["kind"], m["alias"]) for m in index["models"]}
         assert ("vllm", "test-llm") in models and ("azure", "azure-gpt-4") in models
         assert {m["kind"] for m in index["models"]} <= {"vllm", "azure", "bedrock"}
-        assert {p["href"] for p in index["pages"]} == {"/admin/models", "/admin/guide", "/admin/mcp", "/dashboard"}
+        assert {p["href"] for p in index["pages"]} == {
+            "/admin/models", "/admin/guide", "/admin/mcp", "/admin/ad-detector", "/dashboard",
+        }
 
     def test_a_broken_config_still_opens_the_search(self, client, admin_user):
         from unittest.mock import patch

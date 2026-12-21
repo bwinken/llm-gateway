@@ -1,6 +1,6 @@
 """``users.is_admin`` is retired as a stored permission.
 
-Who is an admin is AuthCenter's to say: the ``admin`` scope of the access
+Who is an admin is the sign-in's to say: the ``admin`` scope of the access
 token, which the web UI reads on every request. The column used to grant an
 API key three exemptions (cloud backends without the flags, the concurrency
 limit, a disabled account). Nothing grants anything from it any more, the
@@ -82,7 +82,7 @@ class TestAdminApiRefusesTheField:
         resp = client.post("/admin/users", json={"username": "newbie", "is_admin": True},
                            headers=_admin_headers(admin_user))
         assert resp.status_code == 400
-        assert "AuthCenter" in resp.json()["detail"]
+        assert "decided by the sign-in" in resp.json()["detail"]
         assert db_session.exec(select(User).where(User.username == "newbie")).first() is None
 
     @pytest.mark.parametrize("value", [True, False])
@@ -122,7 +122,7 @@ class TestAdminApiRefusesTheField:
         assert f'action="/admin/users/{admin_user.id}/toggle-disable"' not in drawer(admin_user)  # yourself
 
 
-class TestAuthCenterDecides:
+class TestTheSignInDecides:
     """The web UI is unchanged: the token's scope is the admin right."""
 
     def test_the_scope_opens_the_admin_pages_whatever_the_row_says(self, client, db_session, test_user):

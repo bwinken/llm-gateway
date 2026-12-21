@@ -546,7 +546,7 @@ def _service_account_name(raw: object) -> str:
     """A service account's name as typed, checked: letters, digits, ``.``
     ``_`` ``-``, starting with a letter or digit (it appears in URLs, logs
     and CSV exports). An SSO sign-in under the same name is refused from
-    then on, so it must not be a person's AuthCenter username."""
+    then on, so it must not be a person's sign-in username."""
     name = str(raw or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Username is required.")

@@ -526,7 +526,6 @@ def mcp_on(monkeypatch, tmp_path):
     Yields the registry file's path."""
     from app.services import mcp_servers
 
-    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://sso.example.com/realms/company")
     monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
     path = tmp_path / "mcp_servers.toml"

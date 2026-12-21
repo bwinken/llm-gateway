@@ -24,7 +24,7 @@ graph LR
         web_ui["web_ui.py<br/>/ • /setup"]
         dashboard["dashboard/<br/>/dashboard • /dashboard/api/*"]
         health_api["health_api.py<br/>/healthz • /readyz • /v1/version<br/>(no auth)"]
-        auth_api["auth_api.py<br/>POST /auth/api-key<br/>(AuthCenter token → API key)"]
+        auth_api["auth_api.py<br/>POST /auth/api-key<br/>(Keycloak token → API key)"]
         admin["admin/<br/>/admin"]
     end
 
@@ -313,7 +313,7 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/admin/users` | List all users (masked `api_key`, `daily_limit_usd`, `cloud_daily_limit_usd`, `concurrency_waived`, `owner_ids`, `display_name`, `org_code`) |
-| `POST` | `/admin/users` | Create user (JSON body: `username`, `daily_limit_usd`, `cloud_daily_limit_usd` — `null` follows the default, `is_service_account` — a JSON boolean, false when absent whatever the name (an `app_` prefix no longer makes a service account), `concurrency_waived` — a JSON boolean, defaulting to true for service accounts, `owner_ids`). 409 on a duplicate username; the reply carries the full `api_key`. `is_admin` in the body (here and on `PATCH`) is a 400: the stored flag is retired, AuthCenter's `admin` scope decides |
+| `POST` | `/admin/users` | Create user (JSON body: `username`, `daily_limit_usd`, `cloud_daily_limit_usd` — `null` follows the default, `is_service_account` — a JSON boolean, false when absent whatever the name (an `app_` prefix no longer makes a service account), `concurrency_waived` — a JSON boolean, defaulting to true for service accounts, `owner_ids`). 409 on a duplicate username; the reply carries the full `api_key`. `is_admin` in the body (here and on `PATCH`) is a 400: the stored flag is retired, the sign-in token's `admin` scope decides |
 | `PATCH` | `/admin/users/{id}` | Update user (`daily_limit_usd`, `cloud_daily_limit_usd`, `owner_ids` — replaces the owner list, `concurrency_waived` — a JSON boolean) |
 | `GET` | `/admin/api/anomalies` | Anomaly findings written by the gateway's hourly scan (`app/services/anomaly_scan.py`) (`?status=new` default, `acknowledged`, `resolved` or `all`; `?limit=50`, max 200) |
 | `POST` | `/admin/api/anomalies/{id}/ack` | Mark a finding `acknowledged` |
@@ -346,9 +346,9 @@ CSV exports start with a UTF-8 BOM so Excel opens CJK text correctly.
 
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
-| `POST` | `/auth/api-key` | The API key of the account an AuthCenter access token belongs to: `{object, username, api_key, legacy_key}`. The existing key, never a new one. Finds or auto-provisions the account like the web UI | AuthCenter JWT sent by the client itself (`read` or `admin` scope) |
+| `POST` | `/auth/api-key` | The API key of the account a Keycloak access token belongs to: `{object, username, api_key, legacy_key}`. The existing key, never a new one. Finds or auto-provisions the account like the web UI | Keycloak access token of the gateway's sign-in client, sent by the client itself (`read` or `admin` scope) |
 
-A terminal tool signs in with AuthCenter (its command-line flow), posts the token here once, and is an ordinary API-key client from then on. Validation is `core/auth._decode_jwt`, the web UI's. Throttled with the failed-auth throttle, refused for a disabled account or by the API IP allowlist, and audited (`audit._AUDITED_TOKEN_ROUTES`) whenever the token names an account. Served by nginx's `location /auth/`, without oauth2-proxy in front. Details: `docs/architecture.md` → *Authentication*.
+A terminal tool signs the person in at Keycloak (through the realm's public client for tools on people's machines, `llm_gateway_tools`), posts the token here once, and is an ordinary API-key client from then on. Validation is `core/auth._decode_jwt`, the web UI's. Throttled with the failed-auth throttle, refused for a disabled account or by the API IP allowlist, and audited (`audit._AUDITED_TOKEN_ROUTES`) whenever the token names an account. Served by nginx's `location /auth/`, without oauth2-proxy in front. Details: `docs/architecture.md` → *Authentication*.
 
 ## `health_api.py` — Liveness & Readiness Probes
 

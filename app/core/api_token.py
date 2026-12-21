@@ -16,8 +16,8 @@ client and no audience of its own for this (the owner's decision, 2026-12:
 one client for the gateway). It is checked by ``auth._decode_jwt``, the one
 SSO token check, and by nothing else.
 
-Off unless ``API_KEYCLOAK_TOKEN_ENABLED`` is on **and** sign-in is Keycloak
-(``SSO_PROVIDER=keycloak``). Off is exactly what was there before: the
+Off unless ``API_KEYCLOAK_TOKEN_ENABLED`` is on **and** the realm is set
+(``KEYCLOAK_ISSUER_URL``). Off is exactly what was there before: the
 model API takes an API key and the sign-in's token is a wrong key there.
 
 What switching it on means, since the token is the web sign-in's:
@@ -81,8 +81,6 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
     s = s or settings()
     if not s["enabled"]:
         return "API_KEYCLOAK_TOKEN_ENABLED is not on"
-    if auth.sso_provider() != "keycloak":
-        return "sign-in is not Keycloak (SSO_PROVIDER)"
     if not s["issuer"]:
         return "KEYCLOAK_ISSUER_URL is not set"
     return None

@@ -58,7 +58,7 @@ from typing import Any, NamedTuple
 
 import httpx
 
-from app.core import auth, keycloak
+from app.core import keycloak
 from app.core.logger import logger
 from app.services import offboarding
 
@@ -124,8 +124,6 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
     s = s or settings()
     if not s["enabled"]:
         return f"{_SWITCH} is not on"
-    if auth.sso_provider() != "keycloak":
-        return "sign-in is not Keycloak (SSO_PROVIDER)"
     missing = offboarding.missing_settings(s)
     if missing:
         return "not set: " + ", ".join(missing)

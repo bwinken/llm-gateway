@@ -58,7 +58,6 @@ def env(monkeypatch):
 
 
 def _keycloak_sign_in(env) -> None:
-    env.setenv("SSO_PROVIDER", "keycloak")
     env.setenv("KEYCLOAK_ISSUER_URL", ISSUER)
     env.setenv("KEYCLOAK_CLIENT_ID", CLIENT)
 
@@ -149,7 +148,7 @@ class TestLookup:
     def test_on_where_it_cannot_work(self, env):
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         status = lookup.status()
-        assert status["asked"] is True and status["reason"] == "sign-in is not Keycloak (SSO_PROVIDER)"
+        assert status["asked"] is True and status["reason"].startswith("not set: OFFBOARDING_KEYCLOAK_")
 
     def test_an_answer_and_a_failure(self, env):
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
@@ -227,12 +226,14 @@ class TestExchange:
 # ---------------------------------------------------------------------------
 
 class TestView:
-    def test_with_authcenter_and_nothing_switched_on_every_row_is_off(self):
+    def test_with_no_realm_and_nothing_switched_on_every_row_is_off(self):
         view = _view()
         assert [row["id"] for row in view["rows"]] == ["sign-in", "directory", "lookup", "api-tokens"]
         assert {row["state"] for row in view["rows"]} == {"off"} and _mcp_row()["state"] == "off"
-        assert view["problems"] == [] and view["keycloak_sign_in"] is False
-        assert _row(view, "sign-in")["label"] == "AuthCenter"
+        assert view["problems"] == [] and "keycloak_sign_in" not in view
+        sign_in = _row(view, "sign-in")
+        assert sign_in["label"] == "Not set" and "KEYCLOAK_ISSUER_URL" in sign_in["lines"][0]
+        assert "AuthCenter" not in json.dumps(view)
 
     def test_sign_in_says_how_the_last_read_of_the_keys_went(self, env):
         _keycloak_sign_in(env)
@@ -310,7 +311,7 @@ class TestView:
         assert _view()["problems"] == []
 
     def test_switched_on_where_it_cannot_work_is_a_setting_to_fix(self, env):
-        # Sign-in is AuthCenter: none of the three can work.
+        # No realm and no directory client: none of the three can work.
         env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")
         env.setenv("API_KEYCLOAK_TOKEN_ENABLED", "true")
         env.setenv("MCP_GATEWAY_ENABLED", "true")
@@ -319,7 +320,8 @@ class TestView:
             assert row["state"] == "attention" and row["label"] == "Cannot work"
         problems = view["problems"] + mcp["problems"]
         assert len(problems) == 3
-        assert all("sign-in is not Keycloak (SSO_PROVIDER)" in problem for problem in problems)
+        assert sum("KEYCLOAK_ISSUER_URL is not set" in problem for problem in problems) == 2
+        assert sum("not set: OFFBOARDING_KEYCLOAK_" in problem for problem in problems) == 1
 
     def test_settings_that_are_set_and_not_read(self, env):
         _keycloak_sign_in(env)
@@ -413,11 +415,11 @@ class TestPage:
         assert 'id="statusAttention"' not in body and "system status item" not in body
 
     def test_a_setting_that_cannot_work_is_under_needs_attention(self, client, admin_user, env):
-        env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")   # sign-in is AuthCenter
+        env.setenv("ON_BEHALF_LOOKUP_ENABLED", "true")   # with no directory client set
         body = client.get("/admin", headers=_admin()).text
         strip = body[body.index('id="adminAttention"'):body.index('data-panel="overview"')]
         assert "1 system status item" in strip and 'id="statusAttention"' in strip
-        assert "On-behalf lookup is on but cannot work: sign-in is not Keycloak (SSO_PROVIDER)" in strip
+        assert "On-behalf lookup is on but cannot work: not set: OFFBOARDING_KEYCLOAK_" in strip
         assert "gwAdminReveal(&#39;keycloak-status&#39;)" in strip or "gwAdminReveal('keycloak-status')" in strip
         assert 'data-status-row="lookup" data-state="attention"' in _card(body)
 

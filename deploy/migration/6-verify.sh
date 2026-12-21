@@ -96,9 +96,6 @@ os.replace(tmp, os.path.join(d, '.drill-write-probe')); os.unlink(os.path.join(d
     && pass "config 目錄可以寫入並 rename（admin 頁面存檔用的方式）" || fail "config 目錄可以寫入並 rename"
 ls "$REPO_ROOT"/logs/gateway_*.log >/dev/null 2>&1 \
     && pass "log 寫到主機上的 logs/" || fail "log 寫到主機上的 logs/"
-if [ -f "$REPO_ROOT/keys/public.pem" ]; then
-    in_gateway test -r /app/keys/public.pem && pass "AuthCenter 公鑰讀得到" || fail "AuthCenter 公鑰讀得到"
-fi
 
 # ── 不對外產生副作用 ──
 section "演練不會影響到外面"

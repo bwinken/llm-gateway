@@ -133,7 +133,7 @@ class TestAccountInfo:
             assert backends[name]["remaining_usd"] == 0.0
 
     def test_the_stored_admin_flag_grants_nothing(self, client, admin_user):
-        # users.is_admin is retired: who is an admin is AuthCenter's to say,
+        # users.is_admin is retired: who is an admin is the sign-in's to say,
         # and an API key carries no admin right. By key the reply does not
         # say either way (``is_admin`` is there for an SSO sign-in only).
         body = _me(client, headers=auth_header(admin_user.api_key))

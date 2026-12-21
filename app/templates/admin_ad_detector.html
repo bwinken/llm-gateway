@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+
+{# The admin's AD detector page (GET /admin/ad-detector; app/routers/admin/ad_detector_panel.py):
+   the changes in the directory as its change detector reported them, in one
+   place. A page of its own in the LLM gateway's panel, as Models and the Guide
+   are (_admin_tabs.html lists its parts when admin_section is 'ad-detector';
+   admin_nav.AD_SECTIONS). Whether the webhook is served and what happens to an
+   account (monitor or enforce), the module's two status rows as the Status tab
+   draws them, the last resync and the button that asks for everybody again
+   (POST /admin/ad-detector/resync), the accounts of the people the directory
+   reports as having left, and who changed and what. Opening it reads the
+   module's tables and asks nobody anything; the button is the one call to the
+   detector's API, made only when an admin presses it. #}
+
+{% set page_themes = "light dark" %}
+{% block content %}
+{% set on_admin_page = false %}
+{% set admin_section = 'ad-detector' %}
+{% macro state_class(state) %}{{ 'text-ag' if state == 'ok' else 'text-ar' if state == 'attention' else 'text-t3' if state == 'idle' else 'text-t4' }}{% endmacro %}
+{% macro account_badges(account) %}
+    {% if account.is_disabled %}<span class="gw-badge gw-badge-muted whitespace-nowrap">Account disabled</span>
+    {% elif account.marked %}<span class="gw-badge gw-tint-aa whitespace-nowrap">Marked, still active</span>
+    {% else %}<span class="gw-badge gw-tint-ag">Active</span>{% endif %}
+{% endmacro %}
+<div class="gw-shell">
+{% include '_admin_tabs.html' %}
+<div class="gw-shell-main">
+
+<div class="mb-6 gw-anim">
+    <h1 class="text-[28px] leading-9 font-normal text-t1">AD detector</h1>
+    <p class="mt-1 text-sm text-t3 max-w-3xl">
+        The directory's change detector posts each change it finds in AD to <span class="font-mono">POST {{ ad.route }}</span>:
+        a person disabled, deleted, enabled again, moved to another department, renamed. This page is what arrived and what the
+        gateway did with it. The accounts themselves are changed on the <a href="/admin#users" class="text-ab hover:underline">Users tab</a>.
+    </p>
+</div>
+
+{# ── Webhook and mode ── #}
+<div id="ad-status" data-section class="gw-card p-5 mb-6 gw-anim gw-d5" data-ad-served="{{ 'yes' if ad.served else 'no' }}" data-ad-mode="{{ ad.mode }}">
+    <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 class="gw-card-title">Webhook and mode</h2>
+            <span class="gw-card-hint">Every setting behind this is in .env (AD_DETECTOR_*); a change takes a restart.</span>
+        </div>
+        <span class="text-xs text-t4 font-mono">uv run python scripts/ad_detector_preflight.py</span>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
+        <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-t4 mb-2">Webhook</div>
+            {% if ad.served %}
+            <span class="gw-badge gw-tint-ag" data-ad-webhook="served">Served</span>
+            <p class="text-xs text-t3 mt-2">{% if ad.last_event %}The last event was taken at <span class="tabular-nums">{{ ad.last_event }}</span>.{% else %}No event has been taken yet.{% endif %}
+                <span class="tabular-nums">{{ ad.people }}</span> people of the directory are known.</p>
+            {% elif ad.asked %}
+            <span class="gw-badge gw-tint-ar" data-ad-webhook="cannot-work">Cannot work</span>
+            <p class="text-xs text-t3 mt-2">AD_DETECTOR_ENABLED is on but the webhook is not served: {{ ad.reason }}.</p>
+            {% else %}
+            <span class="gw-badge gw-badge-muted" data-ad-webhook="off">Off</span>
+            <p class="text-xs text-t3 mt-2">{{ ad.reason }}: the route answers 404, and a person who left is found by the hourly leaver check alone.</p>
+            {% endif %}
+        </div>
+        <div class="md:col-span-2">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-t4 mb-2">Mode (AD_DETECTOR_MODE)</div>
+            {% if ad.mode == 'enforce' %}
+            <span class="gw-badge gw-tint-ar" data-ad-mode-badge>enforce</span>
+            <p class="text-xs text-t3 mt-2">A person the directory reports disabled or deleted is marked <em>and their account is disabled by the gateway</em>, with an audit row. A person who is enabled again loses the mark; an admin enables the account.</p>
+            {% else %}
+            <span class="gw-badge gw-tint-ab" data-ad-mode-badge>monitor</span>
+            <p class="text-xs text-t3 mt-2">A person the directory reports disabled or deleted is <em>marked for an admin</em>: their key keeps working until you disable the account (<a href="#ad-left" class="text-ab hover:underline" onclick="gwAdminReveal('ad-left'); return false;">the list below</a>). Set <span class="font-mono">AD_DETECTOR_MODE=enforce</span> for the gateway to disable it itself.</p>
+            {% endif %}
+            {% if ad.mode_invalid %}<p class="text-xs text-ar mt-1">AD_DETECTOR_MODE is neither monitor nor enforce: it is taken as monitor.</p>{% endif %}
+            <p class="text-xs text-t4 mt-1">In both modes a department that changed in the directory is written to the account, and a person listed with a role that lets them in gets an account.</p>
+        </div>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="gw-table w-full text-xs">
+            <colgroup><col style="width:24%"><col style="width:14%"><col style="width:62%"></colgroup>
+            <thead><tr><th>What</th><th>State</th><th>What is known</th></tr></thead>
+            <tbody>
+            {% for row in ad.rows %}
+                <tr data-status-row="{{ row.id }}" data-state="{{ row.state }}">
+                    <td class="align-top text-t1 font-semibold"><span class="gw-light mr-2" data-state="{{ row.state }}"></span>{{ row.name }}</td>
+                    <td class="align-top font-semibold {{ state_class(row.state) }}">{{ row.label }}</td>
+                    <td class="align-top text-t3">{% for line in row.lines %}<div>{{ line }}</div>{% endfor %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="text-[11px] text-t4 mt-3">The same two rows as on <a href="/admin#status" class="text-ab hover:underline">Status &rarr; Outside services and files</a>: the database's records and what the background status check last heard. Opening this page asks the detector nothing.</p>
+</div>
+
+{# ── Resync: the detector sending everybody again ── #}
+<div id="ad-resync" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="max-w-3xl">
+            <h2 class="gw-card-title mb-1">Resync</h2>
+            <p class="text-xs text-t4">The detector sends everybody again, in batches, to this gateway's webhook. For the first switch-on, and after events were missed: what happened while the webhook was switched off at the detector is not sent later.</p>
+        </div>
+        <button type="button" id="adResyncBtn" class="gw-btn gw-btn-primary text-sm px-4 py-2" data-mode="{{ ad.mode }}" {{ 'disabled' if not ad.resync.can }}>Ask for everybody again</button>
+    </div>
+    {% if not ad.resync.can %}
+    <p class="text-xs text-ar mt-3" data-ad-resync-why>{{ ad.resync.why_not }} A resync cannot be asked for until it is.</p>
+    {% else %}
+    <p class="text-xs text-t4 mt-3">Asked as the Keycloak client <span class="font-mono">{{ ad.resync.client }}</span>, for the webhook <span class="font-mono">{{ ad.resync.webhook }}</span>. The detector takes one resync per webhook every ten minutes.</p>
+    {% endif %}
+    {% if ad.gap %}<p class="text-xs text-ar mt-2" data-ad-gap>Events were missed while the webhook was switched off at the detector, and no resync has been seen whole since: ask for one.</p>{% endif %}
+    <p class="text-sm text-t2 mt-3 hidden" id="adResyncSaid" role="status"></p>
+    <div class="mt-4" data-ad-sync>
+        {% if ad.sync %}
+        <div class="text-[10px] font-bold uppercase tracking-wider text-t4 mb-2">The last resync</div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-t3">
+            {% if not ad.sync.completed %}
+            <span class="gw-badge gw-tint-ab">Arriving</span>
+            <span>started at <span class="tabular-nums">{{ ad.sync.started }}</span>, <span class="tabular-nums">{{ ad.sync.users_total }}</span> people announced; it has not said it is done yet.</span>
+            {% elif ad.sync.aligned %}
+            <span class="gw-badge gw-tint-ag">Seen whole</span>
+            <span>completed at <span class="tabular-nums">{{ ad.sync.completed }}</span>: <span class="tabular-nums">{{ ad.sync.users_seen }}</span> of <span class="tabular-nums">{{ ad.sync.users_total }}</span> people{% if ad.sync.absent %}; <span class="tabular-nums">{{ ad.sync.absent }}</span> the gateway knew were not in it and were taken as deleted{% endif %}.</span>
+            {% else %}
+            <span class="gw-badge gw-tint-ar">Not seen whole</span>
+            <span>completed at <span class="tabular-nums">{{ ad.sync.completed }}</span>: <span class="tabular-nums">{{ ad.sync.users_seen }}</span> of <span class="tabular-nums">{{ ad.sync.users_total }}</span> people. Nothing was concluded from it; ask again.</span>
+            {% endif %}
+        </div>
+        {% else %}
+        <p class="text-xs text-t4">No resync has been seen yet.</p>
+        {% endif %}
+    </div>
+</div>
+
+{# ── The accounts of the people the directory reports as having left ── #}
+<div id="ad-left" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="max-w-3xl mb-3">
+        <h2 class="gw-card-title mb-1">Accounts of people who left</h2>
+        <p class="text-xs text-t4">Accounts here whose person the directory reports disabled or deleted, those still active first.
+            {% if ad.mode == 'enforce' %}In enforce the gateway disables them itself.{% else %}In monitor an active one is yours to disable: its key still works.{% endif %}
+            Open the account to act on it.</p>
+    </div>
+    {% if ad.left is none %}
+    <p class="gw-empty">The accounts could not be read. The gateway's log says why.</p>
+    {% elif ad.left %}
+    <div class="overflow-x-auto">
+        <table class="gw-table w-full text-xs">
+            <thead><tr><th>Account</th><th>The directory says</th><th>Marked since</th><th>Account</th></tr></thead>
+            <tbody>
+            {% for entry in ad.left %}
+                <tr data-ad-left="{{ entry.username }}" data-active="{{ 'no' if entry.is_disabled else 'yes' }}">
+                    <td class="align-top"><a href="{{ entry.url }}" class="font-mono text-ab hover:underline">{{ entry.username }}</a>{% if entry.display_name %} <span class="text-t4">{{ entry.display_name }}</span>{% endif %}</td>
+                    <td class="align-top text-t2">{{ entry.state }}</td>
+                    <td class="align-top text-t3 tabular-nums">{{ entry.marked or '–' }}</td>
+                    <td class="align-top">{% if entry.is_disabled %}<span class="gw-badge gw-badge-muted">Disabled</span>{% else %}<span class="gw-badge gw-tint-aa">Still active</span>{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="gw-empty">{{ 'Nobody with an account here is reported disabled or deleted.' if ad.served else 'The webhook is not served: nothing is reported.' }}</p>
+    {% endif %}
+</div>
+
+{# ── Who changed and what: the events taken ── #}
+<div id="ad-changes" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
+        <div class="max-w-3xl">
+            <h2 class="gw-card-title mb-1">Changes in the directory</h2>
+            <p class="text-xs text-t4">The events taken, newest first (at most {{ ad.shown_max }}; event records are kept {{ ad.keep_days }} days). <em>What changed</em> is what differed from the state the gateway kept of the person, so an event about groups or a mail address says nothing there. Events taken before this page existed name no person and are under <em>Everything taken</em>.</p>
+        </div>
+        <div class="gw-seg" role="group" aria-label="Which events">
+            {% for key, label in ad.show_labels %}
+            <a href="/admin/ad-detector?show={{ key }}" class="gw-seg-btn text-xs px-3 py-1 whitespace-nowrap" aria-pressed="{{ 'true' if ad.show == key else 'false' }}" data-ad-show="{{ key }}">{{ label }}</a>
+            {% endfor %}
+        </div>
+    </div>
+    {% if ad.changes is none %}
+    <p class="gw-empty">The events could not be read. If the gateway was just updated, run <span class="font-mono">uv run alembic upgrade head</span>.</p>
+    {% elif ad.changes %}
+    <div class="overflow-x-auto">
+        <table class="gw-table w-full text-xs">
+            <colgroup><col style="width:13%"><col style="width:21%"><col style="width:17%"><col style="width:30%"><col style="width:19%"></colgroup>
+            <thead><tr><th>Taken at</th><th>Event</th><th>Person</th><th>What changed</th><th>Account here</th></tr></thead>
+            <tbody>
+            {% for entry in ad.changes %}
+                <tr data-ad-event="{{ entry.type }}">
+                    <td class="align-top text-t3 tabular-nums whitespace-nowrap">{{ entry.when }}</td>
+                    <td class="align-top text-t1">{{ entry.label }}<div class="font-mono text-[10px] text-t4">{{ entry.type }}</div></td>
+                    <td class="align-top">{% if entry.url %}<a href="{{ entry.url }}" class="font-mono text-ab hover:underline">{{ entry.username }}</a>{% elif entry.username %}<span class="font-mono text-t2">{{ entry.username }}</span>{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                    <td class="align-top text-t2">{% if entry.type == 'webhook.enabled' and entry.detail %}switched off since {{ entry.detail }}{% else %}{{ entry.detail or '–' }}{% endif %}</td>
+                    <td class="align-top">{% if entry.account %}{{ account_badges(entry.account) }}{% elif entry.username %}<span class="text-t4">none</span>{% else %}<span class="text-t4">–</span>{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="gw-empty">{{ 'No event about a person with an account here has been taken yet.' if ad.show == 'accounts' else 'No event has been taken yet.' }}</p>
+    {% endif %}
+</div>
+
+</div>{# gw-shell-main #}
+</div>{# gw-shell #}
+
+<script>
+    /* ── Resync: ask first (it has an effect), then one POST; what the server says is shown as text ── */
+    (function() {
+        var btn = document.getElementById('adResyncBtn'), said = document.getElementById('adResyncSaid');
+        if (!btn) return;
+        btn.addEventListener('click', function() {
+            var enforce = btn.getAttribute('data-mode') === 'enforce';
+            var message = 'Ask the detector to send everybody again? The gateway applies what arrives as it applies events: '
+                + 'accounts of people the directory reports disabled or deleted are '
+                + (enforce ? 'DISABLED by the gateway (AD_DETECTOR_MODE=enforce)' : 'marked for an admin (AD_DETECTOR_MODE=monitor)')
+                + ', departments are written, and a person listed with a role and no account gets one. A person the gateway knew '
+                + 'who is not in a resync it saw whole is taken as deleted, however many they are.';
+            gwConfirm(message, { okLabel: 'Ask for everybody again', danger: enforce }).then(function(yes) {
+                if (!yes) return;
+                btn.disabled = true;
+                gwPost('/admin/ad-detector/resync', new FormData()).then(function(r) {
+                    var text = 'Asked: resync ' + (r.sync_id || '?') + (r.people === null || r.people === undefined ? '' : ', ' + r.people + ' people')
+                        + '. They arrive in batches; open this page again in a minute to see whether it was seen whole.';
+                    said.textContent = text;
+                    said.classList.remove('hidden');
+                    gwToast('The detector accepted the resync.', 'ok');
+                }).catch(function(err) {
+                    said.textContent = err.message;
+                    said.classList.remove('hidden');
+                    gwToast(err.message, 'error');
+                    btn.disabled = false;
+                });
+            });
+        });
+    })();
+</script>
+{% endblock %}
