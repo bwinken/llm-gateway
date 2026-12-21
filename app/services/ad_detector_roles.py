@@ -65,7 +65,6 @@ _PAGE = 500               # the API's largest page
 # read was written for, and an endless loop must not be possible.
 _MAX_PAGES = 400
 _PAUSE_S = 0.1            # the API takes 20 requests a second from one address
-_LIST_KEYS = ("users", "items", "data", "results")
 _NAMES_SHOWN = 20
 
 
@@ -142,20 +141,6 @@ class Reading(NamedTuple):
     eligible: list[ad_detector.Candidate]  # enabled, with a role: who gets an account if they have none
 
 
-def people_of(body: Any) -> list | None:
-    """The list of people in one page of the API's answer, or None when
-    there is none to be found."""
-    if isinstance(body, list):
-        return body
-    if not isinstance(body, dict):
-        return None
-    for key in _LIST_KEYS:
-        if isinstance(body.get(key), list):
-            return body[key]
-    lists = [value for value in body.values() if isinstance(value, list)]
-    return lists[0] if len(lists) == 1 else None
-
-
 def access_in(entry: Any, client: str) -> tuple[str, str, bool] | None:
     """``(guid, username, has a role that lets them in)`` for one person of
     the API's answer, or None when the answer does not say: no ``roles``
@@ -187,7 +172,7 @@ def read(s: dict[str, Any] | None = None) -> Reading:
         status_code, body = ad_detector.api_call("GET", "users", token, s, **params)
         if status_code != 200:
             raise ad_detector.DirectoryError(f"the detector refused the list of people: HTTP {status_code}")
-        people = people_of(body)
+        people = ad_detector.people_of(body)
         if people is None:
             raise ad_detector.DirectoryError("the detector's answer holds no list of people")
         for entry in people:

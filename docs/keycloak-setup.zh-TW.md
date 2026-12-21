@@ -18,7 +18,7 @@ API 使用者完全不受影響：他們用的是 API key，帳號、key、額�
 | Client | 用途 | 誰拿它的 secret | 權限 |
 |---|---|---|---|
 | `llm_gateway` | 人的登入 | oauth2-proxy（`deploy/.env`） | 它的 client role：`read`、`admin`（或你在第 3 步列出的名稱） |
-| `llm-gateway-directory` | 讀 realm 的使用者：誰被停用、誰換部門、preflight，以及（選用，第 12 步）應用程式指名的使用者能不能用 gateway | gateway（`.env`） | 唯讀：`view-users`、`view-clients`、`view-realm` |
+| `llm-gateway-directory` | 讀 realm 的使用者：誰被停用、誰換部門、preflight | gateway（`.env`） | 唯讀：`view-users`、`view-clients`、`view-realm` |
 
 **建議的順序**：Keycloak 端一次設定好（第 1 ~ 6 步），preflight 全部通過後，再分兩次上線。
 
@@ -187,7 +187,7 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 | 頁面 | 欄位 | 值 |
 |---|---|---|
 | General settings | Client ID | `llm-gateway-directory` |
-| | Description | `LLM Gateway, read-only: who left, who changed department, the preflight, and the on-behalf lookup`（離職、調職、preflight、on-behalf 查詢） |
+| | Description | `LLM Gateway, read-only: who left, who changed department, and the preflight`（離職、調職、preflight） |
 | Capability config | Client authentication | **On** |
 | | Service accounts roles | **勾選** |
 | | Standard flow、Direct access grants | **都取消勾選** |
@@ -200,7 +200,7 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 | Role | 用途 | 什麼時候可以拿掉 |
 |---|---|---|
 | `view-users` | 讀使用者清單（誰被停用、部門） | 一直要留 |
-| `view-clients` | preflight 檢查登入 client 的設定；開了 on-behalf 查詢（第 12 步）時，讀某個使用者有 `llm_gateway` 的哪些角色 | 切換完成後，除非有開第 12 步 |
+| `view-clients` | preflight 檢查登入 client 的設定 | 切換完成後 |
 | `view-realm` | preflight 檢查 token 效期與 realm 開關 | 切換完成後 |
 
 這三個都是唯讀，改不了任何東西。後兩個沒給的話，preflight 會把那幾項標成 `skip`，不會當成通過。
@@ -434,23 +434,25 @@ AuthCenter 那一套 token 檢查已經不在 gateway 裡，也沒有設定可�
 
 給「代替使用者送請求」的 service account 用（`X-On-Behalf-Of`，見 [architecture.md](architecture.md#acting-for-a-user-x-on-behalf-of)）。這類應用程式每個請求都會指名是替誰送的，而 gateway 會拒絕它沒有帳號的名字。帳號是在本人第一次登入時建立的，所以從沒開過 dashboard 的人，透過應用程式會拿到 403。
 
-打開這個功能後，gateway 遇到沒有帳號的名字會去問 Keycloak，三件事都成立才建立帳號：
+打開這個功能後，gateway 遇到沒有帳號的名字會去問 AD 偵測服務的 API（AD detector 模組，見 [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)），偵測服務列出**恰好一個**這個名字的人，而且下面三件事都成立，才建立帳號：
 
-- Keycloak 有一個名稱**完全相同**的使用者（包含大小寫），
-- 這個使用者是**啟用**的，
-- 這個使用者有 `llm_gateway` 底下讓人進來的角色：第 3 步三份清單裡的任何一個，直接指派、**透過群組**或透過 composite role 都算。
+- 這個人是**啟用**的，
+- 在偵測服務給 gateway 的 client 看的範圍內（`in_scope`），
+- 有 `llm_gateway` 底下讓人進來的角色：第 3 步三份清單裡的任何一個，以偵測服務替這個人列出的角色為準。
 
-這就是第一次登入本來會要求的條件。其他人和以前一樣被拒絕。
+這就是第一次登入本來會要求的條件，也是 AD 偵測服務的 resync 與角色檢查建立帳號時用的同一個判斷。其他人和以前一樣被拒絕。帳號用**小寫**的名字建立（Keycloak 讓人登入用的就是小寫）：名字裡有大寫會被拒絕。
 
-**Keycloak 端：**不用新增任何東西。由第 6 步的檢查用 client 去問，它除了 `view-users` 還需要 `view-clients`（切換完成後要留著）。
+**它依賴 AD detector 模組**（之前是用第 6 步的檢查用 client 去問 Keycloak；owner 的決定，2026-12-21）。模組有開（`AD_DETECTOR_ENABLED` 加上它的 secret），而且偵測服務的 API 設定齊全（`AD_DETECTOR_API_URL`，以及模組自己的 client：`AD_DETECTOR_KEYCLOAK_URL` / `_CLIENT_ID` / `_CLIENT_SECRET`）才會查。先確認這一點：`uv run python scripts/ad_detector_preflight.py` 的 settings 有一行 `ON_BEHALF_LOOKUP_ENABLED`，它檢查 token 和 API 的那兩段就是查詢會做的兩個呼叫。
+
+**Keycloak 端：**這一步不用做任何事。去問的是模組自己的 client，第 6 步的檢查用 client 用不到：不需要為了這個留 `view-clients`，`OFFBOARDING_KEYCLOAK_*` 的設定也不會被讀。
 
 **先拿一個名字試。** 只讀不寫，開關還沒打開時也能跑：
 
 ```bash
-uv run python scripts/offboarding_check.py --lookup <username>
+uv run python scripts/ad_detector_preflight.py --lookup <username>
 ```
 
-它會印出 Keycloak 的回答，以及會不會建立帳號。請試一個**只透過群組**拿到角色的人、一個沒有角色的人，以及一個故意寫成大寫的名字。
+它會印出偵測服務 API 的回答，以及會不會建立帳號。請試一個從沒開過 dashboard 的人、一個沒有角色的人，以及一個故意寫成大寫的名字。
 
 **打開**：在 `.env` 加上下面這行並重啟 gateway：
 
@@ -458,13 +460,13 @@ uv run python scripts/offboarding_check.py --lookup <username>
 ON_BEHALF_LOOKUP_ENABLED=true
 ```
 
-啟動時 log 會寫 `On-behalf lookup: a named user without an account is looked up at Keycloak`，或寫出為什麼不查。前提是三個 `OFFBOARDING_KEYCLOAK_*` 連線設定（以及第 2 步的登入用 client：角色是掛在它上面的）；`OFFBOARDING_MODE` 可以維持關閉。
+啟動時 log 會寫 `On-behalf lookup: a named user without an account is looked up at the AD detector's API`，或寫出為什麼不查（AD detector 模組沒開，或它的 API 少了設定：只是一行 error，不會讓啟動失敗）。Admin → *Status* → *Outside services and files* 有它的一列 *On-behalf lookup*，就在 AD 偵測服務的 API 後面。和 `OFFBOARDING_MODE` 無關。
 
 要知道的事：
 
-- **應用程式會收到什麼。** 帳號建好後是 `200`。Keycloak 不認得這個名字、名字的寫法不同、帳號被停用，或沒有角色，都是 `403`，四種情況是同一句訊息，所以拿應用程式的 key 沒辦法探出誰被停用；實際是哪一種寫在 gateway 的 log。問不到 Keycloak 時是 `503` 加 `Retry-After`：讀取失敗絕不會建立帳號。
-- **建出來的帳號**和第一次登入建的一樣：預設的每日額度、沒有雲端權限、這個人的姓名，以及部門（`OFFBOARDING_KEYCLOAK_ORG_ATTR` 有指定屬性時）。每一個都會記在稽核紀錄裡，記在造成它的 service account 名下。這個人之後登入，進的就是同一個帳號。
-- **每個人只會問 Keycloak 一次**，在他第一次透過應用程式送請求時。已經有帳號的人不會被查，Keycloak 停擺時也照常服務。「不行」的答案會記 5 分鐘，所以剛拿到角色的人最多要等這麼久。
-- **它不能證明什麼。** Keycloak 只確認這個名字是公司裡可以用 gateway 的人，沒辦法確認坐在應用程式前面的就是他。打開之後，拿到 service account key 的人可以花掉**任何**可以用 gateway 的人的每日額度，不再只限於已經登入過的人。請替應用程式的伺服器設一條 IP 白名單規則。
-- **角色只在建立帳號時檢查，之後不會再查。** 之後角色被拿掉的人，帳號仍然有效，直到管理員停用。登入被停用的人則由離職檢查（第 8 步）處理。
+- **應用程式會收到什麼。** 帳號建好後是 `200`。目錄裡沒有這個名字、名字裡有大寫、這個人被停用、不在偵測服務給 client 看的範圍內，或沒有角色，都是 `403`，全部是同一句訊息（"the company's directory does not list that name"），所以拿應用程式的 key 沒辦法探出誰被停用；實際是哪一種寫在 gateway 的 log。問不到偵測服務時（連不上、拒絕 client、回答裡沒有這個人的角色清單或 `enabled` 欄位、同一個名字有兩個人）是 `503` 加 `Retry-After`：讀取失敗絕不會建立帳號。
+- **建出來的帳號**和第一次登入建的一樣：預設的每日額度、沒有雲端權限、這個人的姓名，以及偵測服務回報的部門（`AD_DETECTOR_LEAVER_ORG_CODES` 列的代碼不會寫入：離職者被移去的單位不是任何人的部門）。每一個都會記在稽核紀錄裡，記在造成它的 service account 名下。這個人之後登入，進的就是同一個帳號。
+- **每個人只會問偵測服務一次**，在他第一次透過應用程式送請求時（兩個呼叫：模組的 client 向 Keycloak 登入，再問 API）。已經有帳號的人不會被查，偵測服務停擺時也照常服務。「不行」的答案會記 5 分鐘，所以剛拿到角色的人最多要等這麼久。
+- **它不能證明什麼。** 目錄只確認這個名字是公司裡可以用 gateway 的人，沒辦法確認坐在應用程式前面的就是他。打開之後，拿到 service account key 的人可以花掉**任何**可以用 gateway 的人的每日額度，不再只限於已經登入過的人。請替應用程式的伺服器設一條 IP 白名單規則。
+- **角色只在建立帳號時檢查，之後不會再查。** 之後角色被拿掉的人，帳號仍然有效，直到管理員停用；有開 AD 偵測服務的角色檢查（`AD_DETECTOR_ROLE_CHECK_ENABLED`）的話，則到它發現角色不見、依它的模式處理為止。登入被停用的人則由離職檢查（第 8 步）處理。
 - 要關掉就拿掉 `ON_BEHALF_LOOKUP_ENABLED` 並重啟。已經建立的帳號會保留。

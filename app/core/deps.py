@@ -377,9 +377,9 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
 
     A name with no account gets one in two ways: the person signs in to the
     dashboard once, or, where the site switched it on
-    (``ON_BEHALF_LOOKUP_ENABLED``), Keycloak says the name is an enabled
-    user who may use the gateway (``_looked_up``). The application's word is
-    never enough by itself.
+    (``ON_BEHALF_LOOKUP_ENABLED``), the directory's change detector lists
+    the name as an enabled person who may use the gateway (``_looked_up``).
+    The application's word is never enough by itself.
 
     The request's ``X-Gateway-Tags`` ride along on the returned account
     (``schema.request_tags``); a malformed one is a 400.
@@ -425,26 +425,27 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
 
 def _looked_up(session: Session, name: str, service_account: User, request: Request | None) -> User | None:
     """The account of a person ``service_account`` named who had none, made
-    because Keycloak says they are an enabled user holding a role that lets
-    them use the gateway (``app/services/on_behalf_lookup.py``): what their
-    first sign-in would have required, asked without it.
+    because the directory's change detector lists them as an enabled person
+    holding a role that lets them use the gateway
+    (``app/services/on_behalf_lookup.py``): what their first sign-in would
+    have required, asked without it.
 
-    Refused otherwise, and the application is not told which of Keycloak's
-    answers it was (no such user, disabled, no role): the log line is. A
-    Keycloak that could not be asked is a 503 the application can retry,
-    never an account.
+    Refused otherwise, and the application is not told which of the
+    directory's answers it was (no such person, disabled, no role): the log
+    line is. A detector that could not be asked is a 503 the application can
+    retry, never an account.
 
     The account is made by ``auth._sync_user``, the one place one is, and
     has its row in the audit log, under the service account that named it.
     """
     client_addr = request.client.host if request is not None and request.client else ""
-    # Nothing is held while Keycloak answers. The session opens a new
+    # Nothing is held while the detector answers. The session opens a new
     # transaction when it is used again.
     session.close()
     verdict = on_behalf_lookup.resolve(name)
     if verdict.status == on_behalf_lookup.UNAVAILABLE:
         logger.warning(
-            "On-behalf rejected: '{}' has no account and Keycloak could not be asked ({}) | service_account={}",
+            "On-behalf rejected: '{}' has no account and the directory could not be asked ({}) | service_account={}",
             name, verdict.detail, service_account.username,
         )
         metrics.observe_rejection("on_behalf")
@@ -465,13 +466,13 @@ def _looked_up(session: Session, name: str, service_account: User, request: Requ
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                f"'{name}' has no account on the gateway, and the company's sign-in does not list that "
+                f"'{name}' has no account on the gateway, and the company's directory does not list that "
                 "name as someone who may use it (names are case-sensitive). Ask an administrator."
             ),
         )
     existing = session.exec(select(User).where(User.username == name)).first()
     if existing is not None:
-        # Made while Keycloak was answering (the application's first
+        # Made while the detector was answering (the application's first
         # requests for a person arrive together): that request has the row.
         return existing
     try:

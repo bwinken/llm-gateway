@@ -364,7 +364,7 @@ docker logs llm-gateway-oauth2-proxy --tail 20                    # 重啟後沒
 | `monitor` | 列在 admin 頁面的 *Needs attention*，以及 Users 表格的篩選 *Sign-in disabled, account still active*。由你停用帳號（勾選後按 *Disable*）。先從這個開始 |
 | `enforce` | 同上，另外 gateway 會自己停用帳號，並寫一筆稽核紀錄（actor 是 `job:offboarding`） |
 
-**1. Keycloak 端（realm 管理員）**：建一個專用的 client，例如 `llm-gateway-directory`（gateway 用來唯讀查詢 realm 使用者的 client：這個檢查、preflight 和選用的 on-behalf 查詢都用它；之前以 `llm-gateway-offboarding` 建好的可以直接改名，見 [docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md#6-建立檢查用的-client)）：OpenID Connect，開啟 *Client authentication* 與 *Service accounts roles*，其他 flow 都關閉。在 *Service accounts roles* → *Assign role* → 選 client roles，搜尋角色名稱 `view-users`（它屬於 `realm-management` 這個 client；搜尋框找不到 client 的名稱），只要這一個：它只能讀，不能改任何使用者。
+**1. Keycloak 端（realm 管理員）**：建一個專用的 client，例如 `llm-gateway-directory`（gateway 用來唯讀查詢 realm 使用者的 client：這個檢查和 preflight 都用它；之前以 `llm-gateway-offboarding` 建好的可以直接改名，見 [docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md#6-建立檢查用的-client)）：OpenID Connect，開啟 *Client authentication* 與 *Service accounts roles*，其他 flow 都關閉。在 *Service accounts roles* → *Assign role* → 選 client roles，搜尋角色名稱 `view-users`（它屬於 `realm-management` 這個 client；搜尋框找不到 client 的名稱），只要這一個：它只能讀，不能改任何使用者。
 
 **2. Gateway（`.env`）**
 

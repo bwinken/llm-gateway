@@ -871,14 +871,14 @@ SECTIONS: tuple[Section, ...] = (
                 id="keycloak-connections",
                 name="What the Keycloak connections card can and cannot tell",
                 keys=(
-                    "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
-                    "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)",
+                    "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)",
                 ),
                 default="read-only",
                 what=(
                     "One row per connection: the sign-in's token check (the realm's signing keys), the read-only "
-                    "directory client (the leaver check and the on-behalf lookup read Keycloak's users with it), "
-                    "the on-behalf lookup and API tokens on the model API. The MCP gateway's own sign-in and "
+                    "directory client (the leaver check reads Keycloak's users with it) "
+                    "and API tokens on the model API. The on-behalf lookup asks the AD detector's API and has "
+                    "its row beside the AD detector's, on the outside services card. The MCP gateway's own sign-in and "
                     "token exchange are on its panel (/admin/mcp), as a card of their own. A row says whether it is on, why it cannot work when it cannot, what was last seen "
                     "of it, and the script that proves it from end to end. Every setting behind it is in .env "
                     "and needs a restart."
@@ -893,9 +893,9 @@ SECTIONS: tuple[Section, ...] = (
                     "Whether Keycloak answers is the background status check's one read of the realm's public "
                     "signing keys, every 5 minutes, with no credential. Everything else on the card is settings "
                     "and what the gateway has seen in use: the page reads no Admin API and signs in nowhere, so "
-                    "the directory client and the lookup say \"not used yet\" until "
-                    "something used them, not \"working\".",
-                    "What a worker has seen itself (its signing keys, its last lookup, its last token exchange) "
+                    "the directory client says \"not used yet\" until "
+                    "something used it, not \"working\".",
+                    "What a worker has seen itself (its signing keys, its last token exchange) "
                     "is that worker's own, and the page is drawn by whichever worker answered: reload to ask "
                     "another. The leaver check's result is kept in the database and is the same on every worker.",
                     "It does not see oauth2-proxy's own connection to Keycloak, where the browser sign-in "

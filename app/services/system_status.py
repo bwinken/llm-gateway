@@ -828,6 +828,33 @@ def _metrics_row() -> dict[str, Any]:
     return _set(row, OK, "On", "Served at GET /metrics, summed over the workers.")
 
 
+def _on_behalf_lookup_row() -> dict[str, Any]:
+    """The on-behalf lookup: a person an application names who has no
+    account is asked about at the AD detector's API, as the module's client.
+    The settings and what this worker's own lookups have seen; drawing it
+    asks nobody."""
+    row = _row("lookup", "On-behalf lookup (asks the AD detector's API)")
+    st = on_behalf_lookup.status()
+    if not st["asked"]:
+        return _set(row, OFF, "Off",
+                    "ON_BEHALF_LOOKUP_ENABLED is not on: an application naming a user who has no account gets a 403.")
+    if st["reason"]:
+        _set(row, ATTENTION, "Cannot work", f"ON_BEHALF_LOOKUP_ENABLED is on but nobody is looked up: {st['reason']}.")
+        row["problems"].append(f"On-behalf lookup is on but cannot work: {st['reason']}")
+        return row
+    if st["failed_s_ago"] is not None:
+        return _set(
+            row, ATTENTION, "Last read failed",
+            f"This worker's last lookup failed {ago(st['failed_s_ago'])}: {st['failure']}."
+            + (" It tries none for a moment; a request naming a user without an account gets a 503 meanwhile."
+               if st["paused"] else ""),
+        )
+    if st["answered_s_ago"] is not None:
+        return _set(row, OK, "OK", f"The detector's API answered this worker's last lookup {ago(st['answered_s_ago'])}.")
+    return _set(row, IDLE, "On, not used yet",
+                "On. This worker has looked nobody up yet: it does when an application names a user who has no account.")
+
+
 def ad_detector_rows(session: Session) -> list[dict[str, Any]]:
     """The AD detector's two rows as the Status tab draws them (what the
     detector posts, and the detector's API), for the admin's AD detector
@@ -862,6 +889,7 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
             ("ad-detector", "AD detector (directory change events)", lambda: _ad_detector_row(session)),
             ("ad-detector-api", "AD detector (its API)",
              lambda: _ad_detector_api_row(session, probes.get(status_probe.AD_DETECTOR_API))),
+            ("lookup", "On-behalf lookup (asks the AD detector's API)", _on_behalf_lookup_row),
             ("config", "config.toml", _config_row),
             ("client-settings", "client_settings.json", _client_settings_row),
             ("metrics", "Prometheus metrics", _metrics_row),
@@ -922,20 +950,16 @@ def _kc_sign_in(leavers: dict, probe: dict | None = None) -> dict[str, Any]:
 
 
 def _kc_directory(leavers: dict) -> dict[str, Any]:
-    row = _row("directory", "Directory client (leaver check, on-behalf lookup)")
+    row = _row("directory", "Directory client (leaver check)")
     s = offboarding.settings()
     mode = s["mode"]
-    lookup_on = bool(on_behalf_lookup.settings()["enabled"])
-    if mode == "off" and not lookup_on:
+    if mode == "off":
         return _set(row, OFF, "Not used",
-                    "Neither the leaver check (OFFBOARDING_MODE) nor the on-behalf lookup is on: nothing reads Keycloak's users.")
+                    "The leaver check (OFFBOARDING_MODE) is off: nothing reads Keycloak's users.")
     missing = offboarding.missing_settings(s)
     if missing:
         return _set(row, ATTENTION, "Not set", "Not set in .env: " + ", ".join(missing) + ".")
     row["lines"].append(f"Client {s['client_id']} at {s['realm_url']}")
-    if mode == "off":
-        return _set(row, IDLE, "Lookup only",
-                    "The leaver check is off; only the on-behalf lookup reads with this client (the next row).")
     problem, checked = leavers.get("problem") or "", leavers.get("checked_label") or ""
     if problem:
         return _set(row, ATTENTION, "Check failing",
@@ -943,29 +967,6 @@ def _kc_directory(leavers: dict) -> dict[str, Any]:
     if checked:
         return _set(row, OK, "OK", f"The leaver check ({mode}) last read Keycloak's users at {checked}.")
     return _set(row, IDLE, "No check yet", f"The leaver check is on ({mode}) and has not run yet.")
-
-
-def _kc_lookup(leavers: dict) -> dict[str, Any]:
-    row = _row("lookup", "On-behalf lookup")
-    st = on_behalf_lookup.status()
-    if not st["asked"]:
-        return _set(row, OFF, "Off",
-                    "ON_BEHALF_LOOKUP_ENABLED is not on: an application naming a user who has no account gets a 403.")
-    if st["reason"]:
-        _set(row, ATTENTION, "Cannot work", f"ON_BEHALF_LOOKUP_ENABLED is on but nobody is looked up: {st['reason']}.")
-        row["problems"].append(f"On-behalf lookup is on but cannot work: {st['reason']}")
-        return row
-    if st["failed_s_ago"] is not None:
-        return _set(
-            row, ATTENTION, "Last read failed",
-            f"This worker's last lookup failed {ago(st['failed_s_ago'])}: {st['failure']}."
-            + (" It tries none for a moment; a request naming a user without an account gets a 503 meanwhile."
-               if st["paused"] else ""),
-        )
-    if st["answered_s_ago"] is not None:
-        return _set(row, OK, "OK", f"Keycloak answered this worker's last lookup {ago(st['answered_s_ago'])}.")
-    return _set(row, IDLE, "On, not used yet",
-                "On. This worker has looked nobody up yet: it does when an application names a user who has no account.")
 
 
 def _kc_api_tokens(leavers: dict) -> dict[str, Any]:
@@ -1047,8 +1048,7 @@ def keycloak_card(session: Session | None = None, known: dict | None = None) -> 
     return {
         "rows": _rows((
             ("sign-in", "Sign-in (token check)", lambda: _kc_sign_in(leavers, probe)),
-            ("directory", "Directory client (leaver check, on-behalf lookup)", lambda: _kc_directory(leavers)),
-            ("lookup", "On-behalf lookup", lambda: _kc_lookup(leavers)),
+            ("directory", "Directory client (leaver check)", lambda: _kc_directory(leavers)),
             ("api-tokens", "API tokens (model API)", lambda: _kc_api_tokens(leavers)),
         )),
     }

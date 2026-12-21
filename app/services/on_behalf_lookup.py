@@ -1,72 +1,80 @@
-"""A person an application names who has no gateway account yet: ask
-Keycloak whether they are someone who may use the gateway.
+"""A person an application names who has no gateway account yet: ask the
+directory's change detector whether they are someone who may use the gateway.
 
 A service account that acts for its users names the person in
 ``X-On-Behalf-Of`` (``app/core/deps.py``). A name the gateway has no account
 for used to be a 403 until that person had signed in to the dashboard once:
 the first sign-in was the proof that they are one of the company's people.
 With ``ON_BEHALF_LOOKUP_ENABLED`` on (``.env``; off by default) the gateway
-asks Keycloak instead, once, and makes the account when Keycloak says all
-three of:
+asks the AD detector's API instead (``GET users?username=``,
+``app/services/ad_detector.py``), once, and makes the account when the
+detector lists exactly one person of that name who is
 
-- it knows a user of exactly that name,
-- the user is enabled,
-- the user holds a role of the gateway's client that lets them in (a role
-  of ``KEYCLOAK_USER_ROLES``, ``KEYCLOAK_SUBSIDIARY_ROLES`` or
-  ``KEYCLOAK_ADMIN_ROLES``; ``keycloak.access_of``), directly, through a
-  group or through a composite role.
+- enabled,
+- inside what the detector shows the gateway's client, and
+- holding a role of the gateway's client that lets them in (a role of
+  ``KEYCLOAK_USER_ROLES``, ``KEYCLOAK_SUBSIDIARY_ROLES`` or
+  ``KEYCLOAK_ADMIN_ROLES``; ``ad_detector.access_by_roles``, which is the
+  sign-in's own ``keycloak.access_of``).
 
-That is what a first sign-in would have required. What it proves is less:
-Keycloak says the name is one of the company's people, not that this person
-is at the application's keyboard. The name stays the application's word
-(see *Acting for a user* in .claude/rules/acting-for-a-user.md), and with this on a service account's
-key can spend the daily limit of anyone who may use the gateway, not only of
-the people who already have an account.
+That is the test a resync and the role check make an account by
+(``ad_detector.candidate``), asked for one person at the moment an
+application names them. What it proves is less than a sign-in: the directory
+says the name is one of the company's people, not that this person is at the
+application's keyboard. The name stays the application's word (see *Acting
+for a user* in .claude/rules/acting-for-a-user.md), and with this on a
+service account's key can spend the daily limit of anyone who may use the
+gateway, not only of the people who already have an account.
 
-It reads with the leaver check's read-only client (``OFFBOARDING_KEYCLOAK_*``
-in ``app/services/offboarding.py``: ``view-users``, and for the roles
-``view-clients``), whether or not the leaver check itself is on, and it
-needs sign-in to be Keycloak: the account it makes is the one that person's
-sign-in will find, under the same username.
+It depends on the AD detector module (the owner's decision, 2026-12-21; it
+read Keycloak's Admin API with the leaver check's client before): it works
+only while the module is served and the detector's API is set, and it asks
+as the module's own client (``AD_DETECTOR_KEYCLOAK_*``). Nothing of the
+leaver check's (``OFFBOARDING_KEYCLOAK_*``) is read. The account is made
+under the lower-case name, which is what Keycloak signs the person in as,
+so their sign-in finds it.
 
-This is the one read of Keycloak's Admin API on the request path, so it is
+This is the one call to the detector's API on the request path, so it is
 kept from hurting the rest:
 
 - only for a name with no account, so once per person: from then on the
-  account is there and Keycloak is not asked;
+  account is there and the detector is not asked;
 - an answer that is not "yes" is remembered per worker for
   ``NEGATIVE_TTL_S``, so a misspelt name costs one read, not one a request;
-- a short timeout, at most ``MAX_CONCURRENT`` reads at a time and
-  ``MAX_PER_MINUTE`` a minute per worker, and after a failed read none for
-  ``BREAKER_S``: the reads run in the threads every API request
-  authenticates in, and a Keycloak that hangs must not be able to fill them;
+- a short timeout of its own (the module's other calls wait longer), at
+  most ``MAX_CONCURRENT`` reads at a time and ``MAX_PER_MINUTE`` a minute
+  per worker, and after a failed read none for ``BREAKER_S``: the reads run
+  in the threads every API request authenticates in, and a detector that
+  hangs must not be able to fill them;
 - whatever goes wrong, nobody is provisioned: the request is refused, as it
   was before this existed.
 
 Knows no request and no database: ``deps._on_behalf_of`` closes its session
-before it asks (no pooled connection is held while Keycloak answers) and
+before it asks (no pooled connection is held while the detector answers) and
 makes the account itself, through ``auth._sync_user``.
 """
 
 from __future__ import annotations
 
 import os
-import ssl
 import threading
 import time
 from typing import Any, NamedTuple
 
 import httpx
 
-from app.core import keycloak
 from app.core.logger import logger
-from app.services import offboarding
+from app.services import ad_detector
 
 _SWITCH = "ON_BEHALF_LOOKUP_ENABLED"
 _TRUE = frozenset({"1", "true", "on", "yes"})
 
-# Seconds for one HTTP call to Keycloak. A lookup is up to four of them.
+# Seconds for one HTTP call. A lookup is two of them: the module's client
+# signs in at Keycloak, then the detector's API is asked.
 _TIMEOUT_S = 4.0
+# How many people of one name the API is asked for: one is an answer, two is
+# an answer that cannot be relied on.
+_MATCHES = 5
 # How long a "no" is remembered, per worker. Also how long a person who was
 # just given the role may have to wait.
 NEGATIVE_TTL_S = 300.0
@@ -76,18 +84,18 @@ MAX_CONCURRENT = 2
 MAX_PER_MINUTE = 30
 _CACHE_MAX = 2000
 
-# What Keycloak said of a name.
+# What the directory said of a name.
 FOUND = "found"
-UNKNOWN = "unknown"          # no user of that name
-SPELLING = "spelling"        # a user whose name differs in capitals
-DISABLED = "disabled"        # the user's sign-in is disabled
+UNKNOWN = "unknown"          # no person of that name
+SPELLING = "spelling"        # the name is spelt with capitals; the account's is lower-case
+DISABLED = "disabled"        # the person is disabled in the directory
 NO_ROLE = "no_role"          # holds no role that lets them use the gateway
-UNAVAILABLE = "unavailable"  # Keycloak could not be asked: not an answer
+UNAVAILABLE = "unavailable"  # the detector could not be asked: not an answer
 
 
 class Verdict(NamedTuple):
     status: str
-    username: str = ""        # as Keycloak spells it
+    username: str = ""        # the account's name: the directory's, in lower case
     display_name: str = ""
     org_code: str = ""
     affiliation: str = ""
@@ -99,7 +107,7 @@ class Verdict(NamedTuple):
 
 
 class LookupFailed(RuntimeError):
-    """Keycloak could not be read, or its answer cannot be relied on."""
+    """The detector could not be asked, or its answer cannot be relied on."""
 
 
 # ---------------------------------------------------------------------------
@@ -107,13 +115,14 @@ class LookupFailed(RuntimeError):
 # ---------------------------------------------------------------------------
 
 def settings() -> dict[str, Any]:
-    """Read from the environment on each call. The connection is the leaver
-    check's (``offboarding.settings``); the client whose roles are read is
-    the one people sign in with (``KEYCLOAK_CLIENT_ID``)."""
+    """Read from the environment on each call. The connection is the AD
+    detector module's own (``ad_detector.settings``, whose ``enabled`` is the
+    module's switch); ``lookup`` is this feature's. The client whose roles
+    count is the one people sign in with (``KEYCLOAK_CLIENT_ID``)."""
     return {
-        **offboarding.settings(),
-        "enabled": os.getenv(_SWITCH, "").strip().lower() in _TRUE,
-        "gateway_client": keycloak.settings()["client_id"],
+        **ad_detector.settings(),
+        "lookup": os.getenv(_SWITCH, "").strip().lower() in _TRUE,
+        "gateway_client": ad_detector.gateway_client(),
     }
 
 
@@ -122,9 +131,12 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
     that is not clearly "on and able to work" is off: a name with no
     account is then refused, as before this existed."""
     s = s or settings()
-    if not s["enabled"]:
+    if not s["lookup"]:
         return f"{_SWITCH} is not on"
-    missing = offboarding.missing_settings(s)
+    reason = ad_detector.unavailable_reason(s)
+    if reason is not None:
+        return f"the AD detector module is not served ({reason})"
+    missing = ad_detector.missing_for_api(s)
     if missing:
         return "not set: " + ", ".join(missing)
     return None
@@ -146,123 +158,97 @@ def log_status() -> None:
         reason = unavailable_reason(s)
         if reason is None:
             logger.info(
-                "On-behalf lookup: a named user without an account is looked up at Keycloak | "
+                "On-behalf lookup: a named user without an account is looked up at the AD detector's API | "
                 "client={} roles of={}", s["client_id"], s["gateway_client"],
             )
-        elif s["enabled"]:
+        elif s["lookup"]:
             logger.error("On-behalf lookup: {} is on but nobody is looked up: {}", _SWITCH, reason)
     except Exception as exc:
         logger.error("On-behalf lookup: the settings could not be read ({}); nobody is looked up", type(exc).__name__)
 
 
 # ---------------------------------------------------------------------------
-# Asking Keycloak
+# Asking the detector
 # ---------------------------------------------------------------------------
 
 def _http(s: dict[str, Any]) -> httpx.Client:
-    verify: Any = ssl.create_default_context(cafile=s["ca_file"]) if s["ca_file"] else True
-    return httpx.Client(timeout=_TIMEOUT_S, verify=verify)
+    return httpx.Client(timeout=_TIMEOUT_S, verify=ad_detector.api_verify(s))
 
 
-# The gateway client's internal id at Keycloak, which the role read is
-# addressed by: (realm URL, client id) -> id. It does not change while the
-# client exists; a failed role read forgets it.
-_client_ids: dict[tuple[str, str], str] = {}
-
-_CLIENT_REFUSALS = {
-    403: (
-        "the checking client may not read clients: give its service account "
-        "realm-management → view-clients (the roles of a user are read per client)"
-    ),
+_REFUSALS = {
+    401: "the detector's API does not take the module's client's token (HTTP 401)",
+    403: "the detector's API does not let the module's client read people (HTTP 403)",
+    404: "nothing at AD_DETECTOR_API_URL answers for people (HTTP 404)",
+    429: "the detector's API was asked too often just now (HTTP 429)",
 }
 
 
-def _gateway_client_id(http: httpx.Client, base: str, auth_header: dict[str, str], s: dict[str, Any]) -> str:
-    key = (s["realm_url"], s["gateway_client"])
-    known = _client_ids.get(key)
-    if known:
-        return known
-    resp = http.get(f"{base}/clients", params={"clientId": s["gateway_client"]}, headers=auth_header)
-    if resp.status_code in _CLIENT_REFUSALS:
-        raise LookupFailed(_CLIENT_REFUSALS[resp.status_code])
-    rows = offboarding._json(resp, "the gateway's client", admin_api=True)
-    for row in rows if isinstance(rows, list) else ():
-        if isinstance(row, dict) and row.get("clientId") == s["gateway_client"] and isinstance(row.get("id"), str):
-            _client_ids[key] = row["id"]
-            return row["id"]
-    raise LookupFailed(
-        f"Keycloak shows the checking client no client '{s['gateway_client']}' (KEYCLOAK_CLIENT_ID): "
-        "give its service account realm-management → view-clients"
-    )
-
-
 def ask(username: str, s: dict[str, Any] | None = None) -> Verdict:
-    """Ask Keycloak about one username. Blocking; no cache and no limit
-    (``resolve`` has those). Raises ``LookupFailed`` whenever the answer
-    cannot be relied on; a verdict is only ever what Keycloak said."""
+    """Ask the detector's API about one username. Blocking; no cache and no
+    limit (``resolve`` has those). Raises ``LookupFailed`` whenever the
+    answer cannot be relied on; a verdict is only ever what the directory
+    said."""
     s = s or settings()
-    missing = offboarding.missing_settings(s)
+    missing = ad_detector.missing_for_api(s)
     if missing:
         raise LookupFailed("not set: " + ", ".join(missing))
     try:
-        base = offboarding.admin_url(s["realm_url"])
         with _http(s) as http:
-            auth_header = offboarding.sign_in(http, s)
-            rows = offboarding._json(
-                http.get(f"{base}/users", params={"username": username, "exact": "true", "max": 5}, headers=auth_header),
-                "the user", admin_api=True,
+            token = ad_detector.api_sign_in(s, http=http)
+            status_code, body = ad_detector.api_call(
+                "GET", "users", token, s, http=http, username=username, limit=_MATCHES,
             )
-            if not isinstance(rows, list):
-                raise LookupFailed("Keycloak's answer to the user is not a list")
-            # ``exact`` is Keycloak's own, and an older server ignores it
-            # (the name is then a search): the field decides, not the query.
-            users = [r for r in rows if isinstance(r, dict) and isinstance(r.get("username"), str)]
-            row = next((r for r in users if r["username"] == username), None)
-            if row is None:
-                other = next((r for r in users if r["username"].lower() == username.lower()), None)
-                if other is not None:
-                    return Verdict(SPELLING, username=other["username"],
-                                   detail=f"Keycloak knows this user as '{other['username']}'")
-                return Verdict(UNKNOWN, detail="Keycloak knows no user of that name")
-            if not isinstance(row.get("enabled"), bool) or not isinstance(row.get("id"), str) or not row["id"]:
-                # Without the field a disabled user could not be told apart.
-                raise LookupFailed("the user in Keycloak's answer has no 'enabled' field or no id")
-            if row["enabled"] is False:
-                return Verdict(DISABLED, username=row["username"], detail="the user's sign-in is disabled at Keycloak")
-
-            client_id = _gateway_client_id(http, base, auth_header, s)
-            # The effective roles: held directly, through a group or through
-            # a composite role, as a token of this person would carry them.
-            resp = http.get(
-                f"{base}/users/{row['id']}/role-mappings/clients/{client_id}/composite", headers=auth_header,
-            )
-            if resp.status_code == 404:
-                # The client was made again under the same name: look it up
-                # afresh next time.
-                _client_ids.pop((s["realm_url"], s["gateway_client"]), None)
-            roles = offboarding._json(resp, "the user's roles", admin_api=True)
-            if not isinstance(roles, list):
-                raise LookupFailed("Keycloak's answer to the user's roles is not a list")
-            names = [r["name"] for r in roles if isinstance(r, dict) and isinstance(r.get("name"), str)]
-            scopes, affiliation = keycloak.access_of(names)
-            if not scopes:
-                return Verdict(
-                    NO_ROLE, username=row["username"],
-                    detail=f"holds no role of '{s['gateway_client']}' that lets a person use the gateway",
-                )
-            attrs = row.get("attributes")
-            display = " ".join(
-                part.strip() for part in (row.get("firstName"), row.get("lastName"))
-                if isinstance(part, str) and part.strip()
-            )
-            org = offboarding._first(attrs.get(s["org_attr"])) if s["org_attr"] and isinstance(attrs, dict) else ""
-            return Verdict(FOUND, username=row["username"], display_name=display, org_code=org,
-                           affiliation=affiliation, detail="enabled, with a role that lets them in")
-    except offboarding.OffboardingError as exc:
+    except ad_detector.DirectoryError as exc:
         raise LookupFailed(str(exc)) from exc
     except httpx.HTTPError as exc:
         # httpx timeouts stringify to nothing: the type is the message.
-        raise LookupFailed(f"Keycloak not reached: {type(exc).__name__}") from exc
+        raise LookupFailed(f"the detector's API was not reached: {type(exc).__name__}") from exc
+    if status_code != 200:
+        raise LookupFailed(_REFUSALS.get(status_code, f"the detector's API refused the lookup (HTTP {status_code})"))
+    people = ad_detector.people_of(body)
+    if people is None:
+        raise LookupFailed("the detector's answer holds no list of people")
+    # The field decides, not the query: an API that matched by a part of the
+    # name, or ignored the filter, must find nobody by it.
+    wanted = username.strip().lower()
+    same = [
+        entry for entry in people
+        if isinstance(entry, dict) and isinstance(entry.get("username"), str)
+        and entry["username"].strip().lower() == wanted
+    ]
+    if not wanted or not same:
+        return Verdict(UNKNOWN, detail="the directory lists no person of that name")
+    if len(same) > 1:
+        # Two people of one name: whose account it would be cannot be said.
+        raise LookupFailed("the detector lists more than one person of that name")
+    entry = same[0]
+    if username != wanted:
+        # The account is the lower-case name (what Keycloak signs a person in
+        # as): made under another spelling, the next request would miss it.
+        return Verdict(SPELLING, username=wanted, detail=f"the account of this person is '{wanted}', in lower case")
+    if not isinstance(entry.get("enabled"), bool):
+        # Without the field a disabled person could not be told apart.
+        raise LookupFailed("the person in the detector's answer has no 'enabled' field")
+    if entry["enabled"] is False:
+        return Verdict(DISABLED, username=wanted, detail="the person is disabled in the directory")
+    if entry.get("in_scope") is False:
+        return Verdict(NO_ROLE, username=wanted,
+                       detail="the person is outside what the detector shows the gateway's client")
+    access = ad_detector.access_by_roles(entry.get("roles"), s["gateway_client"])
+    if access is None:
+        # A missing list is never read as "no role", nor as one.
+        raise LookupFailed("the detector's answer does not list the person's roles")
+    person = ad_detector.candidate(entry, s["gateway_client"])
+    if not access[0] or person is None:
+        return Verdict(
+            NO_ROLE, username=wanted,
+            detail=f"holds no role of '{s['gateway_client']}' that lets a person use the gateway",
+        )
+    # The unit leavers are moved to is nobody's department (as for an account
+    # a resync makes).
+    org = "" if person.org_code.strip().lower() in s["leaver_org_codes"] else person.org_code.strip()
+    return Verdict(FOUND, username=wanted, display_name=person.display_name, org_code=org,
+                   affiliation=person.affiliation, detail="enabled, with a role that lets them in")
 
 
 # ---------------------------------------------------------------------------
@@ -271,10 +257,10 @@ def ask(username: str, s: dict[str, Any] | None = None) -> Verdict:
 
 _lock = threading.Lock()
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
-_negative: dict[str, tuple[float, Verdict]] = {}   # username -> (until, what Keycloak said)
+_negative: dict[str, tuple[float, Verdict]] = {}   # username -> (until, what the directory said)
 _recent: list[float] = []                          # when the last reads started (monotonic)
 _down_until = 0.0
-# For the admin page (``status``): when Keycloak last answered a lookup, and
+# For the admin page (``status``): when the detector last answered a lookup, and
 # the last read that failed with what was wrong (monotonic; None = never).
 _answered_at: float | None = None
 _failed: tuple[float, str] | None = None
@@ -286,7 +272,6 @@ def reset() -> None:
     with _lock:
         _negative.clear()
         _recent.clear()
-        _client_ids.clear()
         _down_until = 0.0
         _answered_at = None
         _failed = None
@@ -297,7 +282,7 @@ def _unavailable(why: str) -> Verdict:
 
 
 def resolve(username: str) -> Verdict:
-    """What Keycloak says of ``username``, for the request path: remembered
+    """What the directory says of ``username``, for the request path: remembered
     when it is a "no", bounded in how often and how many at once it asks,
     and never raising. ``UNAVAILABLE`` is not an answer about the person."""
     global _down_until, _answered_at, _failed
@@ -314,7 +299,7 @@ def resolve(username: str) -> Verdict:
                     return cached[1]
                 del _negative[username]
             if now < _down_until:
-                return _unavailable("Keycloak was not reached a moment ago")
+                return _unavailable("the detector was not reached a moment ago")
             while _recent and _recent[0] <= now - 60.0:
                 _recent.pop(0)
             if len(_recent) >= MAX_PER_MINUTE:
@@ -332,7 +317,7 @@ def resolve(username: str) -> Verdict:
             return _unavailable(str(exc))
         finally:
             _slots.release()
-        # Any verdict is Keycloak's answer: the connection worked.
+        # Any verdict is the detector's answer: the connection worked.
         _answered_at = time.monotonic()
         if not verdict.found:
             with _lock:
@@ -346,13 +331,13 @@ def resolve(username: str) -> Verdict:
 
 
 def status() -> dict[str, Any]:
-    """What the admin page shows (*Keycloak connections*): whether the
-    lookup was asked for, why it cannot work when it cannot, and how this
-    worker's last reads went. It asks Keycloak nothing and never raises;
-    each worker remembers its own.
+    """What the admin's Status tab shows: whether the lookup was asked for,
+    why it cannot work when it cannot, and how this worker's last reads
+    went. It asks the detector nothing and never raises; each worker
+    remembers its own.
 
     ``asked``: the switch is on. ``reason``: why nobody is looked up ("" when
-    it works). ``answered_s_ago``: seconds since Keycloak last answered a
+    it works). ``answered_s_ago``: seconds since the detector last answered a
     lookup, whatever it said. ``failed_s_ago`` / ``failure``: set while the
     newest read is one that failed. ``paused``: no read is tried right now
     (``BREAKER_S`` after a failed one).
@@ -362,7 +347,7 @@ def status() -> dict[str, Any]:
     }
     try:
         s = settings()
-        out["asked"] = bool(s["enabled"])
+        out["asked"] = bool(s["lookup"])
         out["reason"] = unavailable_reason(s) or ""
         now = time.monotonic()
         answered, failed = _answered_at, _failed

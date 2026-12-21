@@ -256,7 +256,7 @@ def record_on_behalf_account(
     service_account: str, *, user_id: int, username: str, client: str = "", **fields: Any,
 ) -> None:
     """An account the gateway made because a service account named a person
-    who had none and Keycloak said they may use the gateway
+    who had none and the directory's change detector said they may use the gateway
     (``app/services/on_behalf_lookup.py``). It happens on a model request,
     which the middleware does not record, so the auth path writes the row
     itself: the actor is the service account that named the person, the path
