@@ -78,8 +78,8 @@ gw:CloudAccess a owl:Class ;
     gw:caution "Who may pick a cloud model, not who serves a request. A cloud alias asked for without access is served on-prem, silently."@en ,
                "代表「能不能選雲端模型」，不是「誰服務這個請求」。沒有權限卻指定雲端模型，會默默改由地端服務。"@zh-TW ;
     gw:notToConfuseWith gw:Tier , gw:ConcurrencyPool ;
-    gw:rationale "An account without access that asks for a cloud alias is served on-prem silently, in line with the gateway's leniency toward unknown aliases and so that a 404 does not reveal that the cloud backend exists. The stored admin flag used to bypass the access flags; that ended when AuthCenter's admin scope became the only admin right. The ontology names cloud access apart from tier because the word tier had meant both."@en ,
-                 "沒有權限的帳號指定雲端 alias 時，會被默默改由地端服務，這和 gateway 對未知 alias 一向寬鬆的做法一致，也避免 404 透露出雲端後端的存在。資料庫裡的 admin 欄位原本可以略過這些權限旗標，在 AuthCenter 的 admin scope 成為唯一的管理員權限後就不再如此。ontology 把雲端權限和 tier 分開命名，是因為 tier 這個詞曾經同時指這兩件事。"@zh-TW ;
+    gw:rationale "An account without access that asks for a cloud alias is served on-prem silently, in line with the gateway's leniency toward unknown aliases and so that a 404 does not reveal that the cloud backend exists. The stored admin flag used to bypass the access flags; that ended when the sign-in token's admin scope became the only admin right. The ontology names cloud access apart from tier because the word tier had meant both."@en ,
+                 "沒有權限的帳號指定雲端 alias 時，會被默默改由地端服務，這和 gateway 對未知 alias 一向寬鬆的做法一致，也避免 404 透露出雲端後端的存在。資料庫裡的 admin 欄位原本可以略過這些權限旗標，在登入 token 的 admin scope 成為唯一的管理員權限後就不再如此。ontology 把雲端權限和 tier 分開命名，是因為 tier 這個詞曾經同時指這兩件事。"@zh-TW ;
     gw:history "#150" , "#186" , "3381d22" .
 
 gw:Tier a owl:Class ;

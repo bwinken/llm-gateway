@@ -1,8 +1,8 @@
 """Outgoing mail through the company's Exchange server (EWS + NTLM).
 
-Same method as AuthCenter (its ``app/mail/exchange.py``): ``exchangelib``
-against ``https://<EXCHANGE_SERVER>/EWS/Exchange.asmx`` with a service
-account, and an account's mailbox is ``<username>@<COMPANY_EMAIL_DOMAIN>``.
+``exchangelib`` against ``https://<EXCHANGE_SERVER>/EWS/Exchange.asmx``
+with a service account, and an account's mailbox is
+``<username>@<COMPANY_EMAIL_DOMAIN>``.
 Mail is on only when all five settings are present in ``.env``; nothing is
 configurable from the admin UI, so the password never passes through it.
 

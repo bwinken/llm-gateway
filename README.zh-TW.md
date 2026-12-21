@@ -36,13 +36,13 @@ Clients ──▶ LLM Gateway ──────────┼──▶ Azure O
 git clone https://github.com/bwinken/llm-gateway.git && cd llm-gateway
 uv sync
 cp config.toml.example config.toml    # 你的模型伺服器
-cp .env.example .env                  # DATABASE_URL 與 AUTH_*
+cp .env.example .env                  # DATABASE_URL 與 KEYCLOAK_ISSUER_URL
 bash scripts/start-pg-dev.sh start    # 以 Docker 啟動開發用 PostgreSQL
 uv run alembic upgrade head           # 建立資料表
 uv run fastapi dev app/main.py
 ```
 
-Web UI 登入需要把 [AuthCenter](https://github.com/bwinken/authcenter) 的 RS256 公鑰放在 `keys/public.pem`。Windows 若出現 `UnicodeEncodeError`，請先設定 `PYTHONUTF8=1`。
+Web UI 由 Keycloak 的 realm 登入：`.env` 的 `KEYCLOAK_ISSUER_URL` 指向它，沒設的話 gateway 不會啟動（[docs/keycloak-setup.zh-TW.md](docs/keycloak-setup.zh-TW.md)）。Windows 若出現 `UnicodeEncodeError`，請先設定 `PYTHONUTF8=1`。
 
 ## 使用方式
 
@@ -177,8 +177,7 @@ Azure 與 Bedrock 模型放在 `[azure_models.*]`、`[bedrock_models.*]`；價�
 | 變數 | 用途 |
 |---|---|
 | `DATABASE_URL` | PostgreSQL 連線字串 |
-| `AUTH_BASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH` | Web UI 登入：JWT 的 issuer、audience 與公鑰 |
-| `SSO_PROVIDER`、`KEYCLOAK_ISSUER_URL`、`KEYCLOAK_CLIENT_ID` | 改用 Keycloak 登入（`SSO_PROVIDER=keycloak`；預設 `authcenter`）。見 [deploy/README.zh-TW.md](deploy/README.zh-TW.md#將-sso-換成-keycloak) |
+| `KEYCLOAK_ISSUER_URL`、`KEYCLOAK_CLIENT_ID` | Web UI 登入：Keycloak 的 realm，以及 gateway 在裡面登入用的 client。逐步說明見 [docs/keycloak-setup.zh-TW.md](docs/keycloak-setup.zh-TW.md)，另有 preflight（`scripts/keycloak_preflight.py`）；精簡參考見 [deploy/README.zh-TW.md](deploy/README.zh-TW.md#用-keycloak-登入) |
 | `AZURE_HTTP_PROXY`、`BEDROCK_HTTP_PROXY` | 雲端流量用的 HTTP proxy（地端流量不會走 proxy） |
 | `BEDROCK_REGION`、`BEDROCK_AWS_ACCESS_KEY_ID`、`BEDROCK_AWS_SECRET_ACCESS_KEY` | 所有 Bedrock 模型共用的 AWS 設定 |
 | `LANGFUSE_HOST`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` | 啟用 [Langfuse](https://langfuse.com) 追蹤（週報需要它） |
@@ -191,7 +190,7 @@ Azure 與 Bedrock 模型放在 `[azure_models.*]`、`[bedrock_models.*]`；價�
 
 ## 管理
 
-開啟 `https://your-gateway` 並透過 SSO 登入。在 AuthCenter 擁有 `admin` scope 的帳號會看到管理面板：
+開啟 `https://your-gateway` 並透過 SSO 登入。在 Keycloak 擁有 gateway client 的 `admin` role 的帳號會看到管理面板：
 
 | 分頁 | 在這裡做什麼 |
 |---|---|
@@ -222,8 +221,8 @@ Gateway 的所有功能、在哪裡開啟，以及在 `.env` 需要設什麼。�
 
 | 功能 | 怎麼開啟 | `.env` |
 |---|---|---|
-| 每人一把 API key、儀表板與用量；Web UI 以 SSO 登入 | 一律開啟 | `AUTH_BASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH` |
-| 終端機工具登入（`POST /auth/api-key`：用 AuthCenter token 換帳號的 key） | 一律開啟（需要對應的 nginx location） | 同上的 `AUTH_*` |
+| 每人一把 API key、儀表板與用量；Web UI 以 SSO 登入 | 一律開啟 | `KEYCLOAK_ISSUER_URL`、`KEYCLOAK_CLIENT_ID` |
+| 終端機工具登入（`POST /auth/api-key`：用 Keycloak 的 access token 換帳號的 key） | 一律開啟（需要對應的 nginx location） | 同上的 `KEYCLOAK_*` |
 | 給程式用的服務帳號，擁有者可在自己的儀表板看到 | **Admin → Users** | – |
 | 給工具用的帳號端點：`/v1/me`、`/v1/status`、`/v1/usage`、`/v1/service-accounts`、`/v1/notices`（以及回報已修正的 `POST /v1/notices/resolved`）、`/v1/settings` | 一律開啟 | – |
 | 提供給工具的 client 設定（`/v1/settings`） | **Admin → Clients → Client setup** | – |
@@ -289,11 +288,10 @@ Gateway 會讀取的所有變數，分成三組：一定要設的、某個功能
 | 變數 | 用途 |
 |---|---|
 | `DATABASE_URL` | PostgreSQL 連線字串 |
-| `AUTH_BASE_URL` | AuthCenter：JWT 的 issuer。沒設的話 Web UI 與終端機工具都無法登入 |
-| `AUTH_CENTER_APP_ID` | AuthCenter：JWT 的 audience（佔位值 `llm_gateway`） |
-| `AUTH_CENTER_PUBLIC_KEY_PATH` | AuthCenter 的 RS256 公鑰（佔位值 `./keys/public.pem`） |
+| `KEYCLOAK_ISSUER_URL` | Keycloak 的 realm 網址，要和 token 裡的 `iss` 一字不差。沒設的話 gateway 不會啟動 |
+| `KEYCLOAK_CLIENT_ID` | gateway 在該 realm 登入用的 client（預設 `llm_gateway`） |
 
-設了 `SSO_PROVIDER=keycloak` 之後不再讀這三個 `AUTH_*`，改為必填 `KEYCLOAK_ISSUER_URL`（realm 的網址）；沒填的話 gateway 不會啟動。
+Keycloak 是唯一的 SSO。舊版的 `SSO_PROVIDER`、`AUTH_BASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH` 都不再讀取，請從 `.env` 刪掉（`SSO_PROVIDER` 還寫著別的提供者時 gateway 不會啟動；見 [deploy/README.zh-TW.md](deploy/README.zh-TW.md#用-keycloak-登入)）。
 
 ### 功能需要的
 

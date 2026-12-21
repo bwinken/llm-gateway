@@ -55,7 +55,7 @@ def _reject_retired_admin_flag(body: dict) -> None:
         raise HTTPException(
             status_code=400,
             detail=(
-                "is_admin no longer exists: who is an admin is decided by AuthCenter "
+                "is_admin no longer exists: who is an admin is decided by the sign-in "
                 "(the admin scope of the access token), not stored on the account."
             ),
         )

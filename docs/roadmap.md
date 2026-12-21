@@ -157,18 +157,18 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 ### HA-2　多台 host 共用設定檔 — 等待（server 集群） · 未開始
 
-- **決定（2026-11-14）**：冷備階段由 A 上的 cron 定時 rsync（走 SSH）`CONFIG_DIR`（`config.toml`、`client_settings.json`）、`.env`、AuthCenter 公鑰到 B；`.env` 含機密，B 上的檔案權限要和 A 相同。B 的 gateway 平常停著，不會有兩邊同時寫入。切換後方向要反過來（B → A），寫進 HA-10 的 runbook。方向 2（設定改存資料庫）留到 HA-11。
+- **決定（2026-11-14）**：冷備階段由 A 上的 cron 定時 rsync（走 SSH）`CONFIG_DIR`（`config.toml`、`client_settings.json`）、`.env` 到 B；`.env` 含機密，B 上的檔案權限要和 A 相同。B 的 gateway 平常停著，不會有兩邊同時寫入。切換後方向要反過來（B → A），寫進 HA-10 的 runbook。方向 2（設定改存資料庫）留到 HA-11。
 - **現況**：`config.toml` 與 `client_settings.json` 放在各 host 自己的 `CONFIG_DIR`。Admin 在 `/admin/models` 或 *Client setup* 存檔，只寫到處理該請求的那台 host；同 host 的其他 worker 靠 mtime 自動重新載入（`app/core/config.py` `_check_auto_reload`、`client_settings.load`），**其他 host 不會**。
 - **缺口**：多台 host 時，模型路由、價格、client settings 會因「這個請求落在哪台」而不同，計費與路由不一致。
 - **方向**：
   1. 共用 `CONFIG_DIR`（NFS / 共享磁碟）。`save_config` 是同目錄 temp file + `os.replace`，在 NFS 上仍是原子替換；需確認 NFS 的 mtime 精度與 attribute cache 不會讓重新載入延遲太久。
   2. 或：設定改存 PostgreSQL（較大的改動，牽涉 `save_config`、`reload_config`、測試的 patch 方式，以及多條規則）。
   3. 短期權宜：只在一台 host 上編輯，以部署工具同步到其他 host；並在 Admin 頁面上標示「這台的設定版本」。
-- `AUTH_CENTER_PUBLIC_KEY_PATH` 的公鑰檔也要在每台 host 一致（它已依 mtime 重新載入）。
+- 登入用的簽章金鑰沒有檔案要同步：每台 host 各自向 Keycloak 的 realm 讀取（`KEYCLOAK_ISSUER_URL` 要一致）。
 
 ### HA-3　前端拓樸：LB → 各 host nginx → gateway — 等待（server 集群） · 未開始
 
-- **決定（2026-11-14）**：分兩步。**現在（冷備）**：服務名稱指向浮動 IP（VIP），切換時把 VIP 移到 B；B 上裝好 nginx、oauth2-proxy、gateway，gateway 的 systemd unit 設為 disable（B 本機的 PG 是唯讀備機，而且 gateway 一連上可寫的資料庫就會開始跑排程工作、寄信）。VIP 需要 A、B 在同一個網段；如果 B 在另一個機房，要改用 DNS 或既有的 LB。B 的出口 IP 要事先加進所有檢查來源的地方（Azure OpenAI 防火牆 / private endpoint、vLLM 主機、AuthCenter、Exchange EWS、Langfuse），TLS 憑證與 `OAUTH2_COOKIE_SECRET` 和 A 相同。**之後（HA-11）**：VIP 改接 LB，兩台同時服務；下面的 LB 相關事項屬於那個階段。
+- **決定（2026-11-14）**：分兩步。**現在（冷備）**：服務名稱指向浮動 IP（VIP），切換時把 VIP 移到 B；B 上裝好 nginx、oauth2-proxy、gateway，gateway 的 systemd unit 設為 disable（B 本機的 PG 是唯讀備機，而且 gateway 一連上可寫的資料庫就會開始跑排程工作、寄信）。VIP 需要 A、B 在同一個網段；如果 B 在另一個機房，要改用 DNS 或既有的 LB。B 的出口 IP 要事先加進所有檢查來源的地方（Azure OpenAI 防火牆 / private endpoint、vLLM 主機、Keycloak、Exchange EWS、Langfuse），TLS 憑證與 `OAUTH2_COOKIE_SECRET` 和 A 相同。**之後（HA-11）**：VIP 改接 LB，兩台同時服務；下面的 LB 相關事項屬於那個階段。
 - **現況**：`deploy/llm-gateway-example.nginx.conf` 是單機架構，`proxy_pass http://127.0.0.1:8050`。容器版綁 `127.0.0.1` 並用 `network_mode: host`（刻意如此，見 `.claude/rules/deploy.md` *Containers*）。
 - **缺口**：沒有多台 host 的參考架構與設定範例。
 - **方向**：
@@ -263,12 +263,12 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 ### REL-4　憑證到期監控 — 階段 1 · 未開始
 
-- **現況**：TLS 憑證到期會讓所有 client 連不上，目前沒有監控。AuthCenter 公鑰更換也沒有寫成流程。
-- **方向**：主機 cron 每天檢查憑證剩餘天數，少於 30 天發通知；公鑰更換步驟寫進 REL-6。
+- **現況**：TLS 憑證到期會讓所有 client 連不上，目前沒有監控。（登入的簽章金鑰由 gateway 自己向 Keycloak 讀取，輪替時不需要人工步驟。）
+- **方向**：主機 cron 每天檢查憑證剩餘天數，少於 30 天發通知。
 
 ### REL-5　設定檔納入備份 — 階段 1 · 未開始
 
-- **現況**：`backup-db.sh` 只備份資料庫。`CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）和 `.env` 都不在每日備份裡；搬遷演練的 `1-bundle.sh` 只打包 `config.toml`、`guardrails.toml`、公鑰與清理過的 `.env`，另外兩個檔是照文件手動複製（2026-12-18 對照程式更正）。
+- **現況**：`backup-db.sh` 只備份資料庫。`CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）和 `.env` 都不在每日備份裡；搬遷演練的 `1-bundle.sh` 只打包 `config.toml`、`guardrails.toml` 與清理過的 `.env`，另外兩個檔是照文件手動複製（2026-12-18 對照程式更正）。
 - **方向**：每日備份時一併打包 `CONFIG_DIR`（上面四個檔）與 `.env`，用同一把 GPG 公鑰加密、同樣的保留份數。`.env` 含機密，不能有未加密的副本。這也是 CMP-4 完成前唯一能回到舊設定的方法。
 
 ### REL-6　故障排除文件 — 階段 1 · 未開始
@@ -290,7 +290,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 | 能力 | 位置 |
 |---|---|
-| SSO（AuthCenter JWT，或以 `SSO_PROVIDER` 切到 Keycloak）、admin 權限只來自 token scope | `app/core/auth.py`、`app/core/keycloak.py` |
+| SSO（Keycloak 的 access token，唯一的登入方式）、admin 權限只來自 token scope | `app/core/auth.py`、`app/core/keycloak.py` |
 | 每人 API key（256 bit）、失敗認證 throttle、IP allowlist | `schema._generate_api_key`、`auth_throttle.py`、`ip_allowlist.py` |
 | 每人每日預算、雲端上限、併發上限 | `deps.py`、`concurrency.py` |
 | 稽核紀錄（append-only，PG trigger 拒絕修改），CSV 匯出 | `audit.py` |
@@ -353,10 +353,10 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 ### CMP-7　離職者帳號自動停用 — 階段 2 · 進行中
 
-- **決定（2026-11-26）**：名單來源是 Keycloak（離職者在那裡會被停用），用一個專用的唯讀 client 查詢；登入維持 AuthCenter。先跑 `monitor`（只通知 admin，由 admin 手動停用），名單穩定後改 `enforce`（gateway 自己停用）。回任的人由 admin 手動恢復。
+- **決定（2026-11-26）**：名單來源是 Keycloak（離職者在那裡會被停用），用一個專用的唯讀 client 查詢，和登入用的 client 分開。先跑 `monitor`（只通知 admin，由 admin 手動停用），名單穩定後改 `enforce`（gateway 自己停用）。回任的人由 admin 手動恢復。
 - **已完成**：`app/services/offboarding.py` 的排程工作（每小時；`OFFBOARDING_MODE=off|monitor|enforce`，預設 `off`）。Keycloak 回報停用的人會標記 `users.sso_disabled_at`；`monitor` 時列在 admin 頁的 *Needs attention*，並可用 Users 表格的篩選一次停用；`enforce` 時直接停用並寫稽核紀錄（`job:offboarding`）。只認明確的「已停用」：讀取失敗或 Keycloak 不認識的人不會被停用；一次超過 `OFFBOARDING_MAX_PER_RUN`（20）就一個都不停用。不刪除帳號，service account 不受影響（擁有者被停用時，原有的「擁有者待檢視」會提醒 admin）。設定步驟見 `deploy/README.zh-TW.md` 的「離職者的帳號」。
 - **調職**：同一個工作也能更新換部門的人。在 `.env` 用 `OFFBOARDING_KEYCLOAK_ORG_ATTR` 指定 Keycloak 上存放部門代碼的欄位後，部門不一樣的人會被更新（等同本人下次登入時的同步，寫稽核紀錄）；空值不覆蓋，一次超過上限就一個都不改並通知 admin。預設不讀。
-- **和換 SSO 的關係**：這是把登入換成 Keycloak 之前可以先做的一步：用自己的 client，不動登入，先確認 gateway 連得到 Keycloak、帳號名稱對得上（`scripts/offboarding_check.py --everyone` 會列出 Keycloak 找不到的帳號）。
+- **和登入的關係**：從別的 SSO 把登入換到 Keycloak 的站，這是可以先做的一步：用自己的 client，不動登入，先確認 gateway 連得到 Keycloak、帳號名稱對得上（`scripts/offboarding_check.py --everyone` 會列出 Keycloak 找不到的帳號）。
 - **AD 偵測服務（2026-12-17，v0.6.0）**：每小時的檢查之外多了兩個機制，程式都已完成、預設關閉，行為在 `docs/architecture.md` 的 *AD detector*，規則在 `.claude/rules/ad-detector.md`。(a) **異動事件**：目錄的偵測服務（在這個 repo 之外）把 AD 的每一筆異動簽章後送到 `POST /v1/webhooks/ad-detector`（`AD_DETECTOR_ENABLED` 加上 `AD_DETECTOR_WEBHOOK_SECRET`，否則是 404），停用、刪除、重新啟用、換部門在幾分鐘內反映到帳號，不必等每小時的檢查。`AD_DETECTOR_MODE=monitor`（預設）只標記給 admin，`enforce` 才停用；模式是這個模組自己的設定，和 `OFFBOARDING_MODE` 各自獨立，而且沒有「一次太多就不動」的上限（owner 的決定，2026-12-17）。標記是同一個（`users.sso_disabled_at`），所以 `OFFBOARDING_MODE=enforce` 時每小時的檢查會停用所有被標記的人，不論是誰標的。目錄列為啟用、有 gateway 的角色、還沒有帳號的人，在 resync 或角色檢查讀到時會先建好帳號（登入是 Keycloak 時才做）。每小時的檢查留作事件沒送到時的備援。(b) **角色檢查**：見「剩下的」第 (6) 點。
 - **剩下的**：(1) 申請 Keycloak client，正式環境開啟 `monitor`；(2) 名單準確一段時間後改成 `enforce`；(3) 確認部門欄位名稱與代碼格式後設定 `OFFBOARDING_KEYCLOAK_ORG_ATTR`；(4) 在 Keycloak 被**刪除**而不是停用的人，每小時的檢查找不到；AD 偵測服務會回報刪除（事件，或一次看得完整的 resync 裡不見的人），webhook 接上之後由它處理，接上之前仍是缺口；(5) 沒有主動通知（信件），admin 要打開 admin 頁才看得到（AD 偵測服務也一樣）；(6) **角色被拿掉的人還能用**（2026-12-10 決定要做）：程式已完成（v0.6.0），待開啟；做法和當時寫的不同。原本的問題：`read` 角色只在登入、建帳號的那一刻檢查，之後在 Keycloak 拿掉某人的角色，他的 API key 和 `X-On-Behalf-Of` 都照常可用。做成的不是讓每小時的離職檢查去問 Keycloak（所以它的 client 不需要多 `view-clients`），而是 AD 偵測服務的角色檢查（`app/services/ad_detector_roles.py`，`AD_DETECTOR_ROLE_CHECK_ENABLED`；要 webhook 已開、登入是 Keycloak、偵測服務的 API 設定齊全才會跑）：每小時從偵測服務的 API 讀所有人的角色，哪些角色算數照樣走 `keycloak.access_of`。它只對**變化**動作：看過有角色、現在沒有的人才處理，第一次看到是基準，所以開啟之前就已經失去角色的人不會被找出來。`monitor` 時列在 admin 的 Status 分頁，`enforce` 時停用帳號，角色回來後由檢查自己恢復（只恢復它自己停用的）。讀到的內容不可靠（某一頁失敗、回應裡沒有名單、整份名單沒有任何人有角色）時什麼都不改，並算成這次工作失敗；沒有「一次超過上限就一個都不動」。帳號是登入建的還是 on-behalf 查詢建的沒有分別。剩下的是：偵測服務那邊要讓這個模組的 client 讀得到 gateway client 的角色，然後正式環境開啟（先 `monitor`）；(7) **確認 webhook 有沒有接上**（2026-12-18：還沒確認）：在 gateway 主機跑 `uv run python scripts/ad_detector_preflight.py --url <偵測服務送的完整網址>`（只讀；設定、簽章檢查、對外網址有沒有通到 gateway、模組的 Keycloak client、偵測服務的 API、資料表），再看 admin → Status 的兩列（v0.6.2 起一個方向一列）：`ad-detector` 是偵測服務送進來的（最後一筆事件；最近被拒絕的投遞、原因與處理方式，例如簽章不符就是兩邊密鑰不同），`ad-detector-api` 是 gateway 去問偵測服務 API 的（設定齊不齊、背景檢查不帶 token 問它的位址有沒有回應）。事件一筆都沒到、也沒有被拒絕的投遞時，第一列是 *On, no event yet*，表示偵測服務根本沒送到；第一次接上後要跑一次 `scripts/ad_detector_resync.py`，讓偵測服務把所有人送一遍。
 
@@ -434,7 +434,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 - **決定（2026-11-14）**：`org_code` → BU 用另外維護的對照表（admin 維護或從人資系統匯入）。
 - **現況**：只有 `users.org_code`，沒有部門名稱、上層部門、成本中心代碼。service account 列出擁有者，但費用該算給誰沒有定義。
-- **方向**：一張 `org_code` → 成本中心 / 部門名稱 / 上層部門 的對照（從 AuthCenter 或人資系統同步，或 admin 維護）；service account 加一個「計費成本中心」欄位（預設為第一位擁有者的部門）。對照要有生效日期，部門改組時舊月份不受影響。
+- **方向**：一張 `org_code` → 成本中心 / 部門名稱 / 上層部門 的對照（從 Keycloak 或人資系統同步，或 admin 維護）；service account 加一個「計費成本中心」欄位（預設為第一位擁有者的部門）。對照要有生效日期，部門改組時舊月份不受影響。
 
 ### BIL-2　月結 chargeback 報表與封帳 — 等待（開始收費） · 未開始
 

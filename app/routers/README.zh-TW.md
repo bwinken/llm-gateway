@@ -345,9 +345,9 @@ CSV 開頭帶 UTF-8 BOM，Excel 開啟中文才不會亂碼。
 
 | Method | Path | 說明 | 認證 |
 |--------|------|------|------|
-| `POST` | `/auth/api-key` | 回傳 AuthCenter access token 所屬帳號的 API key:`{object, username, api_key, legacy_key}`。回傳的是既有的 key,不會產生新的。和 Web UI 一樣會找到或自動建立帳號 | client 自己帶的 AuthCenter JWT(`read` 或 `admin` scope) |
+| `POST` | `/auth/api-key` | 回傳 Keycloak access token 所屬帳號的 API key:`{object, username, api_key, legacy_key}`。回傳的是既有的 key,不會產生新的。和 Web UI 一樣會找到或自動建立帳號 | client 自己帶的 Keycloak access token(gateway 登入用 client 的 token,`read` 或 `admin` scope) |
 
-Terminal 工具用 AuthCenter 的命令列流程登入,把 token 送到這裡一次,之後就是一般的 API key client。驗證用的是 `core/auth._decode_jwt`,和 Web UI 相同。納入錯誤憑證鎖定,停用帳號和 API IP 白名單都會拒絕,token 能指出帳號時一律寫入稽核紀錄(`audit._AUDITED_TOKEN_ROUTES`)。由 nginx 的 `location /auth/` 轉送,前面沒有 oauth2-proxy。細節見 `docs/architecture.md` 的 *Authentication*。
+Terminal 工具在 Keycloak 讓使用者登入(透過 realm 裡給個人電腦上工具用的 public client `llm_gateway_tools`),把 token 送到這裡一次,之後就是一般的 API key client。驗證用的是 `core/auth._decode_jwt`,和 Web UI 相同。納入錯誤憑證鎖定,停用帳號和 API IP 白名單都會拒絕,token 能指出帳號時一律寫入稽核紀錄(`audit._AUDITED_TOKEN_ROUTES`)。由 nginx 的 `location /auth/` 轉送,前面沒有 oauth2-proxy。細節見 `docs/architecture.md` 的 *Authentication*。
 
 ## `health_api.py` — Liveness 與 Readiness 探針
 

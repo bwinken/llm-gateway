@@ -73,7 +73,7 @@ Windows users can get a pre-configured Claude Code installer from the **Setup** 
 | `POST /v1/notices/resolved` | Tell the gateway you applied a fix, for all notices or the ones you name. See [Notices](#notices) |
 | `GET /v1/settings` | The client settings a tool can set up for you, each with a description, the suggested value and the other options for your account. See [Settings](#settings) |
 | `POST /v1/events` | A setup tool reports what it installed, updated or removed for you. See [Install events](#install-events) |
-| `POST /auth/api-key` | Your API key for an AuthCenter access token: how a terminal tool signs in. See [Signing in from a terminal tool](#signing-in-from-a-terminal-tool) |
+| `POST /auth/api-key` | Your API key for the access token of your Keycloak sign-in: how a terminal tool signs in. See [Signing in from a terminal tool](#signing-in-from-a-terminal-tool) |
 | `POST /v1/embeddings` | Embeddings (vLLM only) |
 | `POST /v1/rerank`, `/v1/score` | Reranking |
 | `POST /v1/messages/count_tokens` | Token count for an Anthropic request (not billed) |
@@ -488,11 +488,11 @@ Treat a status you do not know like `nightly`. `gateway` is the gateway's own re
 
 A program that is not a browser (a terminal tool, a TUI) can get your API key without you copying it from the dashboard:
 
-1. It signs you in with AuthCenter, using AuthCenter's own flow for command-line programs, and receives an access token for the gateway: the same kind of token the web UI gets when you sign in there.
+1. It signs you in at Keycloak, through the public client your site's realm has for programs on people's machines, and receives an access token for the gateway: the same kind of token the web UI gets when you sign in there.
 2. It trades that token for your API key, once:
 
 ```bash
-curl -X POST https://your-gateway/auth/api-key -H "Authorization: Bearer $AUTHCENTER_ACCESS_TOKEN"
+curl -X POST https://your-gateway/auth/api-key -H "Authorization: Bearer $KEYCLOAK_ACCESS_TOKEN"
 ```
 
 ```json
@@ -504,12 +504,12 @@ curl -X POST https://your-gateway/auth/api-key -H "Authorization: Bearer $AUTHCE
 - You always get your existing key. Signing in on a second machine does not change the key on the first.
 - A first sign-in creates your account, as a first visit to the dashboard does.
 - If the API later answers 401, the key was regenerated: sign in and trade again.
-- `401`: the token is missing, expired or not AuthCenter's. `403`: the token has no `read` scope, the account is disabled (and the token has no `admin` scope), or your address is not allowed to use the API (the message says which). `429`: too many bad tokens or keys came from your address; wait for `Retry-After`.
+- `401`: the token is missing, expired or not one issued for the gateway. `403`: the token has no `read` scope, the account is disabled (and the token has no `admin` scope), or your address is not allowed to use the API (the message says which). `429`: too many bad tokens or keys came from your address; wait for `Retry-After`.
 - Every key handed out this way is in the gateway's audit log.
 
 ## A short-lived token instead of the key
 
-Only where your site has switched it on (ask your administrator; it needs sign-in through Keycloak). A program that signs you in at Keycloak can send the **access token** it received to the model API, where the API key goes, and never hold the key at all:
+Only where your site has switched it on (ask your administrator). A program that signs you in at Keycloak can send the **access token** it received to the model API, where the API key goes, and never hold the key at all:
 
 ```bash
 curl https://your-gateway/v1/chat/completions \
@@ -527,7 +527,7 @@ curl https://your-gateway/v1/chat/completions \
 
 ## Connecting to the MCP gateway (beta)
 
-Only where the site has switched it on (ask your admin; sign-in must already be on Keycloak). The gateway has one MCP endpoint, `https://your-gateway/mcp`. An MCP client (Claude Code, a chat page of your own) that connects to it can use the tools the company's applications provide, and sees the data you yourself may see in those applications.
+Only where the site has switched it on (ask your admin). The gateway has one MCP endpoint, `https://your-gateway/mcp`. An MCP client (Claude Code, a chat page of your own) that connects to it can use the tools the company's applications provide, and sees the data you yourself may see in those applications.
 
 What is different from the model API:
 

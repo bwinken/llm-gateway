@@ -36,13 +36,13 @@ You need Python 3.11, [uv](https://docs.astral.sh/uv/) and Docker (for the dev d
 git clone https://github.com/bwinken/llm-gateway.git && cd llm-gateway
 uv sync
 cp config.toml.example config.toml    # your model servers
-cp .env.example .env                  # DATABASE_URL and AUTH_*
+cp .env.example .env                  # DATABASE_URL and KEYCLOAK_ISSUER_URL
 bash scripts/start-pg-dev.sh start    # dev PostgreSQL in Docker
 uv run alembic upgrade head           # create the schema
 uv run fastapi dev app/main.py
 ```
 
-For web-UI login, put your [AuthCenter](https://github.com/bwinken/authcenter) RS256 public key at `keys/public.pem`. On Windows, set `PYTHONUTF8=1` if you see `UnicodeEncodeError`.
+Web-UI login is a Keycloak realm's: `KEYCLOAK_ISSUER_URL` in `.env` names it, and the gateway does not start without it ([docs/keycloak-setup.md](docs/keycloak-setup.md)). On Windows, set `PYTHONUTF8=1` if you see `UnicodeEncodeError`.
 
 ## Use it
 
@@ -184,8 +184,7 @@ Azure and Bedrock models go in `[azure_models.*]` and `[bedrock_models.*]`; pric
 | Variable | What it is for |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH` | Web-UI login: JWT issuer, audience and public key |
-| `SSO_PROVIDER`, `KEYCLOAK_ISSUER_URL`, `KEYCLOAK_CLIENT_ID` | Sign in through Keycloak instead of AuthCenter (`SSO_PROVIDER=keycloak`; default `authcenter`). Step by step in [docs/keycloak-setup.md](docs/keycloak-setup.md), with a preflight (`scripts/keycloak_preflight.py`); short reference in [deploy/README.md](deploy/README.md#switching-sso-to-keycloak) |
+| `KEYCLOAK_ISSUER_URL`, `KEYCLOAK_CLIENT_ID` | Web-UI login: the Keycloak realm and the gateway's sign-in client in it. Step by step in [docs/keycloak-setup.md](docs/keycloak-setup.md), with a preflight (`scripts/keycloak_preflight.py`); short reference in [deploy/README.md](deploy/README.md#sign-in-at-keycloak) |
 | `AZURE_HTTP_PROXY`, `BEDROCK_HTTP_PROXY` | HTTP proxy for cloud traffic (on-prem traffic is never proxied) |
 | `BEDROCK_REGION`, `BEDROCK_AWS_ACCESS_KEY_ID`, `BEDROCK_AWS_SECRET_ACCESS_KEY` | AWS settings shared by every Bedrock model |
 | `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Turn on [Langfuse](https://langfuse.com) tracing (the weekly reports need it) |
@@ -198,7 +197,7 @@ Azure and Bedrock models go in `[azure_models.*]` and `[bedrock_models.*]`; pric
 
 ## Run it as an admin
 
-Open `https://your-gateway` and sign in through SSO. Accounts with the `admin` scope in AuthCenter get the admin panel:
+Open `https://your-gateway` and sign in through SSO. Accounts with the `admin` role of the gateway's Keycloak client get the admin panel:
 
 | Tab | What you do there |
 |---|---|
@@ -229,10 +228,10 @@ Everything the gateway does, where it is switched on, and what it needs in `.env
 
 | Feature | Switched on by | `.env` |
 |---|---|---|
-| An API key, a dashboard and usage figures per user; SSO sign-in to the web UI | Always on | `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH` |
-| Sign-in for terminal tools (`POST /auth/api-key`: an AuthCenter token for the account's key) | Always on (needs its nginx location) | the same `AUTH_*` |
-| A short-lived Keycloak access token in place of the API key, on the model API (API tokens: the token of the gateway's own sign-in client, no extra client; keys keep working beside it; how a program gets one is [docs/keycloak-setup.md](docs/keycloak-setup.md#11-api-tokens-optional)) | `.env`, with sign-in on Keycloak | `API_KEYCLOAK_TOKEN_ENABLED` |
-| MCP gateway, beta (`POST /mcp`: one MCP endpoint, by Keycloak token; [set-up and design](docs/mcp-gateway/README.md); check the set-up with `scripts/mcp_preflight.py`, which reads only) | `.env`, with sign-in on Keycloak (needs its nginx locations) | `MCP_GATEWAY_ENABLED`, `KEYCLOAK_CLIENT_SECRET` |
+| An API key, a dashboard and usage figures per user; SSO sign-in to the web UI | Always on | `KEYCLOAK_ISSUER_URL`, `KEYCLOAK_CLIENT_ID` |
+| Sign-in for terminal tools (`POST /auth/api-key`: a Keycloak access token for the account's key) | Always on (needs its nginx location) | the same `KEYCLOAK_*` |
+| A short-lived Keycloak access token in place of the API key, on the model API (API tokens: the token of the gateway's own sign-in client, no extra client; keys keep working beside it; how a program gets one is [docs/keycloak-setup.md](docs/keycloak-setup.md#11-api-tokens-optional)) | `.env` | `API_KEYCLOAK_TOKEN_ENABLED` |
+| MCP gateway, beta (`POST /mcp`: one MCP endpoint, by Keycloak token; [set-up and design](docs/mcp-gateway/README.md); check the set-up with `scripts/mcp_preflight.py`, which reads only) | `.env` (needs its nginx locations) | `MCP_GATEWAY_ENABLED`, `KEYCLOAK_CLIENT_SECRET` |
 | Service accounts for programs, with owners who see them on their dashboard | **Admin → Users** | – |
 | Account endpoints for tools: `/v1/me`, `/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices` (and `POST /v1/notices/resolved` to report a fix), `/v1/settings` | Always on | – |
 | Client setup offered to tools (`/v1/settings`) | **Admin → Clients → Client setup** | – |
@@ -298,11 +297,10 @@ The gateway does not work without these. Their built-in values are placeholders.
 | Variable | What it is for |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `AUTH_BASE_URL` | AuthCenter: the JWT issuer. Web-UI and terminal sign-in fail without it |
-| `AUTH_CENTER_APP_ID` | AuthCenter: the JWT audience (placeholder `llm_gateway`) |
-| `AUTH_CENTER_PUBLIC_KEY_PATH` | AuthCenter's RS256 public key (placeholder `./keys/public.pem`) |
+| `KEYCLOAK_ISSUER_URL` | The Keycloak realm URL, exactly as the tokens carry it in `iss`. The gateway does not start without it |
+| `KEYCLOAK_CLIENT_ID` | The gateway's sign-in client in that realm (default `llm_gateway`) |
 
-With `SSO_PROVIDER=keycloak` the three `AUTH_*` are not read; `KEYCLOAK_ISSUER_URL` (the realm URL) is required instead, and the gateway does not start without it.
+Keycloak is the only SSO provider. `SSO_PROVIDER`, `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID` and `AUTH_CENTER_PUBLIC_KEY_PATH` of an earlier version are no longer read: delete them from `.env` (a `SSO_PROVIDER` that names another provider stops the start; see [deploy/README.md](deploy/README.md#sign-in-at-keycloak)).
 
 ### Required by a feature
 
@@ -340,8 +338,8 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | | `OFFBOARDING_KEYCLOAK_CA_FILE` | optional (`KEYCLOAK_CA_FILE`) | CA bundle for a Keycloak certificate from an internal CA |
 | | `OFFBOARDING_KEYCLOAK_ORG_ATTR` | optional (not set) | The user attribute holding the org code: with it, a person who changed department is updated without waiting for their next sign-in |
 | | `OFFBOARDING_INTERVAL_S`, `OFFBOARDING_MAX_PER_RUN` | optional (`3600`, `20`) | Seconds between checks; above this many accounts due at once, a check changes none |
-| **API tokens** | `API_KEYCLOAK_TOKEN_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | On the model API, take a short-lived Keycloak access token where an API key is: the token of the gateway's own sign-in client (`KEYCLOAK_CLIENT_ID`). The only setting |
-| **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on; also needs `SSO_PROVIDER=keycloak`) | Serve `POST /mcp` and its sign-in metadata |
+| **API tokens** | `API_KEYCLOAK_TOKEN_ENABLED` | **required** (`true` turns it on) | On the model API, take a short-lived Keycloak access token where an API key is: the token of the gateway's own sign-in client (`KEYCLOAK_CLIENT_ID`). The only setting |
+| **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on) | Serve `POST /mcp` and its sign-in metadata |
 | | `KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | The secret of the gateway's own client (`KEYCLOAK_CLIENT_ID`, the value oauth2-proxy has as `OAUTH2_CLIENT_SECRET`); without it people can connect but no token is exchanged. MCP has no client of its own: a caller's token is one issued for the gateway's client |
 | | `MCP_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
 | | `MCP_PUBLIC_URL`, `MCP_SCOPES` | optional (from the request; none) | The endpoint's public address and the scopes named in its sign-in metadata |

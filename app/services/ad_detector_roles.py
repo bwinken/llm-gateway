@@ -50,7 +50,7 @@ from typing import Any, NamedTuple
 
 from sqlmodel import Session, select
 
-from app.core import auth, keycloak
+from app.core import keycloak
 from app.core.logger import logger
 from app.models.schema import AdDetectorAccess, ScheduledJob, User, service_account_clause
 from app.services import ad_detector, audit
@@ -97,8 +97,6 @@ def unavailable_reason(s: dict[str, Any] | None = None) -> str | None:
     reason = ad_detector.unavailable_reason(s)
     if reason is not None:
         return f"the AD detector module is not served ({reason})"
-    if auth.sso_provider() != "keycloak":
-        return "sign-in is not Keycloak (SSO_PROVIDER): a Keycloak role gives nothing here"
     missing = ad_detector.missing_for_api(s)
     if missing:
         return "not set: " + ", ".join(missing)

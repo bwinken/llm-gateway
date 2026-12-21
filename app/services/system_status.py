@@ -52,7 +52,7 @@ from typing import Any, Callable
 from sqlalchemy import func, text
 from sqlmodel import Session, select
 
-from app.core import api_token, auth, config, keycloak, server_state
+from app.core import api_token, config, keycloak, server_state
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ, local_day_start_utc
 from app.models.schema import ClientMailLog, ScheduledJob, UsageLog
@@ -877,12 +877,13 @@ def services_card(session: Session, known: dict) -> dict[str, Any]:
 
 def _kc_sign_in(leavers: dict, probe: dict | None = None) -> dict[str, Any]:
     row = _row("sign-in", "Sign-in (token check)")
-    provider = auth.sso_provider()
-    if provider != "keycloak":
-        return _set(row, OFF, "AuthCenter" if provider == "authcenter" else provider,
-                    "Sign-in is AuthCenter's (SSO_PROVIDER): no Keycloak token is checked.")
     kc = keycloak.settings()
-    row["lines"].append(f"Realm {kc['issuer'] or '(KEYCLOAK_ISSUER_URL is not set)'} · client {kc['client_id']}")
+    if not kc["issuer"]:
+        # Not a state a running gateway is in: the start is refused without
+        # the realm (``auth.check_sso_settings``).
+        return _set(row, OFF, "Not set",
+                    "KEYCLOAK_ISSUER_URL is not set: no sign-in token can be checked.")
+    row["lines"].append(f"Realm {kc['issuer']} · client {kc['client_id']}")
     roles = keycloak.role_settings()
     row["lines"].append(
         "Roles of the client: admin = " + (", ".join(roles["admin"]) or "none")
@@ -1050,7 +1051,6 @@ def keycloak_card(session: Session | None = None, known: dict | None = None) -> 
             ("lookup", "On-behalf lookup", lambda: _kc_lookup(leavers)),
             ("api-tokens", "API tokens (model API)", lambda: _kc_api_tokens(leavers)),
         )),
-        "keycloak_sign_in": auth.sso_provider() == "keycloak",
     }
 
 

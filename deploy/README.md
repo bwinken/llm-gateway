@@ -10,7 +10,7 @@
 - rsync, openssl (checked by `setup.sh`)
 - Nginx (the example writes HTTP/2 as `listen 443 ssl http2;`, which every version takes; nginx ≥ 1.25.1 warns that it is deprecated and serves all the same. `http2 on;` is that version's own directive: an older nginx, Ubuntu 24.04's 1.24 for one, fails `nginx -t` on it with `unknown directive "http2"`)
 - sudo, for lingering and the nginx install
-- AuthCenter RS256 public key (`keys/public.pem`)
+- A Keycloak realm with the gateway's sign-in client ([docs/keycloak-setup.md](../docs/keycloak-setup.md))
 
 ## Architecture
 
@@ -22,7 +22,7 @@ Browser / API client → Nginx (:443, TLS)
                ├─ /v1/*, = /me         → Gateway               ← API key auth (unified dispatch: vLLM / Azure / Bedrock)
                ├─ /azure/*             → Gateway               ← API key auth (Azure OpenAI backend)
                ├─ /aws/*               → Gateway               ← API key auth (AWS Bedrock backend)
-               ├─ /auth/*              → Gateway               ← AuthCenter token in, API key out (terminal tools)
+               ├─ /auth/*              → Gateway               ← Keycloak token in, API key out (terminal tools)
                ├─ = /mcp, /.well-known/oauth-protected-resource → Gateway ← MCP gateway (beta, off by default): Keycloak token; a 401, never a redirect
                ├─ /healthz, /readyz    → Gateway               ← no auth (probes)
                ├─ /static/             → files on disk
@@ -30,7 +30,7 @@ Browser / API client → Nginx (:443, TLS)
                                        → Gateway               ← JWT header auth
 ```
 
-The Web UI is served over HTTPS only; the model API over both. The example nginx config (`deploy/llm-gateway-example.nginx.conf`) puts every location in the `:443` server. The `:80` server passes the model API to the gateway as well (`/v1/`, `/azure/`, `/aws/`, the routes without the `/v1` prefix, `/me`: chat, messages, responses, embeddings, rerank, score, tokenize alike), for the clients whose base URL is still `http://`, and redirects everything else with **308**, which keeps the method and body (a 301 makes many clients turn a POST into a GET). The API is not redirected because some clients drop the `Authorization` header, or do not follow a redirect of a POST. What it costs: over `http://` the API key and the content cross the network in the clear, so those requests have an access log of their own (`/var/log/nginx/llm-gateway-http-api.log`) and the admin's *Clients* tab lists the accounts (`CC002`); when that log stays empty, delete the block and the API is redirected like the rest. What carries a sign-in's token is never on `:80`: the pages, `/oauth2/`, `/auth/`, `/mcp`. The API locations (`/v1/`, `/azure/`, `/aws/`, `= /me`, and the model API's routes without the `/v1` prefix: `/models`, `/chat/completions`, `/messages`, ...) bypass oauth2-proxy and forward the client's `Authorization: Bearer <api_key>` header as is. `/docs` and its `/openapi.json` bypass it too, so the API reference opens without a sign-in. So does `/auth/`, where a terminal tool posts its AuthCenter access token to get the account's API key (`POST /auth/api-key`); an nginx config from before this location existed needs the `location /auth/` block added from the example, or those requests land on the browser sign-in. The login cookie is `Secure` (`OAUTH2_PROXY_COOKIE_SECURE`, default `true` in `docker-compose.yml`), so it is never sent over plain HTTP. It lasts 168 hours (7 days, oauth2-proxy's own default), after which the browser signs in again; `OAUTH2_COOKIE_EXPIRE` in `deploy/.env` changes that (e.g. `24h`) and must stay longer than `OAUTH2_COOKIE_REFRESH`, or oauth2-proxy does not start. A session the SSO ends sooner still ends then.
+The Web UI is served over HTTPS only; the model API over both. The example nginx config (`deploy/llm-gateway-example.nginx.conf`) puts every location in the `:443` server. The `:80` server passes the model API to the gateway as well (`/v1/`, `/azure/`, `/aws/`, the routes without the `/v1` prefix, `/me`: chat, messages, responses, embeddings, rerank, score, tokenize alike), for the clients whose base URL is still `http://`, and redirects everything else with **308**, which keeps the method and body (a 301 makes many clients turn a POST into a GET). The API is not redirected because some clients drop the `Authorization` header, or do not follow a redirect of a POST. What it costs: over `http://` the API key and the content cross the network in the clear, so those requests have an access log of their own (`/var/log/nginx/llm-gateway-http-api.log`) and the admin's *Clients* tab lists the accounts (`CC002`); when that log stays empty, delete the block and the API is redirected like the rest. What carries a sign-in's token is never on `:80`: the pages, `/oauth2/`, `/auth/`, `/mcp`. The API locations (`/v1/`, `/azure/`, `/aws/`, `= /me`, and the model API's routes without the `/v1` prefix: `/models`, `/chat/completions`, `/messages`, ...) bypass oauth2-proxy and forward the client's `Authorization: Bearer <api_key>` header as is. `/docs` and its `/openapi.json` bypass it too, so the API reference opens without a sign-in. So does `/auth/`, where a terminal tool posts its Keycloak access token to get the account's API key (`POST /auth/api-key`); an nginx config from before this location existed needs the `location /auth/` block added from the example, or those requests land on the browser sign-in. The login cookie is `Secure` (`OAUTH2_PROXY_COOKIE_SECURE`, default `true` in `docker-compose.yml`), so it is never sent over plain HTTP. It lasts 168 hours (7 days, oauth2-proxy's own default), after which the browser signs in again; `OAUTH2_COOKIE_EXPIRE` in `deploy/.env` changes that (e.g. `24h`) and must stay longer than `OAUTH2_COOKIE_REFRESH`, or oauth2-proxy does not start. A session the SSO ends sooner still ends then.
 
 A frontend of its own for the dashboard (not the page the gateway renders, which needs nothing more) reads the account endpoints (`/v1/me`, `/v1/usage`, ...) from the browser. A browser has the session cookie and no token, so that takes one more location, `location /dashboard/v1/`: it checks the session with oauth2-proxy, puts the access token in `Authorization` and forwards to the gateway's `/v1/` (`/dashboard/v1/me` arrives as `/v1/me`). It is in the example config, commented out; leave `location /v1/` as it is, since that is where API keys come in and their `Authorization` header must arrive untouched.
 
@@ -52,18 +52,17 @@ bash deploy/setup.sh
 The script interactively guides you through all setup steps. It starts with **pre-flight checks** (uv, docker, rsync, openssl, a running Docker daemon; `http_proxy` is picked up if set), then:
 
 1. **rsync code** to `~/opt/llm-gateway` (config, keys, `.env` files and pgdata are excluded)
-2. **`deploy/.env`**: prompts for the PostgreSQL user/password/DB/port, OIDC issuer URL, OAuth2 client ID/secret and domain (the callback becomes `https://<domain>/oauth2/callback`; allow it on the AuthCenter client); generates the cookie secret
+2. **`deploy/.env`**: prompts for the PostgreSQL user/password/DB/port, the OIDC issuer URL (the Keycloak realm URL), OAuth2 client ID/secret and domain (the callback becomes `https://<domain>/oauth2/callback`; allow it on the Keycloak client); generates the cookie secret
 3. **docker compose up**: starts PostgreSQL + oauth2-proxy and waits for PostgreSQL (checkpoint: you may stop here)
 4. **uv sync** `--frozen --no-dev`: installs Python dependencies
-5. **App config**: copies `config.toml.example` → `config.toml` and `.env.example` → `.env`, filling in `DATABASE_URL` and `AUTH_BASE_URL` from `deploy/.env`
-6. **AuthCenter public key**: paste the PEM now or place it later
-7. **alembic upgrade head**: if the migration fails, the script stops **without** restarting the gateway, so the old version keeps serving (checkpoint)
-8. **systemd**: installs `llm-gateway@.service` and (re)starts its four instances one at a time (`rolling-restart.sh`; a single `llm-gateway.service` of an older install is replaced), disables and removes the scan / cleanup timers an older install left behind (the gateway runs those jobs now), enables lingering (checkpoint)
-9. **Nginx**: renders `deploy/llm-gateway.nginx.conf` into `/etc/nginx/sites-available/llm-gateway`, then `nginx -t` and reload (skipped if nginx is not installed, or if that site copy is missing or empty)
+5. **App config**: copies `config.toml.example` → `config.toml` and `.env.example` → `.env`, filling in `DATABASE_URL`, `KEYCLOAK_ISSUER_URL` (from `OIDC_ISSUER_URL`) and `KEYCLOAK_CLIENT_ID` (from `OAUTH2_CLIENT_ID`) from `deploy/.env`
+6. **alembic upgrade head**: if the migration fails, the script stops **without** restarting the gateway, so the old version keeps serving (checkpoint)
+7. **systemd**: installs `llm-gateway@.service` and (re)starts its four instances one at a time (`rolling-restart.sh`; a single `llm-gateway.service` of an older install is replaced), disables and removes the scan / cleanup timers an older install left behind (the gateway runs those jobs now), enables lingering (checkpoint)
+8. **Nginx**: renders `deploy/llm-gateway.nginx.conf` into `/etc/nginx/sites-available/llm-gateway`, then `nginx -t` and reload (skipped if nginx is not installed, or if that site copy is missing or empty)
 
 It ends with a **deployment summary**: service status and remaining tasks.
 
-> Existing `deploy/.env`, `config.toml`, `guardrails.toml`, `.env` and `keys/public.pem` are kept as they are, never overwritten, so re-running the script after stopping at a checkpoint is safe.
+> Existing `deploy/.env`, `config.toml`, `guardrails.toml` and `.env` are kept as they are, never overwritten, so re-running the script after stopping at a checkpoint is safe.
 
 If you need a proxy:
 
@@ -96,7 +95,7 @@ bash deploy/rolling-restart.sh                          # one instance at a time
 >
 > `config.toml`, `guardrails.toml`, `.env`, `keys/`, and `deploy/.env` are never overwritten. If a systemd unit or timer under `deploy/` changed, run `setup.sh` instead, which reinstalls them.
 >
-> **Before the restart, `setup.sh` lists the preflights.** After the migration it runs `scripts/preflight_all.py --before-restart`: for Keycloak sign-in, the MCP gateway and the AD detector, whether the module is on, whether its preflight passed, and the lines that failed. It reads only, and a module that is off is not run. When nothing failed the script goes on as before. When a module in use failed (or the check did not finish) it asks whether to go on, and the default is no: the gateway is then not restarted, the code and the schema are already updated, and running `setup.sh` again after the fix picks up there. `SKIP_PREFLIGHT=1 bash deploy/setup.sh` leaves the list out. The quick update above does not run it: `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` before the restart is the same list.
+> **Before the restart, `setup.sh` lists the preflights.** After the migration it runs `scripts/preflight_all.py --before-restart`: for Keycloak sign-in, the MCP gateway and the AD detector, whether the module is on, whether its preflight passed, and the lines that failed. It reads only, and a module that is off is not run (Keycloak sign-in is always on: it is the gateway's only sign-in). When nothing failed the script goes on as before. When a module in use failed (or the check did not finish) it asks whether to go on, and the default is no: the gateway is then not restarted, the code and the schema are already updated, and running `setup.sh` again after the fix picks up there. `SKIP_PREFLIGHT=1 bash deploy/setup.sh` leaves the list out. The quick update above does not run it: `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` before the restart is the same list.
 
 ### Restarting without an interruption
 
@@ -114,7 +113,7 @@ Measured with two gateways behind nginx (the example's own `upstream` and `/v1/`
 
 1. In your own `deploy/llm-gateway.nginx.conf`, add the `upstream llm_gateway { ... }` block of the example above the first `server`, and change every `proxy_pass http://127.0.0.1:8050` to `proxy_pass http://llm_gateway` (the ones with a path too: `http://llm_gateway/v1/`).
 2. Make the same change in the installed `/etc/nginx/sites-available/llm-gateway`, then `sudo nginx -t && sudo systemctl reload nginx`. With only the old unit running this already works: a request that tries another port first is refused and passed on until it reaches `:8050`.
-3. `bash deploy/setup.sh`. Step 8 starts `llm-gateway@8051`, `@8052` and `@8053`, stops and removes the old `llm-gateway.service`, then starts `llm-gateway@8050`; Step 9 installs the nginx file again.
+3. `bash deploy/setup.sh`. Step 7 starts `llm-gateway@8051`, `@8052` and `@8053`, stops and removes the old `llm-gateway.service`, then starts `llm-gateway@8050`; Step 8 installs the nginx file again.
 
 This one time is not without an interruption: the old unit ran two workers, and while they finish nginx still takes its port for alive (measured: 8 of about 1000 requests answered 502, during the seconds the old workers needed). Do it at a quiet hour. Skipping step 2 works too, with an interruption like every restart until now, and Step 9 installs the nginx file afterwards. `rolling-restart.sh` says so whenever the installed nginx site does not name every instance's port.
 
@@ -168,7 +167,7 @@ uv run python scripts/cleanup_usage_logs.py              # retention preview: cu
 uv run python scripts/cleanup_usage_logs.py --days 180   # custom retention
 uv run python scripts/scan_anomalies.py                  # print findings only
 uv run python scripts/offboarding_check.py               # who Keycloak reports as disabled; --apply runs it now
-uv run python scripts/keycloak_preflight.py              # everything a switch of sign-in to Keycloak depends on; reads only
+uv run python scripts/keycloak_preflight.py              # everything sign-in at Keycloak depends on; reads only
 ```
 
 `scripts/rollup_usage_daily.py --recompute FROM TO --execute` re-rolls days after a data correction. See [docs/architecture.md](../docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy).
@@ -256,11 +255,15 @@ With both off, a failed request logs the **shape** of the body — fields presen
 - **Failed-auth throttle.** `AUTH_FAIL_DISTINCT_KEYS` / `AUTH_FAIL_WINDOW_S` / `AUTH_LOCKOUT_S` (default 10 distinct invalid keys in 600 s → 429 for 900 s). It keys on the client address, so uvicorn must trust nginx's forwarded headers; loopback is never locked, which is what you would see if it didn't.
 - **Dependency and secret scanning** run in GitHub Actions (`.github/workflows/security.yml`). For Dependabot to open security-fix PRs, turn on *Dependabot security updates* in the repository's Settings → Code security.
 
-## Switching SSO to Keycloak
+<a id="switching-sso-to-keycloak"></a>
 
-**Step by step, from the first click in Keycloak's console: [docs/keycloak-setup.md](../docs/keycloak-setup.md).** Before the switch, `uv run python scripts/keycloak_preflight.py` checks everything it depends on without changing anything: whether this host trusts Keycloak's certificate (and which CA is missing when it does not), the realm's issuer and signing keys, the accounts that would not be found again, the client's roles and redirect URI, and one real person's token (`--token`). This section is the short reference.
+## Sign-in at Keycloak
 
-The gateway signs people in through AuthCenter unless `.env` says `SSO_PROVIDER=keycloak`. The switch changes who signs the web UI's access token and nothing else: accounts, API keys, limits and usage stay, and API clients (who use an API key) notice nothing. It has two halves that go together, oauth2-proxy (`deploy/.env`) and the gateway (`.env`); between the two the web UI answers 401.
+**Step by step, from the first click in Keycloak's console: [docs/keycloak-setup.md](../docs/keycloak-setup.md).** `uv run python scripts/keycloak_preflight.py` checks everything sign-in depends on without changing anything: whether this host trusts Keycloak's certificate (and which CA is missing when it does not), the realm's issuer and signing keys, the accounts that would not be found again, the client's roles and redirect URI, and one real person's token (`--token`). This section is the short reference.
+
+Keycloak is the gateway's only SSO provider: the web UI's access token is a Keycloak access token of the gateway's sign-in client, and the gateway does not start without `KEYCLOAK_ISSUER_URL`. Sign-in has two halves that name the same realm and the same client, oauth2-proxy (`deploy/.env`) and the gateway (`.env`); while they differ the web UI answers 401. API clients (who use an API key) are not touched by any of it.
+
+> **Coming from a version that signed in through AuthCenter?** That token check is gone. Set up the realm and the `KEYCLOAK_*` settings (steps 1 and 3), run the preflight, point oauth2-proxy at the realm (step 2), delete `SSO_PROVIDER`, `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID` and `AUTH_CENTER_PUBLIC_KEY_PATH` from `.env`, then apply both (step 4). A `SSO_PROVIDER` that still names another provider stops the gateway from starting (unset or `keycloak` is fine); the three `AUTH_*` are only a warning line at startup, and `keys/public.pem` is no longer read. Accounts, API keys, limits and usage stay: an account is found again by its username.
 
 **1. In Keycloak (realm admin)**
 
@@ -280,7 +283,7 @@ OIDC_ISSUER_URL=https://keycloak.company.com/realms/company
 OAUTH2_CLIENT_ID=llm_gateway
 OAUTH2_CLIENT_SECRET=<the client's secret>
 # Shorter than the access token lifespan, or the web UI turns 401 once the
-# first token expires. (Not set = 1h, what AuthCenter uses.)
+# first token expires. (Not set = 1h, oauth2-proxy's default.)
 OAUTH2_COOKIE_REFRESH=4m
 # Logout ends the Keycloak session too, not only the gateway's cookie
 # (write {id_token} as it is: oauth2-proxy fills it in). Step by step, and how
@@ -291,14 +294,13 @@ OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/prot
 **3. Gateway (`.env`)**
 
 ```bash
-SSO_PROVIDER=keycloak
-KEYCLOAK_ISSUER_URL=https://keycloak.company.com/realms/company   # the same realm URL
+KEYCLOAK_ISSUER_URL=https://keycloak.company.com/realms/company   # the same realm URL (required)
 KEYCLOAK_CLIENT_ID=llm_gateway
 # KEYCLOAK_CA_FILE=/etc/ssl/company-ca.pem     # Keycloak certificate from an internal CA
 # KEYCLOAK_JWKS_URL=...                        # Keycloak reached at another address than the issuer's
 ```
 
-The gateway reads the realm's signing keys from Keycloak itself (`<issuer>/protocol/openid-connect/certs`), so its host must reach Keycloak; there is no key file to copy and `keys/public.pem` is no longer read. It refuses to start with `SSO_PROVIDER=keycloak` and no issuer.
+The gateway reads the realm's signing keys from Keycloak itself (`<issuer>/protocol/openid-connect/certs`), so its host must reach Keycloak; there is no key file to copy. It refuses to start without `KEYCLOAK_ISSUER_URL`.
 
 **4. Apply both**
 
@@ -309,21 +311,20 @@ bash deploy/rolling-restart.sh
 
 Everyone signs in again. Then check: the dashboard opens under your existing account (same API key), `/admin` opens for an account with the `admin` client role and answers 403 for one without it.
 
-- **Every page answers 500** right after the switch, and the nginx error log says `auth request unexpected status: 502`: oauth2-proxy is not running. `docker logs llm-gateway-oauth2-proxy --tail 20` says why. `x509: certificate signed by unknown authority`: Keycloak's certificate is from an internal CA, and the container sees only the public CAs, not this host's trust store. Set `OAUTH2_PROXY_PROVIDER_CA_FILES=<absolute path of the CA's PEM on this host>` in `deploy/.env` (readable by others; the compose file mounts it into the container) and run `docker compose up -d` again. `issuer did not match`: `OIDC_ISSUER_URL` is not letter for letter the realm's own. `no such host`: the container cannot resolve Keycloak's name (`extra_hosts` in the compose file).
+- **Every page answers 500** right after oauth2-proxy is pointed at the realm, and the nginx error log says `auth request unexpected status: 502`: oauth2-proxy is not running. `docker logs llm-gateway-oauth2-proxy --tail 20` says why. `x509: certificate signed by unknown authority`: Keycloak's certificate is from an internal CA, and the container sees only the public CAs, not this host's trust store. Set `OAUTH2_PROXY_PROVIDER_CA_FILES=<absolute path of the CA's PEM on this host>` in `deploy/.env` (readable by others; the compose file mounts it into the container) and run `docker compose up -d` again. `issuer did not match`: `OIDC_ISSUER_URL` is not letter for letter the realm's own. `no such host`: the container cannot resolve Keycloak's name (`extra_hosts` in the compose file).
 - **Signing in at Keycloak works, then a 502 (or being asked to sign in again)**, and the nginx error log says `upstream sent too big header`: Keycloak's session is larger than one cookie (oauth2-proxy logs *Multiple cookies are required*), and nginx's default buffers cannot hold oauth2-proxy's answer, so the cookie never reaches the browser. Add `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;` to **both** `location /oauth2/` and `location = /oauth2/auth` of the site (the example file has them), then `nginx -t` and reload. With only the first, sign-in works and every page after it is a 500.
 - **`400 Request Header Or Cookie Too Large`** after signing in: the browser sends those cookies back in one `Cookie` header, over nginx's 8k default. Add `large_client_header_buffers 4 32k;` to the site's `server` block (the example file has it).
 - **Logout does nothing** (the next page is signed in again without a password): Keycloak's session is still there. See [Logout that ends the Keycloak session](#logout-that-ends-the-keycloak-session). A cookie under the old name after `OAUTH2_COOKIE_NAME` was changed is not read by oauth2-proxy and signs nobody in.
 - **401 on every page after a few minutes**: `OAUTH2_COOKIE_REFRESH` is not shorter than the access token lifespan.
 - **401 right away**: the gateway log says why (`JWT issuer mismatch`: `KEYCLOAK_ISSUER_URL` is not the token's `iss`; `Keycloak signing keys not read`: the gateway cannot reach Keycloak or does not trust its certificate; `JWT audience mismatch`: `KEYCLOAK_CLIENT_ID` is not the client oauth2-proxy uses).
 - **403 `Insufficient scope`**: the account lacks the client role `read` (or, where `KEYCLOAK_USER_ROLES` / `KEYCLOAK_SUBSIDIARY_ROLES` name others, every role of those lists).
-- **Terminal tools** (`POST /auth/api-key`) then send a Keycloak access token. A tool with its own (public) client needs an *Audience* mapper adding the gateway's client to `aud`, and the gateway client's roles in its tokens.
-- **Going back**: remove `SSO_PROVIDER` from `.env`, restore the AuthCenter values in `deploy/.env` (and remove `OAUTH2_COOKIE_REFRESH`), apply both again.
+- **Terminal tools** (`POST /auth/api-key`) send a Keycloak access token. A tool with its own (public) client needs an *Audience* mapper adding the gateway's client to `aud`, and the gateway client's roles in its tokens.
 
 ### Logout that ends the Keycloak session
 
 *Logout* (`/oauth2/sign_out`) deletes oauth2-proxy's cookie, which lives on the gateway's domain. Keycloak's own session is a cookie on Keycloak's domain, which the gateway cannot touch, so without this the next page goes to Keycloak and comes straight back signed in, without a password: Logout looks as if it did nothing. With `OAUTH2_PROXY_BACKEND_LOGOUT_URL` set, oauth2-proxy also calls Keycloak's logout endpoint from the server, with the session's ID token, and Keycloak ends that session. It also signs the person out of every other application that uses the same Keycloak in that browser.
 
-**Who needs it:** a site that signs in through Keycloak. With AuthCenter leave it unset; nothing changes.
+**Who needs it:** a site where Logout should end the person's Keycloak session too. Unset, Logout deletes the gateway's cookie only.
 
 **What it touches:** the oauth2-proxy container only. The gateway, nginx and Keycloak's console are not changed, nothing is migrated, and nobody is signed out by the change: sessions live in the cookie, encrypted with `OAUTH2_COOKIE_SECRET`, which stays as it is.
 
@@ -374,16 +375,16 @@ docker logs llm-gateway-oauth2-proxy --tail 20                    # no error sin
 | What you see | Why | What to do |
 |---|---|---|
 | Signed straight back in, nothing in oauth2-proxy's log | The setting is not in the container | Step 5 prints nothing: step 1 (an old compose file), or the line was added to a `deploy/.env` in another directory |
-| `error while calling backend logout: ... x509: certificate signed by unknown authority` | The container does not trust Keycloak's certificate | `OAUTH2_PROXY_PROVIDER_CA_FILES`, as in step 2 of [Switching SSO to Keycloak](#switching-sso-to-keycloak); the logout call uses the same trust as the sign-in |
+| `error while calling backend logout: ... x509: certificate signed by unknown authority` | The container does not trust Keycloak's certificate | `OAUTH2_PROXY_PROVIDER_CA_FILES`, as in step 2 of [Sign-in at Keycloak](#sign-in-at-keycloak); the logout call uses the same trust as the sign-in |
 | `error while calling backend logout: ... no such host` | The container cannot resolve Keycloak's name | `extra_hosts` in the compose file |
 | `error while calling backend logout url, returned error code 400` (or 404) | Not this realm's logout URL, or `{id_token}` is missing | Compare with step 2; the preflight's *Logout* line says what is wrong |
 | Logout works (no error logged), but the next sign-in at Keycloak still asks for no password | Keycloak signs the person in by itself: Windows sign-in (Kerberos / SPNEGO), or another identity provider behind Keycloak that still has its own session | Keycloak's settings (the realm's authentication flow, the identity provider's logout); nothing in the gateway |
 
-**Going back:** remove the line from `$DEPLOY/.env` and run step 4 again. Logout then deletes the gateway's cookie only, as before. Remove it too when going back to AuthCenter.
+**Going back:** remove the line from `$DEPLOY/.env` and run step 4 again. Logout then deletes the gateway's cookie only, as before.
 
 ## Accounts of people who left
 
-Disabling a person's sign-in (AuthCenter, Keycloak) does not stop their API key: the gateway checks a key against its own accounts and never asks the identity provider. The offboarding job closes that gap by asking Keycloak which users are disabled. It is off until `.env` turns it on, and it works whichever `SSO_PROVIDER` signs the web UI's tokens (sign-in can stay with AuthCenter): it only needs Keycloak to know people by the usernames they have on the gateway.
+Disabling a person's sign-in at Keycloak does not stop their API key: the gateway checks a key against its own accounts and never asks the identity provider. The offboarding job closes that gap by asking Keycloak which users are disabled. It is off until `.env` turns it on, and it asks with a client of its own, never the one people sign in with: it only needs Keycloak to know people by the usernames they have on the gateway.
 
 | `OFFBOARDING_MODE` | What happens to a person Keycloak reports as disabled |
 |---|---|
@@ -443,7 +444,7 @@ uv run python scripts/offboarding_check.py --everyone
 
 ### Before switching sign-in to Keycloak
 
-This check is a safe first step toward [signing in through Keycloak](#switching-sso-to-keycloak): it uses a client of its own, changes nothing about sign-in, and proves that the gateway host reaches Keycloak and trusts its certificate. `scripts/offboarding_check.py --everyone` also lists the accounts here that have **no Keycloak user of the same name**. Clear that list before the switch: after it, each of those people would sign in to a new, empty account. The client for sign-in is a different one (standard flow, client roles `read` / `admin`); this one stays for the check.
+For a site that moves its [sign-in to Keycloak](#sign-in-at-keycloak) from another provider, this check is a safe first step: it uses a client of its own, changes nothing about sign-in, and proves that the gateway host reaches Keycloak and trusts its certificate. `scripts/offboarding_check.py --everyone` also lists the accounts here that have **no Keycloak user of the same name**. Clear that list before the move: after it, each of those people would sign in to a new, empty account. The client for sign-in is a different one (standard flow, client roles `read` / `admin`); this one stays for the check.
 
 ## API keys nobody uses any more
 
@@ -571,7 +572,6 @@ docker compose -f deploy/docker-compose.yml up -d
 ├── config.toml               # Model routing config
 ├── guardrails.toml           # Guardrails' settings (written by the admin panel; absent until then)
 ├── .env                      # Application env vars
-├── keys/public.pem           # AuthCenter public key
 ├── logs/                     # App log files, one per worker (LOG_DIR)
 └── deploy/
     ├── docker-compose.yml    # PG + oauth2-proxy
@@ -584,7 +584,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── migration/            # Gateway container, move to a new server, and its drill (own README)
     ├── gen-selfsigned-cert.sh               # Self-signed TLS cert for :443
     ├── llm-gateway@.service                 # Gateway systemd unit, one instance per port (@8050 to @8053)
-    ├── rolling-restart.sh                   # Restart the instances one at a time (setup.sh Step 8 calls it)
+    ├── rolling-restart.sh                   # Restart the instances one at a time (setup.sh Step 7 calls it)
     ├── llm-gateway-example.nginx.conf       # Nginx template
     └── llm-gateway.nginx.conf               # Your site copy (gitignored)
 ```
@@ -600,7 +600,7 @@ docker compose -f deploy/docker-compose.yml up -d
 
 `.env` is read by the systemd unit (`EnvironmentFile`); restart the gateway after editing it. [`.env.example`](../.env.example) documents every variable, and the root [README](../README.md#env-environment) has a table with defaults. In short:
 
-- **Core**: `DATABASE_URL`, `APP_TITLE`, and the web-UI JWT settings `AUTH_BASE_URL`, `AUTH_CENTER_APP_ID`, `AUTH_CENTER_PUBLIC_KEY_PATH` (or `SSO_PROVIDER=keycloak` with `KEYCLOAK_*`; see [Switching SSO to Keycloak](#switching-sso-to-keycloak))
+- **Core**: `DATABASE_URL`, `APP_TITLE`, and the web UI's sign-in, `KEYCLOAK_ISSUER_URL` (required) and `KEYCLOAK_CLIENT_ID` (see [Sign-in at Keycloak](#sign-in-at-keycloak))
 - **Cloud network**: `AZURE_HTTP_PROXY` / `BEDROCK_HTTP_PROXY` and `AZURE_INSECURE` / `BEDROCK_INSECURE` (see Proxy Configuration)
 - **Bedrock shared credentials**: `BEDROCK_REGION`, `BEDROCK_AWS_ACCESS_KEY_ID`, `BEDROCK_AWS_SECRET_ACCESS_KEY`, used by every `[bedrock_models.*]` entry that doesn't set its own. Kept here so the secret never reaches `config.toml` or the admin page.
 - **Budgets**: `ENFORCE_DAILY_LIMIT=false` is a gateway-wide soft mode (overruns are logged, not rejected). There is no per-user "unlimited": a user limit of `0` is a $0 budget.
@@ -639,7 +639,7 @@ Earlier versions served the Web UI over HTTP and only the API on `:443`. To swit
 
 
 1. **Certificate.** The whole site now needs one the browsers trust: Let's Encrypt, a company CA, or `deploy/gen-selfsigned-cert.sh` (self-signed makes every browser warn; prefer a company CA on an intranet).
-2. **AuthCenter.** Allow `https://<domain>/oauth2/callback` on the OIDC client. Keep the old `http://` callback until the switch is done.
+2. **Keycloak.** Allow `https://<domain>/oauth2/callback` on the sign-in client (*Valid redirect URIs*). Keep the old `http://` callback until the switch is done.
 3. **`deploy/.env`.** Edit `OAUTH2_REDIRECT_URL` to `https://<domain>/oauth2/callback` by hand: `setup.sh` never overwrites an existing `deploy/.env`.
 4. **Nginx.** Merge the new example into your `deploy/llm-gateway.nginx.conf` (all locations under `:443`; `:80` keeps the model API and redirects the rest with 308), then run `setup.sh` or `sudo nginx -t && sudo systemctl reload nginx`. If `:443` carries `allow` / `deny` lines, they now gate the Web UI and login too, and they do not reach the `:80` server: repeat them there, or a range refused on `:443` gets in over `http://`.
 5. **oauth2-proxy.** `docker compose -f ~/opt/llm-gateway/deploy/docker-compose.yml up -d` recreates it with the https callback and the `Secure` cookie. Everyone signs in once more: the old cookie was not `Secure`.

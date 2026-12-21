@@ -405,9 +405,9 @@ def test_a_table_a_route_a_setting_and_a_name_are_found_too(graph):
         assert found["kind"] == "route" and GW.AccountEndpoints in found["hits"], route
         assert found["facts"] == ["GET /v1/usage is handled by app/routers/account_api.py"]
     assert GW.AccountEndpoints not in hits("POST /v1/usage")
-    for setting in ("[app].overflow_mode", "overflow_mode", "SSO_PROVIDER"):
+    for setting in ("[app].overflow_mode", "overflow_mode", "KEYCLOAK_ISSUER_URL"):
         assert script.about(graph, setting)["kind"] == "setting", setting
-    assert GW.PeakOverflow in hits("overflow_mode") and GW.SsoSignIn in hits("sso_provider")
+    assert GW.PeakOverflow in hits("overflow_mode") and GW.SsoSignIn in hits("keycloak_issuer_url")
     # A name: the label in either language, the class's own name, a name it had before, an individual.
     for name in ("Service account", "service account", "服務帳號", "ServiceAccount", "app account"):
         assert hits(name) == {GW.ServiceAccount}, name

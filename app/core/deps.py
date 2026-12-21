@@ -650,7 +650,7 @@ def _authenticate(
                 )
             if user.is_disabled:
                 # No admin exception here: an API key carries no admin right
-                # (that is the AuthCenter token's scope, on the web UI and
+                # (that is the sign-in token's scope, on the web UI and
                 # at the key exchange). A disabled account's key is refused.
                 logger.warning("Auth rejected: user '{}' is disabled", user.username)
                 raise AccountDisabledError(user.username)

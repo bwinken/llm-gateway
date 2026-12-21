@@ -543,7 +543,6 @@ class TestAnAccountForWhoMayUseTheGateway:
 
     @pytest.fixture()
     def keycloak_sign_in(self, env):
-        env.setenv("SSO_PROVIDER", "keycloak")
         env.delenv("KEYCLOAK_CLIENT_ID", raising=False)
         return env
 
@@ -593,10 +592,13 @@ class TestAnAccountForWhoMayUseTheGateway:
         db_session.expire_all()
         assert db_session.exec(select(User).where(User.username == "ann")).one().org_code == ""
 
-    def test_nobody_while_sign_in_is_not_keycloaks(self, client, env, db_session):
-        # The roles are Keycloak's: with another sign-in they give nothing here.
+    def test_no_setting_names_the_provider(self, client, env, db_session):
+        # Sign-in is Keycloak's and nothing else: the roles of its client are
+        # read without a switch that says so.
+        env.delenv("SSO_PROVIDER", raising=False)
+        env.delenv("KEYCLOAK_CLIENT_ID", raising=False)
         _resync(client, "s1", [{**_person("ann"), "roles": READ}])
-        assert _accounts(db_session) == []
+        assert _accounts(db_session) == ["ann"]
 
     def test_an_event_about_one_person_makes_no_account(self, client, keycloak_sign_in, db_session):
         # Only what lists a person's whole roles is read: a resync, and the role check's read.
@@ -844,7 +846,6 @@ class TestTheApisRow:
 
     def test_the_role_checks_read_is_the_proof_of_the_token(self, api, db_session):
         api.setenv("AD_DETECTOR_ROLE_CHECK_ENABLED", "true")
-        api.setenv("SSO_PROVIDER", "keycloak")
         api.setenv("KEYCLOAK_CLIENT_ID", "llm_gateway")
         assert "has not read yet" in " ".join(api_row(db_session, self._ANSWERING)["lines"])
         db_session.add(ScheduledJob(name="ad_detector_roles", last_status="ok", last_finished_at=datetime(2026, 12, 18, 1, 0)))

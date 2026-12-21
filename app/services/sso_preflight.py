@@ -1,9 +1,12 @@
-"""Checks to run before the web UI's sign-in is switched to Keycloak, and
-before the leaver check (``offboarding``) is switched on.
+"""Checks of the web UI's sign-in at Keycloak (the gateway's only SSO
+provider), to run before a site moves its sign-in there, after a change to
+the realm or the client, and before the leaver check (``offboarding``) is
+switched on.
 
 ``scripts/keycloak_preflight.py`` runs them and prints the result. Each
-check answers one question the switch depends on, with what to do when the
-answer is no:
+check answers one question sign-in depends on, with what to do when the
+answer is no ("the switch" in a line is the moment oauth2-proxy is pointed
+at the realm):
 
 - **settings**: are the ``KEYCLOAK_*`` values there and shaped right;
 - **certificate**: does this host trust Keycloak's certificate, with the
@@ -96,12 +99,16 @@ def _names(items: list[str], limit: int = _LIST_LIMIT) -> str:
 # Settings
 # ---------------------------------------------------------------------------
 
-def check_settings(kc: dict[str, str], provider: str) -> list[Check]:
+def check_settings(kc: dict[str, str], retired_provider: str = "") -> list[Check]:
+    """``retired_provider`` is ``auth.retired_provider()``: what a leftover
+    ``SSO_PROVIDER`` names when it is not Keycloak."""
     out: list[Check] = []
-    out.append(Check(
-        "settings", "SSO_PROVIDER", OK,
-        f"{provider}" + ("" if provider == "keycloak" else ": sign-in is not Keycloak's yet; these checks are for the switch"),
-    ))
+    if retired_provider:
+        out.append(Check(
+            "settings", "SSO_PROVIDER", FAIL,
+            f"{retired_provider}: sign-in is Keycloak's and nothing else, and the gateway does not start with this line",
+            "Delete SSO_PROVIDER from .env (it is no longer read as a switch)",
+        ))
     issuer = kc["issuer"]
     if not issuer:
         out.append(Check("settings", "KEYCLOAK_ISSUER_URL", FAIL, "not set",
@@ -888,7 +895,7 @@ def check_oauth2_proxy(
     deploy_env: dict[str, str], kc: dict[str, str], compose_text: str = "", public: bool | None = None,
 ) -> list[Check]:
     """What oauth2-proxy must be told at the switch. Before it, these still
-    hold AuthCenter's values: that is a to-do, not a fault.
+    hold another provider's values: that is a to-do, not a fault.
 
     ``public`` is ``publicly_trusted(issuer)``. When Keycloak's certificate
     is not from a public CA, oauth2-proxy needs that CA or it does not start
@@ -961,11 +968,11 @@ def check_oauth2_proxy(
 def run(session: Session | None = None, *, token_text: str = "", repo_root: Path | None = None) -> list[Check]:
     """Every check that can be made from here, in the order they depend on
     each other. Reads only."""
-    from app.core.auth import sso_provider  # noqa: PLC0415
+    from app.core.auth import retired_provider  # noqa: PLC0415
 
     kc = keycloak.settings()
     ob = offboarding.settings()
-    checks = check_settings(kc, sso_provider())
+    checks = check_settings(kc, retired_provider())
     if not kc["issuer"]:
         return checks
     host = urlsplit(kc["issuer"]).hostname or ""

@@ -39,6 +39,8 @@ os.environ["ON_BEHALF_LOOKUP_ENABLED"] = ""
 # The AD detector's webhook too: a 404, and nothing of it on the admin page,
 # unless a test turns it on.
 os.environ["AD_DETECTOR_ENABLED"] = ""
+# A leftover SSO_PROVIDER naming another provider refuses every sign-in.
+os.environ["SSO_PROVIDER"] = ""
 os.environ["KEYCLOAK_ADMIN_ROLES"] = ""
 os.environ["KEYCLOAK_USER_ROLES"] = ""
 os.environ["KEYCLOAK_SUBSIDIARY_ROLES"] = ""
@@ -89,7 +91,7 @@ def _make_test_jwt(
         "sub": sub,
         "scopes": scopes or ["read"],
         "aud": "llm_gateway",
-        "iss": "auth-center",
+        "iss": "test-issuer",
     }
     if display_name:
         payload["display_name"] = display_name
@@ -106,7 +108,7 @@ def _test_decode_jwt(token: str) -> dict | None:
             _TEST_JWT_SECRET,
             algorithms=["HS256"],
             audience="llm_gateway",
-            issuer="auth-center",
+            issuer="test-issuer",
             leeway=5,
         )
     except pyjwt.PyJWTError:

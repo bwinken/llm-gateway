@@ -2,9 +2,9 @@
 
 [English](keycloak-setup.md)
 
-這份文件帶你把 gateway 接上 Keycloak，從 Keycloak 管理介面的第一個按鈕到切換當天。做完之後：
+這份文件帶你把 gateway 接上 Keycloak，從 Keycloak 管理介面的第一個按鈕到登入正式上線那天（下面說的「切換」：把 oauth2-proxy 和 gateway 都指到 realm 的那一天）。Keycloak 是 gateway 唯一的 SSO。做完之後：
 
-- 網頁（dashboard、admin）用 Keycloak 登入，取代 AuthCenter；
+- 網頁（dashboard、admin）用 Keycloak 登入；
 - gateway 每小時向 Keycloak 查詢離職與調職的人。
 
 API 使用者完全不受影響：他們用的是 API key，帳號、key、額度、用量都不變。
@@ -23,7 +23,7 @@ API 使用者完全不受影響：他們用的是 API key，帳號、key、額�
 **建議的順序**：Keycloak 端一次設定好（第 1 ~ 6 步），preflight 全部通過後，再分兩次上線。
 
 1. 先開離職檢查（第 8 步）。它不動登入，沒有人會察覺，而且會用真實資料驗證連線與帳號名稱。
-2. 再切換登入（第 9 步）。這一步所有人要重新登入一次，隨時可以退回（第 10 步）。
+2. 再切換登入（第 9 步）。原本用別的 SSO 登入的站（第 10 步），這一步所有人要重新登入一次。
 
 如果 preflight 沒有任何 FAIL，兩步同一天做也可以；分開做只是讓切換當天少一個變數。
 
@@ -144,7 +144,7 @@ KEYCLOAK_SUBSIDIARY_ROLES=user-subsidiary
 | **只給申請的人** | 建群組 `llm-gateway-users`，掛上 `read`，把人加進去 |
 | **全公司** | *Realm settings* → *User registration* → *Default roles* → *Assign role* → *Filter by clients* → `llm_gateway` 的 `read`。realm 裡每個人就都有 |
 
-給全公司的話，任何人第一次登入就會自動在 gateway 建立帳號（用預設的每日額度）。這跟現在 AuthCenter 的行為是否一致，請先確認。
+給全公司的話，任何人第一次登入就會自動在 gateway 建立帳號（用預設的每日額度）。請先確認這是你要的。
 
 admin 的人**也要有 `read`**嗎？不用：gateway 裡 `admin` 包含 `read`。
 
@@ -211,10 +211,10 @@ gateway 用部門代碼（`org_code`）決定 IP allowlist 的部門規則，以
 
 ## 7. 填入設定，跑 preflight
 
-在 gateway 主機的 `.env` 加上（**`SSO_PROVIDER` 先不要動**，登入還是 AuthCenter）：
+在 gateway 主機的 `.env` 加上：
 
 ```bash
-# 登入（切換當天才生效）
+# 登入（沒有 realm 網址的話 gateway 不會啟動）
 KEYCLOAK_ISSUER_URL=https://<keycloak>/realms/<realm>
 KEYCLOAK_CLIENT_ID=llm_gateway
 
@@ -246,7 +246,7 @@ uv run python scripts/keycloak_preflight.py
 
 ### 簽章金鑰（JWKS）要設定嗎？
 
-不用。每個 realm 都會自動把簽章用的公鑰公開在 `<realm URL>/protocol/openid-connect/certs`，gateway 自己去讀，金鑰輪替時也會自己更新。沒有金鑰檔要複製（AuthCenter 的 `keys/public.pem` 切換後就不再使用）。
+不用。每個 realm 都會自動把簽章用的公鑰公開在 `<realm URL>/protocol/openid-connect/certs`，gateway 自己去讀，金鑰輪替時也會自己更新。沒有金鑰檔要複製。
 
 唯一要設定的情況：gateway 連 Keycloak 用的位址，跟 token 裡 `iss` 的位址不一樣（例如對外是 `login.company.com`，gateway 只能走內部位址）。這時 `KEYCLOAK_ISSUER_URL` 填 token 裡的那個，另外設 `KEYCLOAK_JWKS_URL` 指向 gateway 連得到的位址。preflight 的 *The realm* 區塊會告訴你需不需要。
 
@@ -358,9 +358,7 @@ preflight 會事先告訴你需不需要（*oauth2-proxy* → *Keycloak's CA*）
 
 **(2) gateway：`.env`**
 
-```bash
-SSO_PROVIDER=keycloak
-```
+不用再加東西：第 7 步的 `KEYCLOAK_ISSUER_URL` 和 `KEYCLOAK_CLIENT_ID` 就是 gateway 這一半，要和 (1) 指向同一個 realm、同一個 client。原本用 AuthCenter 登入的站，這裡有幾行要刪：見第 10 步。
 
 **(3) 兩邊一起套用**（中間這幾秒網頁會回 401）
 
@@ -376,19 +374,21 @@ bash deploy/rolling-restart.sh
 - [ ] 等超過 Access Token Lifespan（預設 5 分鐘）再重新整理一次，還是登入狀態
 - [ ] 按 *Logout*，再打開 dashboard：Keycloak 要求輸入密碼
 - [ ] 一個 API 請求照常成功（API key 不受影響）
-- [ ] 再跑一次 `scripts/keycloak_preflight.py`：`SSO_PROVIDER` 顯示 `keycloak`，oauth2-proxy 區塊全部 `ok`
+- [ ] 再跑一次 `scripts/keycloak_preflight.py`：沒有 `FAIL`，oauth2-proxy 區塊全部 `ok`
 
-常見錯誤與處理在 [deploy/README.zh-TW.md](../deploy/README.zh-TW.md#將-sso-換成-keycloak) 的最後。
+常見錯誤與處理在 [deploy/README.zh-TW.md](../deploy/README.zh-TW.md#用-keycloak-登入) 的最後。
 
 切換完成後，可以把第 6 步的 `view-clients`、`view-realm` 從檢查用 client 拿掉。
 
-## 10. 退回 AuthCenter
+## 10. 從還在用 AuthCenter 登入的版本升級
 
-1. `.env` 拿掉 `SSO_PROVIDER=keycloak`（`KEYCLOAK_*` 可以留著）。
-2. `deploy/.env` 的 `OIDC_ISSUER_URL`、`OAUTH2_CLIENT_ID`、`OAUTH2_CLIENT_SECRET` 改回 AuthCenter 的值，拿掉 `OAUTH2_COOKIE_REFRESH` 和 `OAUTH2_PROXY_BACKEND_LOGOUT_URL`。
-3. 同樣兩個指令套用。
+AuthCenter 那一套 token 檢查已經不在 gateway 裡，也沒有設定可以把它開回來。還在跑那種版本的站，第 1 ~ 8 步都可以先在舊版上做完，任何人都不受影響。切換當天：
 
-帳號、key、用量都不會因為切換或退回而改變。離職檢查不受影響，可以繼續開著。
+1. 把 gateway 的程式更新到這個版本（和平常更新一樣先 `alembic upgrade head`）。
+2. 從 `.env` 刪掉 `SSO_PROVIDER`、`AUTH_BASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH`。`SSO_PROVIDER` 還寫著別的提供者時 gateway 不會啟動，preflight 也會 `FAIL`（不設或 `keycloak` 都可以）；三個 `AUTH_*` 不再讀取（啟動時一行警告），`keys/public.pem` 也一樣。
+3. 做第 9 步：改 oauth2-proxy 的 `deploy/.env`，再兩邊一起套用。
+
+帳號、key、用量都不會因為切換而改變：帳號靠 username 對回來。離職檢查不受影響，繼續開著。
 
 ## 11. API token（選用）
 
@@ -458,7 +458,7 @@ uv run python scripts/offboarding_check.py --lookup <username>
 ON_BEHALF_LOOKUP_ENABLED=true
 ```
 
-啟動時 log 會寫 `On-behalf lookup: a named user without an account is looked up at Keycloak`，或寫出為什麼不查。前提是登入已經切到 Keycloak（第 9 步），以及三個 `OFFBOARDING_KEYCLOAK_*` 連線設定；`OFFBOARDING_MODE` 可以維持關閉。
+啟動時 log 會寫 `On-behalf lookup: a named user without an account is looked up at Keycloak`，或寫出為什麼不查。前提是三個 `OFFBOARDING_KEYCLOAK_*` 連線設定（以及第 2 步的登入用 client：角色是掛在它上面的）；`OFFBOARDING_MODE` 可以維持關閉。
 
 要知道的事：
 

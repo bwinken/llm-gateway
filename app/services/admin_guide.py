@@ -391,7 +391,7 @@ SECTIONS: tuple[Section, ...] = (
                 decided=(
                     "Monitor first, enforce later: the owner chose to be told and to disable by hand until the "
                     "list has proven right. A person who comes back is enabled again by an admin, never by the "
-                    "job. Sign-in stays with AuthCenter; only this check reads Keycloak. (2026-11)"
+                    "job. (2026-11)"
                 ),
             ),
             Entry(
@@ -871,7 +871,7 @@ SECTIONS: tuple[Section, ...] = (
                 id="keycloak-connections",
                 name="What the Keycloak connections card can and cannot tell",
                 keys=(
-                    "SSO_PROVIDER (.env)", "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
+                    "KEYCLOAK_* (.env)", "OFFBOARDING_KEYCLOAK_* (.env)",
                     "ON_BEHALF_LOOKUP_ENABLED (.env)", "API_KEYCLOAK_TOKEN_ENABLED (.env)",
                 ),
                 default="read-only",

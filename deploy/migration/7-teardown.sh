@@ -8,7 +8,7 @@
 # 演練環境裡是一份完整的正式資料（所有 API key），演練完一定要刪：
 #   - 容器、網路、volume（compose project llmgw-drill）
 #   - deploy/pgdata（還原出來的資料庫）
-#   - config/、keys/、logs/、.env、deploy/.env（4-up.sh 建立的，列在 .migration-drill）
+#   - config/、logs/、.env、deploy/.env（4-up.sh 建立的，列在 .migration-drill）
 # 留下來的只有紀錄：drill.log、restore-drill.log（不含任何資料或密鑰）。
 # 演練包本身不在這個目錄裡，請另外刪除。
 . "$(dirname "$0")/lib.sh"
@@ -53,6 +53,6 @@ done < "$MARKER"
 [ -z "$left" ] || die "還有東西沒刪掉：$left"
 rm -f "$MARKER"
 
-note "removed=containers,volumes,pgdata,config,keys,logs,env image_removed=$([ "${1:-}" = "--image" ] && echo yes || echo no)"
+note "removed=containers,volumes,pgdata,config,logs,env image_removed=$([ "${1:-}" = "--image" ] && echo yes || echo no)"
 ok "演練環境已清除。紀錄留在 $MIGRATION_DRILL_LOG"
 warn "演練包（1-bundle.sh 產生的目錄）和私鑰檔如果還在這台機器上，請一併刪除"

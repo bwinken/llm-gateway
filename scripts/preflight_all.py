@@ -5,9 +5,8 @@
 gateway, with ``--before-restart``; it can be run by hand at any time. It is
 the three preflights as they are, each run once without its options:
 
-- Keycloak sign-in (``scripts/keycloak_preflight.py``): while
-  ``SSO_PROVIDER=keycloak``; also while Keycloak is only set up
-  (``KEYCLOAK_ISSUER_URL``), where a failure is shown and holds nothing up;
+- Keycloak sign-in (``scripts/keycloak_preflight.py``): always, since
+  Keycloak is the gateway's only sign-in;
 - the MCP gateway (``scripts/mcp_preflight.py``): while ``MCP_GATEWAY_ENABLED``;
 - the AD detector (``scripts/ad_detector_preflight.py``): while ``AD_DETECTOR_ENABLED``.
 
@@ -45,7 +44,6 @@ sys.path.insert(0, str(ROOT))
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 from sqlmodel import Session  # noqa: E402
 
-from app.core import auth, keycloak  # noqa: E402
 from app.core.database import engine  # noqa: E402
 from app.services import (  # noqa: E402
     ad_detector,
@@ -56,7 +54,7 @@ from app.services import (  # noqa: E402
 )
 from app.services.sso_preflight import FAIL, OK, SKIP, TODO, WARN, Check  # noqa: E402
 
-ON, PREPARED, OFF = "on", "set, not in use", "off"
+ON, OFF = "on", "off"
 STATUSES = (FAIL, WARN, TODO, SKIP, OK)
 
 # The areas of a preflight that ask the gateway that is running now.
@@ -69,7 +67,7 @@ class Result:
     key: str
     name: str
     script: str
-    state: str            # ON | PREPARED | OFF
+    state: str            # ON | OFF
     why: str              # what the state was read from
     checks: list[Check] = field(default_factory=list)
     error: str = ""       # the exception's type when the preflight itself did not run
@@ -92,12 +90,7 @@ class Result:
 
 
 def _keycloak_state() -> tuple[str, str]:
-    provider = auth.sso_provider()
-    if provider == "keycloak":
-        return ON, "SSO_PROVIDER=keycloak"
-    if keycloak.settings()["issuer"]:
-        return PREPARED, f"KEYCLOAK_ISSUER_URL is set, sign-in is still {provider}"
-    return OFF, "sign-in is not Keycloak's and KEYCLOAK_ISSUER_URL is not set"
+    return ON, "sign-in is Keycloak's"
 
 
 def _mcp_state() -> tuple[str, str]:
@@ -180,7 +173,7 @@ def _verdict(result: Result) -> str:
     if result.error:
         return "DID NOT RUN"
     if result.count(FAIL):
-        return "FAILED" if result.state != PREPARED else "failed (not in use)"
+        return "FAILED"
     return "passed"
 
 
@@ -197,8 +190,6 @@ def render(results: list[Result]) -> list[str]:
     lines = []
     for result in results:
         lines.append(f"  {result.name:<17} {result.state:<16} {_verdict(result):<21} {_counts(result)}")
-        if result.state == PREPARED:
-            lines.append(f"      ({result.why}: what fails here holds nothing up)")
         for check in result.checks:
             if check.status == FAIL:
                 lines.append(f"      [ FAIL ] {check.name}: {check.detail}")

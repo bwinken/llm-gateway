@@ -48,7 +48,6 @@ def _nothing_configured(monkeypatch):
 
 
 def _keycloak_sign_in(monkeypatch) -> None:
-    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://sso.example.com/realms/company")
 
 
@@ -75,10 +74,9 @@ class TestTargets:
     def test_nothing_set_up_is_nothing_to_check(self):
         assert status_probe.targets() == {}
 
-    def test_keycloak_only_while_sign_in_is_keycloak(self, monkeypatch):
+    def test_keycloak_once_the_realm_is_set(self, monkeypatch):
+        # No setting names the provider: the realm is all the check needs.
         monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://sso.example.com/realms/company")
-        assert status_probe.targets() == {}    # sign-in is AuthCenter's: the gateway checks no Keycloak token
-        monkeypatch.setenv("SSO_PROVIDER", "keycloak")
         assert list(status_probe.targets()) == ["keycloak"]
 
     def test_langfuse_when_configured(self, monkeypatch):

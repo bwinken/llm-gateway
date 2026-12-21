@@ -8,8 +8,6 @@
 # What lives outside the image (never baked in):
 #   /app/config      config.toml (CONFIG_DIR). Mount the DIRECTORY: the admin
 #                    page saves it with a temp file + rename in that directory.
-#   /app/keys        AuthCenter public key (read-only; mount the directory so a
-#                    replaced key file is seen)
 #   /app/logs        per-worker log files (LOG_DIR); stdout carries the same lines
 #   .env             secrets and settings, passed as environment variables
 ARG PYTHON_IMAGE=python:3.11-slim-bookworm
@@ -47,7 +45,7 @@ COPY setup/ setup/
 # uid, because compose runs the container as the host user that owns the
 # mounted config / logs (GATEWAY_UID); they are normally mounts anyway.
 RUN python -m compileall -q app scripts \
-    && mkdir -p config keys logs \
+    && mkdir -p config logs \
     && chmod 1777 config logs \
     && useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin gateway
 USER 1000

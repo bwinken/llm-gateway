@@ -10,7 +10,7 @@
 - rsync、openssl（`setup.sh` 會檢查）
 - Nginx（範例的 HTTP/2 寫成 `listen 443 ssl http2;`，每個版本都認得；nginx ≥ 1.25.1 會警告這個寫法已 deprecated，照常服務。`http2 on;` 是那個版本才有的指令：較舊的 nginx（例如 Ubuntu 24.04 內建的 1.24）遇到它，`nginx -t` 會以 `unknown directive "http2"` 失敗）
 - sudo 權限，用於啟用 lingering 與安裝 nginx 設定
-- AuthCenter RS256 public key（`keys/public.pem`）
+- Keycloak 的 realm，以及 gateway 登入用的 client（[docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md)）
 
 ## 架構
 
@@ -22,14 +22,14 @@ API client          → Nginx (:80)   → Gateway（模型 API，和 :443 相同
                ├─ /v1/*, = /me         → Gateway               ← API key 認證（統一分派：vLLM / Azure / Bedrock）
                ├─ /azure/*             → Gateway               ← API key 認證（Azure OpenAI 後端）
                ├─ /aws/*               → Gateway               ← API key 認證（AWS Bedrock 後端）
-               ├─ /auth/*              → Gateway               ← 帶 AuthCenter token 換 API key（terminal 工具）
+               ├─ /auth/*              → Gateway               ← 帶 Keycloak token 換 API key（terminal 工具）
                ├─ /healthz, /readyz    → Gateway               ← 免認證（健康檢查）
                ├─ /static/             → 磁碟上的靜態檔案
                └─ /*                   → auth_request → oauth2-proxy 驗證
                                        → Gateway               ← JWT header 認證
 ```
 
-Web UI 只走 HTTPS；模型 API 兩種都收。範例 nginx 設定（`deploy/llm-gateway-example.nginx.conf`）把所有 location 都放在 `:443` server。`:80` server 也把模型 API 轉給 gateway（`/v1/`、`/azure/`、`/aws/`、不帶 `/v1` 前綴的路由、`/me`：chat、messages、responses、embeddings、rerank、score、tokenize 都一樣），給 base URL 還是 `http://` 的 client；其他一律做 **308** 轉址，保留原本的 method 與 body（301 會讓很多 client 把 POST 改成 GET）。API 不用轉址，是因為有些 client 被轉址時會丟掉 `Authorization` header，或不跟隨 POST 的轉址。代價：走 `http://` 的請求，API key 和內容在網路上是明文，所以這些請求有自己的 access log（`/var/log/nginx/llm-gateway-http-api.log`），admin 的 *Clients* 分頁也會列出這些帳號（`CC002`）；等這份 log 不再有新請求，刪掉那一段，API 就和其他路徑一樣被轉址。帶登入 token 的路徑不會出現在 `:80`：網頁、`/oauth2/`、`/auth/`、`/mcp`。API 路徑（`/v1/`、`/azure/`、`/aws/`、`= /me`，以及模型 API 不帶 `/v1` 前綴的路由：`/models`、`/chat/completions`、`/messages` ...）不經 oauth2-proxy，直接保留客戶端的 `Authorization: Bearer <api_key>` 轉發給 gateway。`/docs` 和它的 `/openapi.json` 也不經 oauth2-proxy，所以 API 文件不用登入就能開。`/auth/` 也一樣不經 oauth2-proxy：terminal 工具把 AuthCenter 的 access token 送到 `POST /auth/api-key`，換回該帳號的 API key；在這個 location 出現之前就部署的 nginx 設定，要照範例補上 `location /auth/`，否則這些請求會被導到瀏覽器登入頁。登入 cookie 設為 `Secure`（`OAUTH2_PROXY_COOKIE_SECURE`，`docker-compose.yml` 預設 `true`），不會在明文 HTTP 上傳送。它的有效期是 168 小時（7 天，和 oauth2-proxy 自己的預設相同），過了瀏覽器就要重新登入；要改就在 `deploy/.env` 設 `OAUTH2_COOKIE_EXPIRE`（例如 `24h`），而且必須長於 `OAUTH2_COOKIE_REFRESH`，否則 oauth2-proxy 起不來。SSO 那邊的 session 先結束的話，還是以它為準。
+Web UI 只走 HTTPS；模型 API 兩種都收。範例 nginx 設定（`deploy/llm-gateway-example.nginx.conf`）把所有 location 都放在 `:443` server。`:80` server 也把模型 API 轉給 gateway（`/v1/`、`/azure/`、`/aws/`、不帶 `/v1` 前綴的路由、`/me`：chat、messages、responses、embeddings、rerank、score、tokenize 都一樣），給 base URL 還是 `http://` 的 client；其他一律做 **308** 轉址，保留原本的 method 與 body（301 會讓很多 client 把 POST 改成 GET）。API 不用轉址，是因為有些 client 被轉址時會丟掉 `Authorization` header，或不跟隨 POST 的轉址。代價：走 `http://` 的請求，API key 和內容在網路上是明文，所以這些請求有自己的 access log（`/var/log/nginx/llm-gateway-http-api.log`），admin 的 *Clients* 分頁也會列出這些帳號（`CC002`）；等這份 log 不再有新請求，刪掉那一段，API 就和其他路徑一樣被轉址。帶登入 token 的路徑不會出現在 `:80`：網頁、`/oauth2/`、`/auth/`、`/mcp`。API 路徑（`/v1/`、`/azure/`、`/aws/`、`= /me`，以及模型 API 不帶 `/v1` 前綴的路由：`/models`、`/chat/completions`、`/messages` ...）不經 oauth2-proxy，直接保留客戶端的 `Authorization: Bearer <api_key>` 轉發給 gateway。`/docs` 和它的 `/openapi.json` 也不經 oauth2-proxy，所以 API 文件不用登入就能開。`/auth/` 也一樣不經 oauth2-proxy：terminal 工具把 Keycloak 的 access token 送到 `POST /auth/api-key`，換回該帳號的 API key；在這個 location 出現之前就部署的 nginx 設定，要照範例補上 `location /auth/`，否則這些請求會被導到瀏覽器登入頁。登入 cookie 設為 `Secure`（`OAUTH2_PROXY_COOKIE_SECURE`，`docker-compose.yml` 預設 `true`），不會在明文 HTTP 上傳送。它的有效期是 168 小時（7 天，和 oauth2-proxy 自己的預設相同），過了瀏覽器就要重新登入；要改就在 `deploy/.env` 設 `OAUTH2_COOKIE_EXPIRE`（例如 `24h`），而且必須長於 `OAUTH2_COOKIE_REFRESH`，否則 oauth2-proxy 起不來。SSO 那邊的 session 先結束的話，還是以它為準。
 
 Dashboard 的獨立前端（不是 gateway 自己繪製的頁面，那個頁面不需要多做任何事）會從瀏覽器讀帳號端點（`/v1/me`、`/v1/usage` ...）。瀏覽器只有登入 cookie、沒有 token，所以要多一段 `location /dashboard/v1/`：先向 oauth2-proxy 確認登入，把 access token 放進 `Authorization`，再轉給 gateway 的 `/v1/`（`/dashboard/v1/me` 到 gateway 時是 `/v1/me`）。範例設定裡已經有這一段，預設是註解掉的；`location /v1/` 不要動，那是 API key 的入口，client 自己帶的 `Authorization` 必須原樣送到 gateway。
 
@@ -51,18 +51,17 @@ bash deploy/setup.sh
 腳本會互動式引導完成所有設定。一開始先做 **pre-flight 檢查**（uv、docker、rsync、openssl、Docker daemon 是否在跑；有設定 `http_proxy` 就會套用），接著：
 
 1. **rsync 程式碼** 到 `~/opt/llm-gateway`（排除設定檔、金鑰、各 `.env` 與 pgdata）
-2. **`deploy/.env`**：提示輸入 PostgreSQL 使用者/密碼/資料庫/port、OIDC issuer URL、OAuth2 client ID/secret 與網域（callback 會是 `https://<domain>/oauth2/callback`，請在 AuthCenter 的 client 允許它）；自動產生 cookie secret
+2. **`deploy/.env`**：提示輸入 PostgreSQL 使用者/密碼/資料庫/port、OIDC issuer URL（Keycloak 的 realm 網址）、OAuth2 client ID/secret 與網域（callback 會是 `https://<domain>/oauth2/callback`，請在 Keycloak 的 client 允許它）；自動產生 cookie secret
 3. **docker compose up**：啟動 PostgreSQL + oauth2-proxy 並等待 PostgreSQL 就緒（檢查點：可在此停下）
 4. **uv sync** `--frozen --no-dev`：安裝 Python 依賴
-5. **應用程式設定檔**：複製 `config.toml.example` → `config.toml`、`.env.example` → `.env`，並從 `deploy/.env` 自動填入 `DATABASE_URL` 與 `AUTH_BASE_URL`
-6. **AuthCenter 公鑰**：現在貼上 PEM 內容，或稍後手動放置
-7. **alembic upgrade head**：遷移失敗時腳本會停止且**不會**重啟 gateway，線上維持舊版運行（檢查點）
-8. **systemd**：安裝 `llm-gateway@.service` 並一次一個（重新）啟動它的四個 instance（`rolling-restart.sh`；舊版安裝的單一 `llm-gateway.service` 會被換掉）、停用並移除舊版留下的 scan / cleanup timer（這些工作改由 gateway 執行）、啟用 lingering（檢查點）
-9. **Nginx**：把 `deploy/llm-gateway.nginx.conf` 套用到 `/etc/nginx/sites-available/llm-gateway`，再 `nginx -t` 並 reload（未安裝 nginx，或該檔不存在、內容為空時略過）
+5. **應用程式設定檔**：複製 `config.toml.example` → `config.toml`、`.env.example` → `.env`，並從 `deploy/.env` 自動填入 `DATABASE_URL`、`KEYCLOAK_ISSUER_URL`（取自 `OIDC_ISSUER_URL`）與 `KEYCLOAK_CLIENT_ID`（取自 `OAUTH2_CLIENT_ID`）
+6. **alembic upgrade head**：遷移失敗時腳本會停止且**不會**重啟 gateway，線上維持舊版運行（檢查點）
+7. **systemd**：安裝 `llm-gateway@.service` 並一次一個（重新）啟動它的四個 instance（`rolling-restart.sh`；舊版安裝的單一 `llm-gateway.service` 會被換掉）、停用並移除舊版留下的 scan / cleanup timer（這些工作改由 gateway 執行）、啟用 lingering（檢查點）
+8. **Nginx**：把 `deploy/llm-gateway.nginx.conf` 套用到 `/etc/nginx/sites-available/llm-gateway`，再 `nginx -t` 並 reload（未安裝 nginx，或該檔不存在、內容為空時略過）
 
 最後顯示**部署狀態摘要**：各服務狀態與待辦事項。
 
-> 已存在的 `deploy/.env`、`config.toml`、`guardrails.toml`、`.env`、`keys/public.pem` 會原樣保留、不會被覆蓋，所以在檢查點停下後再重新執行腳本是安全的。
+> 已存在的 `deploy/.env`、`config.toml`、`guardrails.toml`、`.env` 會原樣保留、不會被覆蓋，所以在檢查點停下後再重新執行腳本是安全的。
 
 如需設定 proxy：
 
@@ -95,7 +94,7 @@ bash deploy/rolling-restart.sh                          # 一次重啟一個 ins
 >
 > `config.toml`、`guardrails.toml`、`.env`、`keys/`、`deploy/.env` 不會被覆蓋。若 `deploy/` 下的 systemd unit 或 timer 有變動，請改跑 `setup.sh`，它會重新安裝。
 >
-> **重啟之前，`setup.sh` 會列出 preflight 的結果。** 資料庫遷移之後它會執行 `scripts/preflight_all.py --before-restart`：Keycloak 登入、MCP gateway、AD detector 三個模組各自有沒有開、preflight 通過還是失敗，以及失敗的項目。只讀取，不寫入任何東西；沒開的模組不跑。沒有失敗就照原本的流程往下走。有開的模組失敗（或檢查沒有跑完）時會多問一次要不要繼續，預設不繼續：這時 gateway 不會重啟，程式碼與資料庫 schema 已經更新，修正後重新執行 `setup.sh` 即可。`SKIP_PREFLIGHT=1 bash deploy/setup.sh` 可以略過這張表。上面的快速更新不會跑它：重啟前自己執行 `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` 就是同一張表。
+> **重啟之前，`setup.sh` 會列出 preflight 的結果。** 資料庫遷移之後它會執行 `scripts/preflight_all.py --before-restart`：Keycloak 登入、MCP gateway、AD detector 三個模組各自有沒有開、preflight 通過還是失敗，以及失敗的項目。只讀取，不寫入任何東西；沒開的模組不跑（Keycloak 登入一律算開：它是 gateway 唯一的登入方式）。沒有失敗就照原本的流程往下走。有開的模組失敗（或檢查沒有跑完）時會多問一次要不要繼續，預設不繼續：這時 gateway 不會重啟，程式碼與資料庫 schema 已經更新，修正後重新執行 `setup.sh` 即可。`SKIP_PREFLIGHT=1 bash deploy/setup.sh` 可以略過這張表。上面的快速更新不會跑它：重啟前自己執行 `(cd ~/opt/llm-gateway && uv run python scripts/preflight_all.py --before-restart)` 就是同一張表。
 
 ### 重啟不中斷
 
@@ -113,7 +112,7 @@ Gateway 跑成同一份 unit 的四個 instance：`llm-gateway@8050` ～ `llm-ga
 
 1. 在你自己的 `deploy/llm-gateway.nginx.conf`，把範例裡的 `upstream llm_gateway { ... }` 區塊加在第一個 `server` 之前，並把每一個 `proxy_pass http://127.0.0.1:8050` 改成 `proxy_pass http://llm_gateway`（帶路徑的也一樣：`http://llm_gateway/v1/`）。
 2. 對已安裝的 `/etc/nginx/sites-available/llm-gateway` 做同樣的修改，然後 `sudo nginx -t && sudo systemctl reload nginx`。這時只有舊的 unit 在跑也沒問題：先連到其他 port 的請求被拒，nginx 會一路改送到 `:8050`。
-3. `bash deploy/setup.sh`。Step 8 先啟動 `llm-gateway@8051`、`@8052`、`@8053`，停掉並移除舊的 `llm-gateway.service`，再啟動 `llm-gateway@8050`；Step 9 會再安裝一次 nginx 設定。
+3. `bash deploy/setup.sh`。Step 7 先啟動 `llm-gateway@8051`、`@8052`、`@8053`，停掉並移除舊的 `llm-gateway.service`，再啟動 `llm-gateway@8050`；Step 8 會再安裝一次 nginx 設定。
 
 這一次不是完全不中斷：舊的 unit 是兩個 worker，它們收尾期間 nginx 仍以為那個 port 活著（實測：約 1000 個請求中 8 個收到 502，發生在舊 worker 收尾的那幾秒）。請挑離峰時間做。跳過第 2 步也可以，那次會像以前每次重啟一樣中斷幾秒，Step 9 之後才把 nginx 設定裝上。只要已安裝的 nginx 設定沒有列出每個 instance 的 port，`rolling-restart.sh` 就會先提醒。
 
@@ -166,7 +165,7 @@ uv run python scripts/cleanup_usage_logs.py              # 保留期預覽：截
 uv run python scripts/cleanup_usage_logs.py --days 180   # 自訂保留天數
 uv run python scripts/scan_anomalies.py                  # 只列出結果
 uv run python scripts/offboarding_check.py               # Keycloak 回報誰被停用；加 --apply 立刻跑一次
-uv run python scripts/keycloak_preflight.py              # 把登入換成 Keycloak 之前的全部檢查；只讀
+uv run python scripts/keycloak_preflight.py              # 用 Keycloak 登入所依賴的全部檢查；只讀
 ```
 
 資料修正後用 `scripts/rollup_usage_daily.py --recompute FROM TO --execute` 重算指定日期。詳見 [docs/architecture.md](../docs/architecture.md#daily-usage-rollup-appservicesusage_rolluppy)。
@@ -230,11 +229,13 @@ scrape_configs:
 - **驗證失敗節流。** `AUTH_FAIL_DISTINCT_KEYS` / `AUTH_FAIL_WINDOW_S` / `AUTH_LOCKOUT_S`（預設 600 秒內 10 把不同的錯誤 key → 封鎖 900 秒，回 429）。依來源位址判斷，所以 uvicorn 必須信任 nginx 轉送的 header；loopback 永不封鎖，若沒設定好，所有請求都會變成 loopback，節流也就形同關閉。
 - **套件與密鑰掃描** 在 GitHub Actions 執行（`.github/workflows/security.yml`）。要讓 Dependabot 自動開安全修補 PR，需到 repo 的 Settings → Code security 打開 *Dependabot security updates*。
 
-## 將 SSO 換成 Keycloak
+## 用 Keycloak 登入
 
-**從 Keycloak 管理介面第一步開始的逐步說明：[docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md)。** 切換前執行 `uv run python scripts/keycloak_preflight.py`，它不改任何東西，會檢查切換所依賴的每一件事：這台主機信不信任 Keycloak 的憑證（不信任時缺的是哪個 CA）、realm 的 issuer 與簽章金鑰、哪些帳號切換後會對不上、client 的 role 與 redirect URI，以及一個真人的 token（`--token`）。這一節是精簡的參考。
+**從 Keycloak 管理介面第一步開始的逐步說明：[docs/keycloak-setup.zh-TW.md](../docs/keycloak-setup.zh-TW.md)。** `uv run python scripts/keycloak_preflight.py` 不改任何東西，會檢查登入所依賴的每一件事：這台主機信不信任 Keycloak 的憑證（不信任時缺的是哪個 CA）、realm 的 issuer 與簽章金鑰、哪些帳號在 Keycloak 對不上、client 的 role 與 redirect URI，以及一個真人的 token（`--token`）。這一節是精簡的參考。
 
-`.env` 沒有設 `SSO_PROVIDER=keycloak` 時，gateway 一律用 AuthCenter 登入。切換只改變「Web UI 的 access token 由誰簽發」：帳號、API key、額度與用量都不動，使用 API key 的 client 完全不受影響。切換分兩半，要一起做：oauth2-proxy（`deploy/.env`）與 gateway（`.env`）；只換了一半的期間 Web UI 會回 401。
+Keycloak 是 gateway 唯一的 SSO：Web UI 的 access token 就是 gateway 登入用 client 的 Keycloak access token，沒有 `KEYCLOAK_ISSUER_URL` 的話 gateway 不會啟動。登入分兩半，兩邊要指向同一個 realm、同一個 client：oauth2-proxy（`deploy/.env`）與 gateway（`.env`）；兩邊不一致的期間 Web UI 會回 401。使用 API key 的 client 完全不受影響。
+
+> **從還在用 AuthCenter 登入的版本升級？** 那一套 token 檢查已經拿掉了。先把 realm 與 `KEYCLOAK_*` 設好（第 1、3 步）、跑 preflight、把 oauth2-proxy 指到 realm（第 2 步），從 `.env` 刪掉 `SSO_PROVIDER`、`AUTH_BASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH`，再兩邊一起套用（第 4 步）。`SSO_PROVIDER` 還寫著別的提供者時 gateway 不會啟動（不設或 `keycloak` 都可以）；三個 `AUTH_*` 只會在啟動時多一行警告，`keys/public.pem` 也不再被讀取。帳號、API key、額度與用量都不動：帳號靠 username 對回來。
 
 **1. Keycloak 端（realm 管理員）**
 
@@ -254,7 +255,7 @@ OIDC_ISSUER_URL=https://keycloak.company.com/realms/company
 OAUTH2_CLIENT_ID=llm_gateway
 OAUTH2_CLIENT_SECRET=<client 的 secret>
 # 要比 access token 的壽命短，否則第一張 token 過期後 Web UI 就會變成 401。
-#（不設 = 1h，AuthCenter 用的值。）
+#（不設 = 1h，oauth2-proxy 的預設值。）
 OAUTH2_COOKIE_REFRESH=4m
 # 登出時連 Keycloak 的登入一起結束，不只刪掉 gateway 的 cookie
 #（{id_token} 照寫：oauth2-proxy 會自己填入）。完整步驟和驗證方式見下面的
@@ -265,14 +266,13 @@ OAUTH2_PROXY_BACKEND_LOGOUT_URL=https://keycloak.company.com/realms/company/prot
 **3. Gateway（`.env`）**
 
 ```bash
-SSO_PROVIDER=keycloak
-KEYCLOAK_ISSUER_URL=https://keycloak.company.com/realms/company   # 同一個 realm 網址
+KEYCLOAK_ISSUER_URL=https://keycloak.company.com/realms/company   # 同一個 realm 網址（必填）
 KEYCLOAK_CLIENT_ID=llm_gateway
 # KEYCLOAK_CA_FILE=/etc/ssl/company-ca.pem     # Keycloak 的憑證由內部 CA 簽發時
 # KEYCLOAK_JWKS_URL=...                        # gateway 連 Keycloak 的位址和 issuer 不同時
 ```
 
-Gateway 會直接向 Keycloak 讀取 realm 的簽章金鑰（`<issuer>/protocol/openid-connect/certs`），所以 gateway 主機必須連得到 Keycloak；不需要複製金鑰檔，`keys/public.pem` 也不再被讀取。設了 `SSO_PROVIDER=keycloak` 卻沒有 issuer 時，gateway 不會啟動。
+Gateway 會直接向 Keycloak 讀取 realm 的簽章金鑰（`<issuer>/protocol/openid-connect/certs`），所以 gateway 主機必須連得到 Keycloak；不需要複製金鑰檔。沒有 `KEYCLOAK_ISSUER_URL` 時，gateway 不會啟動。
 
 **4. 兩邊一起套用**
 
@@ -283,21 +283,20 @@ bash deploy/rolling-restart.sh
 
 所有人都要重新登入。接著確認：儀表板是你原本的帳號（API key 沒變）；有 `admin` client role 的帳號打得開 `/admin`，沒有的帳號得到 403。
 
-- **切換後每個網頁都回 500**，nginx error log 有 `auth request unexpected status: 502`：oauth2-proxy 沒在跑，`docker logs llm-gateway-oauth2-proxy --tail 20` 會說原因。`x509: certificate signed by unknown authority`：Keycloak 的憑證是內部 CA 簽的，而容器只認公開的 CA，看不到主機的信任清單。在 `deploy/.env` 設 `OAUTH2_PROXY_PROVIDER_CA_FILES=<主機上 CA 憑證（PEM）的絕對路徑>`（要讓其他使用者讀得到；compose 檔會把它掛進容器），再跑一次 `docker compose up -d`。`issuer did not match`：`OIDC_ISSUER_URL` 跟 realm 自稱的不是一字不差。`no such host`：容器解析不到 Keycloak 的網域（compose 檔裡的 `extra_hosts`）。
+- **oauth2-proxy 指到 realm 之後每個網頁都回 500**，nginx error log 有 `auth request unexpected status: 502`：oauth2-proxy 沒在跑，`docker logs llm-gateway-oauth2-proxy --tail 20` 會說原因。`x509: certificate signed by unknown authority`：Keycloak 的憑證是內部 CA 簽的，而容器只認公開的 CA，看不到主機的信任清單。在 `deploy/.env` 設 `OAUTH2_PROXY_PROVIDER_CA_FILES=<主機上 CA 憑證（PEM）的絕對路徑>`（要讓其他使用者讀得到；compose 檔會把它掛進容器），再跑一次 `docker compose up -d`。`issuer did not match`：`OIDC_ISSUER_URL` 跟 realm 自稱的不是一字不差。`no such host`：容器解析不到 Keycloak 的網域（compose 檔裡的 `extra_hosts`）。
 - **在 Keycloak 登入成功，回來卻是 502（或又被要求登入）**，nginx error log 有 `upstream sent too big header`：Keycloak 的 session 一個 cookie 放不下（oauth2-proxy 的 log 會有 *Multiple cookies are required*），nginx 預設的緩衝區裝不下 oauth2-proxy 的回應，cookie 送不到瀏覽器。在網站設定檔的 `location /oauth2/` 和 `location = /oauth2/auth` **兩個都**加上 `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;`（範例檔已經有），然後 `nginx -t` 並 reload。只加第一個的話，登入會成功，之後每一頁都是 500。
 - **登入後出現 `400 Request Header Or Cookie Too Large`**：瀏覽器把那幾個 cookie 放在同一行 `Cookie` header 送回來，超過 nginx 預設的 8k。在網站設定檔的 `server` 區塊加 `large_client_header_buffers 4 32k;`（範例檔已經有）。
 - **按 Logout 沒反應**（下一頁不用輸密碼又登入了）：Keycloak 的登入還在。見[讓登出也結束 Keycloak 的登入](#讓登出也結束-keycloak-的登入)。改過 `OAUTH2_COOKIE_NAME` 之後留在瀏覽器裡的舊名稱 cookie，oauth2-proxy 不會讀，不會讓任何人保持登入。
 - **幾分鐘後每一頁都變成 401**：`OAUTH2_COOKIE_REFRESH` 沒有比 access token 的壽命短。
 - **一登入就是 401**：gateway 的 log 會寫原因（`JWT issuer mismatch`：`KEYCLOAK_ISSUER_URL` 和 token 的 `iss` 不同；`Keycloak signing keys not read`：gateway 連不到 Keycloak 或不信任它的憑證；`JWT audience mismatch`：`KEYCLOAK_CLIENT_ID` 不是 oauth2-proxy 用的那個 client）。
 - **403 `Insufficient scope`**：這個帳號沒有 client role `read`（`KEYCLOAK_USER_ROLES` / `KEYCLOAK_SUBSIDIARY_ROLES` 列了別的名稱時，是清單裡的角色一個都沒有）。
-- **終端機工具**（`POST /auth/api-key`）之後要送 Keycloak 的 access token。工具若用自己的（public）client，需要一個 *Audience* mapper 把 gateway 的 client 加進 `aud`，並讓它的 token 帶有 gateway client 的 role。
-- **換回去**：把 `.env` 的 `SSO_PROVIDER` 拿掉、`deploy/.env` 還原成 AuthCenter 的值（並拿掉 `OAUTH2_COOKIE_REFRESH`），兩邊再套用一次。
+- **終端機工具**（`POST /auth/api-key`）送的是 Keycloak 的 access token。工具若用自己的（public）client，需要一個 *Audience* mapper 把 gateway 的 client 加進 `aud`，並讓它的 token 帶有 gateway client 的 role。
 
 ### 讓登出也結束 Keycloak 的登入
 
 *Logout*（`/oauth2/sign_out`）刪掉的是 oauth2-proxy 的 cookie，它在 gateway 的網域上。Keycloak 自己的登入是 Keycloak 網域上的 cookie，gateway 碰不到，所以沒設這個的話，下一頁會被送去 Keycloak，不用輸密碼就直接登回來：看起來像按了 Logout 沒反應。設了 `OAUTH2_PROXY_BACKEND_LOGOUT_URL` 之後，oauth2-proxy 會再從伺服器端帶著這個 session 的 ID token 呼叫 Keycloak 的登出端點，由 Keycloak 結束它的登入。同一個瀏覽器裡、經由同一個 Keycloak 登入的其他系統也會一起登出。
 
-**誰需要：** 透過 Keycloak 登入的站。用 AuthCenter 的話不要設，什麼都不會變。
+**誰需要：** 希望登出時連 Keycloak 的登入一起結束的站。不設的話，登出只刪 gateway 的 cookie。
 
 **會動到什麼：** 只有 oauth2-proxy 容器。gateway、nginx 和 Keycloak 主控台都不用改，沒有資料庫 migration，套用時也不會有人被登出：登入狀態存在 cookie 裡，用 `OAUTH2_COOKIE_SECRET` 加密，而這個值不變。
 
@@ -348,16 +347,16 @@ docker logs llm-gateway-oauth2-proxy --tail 20                    # 重啟後沒
 | 看到的現象 | 原因 | 怎麼處理 |
 |---|---|---|
 | 直接又登入了，oauth2-proxy 的 log 什麼都沒有 | 容器裡沒有這個設定 | 第 5 步印不出東西：回到第 1 步（compose 檔是舊的），或那一行寫到了別的目錄的 `deploy/.env` |
-| `error while calling backend logout: ... x509: certificate signed by unknown authority` | 容器不信任 Keycloak 的憑證 | 照[將 SSO 換成 Keycloak](#將-sso-換成-keycloak)第 2 步設 `OAUTH2_PROXY_PROVIDER_CA_FILES`；登出的呼叫和登入用同一套信任設定 |
+| `error while calling backend logout: ... x509: certificate signed by unknown authority` | 容器不信任 Keycloak 的憑證 | 照[用 Keycloak 登入](#用-keycloak-登入)第 2 步設 `OAUTH2_PROXY_PROVIDER_CA_FILES`；登出的呼叫和登入用同一套信任設定 |
 | `error while calling backend logout: ... no such host` | 容器解析不到 Keycloak 的網域 | compose 檔裡的 `extra_hosts` |
 | `error while calling backend logout url, returned error code 400`（或 404） | 不是這個 realm 的登出網址，或少了 `{id_token}` | 跟第 2 步比對；preflight 的 *Logout* 那一行會說哪裡不對 |
 | 登出成功（沒有錯誤 log），但下次在 Keycloak 登入還是不用輸密碼 | Keycloak 自己幫人登入：Windows 整合登入（Kerberos / SPNEGO），或 Keycloak 後面接的其他身分提供者自己的登入還在 | Keycloak 的設定（realm 的驗證流程、身分提供者的登出）；跟 gateway 無關 |
 
-**退回：** 從 `$DEPLOY/.env` 刪掉那一行，再做一次第 4 步。登出就回到只刪 gateway 的 cookie。改回 AuthCenter 時也要刪掉。
+**退回：** 從 `$DEPLOY/.env` 刪掉那一行，再做一次第 4 步。登出就回到只刪 gateway 的 cookie。
 
 ## 離職者的帳號
 
-在 AuthCenter 或 Keycloak 停用一個人的登入，擋不住他的 API key：gateway 只拿 key 比對自己的帳號，不會去問身分系統。offboarding 這個工作補上這一段：它向 Keycloak 查詢哪些使用者被停用了。要在 `.env` 開啟才會執行，而且跟 `SSO_PROVIDER` 無關（登入可以繼續用 AuthCenter）：只要 Keycloak 裡的 username 跟 gateway 上的帳號名稱一致。
+在 Keycloak 停用一個人的登入，擋不住他的 API key：gateway 只拿 key 比對自己的帳號，不會去問身分系統。offboarding 這個工作補上這一段：它向 Keycloak 查詢哪些使用者被停用了。要在 `.env` 開啟才會執行，而且用的是它自己的 client，不是大家登入用的那一個：只要 Keycloak 裡的 username 跟 gateway 上的帳號名稱一致。
 
 | `OFFBOARDING_MODE` | Keycloak 回報「已停用」的人會怎樣 |
 |---|---|
@@ -417,7 +416,7 @@ uv run python scripts/offboarding_check.py --everyone
 
 ### 之後要把登入換成 Keycloak
 
-這個檢查適合當作[把 SSO 換成 Keycloak](#將-sso-換成-keycloak) 的第一步：它用自己的 client、完全不動登入，並且先證明 gateway 主機連得到 Keycloak、信任它的憑證。`scripts/offboarding_check.py --everyone` 還會列出 gateway 上**在 Keycloak 找不到同名使用者**的帳號。切換前要把這份名單清乾淨：切換之後，這些人登入會進到一個新的空帳號。登入用的是另一個 client（standard flow，client role `read` / `admin`）；這個 client 留著繼續做檢查。
+對於要從別的 SSO 把[登入換到 Keycloak](#用-keycloak-登入) 的站，這個檢查適合當作第一步：它用自己的 client、完全不動登入，並且先證明 gateway 主機連得到 Keycloak、信任它的憑證。`scripts/offboarding_check.py --everyone` 還會列出 gateway 上**在 Keycloak 找不到同名使用者**的帳號。切換前要把這份名單清乾淨：切換之後，這些人登入會進到一個新的空帳號。登入用的是另一個 client（standard flow，client role `read` / `admin`）；這個 client 留著繼續做檢查。
 
 ## 很久沒用的 API key
 
@@ -527,7 +526,6 @@ docker compose -f deploy/docker-compose.yml up -d
 ├── config.toml               # 模型路由設定
 ├── guardrails.toml           # Guardrails 的設定（admin 頁面存檔後才有）
 ├── .env                      # 應用環境變數
-├── keys/public.pem           # AuthCenter 公鑰
 ├── logs/                     # 應用程式日誌，每個 worker 一個檔（LOG_DIR）
 └── deploy/
     ├── docker-compose.yml    # PG + oauth2-proxy
@@ -539,7 +537,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── migration/            # gateway 容器、搬到新主機與演練（有自己的 README）
     ├── gen-selfsigned-cert.sh               # 產生 :443 用的自簽 TLS 憑證
     ├── llm-gateway@.service                 # Gateway systemd unit，每個 port 一個 instance（@8050 ～ @8053）
-    ├── rolling-restart.sh                   # 一次重啟一個 instance（setup.sh 的 Step 8 呼叫它）
+    ├── rolling-restart.sh                   # 一次重啟一個 instance（setup.sh 的 Step 7 呼叫它）
     ├── llm-gateway-example.nginx.conf       # Nginx 範本
     └── llm-gateway.nginx.conf               # 你的站台副本（gitignored）
 ```
@@ -555,7 +553,7 @@ docker compose -f deploy/docker-compose.yml up -d
 
 `.env` 由 systemd unit 讀入（`EnvironmentFile`），修改後要重啟 gateway。[`.env.example`](../.env.example) 說明了每個變數，根目錄 [README](../README.zh-TW.md) 的環境變數表列有預設值。摘要如下：
 
-- **核心**：`DATABASE_URL`、`APP_TITLE`，以及 Web UI 的 JWT 設定 `AUTH_BASE_URL`、`AUTH_CENTER_APP_ID`、`AUTH_CENTER_PUBLIC_KEY_PATH`（或 `SSO_PROVIDER=keycloak` 搭配 `KEYCLOAK_*`；見[將 SSO 換成 Keycloak](#將-sso-換成-keycloak)）
+- **核心**：`DATABASE_URL`、`APP_TITLE`，以及 Web UI 的登入設定 `KEYCLOAK_ISSUER_URL`（必填）與 `KEYCLOAK_CLIENT_ID`（見[用 Keycloak 登入](#用-keycloak-登入)）
 - **雲端網路**：`AZURE_HTTP_PROXY` / `BEDROCK_HTTP_PROXY` 與 `AZURE_INSECURE` / `BEDROCK_INSECURE`（見「Proxy 設定」）
 - **Bedrock 共用憑證**：`BEDROCK_REGION`、`BEDROCK_AWS_ACCESS_KEY_ID`、`BEDROCK_AWS_SECRET_ACCESS_KEY`，供沒有自行設定的 `[bedrock_models.*]` 使用。放在這裡是為了讓 secret 永遠不會進到 `config.toml` 或管理頁面。
 - **預算**：`ENFORCE_DAILY_LIMIT=false` 是整個 gateway 的寬鬆模式（超支只記 log、不擋請求）。沒有單一使用者的「無上限」：使用者額度設 `0` 就是 $0 預算。
@@ -594,7 +592,7 @@ sudo certbot --nginx -d your-domain.com
 
 
 1. **憑證。** 現在整個站都需要瀏覽器信任的憑證：Let's Encrypt、公司 CA，或 `deploy/gen-selfsigned-cert.sh`（自簽憑證每個瀏覽器都會警告；內網建議用公司 CA）。
-2. **AuthCenter。** 在 OIDC client 允許 `https://<domain>/oauth2/callback`。切換完成前先保留舊的 `http://` callback。
+2. **Keycloak。** 在登入用的 client 允許 `https://<domain>/oauth2/callback`（*Valid redirect URIs*）。切換完成前先保留舊的 `http://` callback。
 3. **`deploy/.env`。** 手動把 `OAUTH2_REDIRECT_URL` 改成 `https://<domain>/oauth2/callback`：`setup.sh` 不會覆蓋已存在的 `deploy/.env`。
 4. **Nginx。** 把新範例合併進你的 `deploy/llm-gateway.nginx.conf`（所有 location 放在 `:443`；`:80` 留著模型 API，其餘 308），再執行 `setup.sh` 或 `sudo nginx -t && sudo systemctl reload nginx`。如果 `:443` 有 `allow` / `deny`，現在也會擋到 Web UI 與登入；它們管不到 `:80` 那個 server，同樣的幾行要在那邊再寫一次，否則在 `:443` 被擋的網段改用 `http://` 就進得來。
 5. **oauth2-proxy。** 執行 `docker compose -f ~/opt/llm-gateway/deploy/docker-compose.yml up -d`，以新的 https callback 與 `Secure` cookie 重建容器。所有人需要重新登入一次：舊的 cookie 不是 `Secure`。

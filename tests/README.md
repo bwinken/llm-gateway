@@ -410,11 +410,11 @@ Azure / AWS grant toggles answering JSON under `Accept: application/json`.
 
 ### `test_auth_exchange.py` — `POST /auth/api-key`
 
-A terminal tool's sign-in: an AuthCenter token in, the account's API key
+A terminal tool's sign-in: the sign-in's token in, the account's API key
 out. `TestExchange`: the existing key is returned and never replaced, it
 then works on the API, a first sign-in creates the account as the
 dashboard does, names from the token are synced, POST only.
-`TestRefusals`: no token, what is not an AuthCenter token (an API key
+`TestRefusals`: no token, what is not the sign-in's token (an API key
 included), no `read` scope (nothing created), a disabled account (let in only by
 the token's `admin` scope, never by the `is_admin` column), and the
 token opening no API route. `TestIpAllowlist`: an unlisted address is
@@ -426,14 +426,14 @@ API-key dependency, plain `def`, mounted by the production app.
 
 ### `test_admin_flag_retired.py` — `users.is_admin` grants nothing
 
-The stored admin flag is retired; AuthCenter's `admin` scope is the only
-admin right. `TestApiKeyHasNoAdminRight`: with the column true, an API key
+The stored admin flag is retired; the sign-in token's `admin` scope is the
+only admin right. `TestApiKeyHasNoAdminRight`: with the column true, an API key
 gets no cloud backend without the flags, no dispatch, no pass for a
 disabled account; `_authenticate` clears the attribute without writing the
 row; the notice patch is the account's own. `TestAdminApiRefusesTheField`:
 `POST` / `PATCH /admin/users` answer 400 to `is_admin` and apply nothing;
 listings and the table do not show it; every account but your own can be
-disabled. `TestAuthCenterDecides`: the scope opens `/admin` whatever the
+disabled. `TestTheSignInDecides`: the scope opens `/admin` whatever the
 row says, the row opens nothing, an admin by scope still sees every cloud
 model and keeps the web UI when disabled. A last test keeps `is_admin`
 out of the API-path modules.
@@ -509,8 +509,8 @@ a write by sign-in from another site is refused, a key's never.
 
 API tokens (`app/core/api_token.py`, `deps._authenticate`), with tokens
 really signed and verified. `TestOffUnlessSwitchedOn`: off by default (the
-sign-in's token is then a wrong key on the model API, as before), not
-beside AuthCenter, one switch and no client of its own. `TestTheModelApi`:
+sign-in's token is then a wrong key on the model API, as before), one
+switch and no client of its own. `TestTheModelApi`:
 a token opens every model route for the person's own account (billed to
 them, their limit and access), the key still works and comes first, a first
 request makes the account, nobody is a service account or acts for a user

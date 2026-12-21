@@ -648,9 +648,8 @@ def _reconcile(session: Session, s: dict[str, Any], now: datetime, out: _Outcome
 
 def gateway_client() -> str:
     """The client whose roles let a person in: the one people sign in with
-    (``KEYCLOAK_CLIENT_ID``). Empty while sign-in is not Keycloak's, whose
-    roles these are: nothing is then read from anybody's roles."""
-    return keycloak.settings()["client_id"] if auth.sso_provider() == "keycloak" else ""
+    (``KEYCLOAK_CLIENT_ID``)."""
+    return keycloak.settings()["client_id"]
 
 
 def access_by_roles(roles: Any, client: str) -> tuple[bool, str] | None:

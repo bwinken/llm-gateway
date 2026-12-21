@@ -59,7 +59,7 @@ from urllib.parse import urlsplit
 import httpx
 from sqlmodel import Session, select
 
-from app.core import auth, config, keycloak, server_state
+from app.core import config, keycloak, server_state
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import StatusProbe
@@ -245,7 +245,7 @@ def targets() -> dict[str, Check]:
         except Exception as exc:
             logger.warning("Status check: targets not read | error={}", type(exc).__name__)
 
-    add(lambda: {KEYCLOAK: _keycloak} if auth.sso_provider() == "keycloak" and keycloak.settings()["jwks_url"] else {})
+    add(lambda: {KEYCLOAK: _keycloak} if keycloak.settings()["jwks_url"] else {})
     add(lambda: {LANGFUSE: langfuse_reader.reachable} if langfuse_reader.is_configured() else {})
 
     def judge() -> dict[str, Check]:

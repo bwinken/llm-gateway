@@ -59,7 +59,7 @@ import httpx
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
-from app.core import auth, keycloak
+from app.core import keycloak
 from app.models.schema import User
 from app.services import mcp_downstream, mcp_gateway, mcp_servers, offboarding
 from app.services.sso_preflight import (
@@ -91,7 +91,7 @@ _LOOPBACK = ("http://localhost", "http://127.0.0.1", "http://[::1]")
 # Settings
 # ---------------------------------------------------------------------------
 
-def check_settings(s: dict[str, Any], provider: str) -> list[Check]:
+def check_settings(s: dict[str, Any]) -> list[Check]:
     out: list[Check] = []
     reason = mcp_gateway.unavailable_reason(s)
     if reason is None:
@@ -101,10 +101,6 @@ def check_settings(s: dict[str, Any], provider: str) -> list[Check]:
                          "Set MCP_GATEWAY_ENABLED=true and restart the gateway when the rest is ready"))
     # Switched on where it cannot work is a fault; not switched on yet, a step still to do.
     broken = FAIL if s["enabled"] else TODO
-    if provider != "keycloak":
-        out.append(Check("settings", "SSO_PROVIDER", broken,
-                         f"{provider or '(not set)'}: the MCP gateway needs sign-in on Keycloak",
-                         "Its accounts are the ones the web sign-in makes, under the same usernames"))
     if not s["issuer"]:
         out.append(Check("settings", "KEYCLOAK_ISSUER_URL", broken, "not set: there is no realm to sign in at",
                          "https://<keycloak>/realms/<realm>, exactly the tokens' iss"))
@@ -784,7 +780,7 @@ def run(
     """Every check that can be made from here, in the order they depend on
     each other. Reads only."""
     s = mcp_gateway.settings()
-    checks = check_settings(s, auth.sso_provider())
+    checks = check_settings(s)
     if not s["issuer"]:
         return checks
     checks += check_realm(s)

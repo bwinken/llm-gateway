@@ -1,5 +1,5 @@
 """``POST /auth/api-key`` (app/routers/auth_api.py): a client that is not a
-browser trades an AuthCenter access token for its account's API key, once,
+browser trades the sign-in's access token for its account's API key, once,
 and uses the key from then on."""
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ class TestRefusals:
         assert "api_key" not in resp.text
 
     @pytest.mark.parametrize("token", ["not-a-token", "sk-testkey123", "eyJhbGciOiJub25lIn0.e30."])
-    def test_what_is_not_an_authcenter_token(self, client, test_user, token):
+    def test_what_is_not_a_sign_in_token(self, client, test_user, token):
         # An API key is not a way to read an API key.
         resp = client.post(URL, headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code == 401
@@ -118,7 +118,7 @@ class TestRefusals:
         assert resp.status_code == 403
         assert "sk-testkey123" not in resp.text
 
-    def test_who_is_an_admin_is_authcenters_call(self, client, db_session, test_user):
+    def test_who_is_an_admin_is_the_tokens_call(self, client, db_session, test_user):
         # As on the web UI: the token's scope decides, not the account's
         # is_admin column.
         test_user.is_disabled = True

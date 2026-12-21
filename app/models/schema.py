@@ -146,7 +146,7 @@ class User(SQLModel, table=True):
     # "no cap": it follows [app].cloud_daily_limit_usd, the gateway-wide
     # default (deps.effective_cloud_limit).
     cloud_daily_limit_usd: float | None = Field(default=None)
-    # Retired as a stored permission: who is an admin is AuthCenter's to say
+    # Retired as a stored permission: who is an admin is the sign-in's to say
     # (the ``admin`` scope of the access token). The column stays, but nothing
     # grants anything from its value: API-key auth clears the attribute
     # (``deps._authenticate``), the admin API refuses the field and no listing
@@ -200,7 +200,7 @@ class User(SQLModel, table=True):
     # ``parent`` (a role in KEYCLOAK_USER_ROLES) or ``subsidiary`` (one in
     # KEYCLOAK_SUBSIDIARY_ROLES); see ``keycloak.access_of``. Written where
     # the provider says it (a sign-in, an on-behalf lookup), never by an
-    # admin. Empty until then, for a service account and under AuthCenter.
+    # admin. Empty until then, and for a service account.
     # A record only: both are let in alike, and nothing on the request path
     # reads it to decide anything.
     affiliation: str = Field(default="", sa_column_kwargs={"server_default": ""})

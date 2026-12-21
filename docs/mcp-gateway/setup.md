@@ -16,11 +16,10 @@
 | `GET /.well-known/oauth-protected-resource`、`.../mcp` | 404 | 200：告訴 client 去哪個 realm 登入 |
 | 模型 API、帳號端點、dashboard、管理頁、排程工作、帳單 | 不變 | 不變（MCP 不計費、沒有自己的資料表、沒有排程工作） |
 
-**光把它設成 `true` 不夠**。真的會開，要三件事同時成立，少一件就還是 404：
+**光把它設成 `true` 不夠**。真的會開，要兩件事同時成立，少一件就還是 404：
 
 1. `MCP_GATEWAY_ENABLED` 是 `true`（`1`、`on`、`yes` 也算；其他任何值，包含打錯字，都是關）。
-2. `SSO_PROVIDER=keycloak`：MCP 的帳號就是網頁登入建立的那些帳號，token 也是同一種，所以不能和 AuthCenter 並存。
-3. `KEYCLOAK_ISSUER_URL` 有設：沒有 realm 就沒有地方登入。
+2. `KEYCLOAK_ISSUER_URL` 有設：沒有 realm 就沒有地方登入。這也是網頁登入的必填設定（MCP 的帳號就是網頁登入建立的那些帳號，token 也是同一種），沒設的話 gateway 本來就不會啟動。
 
 ```mermaid
 sequenceDiagram
@@ -65,7 +64,7 @@ sequenceDiagram
 
 | 變數 | 預設 | 用途 |
 |---|---|---|
-| `MCP_GATEWAY_ENABLED` | 關 | 總開關：要不要提供 `/mcp` 和它的登入資訊。還要 `SSO_PROVIDER=keycloak` 和 `KEYCLOAK_ISSUER_URL` 才會真的開（[總開關](#總開關mcp_gateway_enabled)） |
+| `MCP_GATEWAY_ENABLED` | 關 | 總開關：要不要提供 `/mcp` 和它的登入資訊。還要 `KEYCLOAK_ISSUER_URL` 才會真的開（[總開關](#總開關mcp_gateway_enabled)） |
 | `KEYCLOAK_CLIENT_SECRET` | 無 | gateway 的 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的密鑰，和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 同一把。沒設：連得上，但換不了 token。名稱和 `KEYCLOAK_CLIENT_ID` 成對，因為就是那個 client 的密鑰 |
 | `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `llm_gateway_tools,chat-web`） |
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
@@ -80,7 +79,7 @@ sequenceDiagram
 
 **目的**：確認真的 MCP client 走得完整條登入，gateway 讀到的身分和角色正確，gateway 自己換得到 token 2。
 
-**前提**：gateway 的登入已經切到 Keycloak（`SSO_PROVIDER=keycloak`）。還在 AuthCenter 的環境不會開（帳號名稱是由登入的那一方決定的，兩邊各說各話會對不起來）。
+**前提**：gateway 的網頁登入已經在 Keycloak 上線（`KEYCLOAK_ISSUER_URL`、oauth2-proxy 指到同一個 realm）：MCP 的帳號就是那個登入建立的帳號。
 
 ### 這一步在驗證什麼
 
@@ -289,7 +288,7 @@ grep 'MCP gateway (beta)' <LOG_DIR>/*.log | tail
 | `MCP gateway (beta): on \| client=llm_gateway allowed_clients=llm_gateway_tools exchange=configured` | 正常 | 無 |
 | `... allowed_clients=any` | 沒有限制登入用的 client | 設 `MCP_ALLOWED_CLIENTS` |
 | `... exchange=no client secret` | 連得上，但換不了 token | 設 `KEYCLOAK_CLIENT_SECRET` |
-| `MCP_GATEWAY_ENABLED is on but it is not served: ...` | 開了但條件不足，`/mcp` 是 404 | 照訊息補：`SSO_PROVIDER=keycloak`、`KEYCLOAK_ISSUER_URL` |
+| `MCP_GATEWAY_ENABLED is on but it is not served: ...` | 開了但條件不足，`/mcp` 是 404 | 照訊息補：`KEYCLOAK_ISSUER_URL` |
 | `... is no longer read` | `.env` 裡有 gateway 不讀的 MCP 設定 | 刪掉訊息指出的那一行 |
 | 沒有任何 `MCP gateway` 的行 | 沒開 | 設 `MCP_GATEWAY_ENABLED=true` |
 

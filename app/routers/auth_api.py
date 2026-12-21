@@ -1,12 +1,12 @@
 """
 Signing in from a client that is not a browser (a terminal tool).
 
-    POST /auth/api-key      AuthCenter access token in, the account's API key out
+    POST /auth/api-key      Keycloak access token in, the account's API key out
 
 A browser user signs in through oauth2-proxy and reads their key on the
 dashboard. A terminal tool cannot hold that cookie session, so it signs in
-with AuthCenter itself (AuthCenter's own CLI flow), gets the same access
-token the web UI gets, and trades it here, once, for the account's API key.
+at Keycloak itself (a public client's flow for tools on people's machines),
+gets the same access token the web UI gets, and trades it here, once, for the account's API key.
 From then on it uses the key like every other API client. This is the one
 route that gives a key for the token:
 
@@ -26,7 +26,7 @@ under ``/v1`` does. It lives apart, in its own nginx ``location /auth/``
 arrive untouched).
 
 The token is validated exactly as the web UI validates it
-(``auth._decode_jwt``: RS256 with AuthCenter's public key, audience, issuer)
+(``auth._decode_jwt``: the realm's signing keys, issuer, the gateway's client)
 and the account is found or auto-provisioned the same way
 (``auth._sync_user``), so a first sign-in from a terminal creates the
 account just as a first visit to the dashboard does.
@@ -38,7 +38,7 @@ It hands out a credential, so:
 - the failed-auth throttle counts invalid tokens like invalid keys, and a
   locked address is refused before the token is looked at;
 - a disabled account is refused, except an admin by the token's scope:
-  permissions are AuthCenter's to define, as on the web UI;
+  permissions are the sign-in's to define, as on the web UI;
 - the API IP allowlist refuses here as it would refuse the key (better told
   at sign-in than on every later request);
 - every call by an identified account is in the audit log
@@ -156,7 +156,7 @@ def api_key_for_token(
             str(payload.get("org_id") or payload.get("org_code") or ""),
             affiliation=str(payload.get("affiliation") or ""),
         )
-    # A disabled account gets no key, unless AuthCenter says it is an admin:
+    # A disabled account gets no key, unless the token says it is an admin:
     # who is an admin is decided there (the token's scope), as on the web UI
     # (``get_web_user``), not by the ``is_admin`` column of the account.
     if user.is_disabled and "admin" not in scopes:

@@ -80,7 +80,7 @@ def model_extras(entry: dict, model_type: str, pricing_map: dict) -> dict[str, A
 def hidden_cloud_backends(user: User) -> frozenset[str]:
     """Cloud backends this user may not use: nothing of them is shown (spend
     columns, Cost by Model rows, model tables), even when spend from before
-    an admin revoked access remains. On the web UI an AuthCenter admin (the
+    an admin revoked access remains. On the web UI an admin by the sign-in (the
     token's scope, carried in ``user.is_admin`` by ``get_web_user``) sees
     everything; an API-key caller is never one."""
     hidden = set()

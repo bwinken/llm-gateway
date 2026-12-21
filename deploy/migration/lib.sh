@@ -3,7 +3,7 @@
 #
 # 目錄的角色：
 #   正式主機：REPO_ROOT 就是 ~/opt/llm-gateway，只跑 1-bundle.sh，唯讀（除了多一份備份）。
-#   演練機器：REPO_ROOT 是一份乾淨的 checkout，2 ~ 7 會在裡面建立 config/、keys/、logs/、
+#   演練機器：REPO_ROOT 是一份乾淨的 checkout，2 ~ 7 會在裡面建立 config/、logs/、
 #             .env、deploy/.env、deploy/pgdata（全部被 .gitignore 忽略），7-teardown.sh 全部刪除。
 set -euo pipefail
 
@@ -38,7 +38,7 @@ GATEWAY_IMAGE="${GATEWAY_IMAGE:-llm-gateway:drill}"
 #   AD_DETECTOR_*  AD 異動事件的 webhook 密鑰與偵測服務的 API：演練機器不該收正式的事件，也不該以正式的身分要求 resync
 #   KEYCLOAK_CLIENT_SECRET  那把密鑰（gateway 自己的 client 的，換 token 用）；演練機器不該拿著它
 #   DATABASE_URL / 路徑        演練環境自己產生
-ENV_STRIP_RE='^[[:space:]]*(export[[:space:]]+)?(EXCHANGE_[A-Z0-9_]*|LANGFUSE_[A-Z0-9_]*|OFFBOARDING_[A-Z0-9_]*|MCP_[A-Z0-9_]*|AD_DETECTOR_[A-Z0-9_]*|KEYCLOAK_CLIENT_SECRET|USAGE_LOG_RETENTION_DAYS|DATABASE_URL|CONFIG_DIR|LOG_DIR|METRICS_DIR|AUTH_CENTER_PUBLIC_KEY_PATH)='
+ENV_STRIP_RE='^[[:space:]]*(export[[:space:]]+)?(EXCHANGE_[A-Z0-9_]*|LANGFUSE_[A-Z0-9_]*|OFFBOARDING_[A-Z0-9_]*|MCP_[A-Z0-9_]*|AD_DETECTOR_[A-Z0-9_]*|KEYCLOAK_CLIENT_SECRET|USAGE_LOG_RETENTION_DAYS|DATABASE_URL|CONFIG_DIR|LOG_DIR|METRICS_DIR)='
 
 # 快照與比對用的資料表
 SNAPSHOT_TABLES="users usage_logs usage_daily audit_log app_owners ip_allow_rules client_violations anomaly_events"

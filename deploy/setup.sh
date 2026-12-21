@@ -100,7 +100,7 @@ fi
 # ╔══════════════════════════════════════════════════════════╗
 # ║                 Step 1: 部署程式碼                        ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 1/9  部署程式碼"
+header "Step 1/8  部署程式碼"
 
 # 網頁樣式表（app/static/css/tailwind.css）已隨程式碼提供，平常不用 build。
 # 只有在這份程式碼裡改過模板（app/templates/）卻沒重新產生時才需要。
@@ -138,7 +138,7 @@ ok "程式碼已同步到 $APP_DIR"
 # ╔══════════════════════════════════════════════════════════╗
 # ║           Step 2: 設定 Docker 基礎服務                    ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 2/9  設定 Docker 基礎服務（PostgreSQL + oauth2-proxy）"
+header "Step 2/8  設定 Docker 基礎服務（PostgreSQL + oauth2-proxy）"
 
 if [ -f "$DEPLOY_DIR/.env" ]; then
     ok "deploy/.env 已存在，跳過設定"
@@ -161,10 +161,10 @@ else
 
     # oauth2-proxy
     echo -e "${BOLD}── oauth2-proxy（SSO 登入）──${NC}"
-    ask "OIDC Issuer URL（AuthCenter 位址）" "" OIDC_ISSUER_URL
+    ask "OIDC Issuer URL（Keycloak realm 位址：https://<keycloak>/realms/<realm>）" "" OIDC_ISSUER_URL
     while [ -z "$OIDC_ISSUER_URL" ]; do
         warn "OIDC Issuer URL 不能為空"
-        ask "OIDC Issuer URL（AuthCenter 位址）" "" OIDC_ISSUER_URL
+        ask "OIDC Issuer URL（Keycloak realm 位址：https://<keycloak>/realms/<realm>）" "" OIDC_ISSUER_URL
     done
     ask "OAuth2 Client ID" "llm_gateway" OAUTH2_CLIENT_ID
     ask "OAuth2 Client Secret" "" OAUTH2_CLIENT_SECRET
@@ -178,7 +178,7 @@ else
     ask "Gateway 域名（用於 oauth2-proxy callback）" "llm-gateway.your-domain.com" DOMAIN
     OAUTH2_REDIRECT_URL="https://${DOMAIN}/oauth2/callback"
     info "OAuth2 Redirect URL: $OAUTH2_REDIRECT_URL"
-    info "  請在 AuthCenter（OIDC）的 client 設定允許這個 callback URL"
+    info "  請在 Keycloak 的 client 設定允許這個 callback URL（Valid redirect URIs）"
     echo ""
 
     # 產生 cookie secret
@@ -210,7 +210,7 @@ fi
 # ╔══════════════════════════════════════════════════════════╗
 # ║           Step 3: 啟動 Docker 服務                       ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 3/9  啟動 Docker 服務"
+header "Step 3/8  啟動 Docker 服務"
 
 docker compose -f "$DEPLOY_DIR/docker-compose.yml" up -d
 ok "Docker 服務已啟動"
@@ -246,7 +246,7 @@ fi
 # ╔══════════════════════════════════════════════════════════╗
 # ║           Step 4: 安裝 Python 依賴                       ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 4/9  安裝 Python 依賴"
+header "Step 4/8  安裝 Python 依賴"
 
 cd "$APP_DIR"
 uv sync --frozen --no-dev
@@ -255,7 +255,7 @@ ok "依賴安裝完成"
 # ╔══════════════════════════════════════════════════════════╗
 # ║           Step 5: 應用程式設定檔                          ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 5/9  應用程式設定檔"
+header "Step 5/8  應用程式設定檔"
 
 # config.toml
 if [ -f "$APP_DIR/config.toml" ]; then
@@ -277,12 +277,17 @@ else
     PG_PORT=$(grep '^PG_PORT=' "$DEPLOY_DIR/.env" | cut -d= -f2)
     PG_DB=$(grep '^PG_DB=' "$DEPLOY_DIR/.env" | cut -d= -f2)
     sed -i "s|DATABASE_URL=.*|DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${PG_DB}|" "$APP_DIR/.env"
-    # 從 deploy/.env 讀取 OIDC_ISSUER_URL 自動填入 AUTH_BASE_URL（JWT issuer 驗證）
-    OIDC_ISSUER=$(grep '^OIDC_ISSUER_URL=' "$DEPLOY_DIR/.env" | cut -d= -f2)
+    # 從 deploy/.env 讀取 oauth2-proxy 登入的 realm 與 client，填入 gateway 驗證 token 用的
+    # KEYCLOAK_ISSUER_URL（token 的 iss；沒有它 gateway 不會啟動）與 KEYCLOAK_CLIENT_ID
+    OIDC_ISSUER=$(grep '^OIDC_ISSUER_URL=' "$DEPLOY_DIR/.env" | cut -d= -f2-)
+    OIDC_CLIENT=$(grep '^OAUTH2_CLIENT_ID=' "$DEPLOY_DIR/.env" | cut -d= -f2-)
     if [ -n "$OIDC_ISSUER" ]; then
-        sed -i "s|AUTH_BASE_URL=.*|AUTH_BASE_URL=${OIDC_ISSUER}|" "$APP_DIR/.env"
+        sed -i "s|^KEYCLOAK_ISSUER_URL=.*|KEYCLOAK_ISSUER_URL=${OIDC_ISSUER%/}|" "$APP_DIR/.env"
     fi
-    ok ".env 已建立（DATABASE_URL、AUTH_BASE_URL 已自動填入）"
+    if [ -n "$OIDC_CLIENT" ]; then
+        sed -i "s|^KEYCLOAK_CLIENT_ID=.*|KEYCLOAK_CLIENT_ID=${OIDC_CLIENT}|" "$APP_DIR/.env"
+    fi
+    ok ".env 已建立（DATABASE_URL、KEYCLOAK_ISSUER_URL、KEYCLOAK_CLIENT_ID 已自動填入）"
 fi
 chmod 600 "$APP_DIR/.env"
 chmod 600 "$APP_DIR/config.toml"
@@ -290,34 +295,9 @@ chmod 600 "$APP_DIR/config.toml"
 if [ -f "$APP_DIR/guardrails.toml" ]; then chmod 600 "$APP_DIR/guardrails.toml"; fi
 
 # ╔══════════════════════════════════════════════════════════╗
-# ║           Step 6: AuthCenter 公鑰                        ║
+# ║           Step 6: 資料庫遷移                              ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 6/9  AuthCenter 公鑰"
-
-mkdir -p "$APP_DIR/keys"
-if [ -f "$APP_DIR/keys/public.pem" ]; then
-    ok "keys/public.pem 已存在"
-    chmod 644 "$APP_DIR/keys/public.pem"
-else
-    warn "keys/public.pem 尚未放置"
-    echo ""
-    info "請將 AuthCenter 的 RS256 公鑰複製到："
-    info "  ${BOLD}$APP_DIR/keys/public.pem${NC}"
-    echo ""
-    if confirm "是否現在貼上公鑰內容？（選 n 則稍後手動放置）"; then
-        echo -e "${CYAN}請貼上 PEM 內容，貼完後按 Ctrl+D：${NC}"
-        cat > "$APP_DIR/keys/public.pem"
-        chmod 644 "$APP_DIR/keys/public.pem"
-        ok "public.pem 已儲存"
-    else
-        warn "請稍後手動放置 public.pem，否則 JWT 驗證會失敗"
-    fi
-fi
-
-# ╔══════════════════════════════════════════════════════════╗
-# ║           Step 7: 資料庫遷移                              ║
-# ╚══════════════════════════════════════════════════════════╝
-header "Step 7/9  資料庫遷移"
+header "Step 6/8  資料庫遷移"
 
 cd "$APP_DIR"
 if uv run alembic upgrade head; then
@@ -370,14 +350,14 @@ info "  uv run fastapi dev app/main.py          # 開發模式（auto-reload）"
 info "  curl http://127.0.0.1:8000/v1/models    # 測試 API"
 echo ""
 if ! confirm "繼續安裝 systemd 服務與 Nginx？"; then
-    ok "已停在 Step 7（DB 遷移完成）。可手動啟動 Gateway 測試。"
+    ok "已停在 Step 6（DB 遷移完成）。可手動啟動 Gateway 測試。"
     exit 0
 fi
 
 # ╔══════════════════════════════════════════════════════════╗
-# ║           Step 8: systemd 服務                           ║
+# ║           Step 7: systemd 服務                           ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 8/9  安裝 systemd 服務"
+header "Step 7/8  安裝 systemd 服務"
 
 # Gateway 跑成四個 instance（llm-gateway@8050 ～ llm-gateway@8053，同一份 unit 範本），
 # nginx 的 upstream 分流。rolling-restart.sh 一次重啟一個並等它就緒才換下一個，
@@ -419,14 +399,14 @@ info "  curl http://127.0.0.1:8050/v1/models"
 info "  curl http://127.0.0.1:8051/v1/models      # 8052、8053 也一樣"
 echo ""
 if ! confirm "繼續設定 Nginx 反向代理？"; then
-    ok "已停在 Step 8（systemd 服務）。Gateway 已在 127.0.0.1:8050 ～ :8053 運行。"
+    ok "已停在 Step 7（systemd 服務）。Gateway 已在 127.0.0.1:8050 ～ :8053 運行。"
     exit 0
 fi
 
 # ╔══════════════════════════════════════════════════════════╗
-# ║           Step 9: Nginx 設定                             ║
+# ║           Step 8: Nginx 設定                             ║
 # ╚══════════════════════════════════════════════════════════╝
-header "Step 9/9  Nginx 設定"
+header "Step 8/8  Nginx 設定"
 
 if ! command -v nginx &>/dev/null; then
     warn "nginx 未安裝，跳過此步驟"
@@ -500,7 +480,9 @@ fi
 
 # 待辦事項
 TODOS=()
-[ ! -f "$APP_DIR/keys/public.pem" ] && TODOS+=("放置 AuthCenter 公鑰：$APP_DIR/keys/public.pem")
+if ! grep -q '^KEYCLOAK_ISSUER_URL=https\?://' "$APP_DIR/.env" 2>/dev/null; then
+    TODOS+=("在 .env 設定 KEYCLOAK_ISSUER_URL（Keycloak realm 位址）：沒有它 gateway 不會啟動。檢查：uv run python scripts/keycloak_preflight.py")
+fi
 if grep -q "your_password" "$APP_DIR/.env" 2>/dev/null; then
     TODOS+=("確認 .env 中的 DATABASE_URL 密碼已修改")
 fi
@@ -509,10 +491,10 @@ if grep -q "change-me" "$DEPLOY_DIR/.env" 2>/dev/null; then
 fi
 # 全站 HTTPS：callback 與憑證
 if grep -q '^OAUTH2_REDIRECT_URL=http://' "$DEPLOY_DIR/.env" 2>/dev/null; then
-    TODOS+=("deploy/.env 的 OAUTH2_REDIRECT_URL 仍是 http://：改成 https://<domain>/oauth2/callback，AuthCenter 允許新 callback 後執行 docker compose -f $DEPLOY_DIR/docker-compose.yml up -d")
+    TODOS+=("deploy/.env 的 OAUTH2_REDIRECT_URL 仍是 http://：改成 https://<domain>/oauth2/callback，Keycloak 的 client 允許新 callback 後執行 docker compose -f $DEPLOY_DIR/docker-compose.yml up -d")
 fi
 TODOS+=("確認 Nginx 的 TLS 憑證（ssl_certificate）存在且瀏覽器信任：Let's Encrypt、公司 CA，或 deploy/gen-selfsigned-cert.sh（自簽憑證瀏覽器會警告，建議用公司 CA）")
-TODOS+=("確認 AuthCenter（OIDC）的 client 允許 https://<domain>/oauth2/callback")
+TODOS+=("確認 Keycloak 的 client 允許 https://<domain>/oauth2/callback（Valid redirect URIs）")
 # config.toml 總是需要檢查
 TODOS+=("編輯 config.toml 設定 vLLM server 位址與 API key")
 

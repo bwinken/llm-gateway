@@ -8,7 +8,7 @@
 # 對正式環境只做讀取：一次線上備份（deploy/backup-db.sh，不停機），外加讀設定檔。
 # 產出 <BACKUP_DIR>/migration-bundle-<時間>/：
 #   llm-gateway-<時間>.dump.gpg   資料庫備份（同時也是一份正常的每日備份）
-#   state.tar.gz.gpg              config.toml、guardrails.toml（有的話）、keys/public.pem、清理過的 .env
+#   state.tar.gz.gpg              config.toml、guardrails.toml（有的話）、清理過的 .env
 #   snapshot.env                  備份當下的快照：筆數、schema 版本、PG 版本、設定檔雜湊（沒有密鑰）
 #   SHA256SUMS                    演練機器用來確認檔案沒有在搬運途中損毀
 # 把整個目錄帶到演練機器，接著跑 2 ~ 7。
@@ -34,8 +34,6 @@ for f in "$APP_DIR/config/config.toml" "$APP_DIR/config.toml"; do
     [ -f "$f" ] && { CONFIG_FILE="$f"; break; }
 done
 [ -n "$CONFIG_FILE" ] || die "找不到 config.toml（$APP_DIR/config/ 或 $APP_DIR/）"
-KEY_FILE="$APP_DIR/keys/public.pem"
-[ -f "$KEY_FILE" ] || warn "找不到 $KEY_FILE：演練環境的 Web UI 無法驗證登入（API 不受影響）"
 
 # ── 加密設定 ──
 GPG_ARGS=()
@@ -102,7 +100,7 @@ if [ ${#GPG_ARGS[@]} -gt 0 ] && [[ "$dump" != *.gpg ]]; then die "備份沒有�
 cp -p "$dump" "$OUT/"
 echo "backup_seconds=$backup_s" >> "$OUT/snapshot.env"
 
-# ── 設定：config.toml、guardrails.toml、公鑰、清理過的 .env ──
+# ── 設定：config.toml、guardrails.toml、清理過的 .env ──
 info "打包設定（.env 先清理）"
 work="$(mktemp -d "$OUT/.state.XXXXXX")"
 CLEANUPS+=('rm -rf "$work"')
@@ -110,7 +108,6 @@ cp "$CONFIG_FILE" "$work/config.toml"
 # Guardrails 的設定是 config.toml 旁邊的另一個檔（admin 存過才有）；沒有就是全部關閉
 GUARDRAILS_FILE="$(dirname "$CONFIG_FILE")/guardrails.toml"
 if [ -f "$GUARDRAILS_FILE" ]; then cp "$GUARDRAILS_FILE" "$work/guardrails.toml"; fi
-[ -f "$KEY_FILE" ] && cp "$KEY_FILE" "$work/public.pem"
 grep -Ev "$ENV_STRIP_RE" "$APP_DIR/.env" > "$work/env" || true
 removed="$(grep -E "$ENV_STRIP_RE" "$APP_DIR/.env" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=.*//' | sort -u | tr '\n' ',' | sed 's/,$//')"
 echo "env_removed=${removed:--}" >> "$OUT/snapshot.env"

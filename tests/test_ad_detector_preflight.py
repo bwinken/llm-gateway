@@ -137,8 +137,6 @@ class TestSettings:
 
     def test_it_says_whether_accounts_are_made(self, outside, db_session):
         name = "accounts for people with a role"
-        assert "none is made" in _by_name(preflight.run(db_session))[name].detail
-        outside.env.setenv("SSO_PROVIDER", "keycloak")
         detail = _by_name(preflight.run(db_session))[name].detail
         assert "'llm_gateway'" in detail and "monitor and enforce alike" in detail
 
@@ -224,7 +222,6 @@ class TestTheRoleCheck:
 
     def _on(self, outside, *people: dict) -> None:
         outside.env.setenv("AD_DETECTOR_ROLE_CHECK_ENABLED", "true")
-        outside.env.setenv("SSO_PROVIDER", "keycloak")
         outside.people = [{"guid": f"g{n}", "username": f"someone-in-the-answer-{n}", **p} for n, p in enumerate(people)]
 
     def test_off_it_says_what_that_means_and_asks_nothing_more(self, outside, db_session):
@@ -241,12 +238,6 @@ class TestTheRoleCheck:
         assert by["the roles of people"].status == preflight.OK and "2 of the first 3" in by["the roles of people"].detail
         outside.env.setenv("AD_DETECTOR_MODE", "enforce")
         assert "disabled until the role is back" in _by_name(preflight.run(db_session))["AD_DETECTOR_ROLE_CHECK_ENABLED"].detail
-
-    def test_on_with_a_sign_in_that_is_not_keycloaks_fails(self, outside, db_session):
-        self._on(outside, {"roles": self.READ})
-        outside.env.setenv("SSO_PROVIDER", "")
-        check = _by_name(preflight.run(db_session))["AD_DETECTOR_ROLE_CHECK_ENABLED"]
-        assert check.status == preflight.FAIL and "not Keycloak" in check.detail
 
     def test_an_answer_that_does_not_say_the_roles_fails(self, outside, db_session):
         self._on(outside, {}, {})

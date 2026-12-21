@@ -107,7 +107,6 @@ def realm(monkeypatch):
     """Keycloak as the sign-in and the realm's keys served; API tokens still off."""
     for name in ("KEYCLOAK_JWKS_URL", "KEYCLOAK_USERNAME_CLAIM", "KEYCLOAK_ORG_CLAIM", "KEYCLOAK_CA_FILE"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("SSO_PROVIDER", "keycloak")
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", ISSUER)
     monkeypatch.setenv("KEYCLOAK_CLIENT_ID", CLIENT)
     keycloak.reset_keys()
@@ -157,10 +156,11 @@ class TestOffUnlessSwitchedOn:
         assert not api_token.is_enabled()
         assert client.get("/v1/models", headers=_bearer()).status_code == 401
 
-    def test_not_beside_authcenter(self, client, api_tokens, test_user):
-        api_tokens.setenv("SSO_PROVIDER", "authcenter")
-        assert "SSO_PROVIDER" in api_token.unavailable_reason()
-        assert client.get("/v1/models", headers=_bearer()).status_code == 401
+    def test_no_setting_names_the_provider(self, client, api_tokens, test_user):
+        # Keycloak is the only sign-in: the switch and the realm are all it needs.
+        api_tokens.delenv("SSO_PROVIDER", raising=False)
+        assert api_token.unavailable_reason() is None
+        assert client.get("/v1/models", headers=_bearer()).status_code == 200
 
     def test_not_without_the_realm(self, api_tokens):
         api_tokens.delenv("KEYCLOAK_ISSUER_URL")
@@ -176,7 +176,7 @@ class TestOffUnlessSwitchedOn:
         with patch.object(api_token, "logger") as log:
             api_token.log_status()
         assert "accepted" in log.info.call_args.args[0] and not log.error.called
-        api_tokens.setenv("SSO_PROVIDER", "authcenter")
+        api_tokens.delenv("KEYCLOAK_ISSUER_URL")
         with patch.object(api_token, "logger") as log:
             api_token.log_status()
         assert "none is accepted" in log.error.call_args.args[0]

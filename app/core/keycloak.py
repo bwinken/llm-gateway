@@ -1,11 +1,9 @@
 """
-Keycloak as the SSO provider (``SSO_PROVIDER=keycloak``; the default is
-AuthCenter, see ``app/core/auth.py``).
+Keycloak, the gateway's SSO provider and its only one (``app/core/auth.py``
+asks this module for every token check).
 
-Only the token check differs between the two providers. ``decode`` verifies
-a Keycloak access token and returns it in the shape AuthCenter's tokens
-already have, so nothing above ``auth._decode_jwt`` knows which provider
-signed it:
+``decode`` verifies a Keycloak access token and returns it as the gateway's
+own payload, so nothing above ``auth._decode_jwt`` reads a Keycloak claim:
 
     Keycloak access token                          what the gateway reads
     ---------------------------------------------  ----------------------
@@ -18,7 +16,7 @@ signed it:
 What is checked:
 
 - the signature, with the realm's own keys, fetched from its JWKS endpoint
-  (they rotate; Keycloak has no key file to copy the way AuthCenter has);
+  (they rotate, so there is no key file to copy);
 - ``iss`` equals ``KEYCLOAK_ISSUER_URL`` (the realm URL) and ``exp``;
 - it is an access token (``typ: Bearer``): an ID token is signed with the
   same key and names the same person, but it is the browser's proof of
@@ -46,9 +44,9 @@ becomes one, and nothing after it knows a role's name. Parent company or
 subsidiary is the person's ``affiliation``, kept on their account
 (``users.affiliation``); both are let in alike.
 
-The account is the username, as with AuthCenter, so existing accounts are
-found again after the switch as long as Keycloak knows people by the same
-usernames. Keycloak's own ``sub`` is a UUID and is not used.
+The account is the username (accounts made while AuthCenter signed people
+in are found again as long as Keycloak knows people by the same usernames).
+Keycloak's own ``sub`` is a UUID and is not used.
 
 ``decode_for`` is the same check with a fuller answer, for the MCP gateway
 (``app/routers/mcp_api.py``), which asks it about the gateway's own client
@@ -413,12 +411,12 @@ def _client_roles(claims: dict) -> dict[str, list[str]]:
 
 
 def decode(token: str) -> dict | None:
-    """Verify a Keycloak access token. Returns the payload in AuthCenter's
-    shape (``sub``, ``scopes``, ``display_name``, ``org_code``) or None,
+    """Verify a Keycloak access token. Returns the gateway's own payload
+    (``sub``, ``scopes``, ``display_name``, ``org_code``) or None,
     with the person's ``affiliation`` beside it (``access_of``)."""
     s = settings()
     if not s["issuer"]:
-        logger.error("SSO_PROVIDER=keycloak but KEYCLOAK_ISSUER_URL is not set: every sign-in is refused")
+        logger.error("KEYCLOAK_ISSUER_URL is not set: every sign-in is refused")
         return None
 
     claims = _verified_claims(token, s)
