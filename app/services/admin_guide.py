@@ -656,7 +656,7 @@ SECTIONS: tuple[Section, ...] = (
     Section(
         id="security",
         title="Security switches",
-        where="Security → IP Allowlist, Guardrails",
+        where="Security → IP Allowlist, Guardrails, Auto mode review",
         href="/admin#security",
         intro="Each can be watched before it refuses anything. The allowlist fails in the direction that keeps the service up; Guardrails lets the admin choose, scope by scope.",
         entries=(
@@ -672,6 +672,22 @@ SECTIONS: tuple[Section, ...] = (
                     "Only admins add or end rules; accounts cannot open access for themselves and are not shown their address.",
                     "Rules name usernames and org codes, not account ids, so deleting an account never changes a rule.",
                 ),
+            ),
+            Entry(
+                id="tool-review",
+                name="Auto mode review",
+                keys=("[app].tool_review_mode", "[app].tool_review_model", "[app].tool_review_instructions"),
+                default="off · no model · the built-in instructions",
+                what="Claude Code's auto mode sends each shell command and web fetch to the gateway before it runs, through a hook in the user's settings (the dashboard's My API Key window has the script that adds it, once the review is On), and an on-prem model answers: allow, ask the person, or deny. Off; Monitor (the verdicts are logged and Claude Code goes on as without the hook); or On.",
+                why="Auto mode's own check runs on Anthropic's server, only for Claude models, and from 2027-02-16 Claude Code no longer runs it itself. Without a check of the site's own, auto mode on an on-prem model asks about every action.",
+                tradeoffs=(
+                    "The model decides what runs unattended on people's machines. A weak one allows what it should not: try your own commands on the card, and look at Monitor, before On.",
+                    "It is not shown the conversation, so it judges what an action does and not whether the person asked for it.",
+                    "Pushing, deploying, deleting recursively, sudo, ssh and running a download are always asked about; the model is not consulted. These rules read the command's text, so they are a safety net and not a wall.",
+                    "No readable answer allows nothing: the person is asked, and where nobody can be asked (claude -p) the action does not run.",
+                    "Each user runs the script once per machine; the gateway cannot see who has not. Switched Off while people still have the hook, it answers each of their commands with a 404: use Monitor instead.",
+                ),
+                decided="The owner chose an on-prem model of the gateway as the judge, picked in the admin panel (2026-12-22).",
             ),
             Entry(
                 id="guardrails",

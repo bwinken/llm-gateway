@@ -95,6 +95,17 @@ overflow_idle_min = 5              # minutes without a request = idle (moved bac
 # Only admins add or end rules; users cannot open access themselves.
 ip_allowlist_mode = "off"
 
+# Auto mode review (admin panel → Security → "Auto mode review" card): an
+# on-prem model decides which actions of Claude Code's auto mode run without
+# asking. Edited on the card.
+# tool_review_mode:
+#   "off"     — not served (default)
+#   "monitor" — verdicts are logged; Claude Code goes on as without the review
+#   "on"      — the model decides
+# tool_review_model: an alias of [models.llm.*] or [models.vlm.*] above.
+# tool_review_instructions: empty = the built-in instructions.
+tool_review_mode = "off"
+
 # ==========================================
 # Guardrails
 # ==========================================

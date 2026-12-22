@@ -37,7 +37,7 @@ docker build -f deploy/migration/Dockerfile -t llm-gateway:dev .   # gateway ima
 |---|---|
 | `app/main.py` | The app: lifespan (database, httpx clients, background loops and jobs), middleware |
 | `app/core/` | Configuration (`config.toml`), authentication (API keys, the SSO token check, Keycloak, API tokens), dependencies (`deps.py`), browser security, API versions, `/docs` text |
-| `app/routers/` | The HTTP surface: the model API (`v1_api`), the account endpoints (`account_api`), `azure_api`, `aws_api`, `auth_api`, `mcp_api`, `webhooks_api`, `health_api`, `web_ui`, `dashboard/`, `admin/` |
+| `app/routers/` | The HTTP surface: the model API (`v1_api`), the account endpoints (`account_api`), `azure_api`, `aws_api`, `auth_api`, `mcp_api`, `webhooks_api`, `hooks_api`, `health_api`, `web_ui`, `dashboard/`, `admin/` |
 | `app/services/` | Everything else, a module per concern: the backends and their adapters, billing, the usage rollup, jobs, client rules and mail, the MCP gateway, the status tab, ... |
 | `app/models/schema.py` | Every table |
 | `app/templates/`, `app/static/`, `frontend/` | The pages and what they load (built and committed) |
@@ -73,9 +73,10 @@ Browser (SSO cookie → JWT, admin scope) → /admin (its tabs), /admin/models, 
 Any client, before it signs in → GET /v1/version → the API versions served, each stable / deprecated / nightly
 MCP client (Keycloak access token for the gateway's own client: the sign-in's token) → POST /mcp → mcp_api.get_mcp_caller: keycloak.decode_for, the gateway's `read` role, auth._sync_user → mcp_gateway.handle   (beta; a 404 unless switched on)
 The directory's change detector (no key: an HMAC signature over the body) → POST /v1/webhooks/ad-detector → webhooks_api → ad_detector.handle: the signature, then the event → the accounts follow what the directory reports   (a 404 unless switched on)
+Claude Code's PreToolUse hook on a user's machine (API key) → POST /v1/hooks/tool-review → deps.py get_account_user → tool_review.review: [the rules that always ask] → an on-prem model → allow / ask / deny, or nothing; never billed   (a 404 unless switched on)
 ```
 
-Every route also exists without the `/v1` prefix, except the account endpoints other than `/me` (`/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices`, `/v1/notices/resolved`, `/v1/settings`, `/v1/events`: no SDK calls them), `/v1/version` and `/v1/webhooks/ad-detector`. Naming split: the URL prefix is **`/aws`**, but config, flags and the backend tag all say **`bedrock`** (`[bedrock_models.*]`, `can_use_bedrock`, `backend="bedrock"`).
+Every route also exists without the `/v1` prefix, except the account endpoints other than `/me` (`/v1/status`, `/v1/usage`, `/v1/service-accounts`, `/v1/notices`, `/v1/notices/resolved`, `/v1/settings`, `/v1/events`: no SDK calls them), `/v1/version`, `/v1/webhooks/ad-detector` and `/v1/hooks/tool-review`. Naming split: the URL prefix is **`/aws`**, but config, flags and the backend tag all say **`bedrock`** (`[bedrock_models.*]`, `can_use_bedrock`, `backend="bedrock"`).
 
 ## Rules by area
 
@@ -96,6 +97,7 @@ Every route also exists without the `/v1` prefix, except the account endpoints o
 | [`keycloak-preflight.md`](.claude/rules/keycloak-preflight.md) | *Keycloak preflight* | `app/services/sso_preflight.py`, `scripts/keycloak_preflight.py`, `docs/keycloak-setup.md` |
 | [`status-tab.md`](.claude/rules/status-tab.md) | *Admin Status tab and the MCP panel's status* | `app/services/system_status.py`, `app/services/status_probe.py`, `app/routers/admin/overview.py`, `app/routers/admin/mcp_panel.py` |
 | [`guardrails.md`](.claude/rules/guardrails.md) | *Guardrails* | `app/services/guardrails.py` |
+| [`tool-review.md`](.claude/rules/tool-review.md) | *Auto mode review* | `app/services/tool_review.py`, `app/services/tool_review_hook.py`, `app/routers/hooks_api.py` |
 | [`peak-overflow.md`](.claude/rules/peak-overflow.md) | *Peak overflow* | `app/services/overflow.py` |
 | [`client-rules.md`](.claude/rules/client-rules.md) | *Client rules and mail* | `app/services/client_*.py`, `app/services/mailer.py`, `app/routers/admin/clients.py`, `app/templates/_client_notices.html` |
 | [`model-changes.md`](.claude/rules/model-changes.md) | *Model changes* | `app/services/model_changes.py`, `app/services/client_patch.py`, `app/services/client_mail.py`, `app/templates/_model_changes.html` |

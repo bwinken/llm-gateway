@@ -26,6 +26,7 @@ from app.core.config import (
     get_display_order_snapshot,
     get_model_routing_snapshot,
     get_pricing_snapshot,
+    get_tool_review_settings,
 )
 from app.core.deps import effective_cloud_limit
 from app.core.logger import logger
@@ -473,6 +474,7 @@ def page_context(session: Session, user: User) -> dict:
         model_changes=shown_model_changes(session, user),
         client_notice_days=client_rules.WINDOW_DAYS,
         client_quiet_days=client_rules.RESOLVED_QUIET_DAYS,
+        auto_mode_review=get_tool_review_settings()["mode"] == "on",
         api_key_env=client_patch.API_KEY_ENV,
         api_key_env_retired=client_patch.API_KEY_ENV_RETIRED,
         server_groups=server_groups,

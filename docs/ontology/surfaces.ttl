@@ -163,6 +163,20 @@ gw:DirectoryWebhook a owl:Class ;
     gw:caution "Under /v1 without a key: the signature is checked before anything of the body is read, and a wrong one is a 401 that leaves no row. A 404 unless the module is on and a secret of at least 16 characters is set. No un-prefixed alias, no IP allowlist (restrict the source address in nginx), and the path's v1 is the API version, not the event format's version."@en ,
                "在 /v1 底下但不需要 key：先驗簽章，才會讀 body 的任何內容；簽章不對是 401，不留任何紀錄。模組沒開、或沒有設至少 16 個字元的密鑰時是 404。沒有不帶前綴的別名，不過 IP 白名單（要限制來源位址請在 nginx 設），路徑的 v1 是 API 版本，不是事件格式的版本。"@zh-TW .
 
+gw:ClientHook a owl:Class ;
+    rdfs:subClassOf gw:Surface ;
+    rdfs:label "Client hook"@en , "用戶端 hook"@zh-TW ;
+    skos:altLabel "POST /v1/hooks/tool-review"@en , "PreToolUse hook"@en , "Claude Code hook"@en , "Claude Code 的 hook"@zh-TW ;
+    rdfs:comment "Off by default: where a program on the user's machine asks the gateway at one point of its work, by the account's API key. Today one: Claude Code's PreToolUse hook, before auto mode runs an action."@en ,
+                 "預設關閉：使用者機器上的程式在工作中的某一刻來問 gateway 的地方，用帳號的 API key。目前只有一個：Claude Code 的 PreToolUse hook，在自動模式執行動作之前。"@zh-TW ;
+    gw:area "surfaces" ;
+    gw:code "app/routers/hooks_api.py" ;
+    gw:route "POST /v1/hooks/tool-review" ;
+    gw:doc "docs/architecture.md#auto-mode-review-appservicestool_reviewpy" ;
+    gw:test "tests/test_tool_review.py" ;
+    gw:caution "Neither the model API nor an account endpoint: nothing is forwarded or billed, and it answers once the day's budget is spent. Only with the /v1 prefix; a 404 unless an admin switched it on."@en ,
+               "不是模型 API 也不是帳號端點：不轉送、不計費，當日額度用完也照樣回答。只有帶 /v1 的路徑；管理者沒有開啟時是 404。"@zh-TW .
+
 gw:HealthAndVersion a owl:Class ;
     rdfs:subClassOf gw:Surface ;
     rdfs:label "Health and version"@en , "健康檢查與版本"@zh-TW ;

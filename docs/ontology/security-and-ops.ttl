@@ -80,6 +80,21 @@ gw:GuardrailsVerdict a owl:Class ;
     gw:caution "Ships off. Two groups, DLP and Conduct, each with its own mode and its own fail-open or fail-closed in each of the four scopes, and one judge call for both: a request waits where either group blocks, and one group failing closed refuses for both. A mode is a group's, never a scope's: the scope's is worked out from its groups. Only a group in block ever refuses, in its own words. The judge reads what it judges, so it must be a model inside the company. A stream is judged as it comes and cut at the first violation: what was sent before the cut stays sent, and one judged at its end was already delivered. Images are judged only by a judge that reads them, and the ones it was not shown are counted. The judge is never billed; the judged text is never logged. A reply the gateway cannot read is no verdict, never a guess: the scope's failure handling decides, and the cause is recorded, not the reply. One check carries at most max_chars of text, its first and last half; the middle of longer content is not judged. Its settings are a file of their own, guardrails.toml beside config.toml, written by the admin card alone: without the file everything is off, a section left in config.toml is not read, and a file that does not parse keeps the settings in force and is never overwritten. It is the only content check: the Qwen3Guard guardrail it replaced was removed on 2026-12-14."@en ,
                "預設關閉。分 DLP 與 Conduct 兩組，每組在四個範圍各有自己的模式與 fail-open / fail-closed，兩組共用同一次裁判請求：任一組設為 block 請求就要等判定，任一組 fail closed 就整個拒絕。模式屬於分組、不屬於範圍：範圍的模式是由各組推算出來的。只有設為 block 的那一組會拒絕，用它自己的訊息。裁判模型會讀到它判斷的內容，所以必須是公司內的模型。串流是邊送邊判斷、一有違規就截斷：截斷前已送出的內容收不回來，在結尾才判斷的串流則已經全部送出。圖片只有看得懂圖片的裁判才會判斷，沒給它看的張數會記下來。裁判的用量不計費；被判斷的文字從不寫進 log。裁判的回覆讀不懂時就是沒有判定，不會用猜的：由該範圍的失敗處理決定，紀錄的是原因而不是回覆。一次檢查最多送 max_chars 個字元，取前半與後半；更長的內容中間那段不判斷。它的設定在自己的檔案 guardrails.toml（和 config.toml 同一個目錄），只由管理頁的卡片寫入：沒有這個檔就是全部關閉，留在 config.toml 的區段不會被讀取，檔案讀不懂時沿用原本的設定、也不會被覆寫。它是唯一的內容檢查：它取代的 Qwen3Guard guardrail 已於 2026-12-14 移除。"@zh-TW .
 
+gw:AutoModeReview a owl:Class ;
+    rdfs:label "Auto mode review"@en , "自動模式審查"@zh-TW ;
+    skos:altLabel "auto mode classifier"@en , "tool review"@en , "permission decision"@en , "approve commands automatically"@en ,
+                  "自動放行指令"@zh-TW , "審查端點"@zh-TW , "自動模式的判斷模型"@zh-TW ;
+    rdfs:comment "An on-prem model's decision on one action of Claude Code's auto mode, asked for by a hook on the user's machine before the action runs: allow, ask the person, deny, or no decision."@en ,
+                 "地端模型對 Claude Code 自動模式一個動作的決定，由使用者機器上的 hook 在執行前來問：允許、詢問本人、拒絕，或沒有決定。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:code "app/services/tool_review.py" , "app/services/tool_review_hook.py" ;
+    gw:doc "docs/architecture.md#auto-mode-review-appservicestool_reviewpy" ;
+    gw:test "tests/test_tool_review.py" ;
+    gw:setting "[app].tool_review_mode" , "[app].tool_review_model" , "[app].tool_review_instructions" ;
+    gw:route "POST /admin/tool-review" , "POST /admin/tool-review/test" , "GET /dashboard/auto-mode-review/hook.{fmt}" ;
+    gw:caution "Ships off. It is the gateway's own review, not Claude Code's server-side check, and never says it is. No readable verdict allows nothing: the person is asked, or in claude -p the action does not run. Pushing, deploying, deleting recursively, sudo, ssh and running a download are always asked about, by patterns over the command's text, which a disguise can pass. The model is not shown the conversation. Works only on a machine whose Claude Code has the hook, and the gateway cannot see which have not."@en ,
+               "預設關閉。這是 gateway 自己的審查，不是 Claude Code 的伺服器端檢查，也從不這樣宣稱。讀不到有效的判定就不放行：改為詢問本人，claude -p 則不執行。推送、部署、遞迴刪除、sudo、ssh、執行剛下載的東西一律詢問，靠的是比對指令文字，刻意偽裝可以繞過。模型看不到對話。只對裝了 hook 的 Claude Code 有效，gateway 看不出誰沒有裝。"@zh-TW .
+
 gw:LangfuseGeneration a owl:Class ;
     rdfs:label "Langfuse generation"@en , "Langfuse 紀錄"@zh-TW ;
     skos:altLabel "trace"@en , "observability"@en ;

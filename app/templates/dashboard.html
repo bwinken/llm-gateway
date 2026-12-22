@@ -2309,6 +2309,22 @@ ranked = requests.post(
                         file: it contains your key.
                     </p>
                 </div>
+                {% if auto_mode_review %}
+                {# The auto mode review's hook (GET /dashboard/auto-mode-review/hook.*); holds no key. #}
+                <div id="dashAutoModeReview" class="mt-4 rounded-lg px-4 py-3 border border-n4 bg-n1">
+                    <p class="text-xs text-t2 font-medium mb-2">Using Claude Code's auto mode? Let the gateway review its actions</p>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <a href="/dashboard/auto-mode-review/hook.bat" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Windows (.bat)</a>
+                        <a href="/dashboard/auto-mode-review/hook.sh" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Linux / macOS (.sh)</a>
+                    </div>
+                    <p class="text-xs text-t4 mt-2">
+                        Before auto mode runs a command or fetches a page, a model here decides whether it may run without asking
+                        you. Run the script once on each machine and restart Claude Code. It adds one hook to
+                        <code class="font-mono">~/.claude/settings.json</code> and changes nothing else (a backup is saved as
+                        settings.json.bak).
+                    </p>
+                </div>
+                {% endif %}
             </div>
             <div class="flex items-center justify-between px-6 py-4 bg-n1 rounded-b-2xl border-t border-n4">
                 <button onclick="dashRefreshKey()" id="dashRefreshBtn" class="gw-btn gw-btn-warn text-sm px-4 py-2">
