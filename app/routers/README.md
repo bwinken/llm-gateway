@@ -232,6 +232,7 @@ JSON for a caller that sends `Accept: application/json`; a plain form submit is 
 | `GET` | `/dashboard/client-rules/all/patch.{bat,sh}` | The account's one settings patch: everything it has open, merged (`client_rules.combined_for`). There is no download per check. 404 when there is nothing to apply (a browser is sent to `/dashboard`) |
 | `GET` | `/dashboard/model-changes/patch.{bat,sh}` | The account's model-change script: renames only |
 | `GET` | `/dashboard/api-key/patch.{bat,sh}` | The caller's own key as a settings patch: sets `ANTHROPIC_AUTH_TOKEN`, removes `ANTHROPIC_API_KEY` (`client_patch.key_env`). What to run after regenerating the key. In the audit log |
+| `GET` | `/dashboard/auto-mode-review/hook.{bat,sh}` | A script that adds the auto mode review's hook to Claude Code; holds no key. 404 while the review is off |
 | `GET` | `/dashboard/install-claude-code.bat` | Windows Claude Code installer download, `setup/install-claude-code.bat` with `__USER_API_KEY__` replaced by the caller's key and line endings normalized to CRLF (404 when the template is absent) |
 
 ### Dashboard Data Sources
@@ -306,6 +307,8 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | End a rule now |
 | `POST` | `/admin/guardrails` | Save Guardrails' settings to `guardrails.toml` (the judge, what the four scopes share, the two groups DLP and Conduct, the categories); 400 while the file on disk cannot be read |
 | `POST` | `/admin/guardrails/test` | Have the Guardrails judge read a sample text, and an image beside it for a VLM, under one scope, with the form's values (not audited: a read-only probe) |
+| `POST` | `/admin/tool-review` | Save the auto mode review's settings (`[app].tool_review_*`) |
+| `POST` | `/admin/tool-review/test` | Judge one shell command with the form's values (not audited: a read-only probe) |
 | `POST` | `/admin/api/test-model` | Model Config's *Test connection*: `GET base_url/models` and check `real_model` is served (not audited) |
 
 ### Admin REST API (JWT auth, requires admin scope)

@@ -554,6 +554,18 @@ claude mcp add --transport http --client-id llm_gateway_tools company https://yo
 | 管理員：Keycloak 與 gateway 的設定步驟 | [keycloak.md](mcp-gateway/keycloak.md)、[setup.md](mcp-gateway/setup.md) |
 | 把自己應用程式的 MCP server 接到 gateway 後面 | [downstream.md](mcp-gateway/downstream.md) |
 
+## Claude Code 自動模式：由地端模型審查
+
+站台開啟後，Claude Code 的自動模式在執行 shell 指令或抓網頁之前，會先問 gateway，由地端模型決定：直接執行、問你，或拒絕。沒有開啟時這個端點是 404，dashboard 也看不到下面的腳本。
+
+在 dashboard 的 *My API Key* 視窗下載腳本，每台機器跑一次，再重新啟動 Claude Code：Windows 跑 `.bat`，Linux / macOS 執行 `sh claude-code-auto-mode-review.sh`。它只在 `~/.claude/settings.json` 加一個 hook，其他設定不動，原檔備份成 `settings.json.bak`。腳本裡沒有 key：hook 用的是 Claude Code 現有的網址和 key，之後重新產生 key 不用重跑。
+
+- `git push`、部署、遞迴或強制刪除、`sudo`、`ssh`、執行剛下載的東西，一律會問你。
+- 模型沒有回應或回覆讀不懂時不會放行：會改成問你；`claude -p` 沒有人可以問，那個動作就不會執行。
+- 模型看不到你和 Claude 的對話，只看得到指令、網址和工作目錄。
+- 你自己設定的 `deny` 和 `ask` 規則仍然優先。
+- 不計費，指令內容不會寫進 gateway 的紀錄。
+
 ## Tool calling：選對 client 模式
 
 兩條路徑對 tool call 的檢查嚴格程度不同。

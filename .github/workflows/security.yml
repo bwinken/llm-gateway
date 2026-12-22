@@ -36,11 +36,18 @@ jobs:
 
       # Any known vulnerability fails the job. An accepted exception is an
       # `--ignore-vuln <ID>` line here, with its assessment in a comment
-      # above it; remove it as soon as the fix ships. None today.
+      # above it; remove it as soon as the fix ships.
+      #
+      # CVE-2026-137940 (pillow 13.0.0, no fixed release as of 2026-12-22):
+      # ImageMath crashes the process on INT32_MIN / -1 or % -1. Not reachable
+      # here: pillow comes in only through matplotlib, for the weekly reports'
+      # charts, which open no image, and nothing outside pillow uses ImageMath.
+      # Accepted by the owner 2026-12-22.
       - name: pip-audit
         run: >-
           uvx pip-audit==2.10.1
           -r requirements-audit.txt --require-hashes --disable-pip
+          --ignore-vuln CVE-2026-137940
 
   secrets:
     name: Committed secrets

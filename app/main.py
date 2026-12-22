@@ -3,7 +3,7 @@ FastAPI application entry point.
 
 Lifespan: DB init, global httpx client, background health checks.
 Middleware: CORS + cross-site request guard (app/core/browser_security.py).
-Router mounting: health_api, web_ui, dashboard, auth_api, v1_api, account_api, azure_api, aws_api, mcp_api, webhooks_api, admin.
+Router mounting: health_api, web_ui, dashboard, auth_api, v1_api, account_api, azure_api, aws_api, mcp_api, webhooks_api, hooks_api, admin.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ from app.core.logger import logger
 from app.core.server_state import close_client, init_client
 from app.core import static_assets
 from app.routers import (
-    account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, mcp_api, v1_api, web_ui, webhooks_api,
+    account_api, admin, auth_api, aws_api, azure_api, dashboard, health_api, hooks_api, mcp_api, v1_api, web_ui,
+    webhooks_api,
 )
 from app.services import mcp_gateway, metrics, on_behalf_lookup
 from app.services.health import health_check_loop
@@ -158,6 +159,9 @@ OPENAPI_TAGS = [
     {"name": "webhooks", "description": "What other services post to the gateway (`/v1/webhooks/<sender>`): today the "
      "directory's change detector. No key and no token: the sender signs the body. Each is off unless its module "
      "is switched on."},
+    {"name": "hooks", "description": "What a program on the user's machine asks the gateway at one point of its work "
+     "(`/v1/hooks/<hook>`), by API key: today Claude Code's `PreToolUse` hook, whether an action of auto mode may run "
+     "without asking. Off unless an admin switched it on. Never billed."},
     {"name": "health", "description": "Liveness, readiness and metrics, and the API versions the gateway serves "
      "(`GET /v1/version`: no key, the first call of a frontend or a tool released apart from the gateway), and where "
      "an MCP client signs in."},
@@ -238,6 +242,7 @@ app.include_router(azure_api.router)
 app.include_router(aws_api.router)
 app.include_router(mcp_api.router)
 app.include_router(webhooks_api.router)
+app.include_router(hooks_api.router)
 app.include_router(admin.router)
 # The pages' stylesheet, Chart.js and fonts (app/core/static_assets.py).
 static_assets.mount(app)

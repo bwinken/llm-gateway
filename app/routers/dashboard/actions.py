@@ -2,7 +2,8 @@
 What an account does from its dashboard, and what it downloads there:
 regenerate a key (its own, or a service account's it owns), report a notice
 or a model change as applied, and the scripts (the notices' patch, the
-model-change renames, the API key, the Windows installer).
+model-change renames, the API key, the auto mode review's hook, the Windows
+installer).
 
 Every write answers JSON to a caller that sends ``Accept: application/json``
 and redirects a plain form submit to ``/dashboard``, so the page's own
@@ -22,7 +23,7 @@ from app.core.database import get_session
 from app.core.logger import logger
 from app.models.schema import AppOwner, User, in_department, issue_api_key
 from app.routers.dashboard.common import router, script_response, wants_html, wants_json
-from app.services import client_patch, client_rules, dashboard_view, model_changes
+from app.services import client_patch, client_rules, dashboard_view, model_changes, tool_review, tool_review_hook
 
 
 # ── API keys ──
@@ -419,6 +420,43 @@ def api_key_patch(
     )
     logger.info("API key patch downloaded | user={} format={}", user.username, fmt)
     return script_response(script, filename, secret=True)
+
+
+@router.get(
+    "/dashboard/auto-mode-review/hook.{fmt}", summary="Download a script that adds the auto mode review to Claude Code",
+    responses={**api_docs.SCRIPT_200, 404: {"description": "`fmt` is neither `bat` nor `sh`, or the review is off."}},
+)
+def auto_mode_review_hook(
+    fmt: str,
+    user: User = Security(get_web_user, scopes=["read"]),
+):
+    """A script that has Claude Code ask the gateway about the actions of auto mode: run once on each machine.
+
+    **Sign-in.** SSO only: the session cookie, which the proxy in front turns into the access token. An API key is not accepted.
+
+    **Path.** `fmt`: `bat` (Windows) or `sh` (Linux, macOS).
+
+    **Response.** The script, as a download. It holds no key.
+
+    **Limits and things to know**
+
+    - It adds one `PreToolUse` hook to `~/.claude/settings.json` that posts to
+      `POST /v1/hooks/tool-review`, keeps a backup and changes nothing else. Run again, it replaces the
+      hook.
+    - The hook uses the address and the key Claude Code already has (`ANTHROPIC_BASE_URL`,
+      `ANTHROPIC_AUTH_TOKEN`), so a regenerated key needs no second change.
+    - The same for everyone.
+
+    **Errors**
+
+    | Status | When |
+    |---|---|
+    | 404 | `fmt` is neither `bat` nor `sh`, or the review is not switched on |
+    """
+    if fmt not in tool_review_hook.FORMATS or not tool_review.is_on():
+        raise HTTPException(status_code=404, detail="Not found.")
+    filename = f"claude-code-auto-mode-review.{fmt}"
+    return script_response(tool_review_hook.render(fmt, filename), filename)
 
 
 @router.get(

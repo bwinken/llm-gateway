@@ -38,7 +38,7 @@ from app.core.timeutil import local_month_start
 from app.models.schema import AnomalyEvent, User
 from app.routers.admin.clients import _client_installs_view, _client_rules_view, _model_changes_view
 from app.routers.admin.common import _local_label, router, templates
-from app.routers.admin.security import _audit_rows, _guardrails_view, _ip_allowlist_view
+from app.routers.admin.security import _audit_rows, _guardrails_view, _ip_allowlist_view, _tool_review_view
 from app.routers.admin.mcp_panel import mcp_attention
 from app.routers.admin.settings import _weekly_reports_view
 from app.routers.admin.users import (
@@ -304,6 +304,7 @@ def admin_page(
             "site_links": get_site_links(),
             "audit_recent": _audit_rows(session, limit=20),
             "guardrails": _guardrails_view(),
+            "tool_review": _tool_review_view(),
             "guardrails_default_instructions": GUARDRAILS_DEFAULT_INSTRUCTIONS,
             "guardrails_scopes": GUARDRAILS_SCOPES,
             "guardrails_groups": GUARDRAILS_GROUPS,

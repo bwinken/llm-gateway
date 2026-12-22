@@ -69,6 +69,7 @@ _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _NOT_AUDITED: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/admin/api/test-model"),
     ("POST", "/admin/guardrails/test"),
+    ("POST", "/admin/tool-review/test"),
     ("POST", "/admin/client-settings/check"),
 })
 _AUDITED_READS = re.compile(

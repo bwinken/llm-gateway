@@ -2081,6 +2081,68 @@ function submitExportCsv() {
     </form>
 </div>
 
+{# ── Auto mode review (app/services/tool_review.py): an on-prem model decides for Claude Code's auto mode ── #}
+{% set tr = tool_review %}
+<div id="tool-review" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <div class="mb-4 max-w-3xl">
+        <div class="flex items-baseline gap-2"><h2 class="gw-card-title mb-1">Auto mode review</h2><a href="/admin/guide#tool-review" class="text-[11px] text-ab hover:underline">Guide</a></div>
+        <p class="text-xs text-t4 gw-tip gw-tip-wide"
+           data-tip="Claude Code posts each shell command and web fetch of auto mode here before it runs, through a PreToolUse hook. Pushing, deploying, deleting recursively, sudo, ssh and running a download are always asked about, whatever the model says. No readable answer within 20 seconds, or a server that is down, decides nothing: Claude Code then asks the person. The model does not see the conversation. Never billed; the command is never logged.">
+            An on-prem model decides which actions of Claude Code's auto mode run without asking. It works for users whose Claude Code has the hook below.
+        </p>
+        {% if tr.problem %}<p class="text-xs text-ar mt-1.5" data-tool-review-problem>Nothing is being decided: {{ tr.problem }}.</p>{% endif %}
+    </div>
+    <form id="tool-review-form" action="/admin/tool-review" method="POST" class="space-y-4">
+        <div class="flex flex-wrap items-end gap-3">
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5">Mode</label>
+                <select name="mode" class="gw-input text-sm py-1.5 px-2">
+                    {% for m in tr.modes %}
+                    <option value="{{ m }}" {{ 'selected' if m == tr.mode else '' }}>{{ {'off': 'Off', 'monitor': 'Monitor — log only', 'on': 'On — the model decides'}[m] }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                       data-tip="The on-prem chat models of this gateway. Pick a capable one: it decides which commands run unattended. While its server is down nothing is decided; no other model stands in.">Model</label>
+                <select name="model" class="gw-input text-sm py-1.5 px-2">
+                    <option value="">Choose a model</option>
+                    {% for alias in tr.models %}<option value="{{ alias }}" {{ 'selected' if alias == tr.model else '' }}>{{ alias }}</option>{% endfor %}
+                </select>
+            </div>
+            <button type="submit" class="gw-btn gw-btn-primary text-sm px-4 py-2">Save</button>
+        </div>
+        <details>
+            <summary class="text-xs text-t3 cursor-pointer">Instructions ({{ 'your own' if tr.instructions else 'built-in' }})</summary>
+            <p class="text-xs text-t4 mt-2 mb-1.5">What the model is told. Empty the box and save to go back to the built-in text. The gateway adds the reply format itself.</p>
+            <textarea name="instructions" rows="16" maxlength="{{ tr.instructions_max }}" class="gw-input w-full text-xs font-mono py-1.5 px-2">{{ tr.instructions or tr.default_instructions }}</textarea>
+            <pre class="text-[11px] text-t3 whitespace-pre-wrap mt-1">{{ tr.reply_format }}</pre>
+        </details>
+        <div class="rounded-lg p-3" style="border:1px solid rgb(var(--gw-t1) / 0.08)">
+            <label class="block text-[11px] font-semibold text-t4 uppercase tracking-wider mb-1.5 gw-tip gw-tip-wide"
+                   data-tip="Judged with the model and the instructions in this form, saved or not. The command is not run and nothing is recorded.">Try a command</label>
+            <div class="flex flex-wrap items-start gap-3">
+                <input type="text" name="test_command" placeholder="uv run pytest tests/ -q" class="gw-input flex-1 text-xs font-mono py-1.5 px-2" style="min-width:16rem">
+                <button type="button" id="tool-review-test" class="gw-btn gw-btn-ghost text-sm px-4 py-2">Test</button>
+            </div>
+            <p id="tool-review-result" class="text-xs mt-2"></p>
+        </div>
+    </form>
+    <details class="mt-4">
+        <summary class="text-xs text-t3 cursor-pointer">What users add to Claude Code</summary>
+        <p class="text-xs text-t4 mt-2 mb-2">Once the review is On, the dashboard's <i>My API Key</i> window offers a script that adds this hook to <span class="font-mono">~/.claude/settings.json</span>. While it is on Monitor, send your testers the links. The script holds no key: the hook uses the key and the address Claude Code already has.</p>
+        <div class="flex flex-wrap items-center gap-2 mb-2">
+            <a href="/dashboard/auto-mode-review/hook.bat" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Windows (.bat)</a>
+            <a href="/dashboard/auto-mode-review/hook.sh" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Linux / macOS (.sh)</a>
+        </div>
+        <p class="text-xs text-t4 mb-1.5">Before you switch the review Off, use Monitor instead while people still have the hook: Off answers it with a 404, which Claude Code reports at every command.</p>
+        <p class="text-xs text-t4 mt-3 mb-1">Windows</p>
+        <pre class="text-[11px] text-t3 font-mono whitespace-pre-wrap">{{ tr.hooks.bat }}</pre>
+        <p class="text-xs text-t4 mt-3 mb-1">Linux and macOS</p>
+        <pre class="text-[11px] text-t3 font-mono whitespace-pre-wrap">{{ tr.hooks.sh }}</pre>
+    </details>
+</div>
+
 {# ── Audit log (app/services/audit.py): newest entries, full trail as CSV ── #}
 <div id="auditLogCard" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div class="flex flex-wrap items-start justify-between gap-4 mb-3">
@@ -3908,6 +3970,41 @@ function submitExportCsv() {
                 })
                 .then(function() { btn.disabled = false; });
         });
+    })();
+
+    /* ── Auto mode review: saved in place; Test judges with the form's values. ── */
+    (function() {
+        var form = document.getElementById('tool-review-form');
+        if (!form) return;
+        form.addEventListener('submit', function(e) {
+            e.preventDefault();
+            var save = form.querySelector('button[type="submit"]');
+            save.disabled = true;
+            var values = new FormData(form);
+            values.delete('test_command');
+            gwPost(form.action, values)
+                .then(function() { saveAdminScroll(); location.reload(); })
+                .catch(function(err) { save.disabled = false; gwToast(err.message, 'error'); });
+        });
+        var btn = document.getElementById('tool-review-test');
+        var out = document.getElementById('tool-review-result');
+        function test() {
+            btn.disabled = true;
+            out.className = 'text-xs mt-2 text-t4';
+            out.textContent = 'Asking the model…';
+            gwPost('/admin/tool-review/test', new FormData(form))
+                .then(function(r) {
+                    var does = { allow: 'Allow: it runs', ask: 'Ask: the person is asked', deny: 'Deny: it does not run',
+                                 none: 'No decision: Claude Code goes on as without the hook' }[r.decision];
+                    out.className = 'text-xs mt-2 ' + (r.decision === 'allow' ? 'text-ag' : r.decision === 'deny' || r.problem ? 'text-ar' : 'text-aa');
+                    out.textContent = does + (r.problem ? ' (' + r.problem + ')' : '') + (r.reason ? '. ' + r.reason : '')
+                        + (r.by === 'model' ? ' · ' + r.latency_ms + ' ms' : ' · decided by the gateway’s rules, without the model');
+                })
+                .catch(function(err) { out.className = 'text-xs mt-2 text-ar'; out.textContent = 'Failed: ' + err.message; })
+                .then(function() { btn.disabled = false; });
+        }
+        btn.addEventListener('click', test);
+        form.test_command.addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); test(); } });
     })();
 
     /* ── Keep the scroll position across the settings forms' round-trips ──

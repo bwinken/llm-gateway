@@ -1,5 +1,6 @@
 """
-Admin *Security* tab: the API IP allowlist, Guardrails and the audit log.
+Admin *Security* tab: the API IP allowlist, Guardrails, the auto mode review
+and the audit log.
 """
 
 from __future__ import annotations
@@ -36,19 +37,24 @@ from app.core.config import (
     GUARDRAILS_TEXT_MAX,
     GUARDRAILS_TIMEOUT_RANGE_S,
     IP_ALLOWLIST_MODES,
+    TOOL_REVIEW_INSTRUCTIONS_MAX,
+    TOOL_REVIEW_MODES,
     GuardrailsFileError,
     get_guardrails_settings,
+    get_tool_review_settings,
     guardrails_file_problem,
     normalize_guardrails,
     set_guardrails_settings,
     set_ip_allowlist_settings,
+    set_tool_review_settings,
+    tool_review_models,
 )
 from app.core.database import get_session
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import IpAllowRule, User
 from app.routers.admin.common import _local_label, _wants_json, router
-from app.services import audit, guardrails, ip_allowlist
+from app.services import audit, guardrails, ip_allowlist, tool_review, tool_review_hook
 
 
 # ── API IP allowlist ──
@@ -620,3 +626,80 @@ async def test_guardrails(request: Request):
     result = await guardrails.test_judge(settings, scope, text, [image] if image else None)
     result["mode"] = settings[scope]["mode"]
     return JSONResponse(result)
+
+
+# ── Auto mode review ──
+
+def _tool_review_view() -> dict:
+    """The *Auto mode review* card: the settings, the models to choose from
+    and what goes in a user's settings.json."""
+    settings = get_tool_review_settings()
+    return {
+        **settings,
+        "modes": TOOL_REVIEW_MODES,
+        "models": tool_review_models(),
+        "default_instructions": tool_review.DEFAULT_INSTRUCTIONS,
+        "reply_format": tool_review.REPLY_FORMAT,
+        "instructions_max": TOOL_REVIEW_INSTRUCTIONS_MAX,
+        "hooks": {fmt: tool_review_hook.snippet(fmt) for fmt in tool_review_hook.FORMATS},
+    }
+
+
+def _tool_review_form(mode: str, model: str, instructions: str) -> tuple[str, str, str]:
+    """The card's values, validated: 400 on anything invalid. Instructions
+    that are the built-in ones are stored as none, so that they follow the
+    gateway's when those are improved."""
+    mode, model = mode.strip().lower(), model.strip()
+    instructions = instructions.replace("\r\n", "\n").strip()
+    if mode not in TOOL_REVIEW_MODES:
+        raise HTTPException(status_code=400, detail=f"mode must be one of: {', '.join(TOOL_REVIEW_MODES)}.")
+    if model and model not in tool_review_models():
+        raise HTTPException(status_code=400, detail="model must be an on-prem chat model of this gateway.")
+    if mode != "off" and not model:
+        raise HTTPException(status_code=400, detail="Choose a model before switching the review on.")
+    if len(instructions) > TOOL_REVIEW_INSTRUCTIONS_MAX:
+        raise HTTPException(status_code=400, detail=f"instructions are limited to {TOOL_REVIEW_INSTRUCTIONS_MAX} characters.")
+    if instructions == tool_review.DEFAULT_INSTRUCTIONS:
+        instructions = ""
+    return mode, model, instructions
+
+
+@router.post("/tool-review")
+def update_tool_review(
+    request: Request,
+    mode: str = Form(""),
+    model: str = Form(""),
+    instructions: str = Form(""),
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Save the auto mode review's settings (``[app].tool_review_*``)."""
+    mode, model, instructions = _tool_review_form(mode, model, instructions)
+    set_tool_review_settings(mode, model, instructions)
+    logger.info(
+        "Auto mode review set | mode={} model={} instructions={} admin={}",
+        mode, model or "-", "own" if instructions else "built-in", admin_user.username,
+    )
+    if _wants_json(request):
+        return JSONResponse({"ok": True, "mode": mode, "model": model})
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/tool-review/test")
+async def test_tool_review(
+    model: str = Form(""),
+    instructions: str = Form(""),
+    test_command: str = Form(""),
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """Judge one shell command with the values in the form, saved or not.
+    Nothing runs it and nothing is recorded."""
+    _, model, instructions = _tool_review_form("on", model, instructions)
+    if not test_command.strip():
+        raise HTTPException(status_code=400, detail="Type a command to try.")
+    verdict = await tool_review.judge(
+        {"model": model, "instructions": instructions}, "Bash", {"command": test_command}, "/home/user/project",
+    )
+    return JSONResponse({
+        "ok": not verdict.problem, "decision": verdict.decision, "reason": verdict.reason, "by": verdict.by,
+        "problem": verdict.problem, "latency_ms": verdict.latency_ms,
+    })

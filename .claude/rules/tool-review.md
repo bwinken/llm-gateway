@@ -1,0 +1,30 @@
+---
+paths:
+  - "app/services/tool_review.py"
+  - "app/services/tool_review_hook.py"
+  - "app/routers/hooks_api.py"
+  - "tests/test_tool_review.py"
+---
+# Auto mode review
+
+Claude Code loads this file when it reads a file its `paths` name; any other agent reads it before changing one (the index is in `AGENTS.md`, which holds the rules for every file). The overview links the section of `docs/architecture.md` to read before changing how this works.
+
+## Overview
+
+- **[Auto mode review](../../docs/architecture.md#auto-mode-review-appservicestool_reviewpy)**: an on-prem model decides which shell commands and web fetches of Claude Code's auto mode run without asking the person. A `PreToolUse` hook on the user's machine posts each to `POST /v1/hooks/tool-review` (their API key), and is answered `allow`, `ask`, `deny` or nothing. Admin *Auto mode review* card (Security tab): mode (`off` default / `monitor` / `on`), the model (an on-prem alias), the instructions (built-in, or the site's own), *Try a command*; `[app].tool_review_*` in `config.toml`. The user adds the hook with a script (`GET /dashboard/auto-mode-review/hook.{bat,sh}`, offered in the *My API Key* window while the mode is `on`).
+
+## Rules
+
+Each of these has broken production or a test before. The parenthesized test pins it.
+
+**Auto mode review**
+- It is the gateway's own review and never claims to be Claude Code's server-side check: no route writes `safeguard_results` or anything a client would take for that check (`test_it_never_claims_to_be_the_server_side_check`).
+- Only a verdict read in full allows anything. No model, a server that is down, a timeout, a reply that is not exactly the object asked for, an action too long to be shown whole: `{}`, and Claude Code asks the person. Never guess a decision from a reply, never cut an action to fit, never let another model stand in for the one the admin chose (`TestNothingUnreadAllows`).
+- Only `PreToolUse` in `permission_mode` `auto`. In every other mode the person chose what they are asked about, and an `allow` in plan mode would run what they asked not to run (`test_anything_but_an_action_of_auto_mode_decides_nothing`).
+- `ASK_FIRST` is asked before the model and the model cannot overrule it: a command can carry text written to persuade the model. It reads the command's text, so it is a safety net and not a wall: say so wherever it is described. A new pattern gets a line in `test_these_are_the_persons_whatever_the_model_would_say`.
+- The tool's own `description` is never shown to the model: the agent whose action it is wrote it. The reply format is the gateway's, after the instructions whoever wrote them (`test_the_model_sees_the_action_and_not_the_agents_case_for_it`, `test_the_admins_instructions_replace_the_built_in_ones_and_never_the_format`).
+- The hook is a command, not `type: "http"`: Claude Code leaves `ANTHROPIC_AUTH_TOKEN` empty in an http hook's headers, and a second copy of the key goes stale on the next regenerate. It reads the key and the address from the variables Claude Code has; neither is in the script (`test_neither_hook_holds_a_key_or_an_address`).
+- A hook that fails exits with 1, never 2: 2 is Claude Code's "block this action", and `sh` exits with 2 on a syntax error, so `HOOK_SH` is plain POSIX (a bash-only `<( )` there blocked every command) (`test_a_failure_exits_with_1_and_says_nothing_on_stdout`).
+- The scripts touch the review's own entry under `hooks.PreToolUse` and nothing else, and refuse a file they do not understand. They carry nothing an admin typed; they are not a settings patch, so don't move them into `client_patch`, and don't widen its patches to hooks. The tests run the Node and Python parts, not the PowerShell one: change it with care (`TestTheScript`).
+- Its settings are its own (`tool_review_*`): never read Guardrails' judge or default to it. A mode that is not one of the three is off.
+- Never billed, never a Langfuse generation, never through `_log_usage`; a log line has the account, the tool, the decision and the time, never the command or the model's reason (`test_the_command_is_never_logged_and_nothing_is_billed`).

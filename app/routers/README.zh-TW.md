@@ -231,6 +231,7 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `GET` | `/dashboard/client-rules/all/patch.{bat,sh}` | 帳號唯一的設定 patch：所有未處理項目合併成一份（`client_rules.combined_for`）。沒有每個 check 各自的下載。沒有可套用的項目時回 404（瀏覽器會被導回 `/dashboard`） |
 | `GET` | `/dashboard/model-changes/patch.{bat,sh}` | 帳號的模型汰換腳本：只有改名 |
 | `GET` | `/dashboard/api-key/patch.{bat,sh}` | 把呼叫者自己的 key 做成設定 patch：設定 `ANTHROPIC_AUTH_TOKEN`、移除 `ANTHROPIC_API_KEY`（`client_patch.key_env`）。重新產生 key 之後執行。會記在稽核紀錄 |
+| `GET` | `/dashboard/auto-mode-review/hook.{bat,sh}` | 把自動模式審查的 hook 加進 Claude Code 的腳本，裡面沒有 key。審查關閉時是 404 |
 | `GET` | `/dashboard/install-claude-code.bat` | 下載 Windows Claude Code 安裝檔：`setup/install-claude-code.bat` 中的 `__USER_API_KEY__` 換成呼叫者的 key，換行統一為 CRLF（範本不存在時回 404） |
 
 ### Dashboard 資料來源
@@ -305,6 +306,8 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `POST` | `/admin/ip-allowlist/rules/{rule_id}/end` | 立即結束規則 |
 | `POST` | `/admin/guardrails` | 把 Guardrails 的設定存到 `guardrails.toml`（裁判模型、四個範圍共用的設定、DLP 與 Conduct 兩組、類別）；磁碟上的檔案讀不懂時回 400 |
 | `POST` | `/admin/guardrails/test` | 用表單上的值，請 Guardrails 裁判模型在某個範圍下判斷一段文字（裁判是 VLM 時可以附一張圖）（唯讀探測，不記入 audit） |
+| `POST` | `/admin/tool-review` | 儲存自動模式審查的設定（`[app].tool_review_*`） |
+| `POST` | `/admin/tool-review/test` | 用表單上的值判斷一個 shell 指令（唯讀探測，不記入 audit） |
 | `POST` | `/admin/api/test-model` | Model Config 的 *Test connection*：`GET base_url/models` 並確認有提供 `real_model`（不記入 audit） |
 
 ### Admin REST API（JWT 認證，需 admin scope）

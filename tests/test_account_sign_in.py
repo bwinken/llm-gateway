@@ -173,6 +173,7 @@ class TestTheModelApiTakesNoSignIn:
         assert taking == {
             "/v1/me", "/me", "/v1/status", "/v1/usage", "/v1/service-accounts", "/v1/notices",
             "/v1/notices/resolved", "/v1/events", "/v1/settings",
+            "/v1/hooks/tool-review",     # no account endpoint, but signed in the same way: never billed, no key shown
         }
 
 

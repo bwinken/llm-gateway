@@ -284,6 +284,12 @@
     gw:path "/dashboard/api/service-accounts/{app_id}/api-key" ;
     rdfs:label "GET /dashboard/api/service-accounts/{app_id}/api-key" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/auto-mode-review/hook.%7Bfmt%7D> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.dashboard.actions ;
+    gw:onSurface gw:Dashboard ;
+    gw:path "/dashboard/auto-mode-review/hook.{fmt}" ;
+    rdfs:label "GET /dashboard/auto-mode-review/hook.{fmt}" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/client-rules/all/patch.%7Bfmt%7D> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.dashboard.actions ;
     gw:onSurface gw:Dashboard ;
@@ -634,6 +640,18 @@
     gw:path "/admin/site-links" ;
     rdfs:label "POST /admin/site-links" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review/test> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.security ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/tool-review/test" ;
+    rdfs:label "POST /admin/tool-review/test" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.security ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/tool-review" ;
+    rdfs:label "POST /admin/tool-review" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/users/%7Buser_id%7D/acts-for-users> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.users ;
     gw:onSurface gw:AdminPanel ;
@@ -967,6 +985,12 @@
     gw:path "/v1/events" ;
     rdfs:label "POST /v1/events" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/hooks/tool-review> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.hooks_api ;
+    gw:onSurface gw:ClientHook ;
+    gw:path "/v1/hooks/tool-review" ;
+    rdfs:label "POST /v1/hooks/tool-review" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/messages/count_tokens> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.v1_api ;
     gw:onSurface gw:ModelApi ;
@@ -1077,6 +1101,9 @@ gw:Application gw:implementedIn gw:mod.app.services.observability .
 gw:AuditRow gw:implementedIn gw:mod.app.services.audit ;
     gw:inTable gw:table.audit_log .
 
+gw:AutoModeReview gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/auto-mode-review/hook.%7Bfmt%7D> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review> ;
+    gw:implementedIn gw:mod.app.services.tool_review , gw:mod.app.services.tool_review_hook .
+
 gw:Backend gw:implementedIn gw:mod.app.core.server_state , gw:mod.app.routers.v1_api , gw:mod.app.services.aws_sigv4 , gw:mod.app.services.azure_proxy , gw:mod.app.services.bedrock_proxy , gw:mod.app.services.downstream , gw:mod.app.services.health , gw:mod.app.services.stats , gw:mod.app.services.vllm_proxy ;
     gw:inTable gw:table.usage_logs .
 
@@ -1089,6 +1116,9 @@ gw:ClientEvent gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs
 
 gw:ClientEventType gw:implementedIn gw:mod.app.services.client_events ;
     gw:inTable gw:table.client_events .
+
+gw:ClientHook gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/v1/hooks/tool-review> ;
+    gw:implementedIn gw:mod.app.routers.hooks_api .
 
 gw:ClientMail gw:implementedIn gw:mod.app.services.client_mail , gw:mod.app.services.mailer ;
     gw:inTable gw:table.client_mail_log .
@@ -1298,7 +1328,7 @@ gw:admitsDepartment gw:inTable gw:table.ip_allow_rules .
 gw:announcedTo gw:inTable gw:table.model_changes .
 
 gw:api.v1 a gw:ApiVersion , owl:NamedIndividual ;
-    gw:covers gw:AccountEndpoints , gw:Dashboard , gw:DirectoryWebhook , gw:KeyForToken , gw:ModelApi ;
+    gw:covers gw:AccountEndpoints , gw:ClientHook , gw:Dashboard , gw:DirectoryWebhook , gw:KeyForToken , gw:ModelApi ;
     gw:status "stable" ;
     rdfs:label "v1" .
 
@@ -1651,6 +1681,11 @@ gw:mod.app.routers.health_api a gw:Module , owl:NamedIndividual ;
     gw:path "app/routers/health_api.py" ;
     rdfs:label "app/routers/health_api.py" .
 
+gw:mod.app.routers.hooks_api a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers ;
+    gw:path "app/routers/hooks_api.py" ;
+    rdfs:label "app/routers/hooks_api.py" .
+
 gw:mod.app.routers.mcp_api a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers ;
     gw:path "app/routers/mcp_api.py" ;
@@ -1950,6 +1985,16 @@ gw:mod.app.services.system_status a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/system_status.py" ;
     rdfs:label "app/services/system_status.py" .
+
+gw:mod.app.services.tool_review a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/tool_review.py" ;
+    rdfs:label "app/services/tool_review.py" .
+
+gw:mod.app.services.tool_review_hook a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/tool_review_hook.py" ;
+    rdfs:label "app/services/tool_review_hook.py" .
 
 gw:mod.app.services.unused_keys a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

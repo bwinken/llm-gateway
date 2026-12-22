@@ -1277,6 +1277,67 @@ def set_ip_allowlist_settings(mode: str) -> None:
     _save_app_keys({_IP_ALLOWLIST_MODE_KEY: mode})
 
 
+# Auto mode review (admin panel → Security → "Auto mode review" card; applied
+# by app/services/tool_review.py): an on-prem model decides on the actions
+# Claude Code's auto mode asks about, through a hook. "Off" is an explicit
+# mode, and a typo never turns it on.
+TOOL_REVIEW_MODES: tuple[str, ...] = ("off", "monitor", "on")
+TOOL_REVIEW_MODEL_TYPES: tuple[str, ...] = ("llm", "vlm")
+TOOL_REVIEW_INSTRUCTIONS_MAX = 8000
+_TOOL_REVIEW_MODE_KEY = "tool_review_mode"
+_TOOL_REVIEW_MODEL_KEY = "tool_review_model"
+_TOOL_REVIEW_INSTRUCTIONS_KEY = "tool_review_instructions"
+
+
+def tool_review_models() -> list[str]:
+    """The aliases the review may run on: the on-prem chat models."""
+    return sorted(
+        alias for alias, route in get_model_routing_snapshot().items()
+        if route.get("type") in TOOL_REVIEW_MODEL_TYPES
+    )
+
+
+def get_tool_review_settings() -> dict[str, Any]:
+    """``mode`` (``off`` / ``monitor`` / ``on``), ``model`` (an on-prem alias,
+    empty: none chosen), ``instructions`` (the admin's own; empty: the
+    built-in ones) and ``problem``: why a mode that is not off cannot run.
+    Never raises; auto-reloads."""
+    _check_auto_reload()
+    mode = str(APP_CONFIG.get(_TOOL_REVIEW_MODE_KEY) or "off").strip().lower()
+    if mode not in TOOL_REVIEW_MODES:
+        mode = "off"
+    model = str(APP_CONFIG.get(_TOOL_REVIEW_MODEL_KEY) or "").strip()
+    problem = ""
+    if mode != "off" and not model:
+        problem = "no model is chosen"
+    elif mode != "off" and model not in tool_review_models():
+        problem = f"the model '{model}' is not an on-prem chat model here any more"
+    return {
+        "mode": mode,
+        "model": model,
+        "instructions": str(APP_CONFIG.get(_TOOL_REVIEW_INSTRUCTIONS_KEY) or "").strip()[:TOOL_REVIEW_INSTRUCTIONS_MAX],
+        "problem": problem,
+    }
+
+
+def set_tool_review_settings(mode: str, model: str, instructions: str) -> None:
+    """Persist ``[app].tool_review_*``. Callers validate first; this
+    re-checks so a bad value never reaches config.toml."""
+    if mode not in TOOL_REVIEW_MODES:
+        raise ValueError(f"tool review mode must be one of {TOOL_REVIEW_MODES}, got {mode!r}")
+    if model and model not in tool_review_models():
+        raise ValueError(f"tool review model must be an on-prem chat model, got {model!r}")
+    if mode != "off" and not model:
+        raise ValueError("tool review needs a model")
+    if len(instructions) > TOOL_REVIEW_INSTRUCTIONS_MAX:
+        raise ValueError(f"tool review instructions are limited to {TOOL_REVIEW_INSTRUCTIONS_MAX} characters")
+    _save_app_keys({
+        _TOOL_REVIEW_MODE_KEY: mode,
+        _TOOL_REVIEW_MODEL_KEY: model,
+        _TOOL_REVIEW_INSTRUCTIONS_KEY: instructions,
+    })
+
+
 def _as_bool(val: Any) -> bool:
     if isinstance(val, bool):
         return val

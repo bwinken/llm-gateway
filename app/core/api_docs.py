@@ -205,6 +205,21 @@ SCRIPT_200 = {200: {"description": "The script, as a download (`Content-Disposit
 PAGE_200 = {200: {"description": "The page, as HTML.", "content": {"text/html": {}}}}
 
 
+# ── POST /v1/hooks/tool-review ──
+
+class ToolDecision(TypedDict):
+    hookEventName: Literal["PreToolUse"]
+    permissionDecision: Annotated[Literal["allow", "ask", "deny"], Field(
+        description="`allow`: it runs. `ask`: the person is asked. `deny`: it does not run.",
+    )]
+    permissionDecisionReason: Annotated[str, Field(description="Why, in one sentence.")]
+
+
+class ToolReview(TypedDict):
+    """Claude Code's own format for a hook's answer."""
+    hookSpecificOutput: NotRequired[Annotated[ToolDecision, Field(description="Absent when nothing is decided.")]]
+
+
 # ── POST /v1/webhooks/<sender> ──
 
 class WebhookTaken(TypedDict):
