@@ -101,6 +101,7 @@ flowchart TB
 | `app/services/mcp_gateway.py` | 設定、MCP 訊息處理、三個 meta-tool（`gateway__search_tools`、`gateway__list_sources`、`gateway__call_tool`）、關鍵字搜尋、token exchange、兩個診斷工具；誰用得到哪個下游（`may_use`、`servers_for`），以及把下游的失敗轉成給模型看的工具錯誤。不認得 request 也不認得 router |
 | `app/services/mcp_servers.py` | 下游登記表：讀 `CONFIG_DIR` 的 `mcp_servers.toml`、檢查每一筆、檔案變了就重讀、壞掉時沿用上一份；管理頁的寫入也在這裡（`put`、`set_enabled`、`remove`：從磁碟上的檔案出發，不合格的檔案不覆蓋）。只認得設定檔，不認得 Keycloak 也不認得下游 |
 | `app/routers/admin/mcp_panel.py`、`app/templates/admin_mcp.html`、`_admin_mcp_servers.html` | Admin 的 *MCP gateway* 面板（`/admin/mcp`，和 LLM gateway 的 `/admin` 分開的一頁）：狀態燈與卡片、*MCP servers* 卡片：編輯登記表，以及一個下游的 *Test*（`mcp_gateway.try_source`：位址、按的人的角色、換 token、工具清單；不呼叫工具，位址只來自登記表） |
+| `app/services/mcp_view.py`、`app/routers/dashboard/mcp.py` | 使用者 dashboard 的 *MCP* 分頁（beta）：怎麼連、能用哪些應用程式；負責人（`owners`）可以測試自己的下游 |
 | `app/services/mcp_contract.py` | 卡片上的 *Check contract*：照 [downstream.md 的要求](downstream.md#要求) 逐條檢查一個下游，只讀不呼叫工具；看不到的列成要問應用程式團隊的事 |
 | `app/services/mcp_downstream.py` | 對下游的一切：自己的 httpx client、`initialize` / `tools/list` / `tools/call` 三種請求、工具目錄與 token 2 的快取、每個下游的並行上限與暫停、每種失敗的種類。不認得 gateway 的帳號、request 或登入：換 token 的函式是呼叫的人交給它的 |
 | `app/core/keycloak.py` | `decode_for(token, audience)`：和網頁登入的 `decode` 共用驗簽，也是同一條「發給誰」的規則（`_issued_for`）；差別只在回傳的內容較完整（`azp`、所有 audience、每個 client 的角色、到期時間） |
@@ -134,6 +135,8 @@ flowchart TB
 ### 還沒有的（階段 3 的方向，不是定案）
 
 **工具呼叫的紀錄**：現在只有 log。要放哪裡（自己的表，或 `audit_log`）在階段 3 決定：`audit_log` 是「誰改了什麼」的紀錄，工具呼叫的量大得多，傾向自己一張表加保存期限。搜尋不逐筆記錄（只有計數）。
+
+**使用者的 dashboard**：開啟 MCP gateway 之後多一個標著 beta 的 *MCP* 分頁，有連線指令和這個人能用的應用程式。登記表的 `owners` 是下游的負責人：他在這裡看得到自己的下游（關著的也看得到），用自己的登入按 *Test* 和 *Check contract*；不能改位址、不能開關，也不會因此得到工具的使用權。
 
 **管理頁**：admin 分成兩個面板，LLM gateway 的（`/admin`）和 MCP gateway 的（`/admin/mcp`）；MCP gateway 管理者要看、要設定的都在後者。登記表在它的 *MCP servers* 卡片編輯（新增、修改、開關、移除，寫的是 `mcp_servers.toml`），每一筆有 *Test*：位址、按的人自己的角色、換 token、工具清單，不呼叫工具。Status 頁只顯示、不能改，也不主動去問任何下游。還沒有的是工具呼叫紀錄的查詢頁。
 

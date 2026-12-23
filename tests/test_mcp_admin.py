@@ -98,7 +98,7 @@ class TestTheCard:
         window = window[:window.index("</form>")]
         assert window.startswith('id="mcpServerModal" class="fixed inset-0 hidden"')      # closed until asked for
         assert 'action="/admin/mcp-servers"' in window and 'data-mcp-form="add"' in window
-        for field in ("id", "url", "audience", "title", "description", "keywords", "roles", "timeout_s", "enabled", "mode"):
+        for field in ("id", "url", "audience", "title", "description", "keywords", "roles", "timeout_s", "owners", "enabled", "mode"):
             assert f'name="{field}"' in window, field
         # What must be filled comes first; the rest is folded and says it is optional.
         more = window.index('id="mcpServerMore"')
@@ -114,7 +114,7 @@ class TestTheCard:
         for said in ("A short name you choose for this server", "it cannot be changed later",
                      "The client the application itself has in Keycloak", "The name a model reads for this source",
                      "More words the tool search finds this source by",
-                     "Only people who hold one of these roles", "Empty: any role of that client is enough"):
+                     "Only people who hold one of these roles", "Empty: any role of that client is enough", "Usernames of the people who look after this server"):
             assert said in window, said
 
     def test_a_file_that_is_not_in_force_is_said(self, client, admin_user, registry):
@@ -529,7 +529,9 @@ class TestWiring:
         assert set(re.findall(r"mcp_preflight\.(\w+)", router)) == {"FAIL", "Busy", "setup_for_panel", "check_token"}
         service = (ROOT / "app/services/mcp_gateway.py").read_text(encoding="utf-8")
         assert "mcp_preflight" not in service and "mcp_contract" not in service
-        assert "keycloak.decode_for(" in router      # the admin's token by the endpoint's own check
+        # The token of whoever pressed the button, by the endpoint's own check.
+        assert "mcp_view.signed_in_caller" in router and "decode_for" not in router
+        assert "keycloak.decode_for(" in (ROOT / "app/services/mcp_view.py").read_text(encoding="utf-8")
 
     def test_the_card_is_a_section_with_a_guide_entry(self):
         from app.services import admin_guide, admin_nav
@@ -537,16 +539,6 @@ class TestWiring:
         assert ("mcp", "mcp-servers") in {(section.tab, section.id) for section in admin_nav.MCP_SECTIONS}
         assert "mcp-servers" not in {section.id for section in admin_nav.SECTIONS}
         assert "mcp-servers" in admin_guide.entry_ids()
-
-    def test_the_user_dashboard_says_nothing_of_it(self, client, test_user, registry, mcp_env):  # noqa: F811
-        # The owner's decision, for now: MCP is an admin's to set up, and a
-        # person's dashboard does not mention it, served and registered or not.
-        _add(client, enabled="on")
-        page = client.get("/dashboard", headers=web_auth_header(sub="testuser", scopes=["read"]))
-        assert page.status_code == 200 and "Usage" in page.text
-        assert "mcp" not in page.text.lower()
-        view = (ROOT / "app/services/dashboard_view.py").read_text(encoding="utf-8")
-        assert "mcp" not in view.lower()
 
     def test_the_hint_for_a_refused_exchange_is_one_reading(self):
         # The page's test and the preflight read Keycloak's refusal the same way.

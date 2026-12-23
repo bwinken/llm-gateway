@@ -24,3 +24,4 @@
 # keywords    = ["訂單", "出貨", "order", "shipment"]   # more words for the search
 # roles       = ["viewer", "editor"]        # only people with one of these roles of the client; without it: any role
 # timeout_s   = 60                          # the longest one tool call may take (1 to 240)
+# owners      = ["wang", "chen"]            # usernames of who looks after it: they see it on their dashboard and can test it there

@@ -42,7 +42,7 @@
 
 ### 檢查有沒有符合
 
-Admin → *MCP gateway* 面板 → *MCP servers* → 那一列的 **Check contract**，用上表的編號逐條回報。它只送 `initialize` 和 `tools/list`，不呼叫任何工具；關著的下游也能檢查。按的人在該應用程式要有角色，沒有的話只檢查「不帶 token 會不會被拒絕」。
+Admin → *MCP gateway* 面板 → *MCP servers* → 那一列的 **Check contract**，用上表的編號逐條回報；負責人在自己的 dashboard 的 *MCP* 分頁也能按。它只送 `initialize` 和 `tools/list`，不呼叫任何工具；關著的下游也能檢查。按的人在該應用程式要有角色，沒有的話只檢查「不帶 token 會不會被拒絕」。
 
 | 結果 | 哪幾點 |
 |---|---|
@@ -231,7 +231,7 @@ sequenceDiagram
 | 4 | 應用程式團隊 | 網路層只讓 gateway 的主機連進來 | 能 |
 | 5 | gateway 管理者 | 驗證換得到 token：preflight 的 `--exchange app-a`，或 `gateway__exchange_check` | 能 |
 | 6 | gateway 管理者 | 登記一筆，先關著：Admin → *MCP gateway* 面板（`/admin/mcp`）→ *MCP servers* → *+ Add server*（彈出的視窗，預設 switched off），或在 `mcp_servers.toml` 加一筆並寫 `enabled = false`（[下游登記表](#下游登記表)）。這時沒有人看得到它 | 能 |
-| 7 | gateway 管理者 | 測試：卡片那一列的 *Test*（用管理者自己的登入，他在這個應用程式沒有角色時只測位址），或 `scripts/mcp_preflight.py --token 檔案 --source app-a`（用任何一個人的 token）。兩者問的一樣：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具。再按 *Check contract*，看有沒有符合[要求](#檢查有沒有符合) | 能 |
+| 7 | gateway 管理者 | 測試：卡片那一列的 *Test*（用管理者自己的登入，他在這個應用程式沒有角色時只測位址），或 `scripts/mcp_preflight.py --token 檔案 --source app-a`（用任何一個人的 token）。兩者問的一樣：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具。再按 *Check contract*，看有沒有符合[要求](#檢查有沒有符合)。這兩個也可以交給負責人：把他填進 *Owners*，他在自己的 dashboard 上測 | 能 |
 | 8 | gateway 管理者 | 打開：卡片上按 *Switch on*，或改成 `enabled = true`。Admin → *MCP gateway* 面板 → *MCP data sources* 多一列，幾分鐘內背景檢查會去敲一下它的位址（不帶 token），燈變綠表示它有回應 | 能 |
 | 9 | gateway 管理者 | 用有角色和沒角色的兩個帳號各試一次：有角色的找得到、叫得動；沒角色的看不到，硬呼叫回 Unknown tool | 能 |
 | 10 | 應用程式團隊 | 確認自己的 log 記到的是使用者本人 | 能 |
@@ -269,6 +269,7 @@ enabled  = true
 # keywords = ["訂單", "出貨", "order", "shipment"]                        # 補搜尋用的詞
 # roles = ["viewer", "editor"]   # 選填：只有這些角色找得到、叫得動。不填 = 在該 client 有任何角色
 # timeout_s = 60                # 選填：一次工具呼叫最多等幾秒（預設 60，1 到 240）
+# owners = ["wang"]             # 選填：負責人的使用者名稱，在自己的 dashboard 上就能測試
 ```
 
 repo 根目錄的 `mcp_servers.toml.example` 是範本（每一筆都註解掉）。gateway **不讀**範本：檔案不存在就是沒有下游，不會像 `config.toml` 那樣退回 `.example`，免得範例裡的位址被當成真的登記。
@@ -284,6 +285,7 @@ repo 根目錄的 `mcp_servers.toml.example` 是範本（每一筆都註解掉�
   - **還沒連過這個下游時**（worker 剛啟動、快取過期而下游又連不上）拿不到它回報的文字：這時那一行只有代號（或管理者填的），第一次有人搜尋、抓到目錄之後才補上。想要一開始就有說明的下游，管理者自己填。
   - 下游沒回 `instructions`、管理者也沒填：只有名稱。preflight（`--source`）會指出來；它和 MCP gateway 面板的 *MCP data sources* 都顯示每個來源實際送給模型的那一行，讓管理者看得到下游寫了什麼。
 - URL 只能由管理者設定，gateway 不會連使用者給的位址。
+- `owners` 是負責人：在自己的 dashboard 的 *MCP* 分頁看得到這一筆、可以自己按 *Test* 和 *Check contract*，不能修改或開關。它不是權限：要用工具（和要測到工具清單）還是要有該應用程式的角色。0.7.1 和更早的版本不認得這個欄位、會拒絕整個檔案，要退版時先把它拿掉。
 - 密鑰不在這裡：gateway 對下游的憑證就是 token 2。
 - 讀取照 `client_settings.json` 的做法，不經過 `config.toml` 的 `save_config`：每個讀取的地方都走同一個 `mcp_servers.load`，檔案的修改時間變了就重讀（各 worker 自己跟上，不必互相通知）；檔案壞掉或某一筆不合格時沿用上一份正確的內容並寫 log，不會讓 `/mcp` 掛掉或清空。這個檔案可以手動編輯，也可以在 Admin → *Settings* 的 *MCP servers* 卡片上改（新增、修改、開關、移除；寫的是同一個檔案，通過同一套檢查，每次修改進稽核紀錄）。頁面存檔會重寫整個檔案，註解不保留；檔案在磁碟上不合格時頁面不覆蓋它，要先手動改好。卡片上的 *Test* 只測已存檔的那一筆，位址永遠來自登記表；容器掛的是整個 `CONFIG_DIR` 目錄，所以檔案放在那裡就讀得到。檔案不存在 = 沒有下游，只有 gateway 自己的診斷工具。
 - 每一筆都在 `[servers.<代號>]` 底下，最上層留給之後可能有的整體設定。

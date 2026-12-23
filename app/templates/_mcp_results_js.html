@@ -1,0 +1,74 @@
+{# What a check of the MCP gateway or of a server behind it found, drawn into
+   a box: shared by the admin's MCP gateway panel (admin_mcp.html) and the
+   dashboard's MCP section (dashboard.html). All of it with textContent: it
+   holds an application's and Keycloak's own words. #}
+<script>
+    window.gwMcpResult = (function() {
+        var MARKS = {
+            ok: ['\u2713', 'text-ag'], warn: ['!', 'text-aa'], fail: ['\u2715', 'text-ar'], skip: ['\u2013', 'text-t4'],
+            todo: ['\u25CB', 'text-aa'], ask: ['?', 'text-t3']
+        };
+        function heading(box, text, color) {
+            var head = document.createElement('p');
+            head.className = 'font-semibold mb-2 ' + color;
+            head.textContent = text;
+            box.appendChild(head);
+        }
+        function lines(box, steps) {
+            (steps || []).forEach(function(step) {
+                var mark = MARKS[step.state] || MARKS.skip;
+                var line = document.createElement('div');
+                line.className = 'flex gap-2 mb-1';
+                var sign = document.createElement('span');
+                sign.className = 'font-semibold w-3 flex-none ' + mark[1];
+                sign.textContent = mark[0];
+                var text = document.createElement('div');
+                text.className = 'text-t2';
+                text.textContent = (step.point ? step.point + '. ' : '') + (step.title ? step.title + ': ' : '') + step.text;
+                if (step.fix) {
+                    var fix = document.createElement('div');
+                    fix.className = 'text-t4 mt-0.5';
+                    fix.textContent = step.fix;
+                    text.appendChild(fix);
+                }
+                line.appendChild(sign);
+                line.appendChild(text);
+                box.appendChild(line);
+            });
+        }
+        function show(box, r) {
+            box.textContent = '';
+            heading(box, !r.ok ? 'Not working yet.'
+                : r.proved === 'tools' ? 'Works from end to end for your own sign-in: the exchange and the tool list. No tool was called.'
+                : 'Only the address was checked: see the last line.',
+                !r.ok ? 'text-ar' : r.proved === 'tools' ? 'text-ag' : 'text-aa');
+            lines(box, r.steps);
+        }
+        function count(steps, state) { return (steps || []).filter(function(s) { return s.state === state; }).length; }
+        function showContract(box, r) {
+            var warned = count(r.steps, 'warn');
+            box.textContent = '';
+            heading(box, !r.ok ? 'Does not keep to the contract yet.'
+                : !r.complete ? 'Only partly checked: see the lines below.'
+                : warned ? 'Nothing breaks the contract; ' + warned + ' to look at.'
+                : 'Keeps to every point that can be checked from here.',
+                !r.ok ? 'text-ar' : r.complete && !warned ? 'text-ag' : 'text-aa');
+            lines(box, r.access);
+            lines(box, r.steps);
+            var ask = document.createElement('div');
+            ask.className = 'mt-3';
+            box.appendChild(ask);
+            heading(ask, 'Cannot be seen from here. Ask its team to show:', 'text-t2');
+            lines(ask, (r.manual || []).map(function(m) { return { state: 'ask', point: m.point, title: m.title, text: m.text }; }));
+        }
+        function showChecks(box, r) {
+            var left = count(r.steps, 'warn') + count(r.steps, 'todo') + count(r.steps, 'skip');
+            box.textContent = '';
+            heading(box, !r.ok ? count(r.steps, 'fail') + ' to correct.'
+                : left ? 'Nothing failed; ' + left + ' to look at.' : 'All in order.',
+                !r.ok ? 'text-ar' : left ? 'text-aa' : 'text-ag');
+            lines(box, r.steps);
+        }
+        return { test: show, contract: showContract, checks: showChecks };
+    })();
+</script>

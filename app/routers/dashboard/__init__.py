@@ -2,7 +2,7 @@
 The user dashboard: what a signed-in person sees of their own account.
 
 One router (``common.router``), SSO on every route, everything under
-``/dashboard``. Three modules, split by what a frontend of its own would
+``/dashboard``. Four modules, split by what a frontend of its own would
 keep:
 
 ``page``     the page the gateway renders itself today (``GET /dashboard``
@@ -16,6 +16,7 @@ keep:
              a notice as applied, the patch scripts. They answer JSON to a
              caller that asks for it, so they serve the page and a frontend
              alike.
+``mcp``      the checks of an MCP server the account looks after (beta).
 
 What the page shows is put together in the service layer
 (``app/services/dashboard_view.py``). The modules here authenticate and
@@ -30,6 +31,7 @@ from app.routers.dashboard import (  # noqa: F401  (imported to register their r
     page,
     api,
     actions,
+    mcp,
 )
 
 __all__ = ["router"]

@@ -604,7 +604,7 @@ def servers_for(caller: Caller) -> list[mcp_servers.Server]:
     return [server for server in mcp_servers.enabled() if may_use(server, caller.roles)]
 
 
-def _source_of(server: mcp_servers.Server) -> Source:
+def source_of(server: mcp_servers.Server) -> Source:
     """A registered server as a data source: the admin's words, else the
     server's own once this worker has fetched them, else its id alone."""
     kept = mcp_downstream.catalog(server)
@@ -622,7 +622,7 @@ def sources_for(caller: Caller) -> list[Source]:
     in appears nowhere: the gateway's own (``MCP_DIAGNOSTIC_TOOLS``), then
     the registered servers. Reads what the worker has; asks no server."""
     own = [OWN_SOURCE] if settings()["diagnostics"] else []
-    return own + [_source_of(server) for server in servers_for(caller)]
+    return own + [source_of(server) for server in servers_for(caller)]
 
 
 class Raw(dict):
@@ -862,8 +862,8 @@ async def token_to_try(
             f"Your own sign-in holds {('only ' + ', '.join(held)) if held else 'no role'} in the Keycloak client "
             f"'{server.audience}' (the entry asks for {wanted}), so the gateway would not offer you this server "
             "and nothing more was asked in your name.",
-            "Test it as someone who holds a role there: the MCP preflight script with --token FILE "
-            f"--source {server.id}. If you do hold one, the application's roles are not in the gateway's token "
+            "Test it as someone who holds a role there: an owner of the entry on their own dashboard, or the MCP "
+            f"preflight script with --token FILE --source {server.id}. If you do hold one, the application's roles are not in the gateway's token "
             "(docs/mcp-gateway/keycloak.md).",
         ))
         return "", steps
