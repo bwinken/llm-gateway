@@ -68,7 +68,7 @@ def busy_account(db_session, test_user) -> User:
     test_user.cloud_daily_limit_usd = 5.0
     db_session.add(test_user)
     hr_chat = _add(
-        db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True, acts_for_users=True,
+        db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True,
         concurrency_waived=True, org_code="RD1", description="HR chat page", daily_limit_usd=50.0,
     )
     etl = _add(

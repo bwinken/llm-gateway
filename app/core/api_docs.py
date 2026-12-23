@@ -35,8 +35,8 @@ from pydantic import Field
 from typing_extensions import NotRequired, TypedDict
 
 MODEL_API_ERRORS: dict[int | str, dict] = {
-    400: {"description": "A service account that sends requests for its users did not name one in "
-                         "`X-On-Behalf-Of` (or named more than one), or its `X-Gateway-Tags` header is malformed."},
+    400: {"description": "A service account's `X-On-Behalf-Of` header does not hold exactly one username, or the "
+                         "`X-Gateway-Tags` header beside it is malformed."},
     401: {"description": "No API key, or one the gateway does not know. An SSO access token is not accepted "
                          "on the model API, unless the site has switched API tokens on; then, one that is "
                          "expired or does not verify."},

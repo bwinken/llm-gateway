@@ -53,7 +53,7 @@ def hr_chat(db_session, owner) -> User:
     """A service account for RD1 that acts for its users, owned by ``owner``."""
     account = _add(
         db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True,
-        acts_for_users=True, concurrency_waived=True, org_code="RD1",
+        concurrency_waived=True, org_code="RD1",
     )
     db_session.add(AppOwner(app_id=account.id, owner_id=owner.id))
     db_session.commit()

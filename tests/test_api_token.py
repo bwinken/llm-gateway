@@ -288,7 +288,7 @@ class TestTheModelApi:
         assert (made.display_name, made.org_code, made.is_service_account) == ("New Comer", "RD-7", False)
 
     def test_nobody_is_a_service_account_by_token(self, client, api_tokens, db_session, test_user):
-        _add(db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True, acts_for_users=True)
+        _add(db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True)
         resp = client.get("/v1/models", headers=_bearer(_token(preferred_username="hr-chat")))
         assert resp.status_code == 403 and "sk-hr-chat-secret" not in resp.text
 

@@ -50,7 +50,7 @@ docker build -f deploy/migration/Dockerfile -t llm-gateway:dev .   # gateway ima
 ## Request flow
 
 ```
-Client (API key) → deps.py: auth, [IP allowlist], [X-On-Behalf-Of → the named user; one without an account is looked up at the AD detector's API where that is on], daily limit, [concurrency slot]
+Client (API key) → deps.py: auth, [IP allowlist], [a service account's X-On-Behalf-Of → the named user, without it the account itself; one without an account is looked up at the AD detector's API where that is on], daily limit, [concurrency slot]
    /v1/* (the model API) → v1_api.py:
                              alias in AZURE_MODELS + can_use_azure     → azure_proxy   (→ Responses API)
                              alias in BEDROCK_MODELS + can_use_bedrock → bedrock_proxy (→ Converse API)

@@ -126,12 +126,12 @@ gw:q.security.auto-mode a owl:NamedIndividual , gw:Concern ;
 
 gw:q.security.acts-for a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;
-    rdfs:label "What can an application that acts for its users do, and not do?"@en ,
+    rdfs:label "What can an application that sends requests for its users do, and not do?"@en ,
         "代替使用者送請求的應用，能做什麼、不能做什麼？"@zh-TW ;
     gw:involves gw:ServiceAccount , gw:PersonalAccount , gw:AccountEndpoints ;
-    gw:answeredAt "POST /admin/users/{user_id}/acts-for-users" ;
-    gw:caution "The person's own limits and access decide; the header is refused on the account endpoints."@en ,
-        "以那個人自己的額度和權限為準；帳號端點不接受這個 header。"@zh-TW .
+    gw:answeredAt "POST /v1/chat/completions" ;
+    gw:caution "Any service account's key can send a request for any person: the person's own limits and access decide. The header is refused on the account endpoints."@en ,
+        "任何服務帳號的 key 都可以替任何人送請求，以那個人自己的額度和權限為準；帳號端點不接受這個 header。"@zh-TW .
 
 gw:q.security.admins a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.security ;

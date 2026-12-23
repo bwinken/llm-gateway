@@ -23,9 +23,9 @@ gw:ownedBy a owl:ObjectProperty ;
 gw:actsFor a owl:ObjectProperty ;
     rdfs:domain gw:ServiceAccount ; rdfs:range gw:PersonalAccount ;
     rdfs:label "acts for"@en , "代替…送請求"@zh-TW ;
-    rdfs:comment "With acts_for_users on, every model request names a person in X-On-Behalf-Of and is billed to that person."@en ,
-                 "打開 acts_for_users 後，每個模型請求都要在 X-On-Behalf-Of 寫明是誰，並算在那個人身上。"@zh-TW ;
-    gw:storedIn "users.acts_for_users" , "usage_logs.via_user_id" ;
+    rdfs:comment "A model request that names a person in X-On-Behalf-Of is that person's and billed to them; one that names nobody is the service account's own."@en ,
+                 "在 X-On-Behalf-Of 寫明是誰的模型請求算在那個人身上；沒寫的就是服務帳號自己的。"@zh-TW ;
+    gw:storedIn "usage_logs.via_user_id" ;
     gw:doc "docs/architecture.md#acting-for-a-user-x-on-behalf-of" ;
     gw:test "tests/test_on_behalf.py" .
 

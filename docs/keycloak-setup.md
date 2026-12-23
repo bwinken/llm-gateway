@@ -429,7 +429,7 @@ Things to know:
 
 ## 12. Users an application names (optional)
 
-For a service account that acts for its users (`X-On-Behalf-Of`, see [architecture.md](architecture.md#acting-for-a-user-x-on-behalf-of)). Such an application names the person each request is for, and the gateway refuses a name it has no account for. An account is made by a person's first sign-in, so people who never opened the dashboard get a 403 through the application.
+For a service account that sends requests for its users (`X-On-Behalf-Of`, see [architecture.md](architecture.md#acting-for-a-user-x-on-behalf-of)). Such an application names the person each request is for, and the gateway refuses a name it has no account for. An account is made by a person's first sign-in, so people who never opened the dashboard get a 403 through the application.
 
 With this on, the gateway asks the directory's change detector (the AD detector module's API, see [architecture.md](architecture.md#ad-detector-appservicesad_detectorpy)) about a name it has no account for, and makes the account when the detector lists **exactly one** person of that name who is
 

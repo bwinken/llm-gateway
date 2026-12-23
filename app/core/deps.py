@@ -276,12 +276,12 @@ def reset_key_use_cache() -> None:
 
 
 # ── Acting for a user (X-On-Behalf-Of) ──
-# A service account an admin switched to ``acts_for_users`` is an application
-# its users sign in to: every request it sends names the person it is for,
-# and is then that person's request. The name is the application's word, not
-# a credential (the application authenticated the person; the gateway only
-# authenticated the application), which is why it is honoured from such a
-# service account only, and why the switch is an admin's.
+# A service account may be an application its users sign in to. A request it
+# sends that names the person it is for is that person's; one that names
+# nobody is the service account's own. The name is the application's word,
+# not a credential (the application authenticated the person; the gateway
+# only authenticated the application), which is why it is honoured from a
+# service account only, never from a person's key.
 ON_BEHALF_HEADER = "X-On-Behalf-Of"
 _ON_BEHALF_MAX = 128
 
@@ -308,8 +308,8 @@ def _on_behalf_name(request: Request | None) -> str | None:
 
 
 # ── The application's own labels (X-Gateway-Tags) ──
-# A service account that acts for its users may label a request with entries
-# of its own (a module, a ticket), written like W3C baggage:
+# A service account may label a request it sends for a user with entries of
+# its own (a module, a ticket), written like W3C baggage:
 #     X-Gateway-Tags: module=invoice-ocr,ticket=4821
 # They end at the gateway: recorded in Langfuse with the request, never sent
 # downstream, and nothing is decided by them. A header of the gateway's own
@@ -366,14 +366,16 @@ def _bad_tags(why: str) -> HTTPException:
 
 
 def _on_behalf_of(session: Session, service_account: User, request: Request | None) -> User:
-    """The person ``service_account`` (``acts_for_users``) sends this request
-    for: the account named in ``X-On-Behalf-Of``, marked as reached through
-    the service account (``schema.via_service_account``).
+    """Whose request this is: the account named in ``X-On-Behalf-Of``, marked
+    as reached through ``service_account`` (``schema.via_service_account``),
+    or without the header the service account itself.
 
-    Refused, never guessed: no header (400), a name the gateway has no
-    account for (403: nobody is provisioned on an application's word alone),
-    another service account (403: it would move spending between
-    applications) and a disabled person (403).
+    A header that is there is never read as absent, or a request meant for a
+    person would land on the service account's bill. Refused, never guessed:
+    a value that is not one username, an empty one included (400), a name
+    the gateway has no account for (403: nobody is provisioned on an
+    application's word alone), another service account (403: it would move
+    spending between applications) and a disabled person (403).
 
     A name with no account gets one in two ways: the person signs in to the
     dashboard once, or, where the site switched it on
@@ -386,6 +388,8 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
     """
     try:
         name = _on_behalf_name(request)
+        if name is None:
+            return service_account
         tags = _gateway_tags(request)
     except HTTPException as exc:
         logger.warning(
@@ -393,16 +397,6 @@ def _on_behalf_of(session: Session, service_account: User, request: Request | No
         )
         metrics.observe_rejection("on_behalf")
         raise
-    if name is None:
-        logger.warning("On-behalf rejected: no {} | service_account={}", ON_BEHALF_HEADER, service_account.username)
-        metrics.observe_rejection("on_behalf")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"This service account sends requests for its users: name the user in the "
-                f"{ON_BEHALF_HEADER} header (their gateway username)."
-            ),
-        )
     person = session.exec(select(User).where(User.username == name)).first()
     if person is None and on_behalf_lookup.is_enabled():
         person = _looked_up(session, name, service_account, request)
@@ -664,8 +658,9 @@ def _authenticate(
             # one (the unused-key check must still see a key nobody sends).
             if not tokens and _key_use_due(user.id):
                 touch_id = user.id
-            # A service account that acts for its users: from here on the
-            # request is the named person's (budget, limits, access, bill).
+            # A service account that names a person: from here on the
+            # request is that person's (budget, limits, access, bill).
+            # Without the header it is the service account's own.
             # The key, its last use and the address check above stay the
             # service account's. A person's key never gets here: nobody can
             # put a request on someone else's account with their own key.
@@ -675,7 +670,7 @@ def _authenticate(
             # answers the account the key belongs to and nobody else's, so
             # there the header is refused: an application must not read its
             # users' budgets or anything else about them with its own key.
-            if user.is_service_account and user.acts_for_users:
+            if user.is_service_account:
                 if acts_for:
                     user = _on_behalf_of(session, user, request)
                 elif request is not None and request.headers.get(ON_BEHALF_HEADER) is not None:

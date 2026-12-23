@@ -498,7 +498,7 @@ class TestApps:
         assert body["month"] == datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m")
         # Neither acts for its users (X-On-Behalf-Of), so nothing went through them.
         nothing_for_users = {
-            "acts_for_users": False,
+            "acts_for_users": True,
             "on_behalf": {"users": 0, "requests": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0},
         }
         # Each has its id and its key masked: enough to recognise, not to use.

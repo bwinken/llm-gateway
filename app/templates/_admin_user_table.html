@@ -72,11 +72,6 @@
         {% endif %}
     </td>
     <td class="whitespace-nowrap um-dim tabular-nums text-sm">
-        {# Acting for its users: its own limit and cloud cap are never read. #}
-        {% if is_apps and u.acts_for_users %}
-        <span class="text-xs text-t4 gw-tip gw-tip-wide" data-limit-idle
-              data-tip="On behalf of users is on: every request is the named user's and counts against that user's daily limit and cloud cap. This account's own (${{ '%g'|format(u.daily_limit_usd) }}) is not in force.">each user's own</span>
-        {% else %}
         <span class="text-t1">${{ '%g'|format(u.daily_limit_usd) }}</span>
         {% if cloud %}
         <span class="ml-1 text-xs text-t4 gw-tip gw-tip-wide"
@@ -86,24 +81,19 @@
             {% else %}no cap{% endif %}
         </span>
         {% endif %}
-        {% endif %}
     </td>
     {# Only what differs from a new account of this kind, so a row of defaults is empty. #}
     <td>
         <div class="flex flex-wrap items-center gap-1">
-            {# Acting for its users: the named user's access and concurrency limit apply, not these. #}
-            {% set idle = is_apps and u.acts_for_users %}
-            {% set idle_title = "Not in force while On behalf of users is on: the named user's own applies" %}
-            {% if u.can_use_azure %}<span class="um-chip um-chip-azure {{ 'um-chip-idle' if idle }}" title="{{ idle_title if idle else 'May ask for Azure models' }}">Azure</span>{% endif %}
-            {% if u.can_use_bedrock %}<span class="um-chip um-chip-bedrock {{ 'um-chip-idle' if idle }}" title="{{ idle_title if idle else 'May ask for AWS Bedrock models' }}">AWS</span>{% endif %}
+            {% if u.can_use_azure %}<span class="um-chip um-chip-azure" title="May ask for Azure models">Azure</span>{% endif %}
+            {% if u.can_use_bedrock %}<span class="um-chip um-chip-bedrock" title="May ask for AWS Bedrock models">AWS</span>{% endif %}
             {% if is_apps %}
-                {% if not u.concurrency_waived %}<span class="um-chip um-chip-waive {{ 'um-chip-idle' if idle }}" title="{{ idle_title if idle else 'The concurrency limit applies to this service account (new ones are waived)' }}">Limited</span>{% endif %}
-                {% if u.acts_for_users %}<span class="um-chip um-chip-onbehalf" title="Every request names its user in X-On-Behalf-Of and is billed to that user">On behalf of users</span>{% endif %}
+                {% if not u.concurrency_waived %}<span class="um-chip um-chip-waive" title="The concurrency limit applies to this service account (new ones are waived)">Limited</span>{% endif %}
             {% else %}
                 {% if u.concurrency_waived %}<span class="um-chip um-chip-waive" title="No concurrency limit">Waived</span>{% endif %}
                 {% if not u.can_overflow_cloud %}<span class="um-chip um-chip-overflow" title="Always on-prem: never served by the cloud while on-prem is congested">No overflow</span>{% endif %}
             {% endif %}
-            {% if not (u.can_use_azure or u.can_use_bedrock or (is_apps and (not u.concurrency_waived or u.acts_for_users)) or (not is_apps and (u.concurrency_waived or not u.can_overflow_cloud))) %}
+            {% if not (u.can_use_azure or u.can_use_bedrock or (is_apps and not u.concurrency_waived) or (not is_apps and (u.concurrency_waived or not u.can_overflow_cloud))) %}
             <span class="text-xs text-t4">defaults</span>
             {% endif %}
         </div>
@@ -131,7 +121,7 @@
                 <th class="gw-tip gw-tip-wide" data-tip="Cost, tokens and requests in the current month (Asia/Taipei).">This Month</th>
                 <th class="gw-tip gw-tip-wide" data-tip="Max daily spend (USD). API returns 429 when exceeded.">Daily Limit</th>
                 <th class="gw-tip gw-tip-wide"
-                    data-tip="{{ 'What this account has other than the defaults of a new service account. Azure / AWS: may ask for that provider\'s models. Limited: the concurrency limit applies. On behalf of users: every request names a user in X-On-Behalf-Of and is billed to that user.' if is_apps else 'What this account has other than the defaults of a new user. Azure / AWS: may ask for that provider\'s models. Waived: no concurrency limit. No overflow: never served by the cloud while on-prem is congested.' }}">Access</th>
+                    data-tip="{{ 'What this account has other than the defaults of a new service account. Azure / AWS: may ask for that provider\'s models. Limited: the concurrency limit applies.' if is_apps else 'What this account has other than the defaults of a new user. Azure / AWS: may ask for that provider\'s models. Waived: no concurrency limit. No overflow: never served by the cloud while on-prem is congested.' }}">Access</th>
                 <th class="gw-tip gw-tip-wide" data-tip="When the account's API key last authenticated. The key itself is shown from the account's panel (Manage), and that is logged.">Key</th>
                 <th><span class="sr-only">Manage</span></th>
             </tr></thead>

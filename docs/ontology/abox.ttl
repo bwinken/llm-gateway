@@ -652,12 +652,6 @@
     gw:path "/admin/tool-review" ;
     rdfs:label "POST /admin/tool-review" .
 
-<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/users/%7Buser_id%7D/acts-for-users> a gw:Route , owl:NamedIndividual ;
-    gw:handledBy gw:mod.app.routers.admin.users ;
-    gw:onSurface gw:AdminPanel ;
-    gw:path "/admin/users/{user_id}/acts-for-users" ;
-    rdfs:label "POST /admin/users/{user_id}/acts-for-users" .
-
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/users/%7Buser_id%7D/cloud-limit> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.users ;
     gw:onSurface gw:AdminPanel ;
@@ -1326,7 +1320,7 @@ gw:access.local a gw:CloudAccess , owl:NamedIndividual ;
 
 gw:actor gw:inTable gw:table.audit_log .
 
-gw:actsFor gw:inTable gw:table.usage_logs , gw:table.users .
+gw:actsFor gw:inTable gw:table.usage_logs .
 
 gw:admitsAccount gw:inTable gw:table.ip_allow_rules .
 

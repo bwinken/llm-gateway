@@ -353,7 +353,9 @@ def service_account_row(account: dict) -> dict:
         # A service account that sends requests for its users
         # (X-On-Behalf-Of): what it sent for them this month. Billed to
         # those users, so no part of "month" above.
-        "acts_for_users": account["acts_for_users"],
+        # ``acts_for_users`` said whether an admin had switched that on; any
+        # service account may since 0.7.0. Kept for v1's clients.
+        "acts_for_users": True,
         "on_behalf": {
             "users": account["on_behalf"]["users"],
             "requests": account["on_behalf"]["requests"],

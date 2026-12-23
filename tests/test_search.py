@@ -51,7 +51,7 @@ SEARCHES = [
     ("cloud cap zero", "concept", 1, lambda p: p.title.startswith("Cloud cap")),
     ("雲端預算用完怎麼辦", "concept", 2, lambda p: p.title.startswith("Cloud budget fallback")),
     ("X-On-Behalf-Of header missing", "code", 3, lambda p: p.title == "_on_behalf_of"),
-    ("X-On-Behalf-Of header missing", "test", 3, lambda p: p.title.startswith("TestRefused.")),
+    ("X-On-Behalf-Of header missing", "test", 3, lambda p: p.title.startswith("TestWithoutTheHeader")),
     ("X-On-Behalf-Of header missing", "doc", 3, lambda p: p.title.startswith("Acting for a user")),
     ("how do I add a new periodic job", "rule", 3, lambda p: p.title.startswith("A new periodic job")),
     ("how do I add a new periodic job", "code", 4, lambda p: p.path == "app/services/scheduler.py"),

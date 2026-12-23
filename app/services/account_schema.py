@@ -298,7 +298,9 @@ class ServiceAccount(TypedDict):
     daily_limit_usd: float
     legacy_key: bool
     month: ServiceAccountMonth
-    acts_for_users: bool
+    acts_for_users: Annotated[bool, Field(
+        description="Always `true`: any service account may send a request for a user (`X-On-Behalf-Of`).",
+    )]
     on_behalf: Annotated[OnBehalf, Field(description="What it sent for its users this month. No part of `month`.")]
     api_key_masked: str
     sent_for: NotRequired[Annotated[SentFor, Field(

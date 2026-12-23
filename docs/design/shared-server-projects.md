@@ -743,7 +743,7 @@ gateway 對每個從登記位址來的請求做的判斷：
 
 ### 8.3 為什麼不是「project 共用一把 key」
 
-gateway 已經有現成的機制可以零改動地做到 project 歸戶：每個 project 一個 service account，開啟 *On behalf of users*，wrapper 送 `X-On-Behalf-Of: <user>`。用量記在人名下，同時記下是經由哪個 service account，現有的報表都看得到。
+gateway 已經有現成的機制可以零改動地做到 project 歸戶：每個 project 一個 service account，wrapper 送 `X-On-Behalf-Of: <user>`。用量記在人名下，同時記下是經由哪個 service account，現有的報表都看得到。
 
 不建議的原因：那把 key 必須讓 project 成員的行程讀得到，於是任何成員都可以在 `X-On-Behalf-Of` 填別人的名字，把用量記到**任何一個** gateway 使用者的額度上。在多人共用的機器上，這等於把「誰是誰」降成自稱。另外，帶 `X-On-Behalf-Of` 的請求讀不了帳號端點（`/v1/me` 等會是 403），client rules 也不看這種請求。
 

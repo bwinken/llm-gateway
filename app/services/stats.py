@@ -771,7 +771,6 @@ def get_owned_apps_summary(session: Session, owner_id: int) -> list[dict]:
             "api_key": app.api_key,
             "legacy_key": is_legacy_api_key(app.api_key),
             "daily_limit_usd": app.daily_limit_usd,
-            "acts_for_users": bool(app.acts_for_users),
             "on_behalf": dict(on_behalf.get(app.id, nothing)),
             "monthly_cost": round(sum(r["cost_usd"] for r in models), 6),
             "monthly_input": sum(r["input_tokens"] for r in models),

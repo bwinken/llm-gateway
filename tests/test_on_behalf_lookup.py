@@ -130,7 +130,7 @@ def directory(env):
 def chat_app(db_session) -> User:
     user = User(
         username="chat-app", api_key=APP_KEY, is_service_account=True,
-        concurrency_waived=True, acts_for_users=True, daily_limit_usd=50.0,
+        concurrency_waived=True, daily_limit_usd=50.0,
     )
     db_session.add(user)
     db_session.commit()
@@ -448,7 +448,7 @@ class TestRefused:
         resp, _ = _chat(client, _for("alice"))
         assert resp.status_code == 403 and "service account" in resp.json()["detail"] and directory.requests == []
 
-    def test_only_a_service_account_that_acts_for_users_can_cause_a_lookup(self, client, db_session, chat_app, directory, test_user):
+    def test_only_a_service_account_can_cause_a_lookup(self, client, db_session, chat_app, directory, test_user):
         # A person's key is served as that person, header or not.
         resp, _ = _chat(client, _for("alice", key=test_user.api_key))
         assert resp.status_code == 200 and directory.requests == [] and _account("alice") is None
