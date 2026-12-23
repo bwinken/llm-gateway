@@ -233,7 +233,7 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `GET` | `/dashboard/api-key/patch.{bat,sh}` | 把呼叫者自己的 key 做成設定 patch：設定 `ANTHROPIC_AUTH_TOKEN`、移除 `ANTHROPIC_API_KEY`（`client_patch.key_env`）。重新產生 key 之後執行。會記在稽核紀錄 |
 | `GET` | `/dashboard/auto-mode-review/hook.{bat,sh}` | 把自動模式審查的 hook 加進 Claude Code 的腳本，裡面沒有 key。審查關閉時是 404 |
 | `POST` | `/dashboard/auto-mode-review/dismissed` | *I don't use auto mode*：dashboard 不再請這個帳號加裝 hook。審查關閉時是 404 |
-| `GET` | `/dashboard/install-claude-code.bat` | 下載 Windows Claude Code 安裝檔：`setup/install-claude-code.bat` 中的 `__USER_API_KEY__` 換成呼叫者的 key，換行統一為 CRLF（範本不存在時回 404） |
+| `GET` | `/dashboard/install-claude-code.bat` | 下載 Windows Claude Code 安裝檔：`setup/install-claude-code.bat` 中的 `__USER_API_KEY__` 換成呼叫者的 key，換行統一為 CRLF；自動模式審查為 On 時也會一併加裝它的 hook（範本不存在時回 404） |
 
 ### Dashboard 資料來源
 

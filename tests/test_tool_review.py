@@ -4,14 +4,17 @@ admin's Security tab)."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
 from contextlib import contextmanager
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -452,6 +455,138 @@ class TestTheDownload:
         with patch.dict("app.core.config.APP_CONFIG", {**ON, "tool_review_mode": mode}):
             assert client.get("/dashboard/auto-mode-review/hook.sh", headers=web_auth_header()).status_code == download
             assert ('id="dashAutoModeReview"' in client.get("/dashboard", headers=web_auth_header()).text) is shown
+
+
+def _pwsh(tmp_path, script: str, before: str | None) -> subprocess.CompletedProcess:
+    """A script's PowerShell part. Windows runs it in PowerShell 5.1, which no
+    test has: this shows its logic, not that it uses only what 5.1 has."""
+    if not shutil.which("pwsh"):
+        pytest.skip("pwsh not installed")
+    (tmp_path / ".claude").mkdir(exist_ok=True)
+    if before is not None:
+        (tmp_path / ".claude" / "settings.json").write_text(before, encoding="utf-8")
+    return subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+        env={**os.environ, "USERPROFILE": str(tmp_path), "GW_HOOK_SELF": str(tmp_path / "hook.bat")},
+        capture_output=True, text=True, timeout=120,
+    )
+
+
+# What a user has that no script may lose. One hook in a list of one: a
+# PowerShell that unwraps it writes a file Claude Code refuses.
+THEIRS = {
+    "model": "m", "env": {"KEEP": "中文", "ANTHROPIC_API_KEY": "old"},
+    "permissions": {"allow": ["Bash(git status)"], "deny": []}, "empty": {}, "flag": False,
+    "hooks": {"Stop": [OTHER], "PreToolUse": [OTHER]},
+}
+
+
+class TestThePowerShellPart:
+    @staticmethod
+    def _run(tmp_path, before):
+        script = tool_review_hook.render("bat", "hook.bat")
+        (tmp_path / "hook.bat").write_bytes(script.encode())
+        command = next(line for line in script.splitlines() if line.startswith("powershell "))
+        return _pwsh(tmp_path, command.split('-Command "')[1].rstrip('"'), before)
+
+    def test_it_adds_the_hook_and_leaves_the_rest(self, tmp_path):
+        for before in (json.dumps(THEIRS, ensure_ascii=False), None):       # again: still one hook
+            result = self._run(tmp_path, before)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8")) == {
+                **THEIRS, "hooks": {"Stop": [OTHER], "PreToolUse": [OTHER, tool_review_hook.entry("bat")]},
+            }
+
+    @pytest.mark.parametrize("before", ["[]", "{broken", '{"hooks": []}'])
+    def test_a_file_it_does_not_understand_is_left_alone(self, tmp_path, before):
+        assert self._run(tmp_path, before).returncode != 0
+        assert (tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8") == before
+
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "setup" / "install-claude-code-example.bat"
+
+
+class TestTheInstaller:
+    """The Windows installer the gateway serves adds the hook, while the
+    review is on."""
+
+    @staticmethod
+    def _download(client, tmp_path, mode: str, template: str) -> str:
+        (tmp_path / "install-claude-code.bat").write_text(template, encoding="utf-8")
+        with patch.dict("app.core.config.APP_CONFIG", {**ON, "tool_review_mode": mode}), \
+                patch("app.services.dashboard_view.SETUP_DIR", tmp_path):
+            resp = client.get("/dashboard/install-claude-code.bat", headers=web_auth_header())
+        assert resp.status_code == 200
+        assert resp.content.count(b"\n") == resp.content.count(b"\r\n")
+        return resp.content.decode("utf-8").replace("\r\n", "\n")
+
+    def test_the_hook_goes_in_only_while_the_review_is_on(self, client, db_session, test_user, tmp_path):
+        example = EXAMPLE.read_text(encoding="utf-8")
+        plain = example.replace("__USER_API_KEY__", test_user.api_key)
+        for mode in ("off", "monitor"):
+            assert self._download(client, tmp_path, mode, example) == plain
+        served = self._download(client, tmp_path, "on", example)
+        before, after = plain.split(tool_review_hook.INSTALLER_MARK + "\n")
+        assert served.startswith(before) and served.endswith(after)
+        step = served[len(before):-len(after)]
+        assert base64.b64encode(json.dumps(tool_review_hook.entry("bat")).encode()).decode() in step
+        assert "__" not in step.replace("__proto__", "") and test_user.api_key not in step
+        assert "exit /b" not in step and "pause" not in step        # the installer goes on
+
+    def test_an_installer_without_the_line_is_served_as_it_is(self, client, db_session, test_user, tmp_path):
+        assert self._download(client, tmp_path, "on", "@echo off\necho hi\n") == "@echo off\necho hi\n"
+
+    def test_the_example_has_the_line_where_the_step_can_run(self):
+        lines = EXAMPLE.read_text(encoding="utf-8").splitlines()
+        at = lines.index(tool_review_hook.INSTALLER_MARK)
+        assert sum(tool_review_hook.INSTALLER_MARK in line for line in lines) == 1
+        assert at > next(i for i, line in enumerate(lines) if "WriteAllText($f" in line)
+        assert at < lines.index("REM  8. Verify")
+
+    def test_no_line_cmd_reads_has_an_exclamation_mark(self):
+        # The installer runs with delayed expansion on, which eats it.
+        step = tool_review_hook.into_installer(tool_review_hook.INSTALLER_MARK)
+        read = step.split("goto gw_hook_end\n")[0] + step.split("\n:gw_hook_end\n")[1]
+        assert "node -e" in read and "powershell -NoProfile" in read and "[WARN]" in read
+        assert "!" not in read
+
+
+class TestTheExampleKeepsTheSettings:
+    """setup/install-claude-code-example.bat merges into settings.json."""
+
+    @staticmethod
+    def _merge(tmp_path, before):
+        text = EXAMPLE.read_text(encoding="utf-8")
+        block = text[text.index("powershell -NoProfile"):text.index('"Write-Host \'   [OK] Wrote\' $f"')]
+        values = {"GATEWAY_URL": "https://gateway.example.com", "API_KEY": "sk-your-api-key", "DEFAULT_MODEL": "new",
+                  "MAX_CONTEXT_TOKENS": "0", "MAX_OUTPUT_TOKENS": "0", "AUTO_COMPACT_WINDOW": "0"}
+        script = "".join(re.findall(r'^  "(.*)" \^$', block, re.M))
+        return _pwsh(tmp_path, re.sub(r"%(\w+)%", lambda m: values.get(m[1], ""), script), before)
+
+    def test_it_sets_its_own_and_leaves_the_rest(self, tmp_path):
+        text = json.dumps(THEIRS, ensure_ascii=False)
+        result = self._merge(tmp_path, text)
+        assert result.returncode == 0, result.stdout + result.stderr
+        after = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        env = after.pop("env")
+        assert after == {**{k: v for k, v in THEIRS.items() if k != "env"}, "model": "new"}
+        assert env["KEEP"] == "中文" and env["ANTHROPIC_AUTH_TOKEN"] == "sk-your-api-key"
+        assert "ANTHROPIC_API_KEY" not in env
+        assert (tmp_path / ".claude" / "settings.json.bak").read_text(encoding="utf-8") == text
+
+    def test_a_new_machine(self, tmp_path):
+        assert self._merge(tmp_path, None).returncode == 0
+        after = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        assert after["env"]["ANTHROPIC_BASE_URL"] == "https://gateway.example.com"
+
+    @pytest.mark.parametrize("before", ["[]", "{broken"])
+    def test_a_file_it_cannot_read_is_left_alone(self, tmp_path, before):
+        assert self._merge(tmp_path, before).returncode != 0
+        assert (tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8") == before
+
+    def test_it_uses_nothing_powershell_5_lacks(self):
+        code = [line for line in EXAMPLE.read_text(encoding="utf-8").splitlines() if not line.startswith("REM")]
+        assert not any("-AsHashtable" in line for line in code)
 
 
 NOTICE = 'id="autoModeNotice"'
