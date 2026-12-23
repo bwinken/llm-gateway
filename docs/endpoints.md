@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-21，共 **158** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-23，共 **159** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -11,7 +11,7 @@ Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不
 | 類別 | 條數 | 處理 |
 |---|---|---|
 | 已刪除 | 12 | `POST /admin/guardrail`、`POST /admin/guardrail/test`（Qwen3Guard guardrail 移除，由 Guardrails 取代）、`GET /redoc`、`GET /docs/oauth2-redirect`、`GET /v1/model-changes`、`GET /dashboard/client-notices`、`GET /dashboard/model-changes`，以及併入帳號端點的 `GET /dashboard/api/me`、`status`、`usage`、`service-accounts`、`notices` |
-| 新增 | 21 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字），以及 AD 偵測服務的 webhook `POST /v1/webhooks/ad-detector`（預設關閉），和 admin 的 AD detector 頁面兩條（`GET /admin/ad-detector`、`POST /admin/ad-detector/resync`），以及自動模式審查（預設關閉）的四條：`POST /v1/hooks/tool-review`、`GET /dashboard/auto-mode-review/hook.{fmt}`、`POST /admin/tool-review`、`POST /admin/tool-review/test` |
+| 新增 | 22 | `GET /v1/version`，dashboard 上看完整 key 的兩條（`/dashboard/api/api-key`、`/dashboard/api/service-accounts/{id}/api-key`），MCP gateway（beta，預設關閉）的三條：`POST /mcp` 和兩條登入資訊（`/.well-known/oauth-protected-resource`），以及 admin 的 MCP gateway 面板六條（`GET /admin/mcp` 和 `/admin/mcp-servers...`：登記表的新增 / 修改、開關、移除、測試連線，和卡片本身），和 Guardrails 卡片的兩條（`POST /admin/guardrails` 儲存、`POST /admin/guardrails/test` 試一段文字），以及 AD 偵測服務的 webhook `POST /v1/webhooks/ad-detector`（預設關閉），和 admin 的 AD detector 頁面兩條（`GET /admin/ad-detector`、`POST /admin/ad-detector/resync`），以及自動模式審查（預設關閉）的五條：`POST /v1/hooks/tool-review`、`GET /dashboard/auto-mode-review/hook.{fmt}`、`POST /dashboard/auto-mode-review/dismissed`、`POST /admin/tool-review`、`POST /admin/tool-review/test` |
 | 保留，曾列為刪除候選（見「決定保留」） | 25 | 頁面沒在用，但有 client 或之後的工作會用：owner 決定不刪（2026-12-03） |
 | 保留 | 其餘 | 有頁面、文件或 client 在用 |
 
@@ -96,6 +96,7 @@ Dashboard 的資料（`me`、`status`、`usage`、`service-accounts`、`notices`
 | `POST /dashboard/client-rules/{rule_id}/resolved` | `dashboard.actions.client_rule_resolved` |
 | `GET /dashboard/api-key/patch.{fmt}` | `dashboard.actions.api_key_patch` |
 | `GET /dashboard/auto-mode-review/hook.{fmt}` | `dashboard.actions.auto_mode_review_hook` |
+| `POST /dashboard/auto-mode-review/dismissed` | `dashboard.actions.auto_mode_review_dismissed` |
 | `GET /dashboard/install-claude-code.bat` | `dashboard.actions.personalized_claude_installer` |
 
 ### 帳號端點（API key 或 SSO）

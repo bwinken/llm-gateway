@@ -233,6 +233,7 @@ JSON for a caller that sends `Accept: application/json`; a plain form submit is 
 | `GET` | `/dashboard/model-changes/patch.{bat,sh}` | The account's model-change script: renames only |
 | `GET` | `/dashboard/api-key/patch.{bat,sh}` | The caller's own key as a settings patch: sets `ANTHROPIC_AUTH_TOKEN`, removes `ANTHROPIC_API_KEY` (`client_patch.key_env`). What to run after regenerating the key. In the audit log |
 | `GET` | `/dashboard/auto-mode-review/hook.{bat,sh}` | A script that adds the auto mode review's hook to Claude Code; holds no key. 404 while the review is off |
+| `POST` | `/dashboard/auto-mode-review/dismissed` | *I don't use auto mode*: the dashboard stops asking the account to add that hook. 404 while the review is off |
 | `GET` | `/dashboard/install-claude-code.bat` | Windows Claude Code installer download, `setup/install-claude-code.bat` with `__USER_API_KEY__` replaced by the caller's key and line endings normalized to CRLF (404 when the template is absent) |
 
 ### Dashboard Data Sources

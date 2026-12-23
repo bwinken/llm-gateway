@@ -54,7 +54,7 @@ from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
 from app.models.schema import IpAllowRule, User
 from app.routers.admin.common import _local_label, _wants_json, router
-from app.services import audit, guardrails, ip_allowlist, tool_review, tool_review_hook
+from app.services import audit, guardrails, ip_allowlist, tool_review, tool_review_hook, tool_review_users
 
 
 # ── API IP allowlist ──
@@ -630,10 +630,18 @@ async def test_guardrails(request: Request):
 
 # ── Auto mode review ──
 
-def _tool_review_view() -> dict:
-    """The *Auto mode review* card: the settings, the models to choose from
-    and what goes in a user's settings.json."""
+def _tool_review_view(session: Session) -> dict:
+    """The *Auto mode review* card: the settings, the models to choose from,
+    who has the hook (while the review is not off) and what goes in a user's
+    settings.json."""
     settings = get_tool_review_settings()
+    users = None
+    if settings["mode"] != "off":
+        try:
+            users = tool_review_users.overview(session)
+        except Exception as exc:  # e.g. before `alembic upgrade`
+            session.rollback()
+            logger.warning("Auto mode review overview failed | error={}: {}", type(exc).__name__, exc)
     return {
         **settings,
         "modes": TOOL_REVIEW_MODES,
@@ -642,6 +650,7 @@ def _tool_review_view() -> dict:
         "reply_format": tool_review.REPLY_FORMAT,
         "instructions_max": TOOL_REVIEW_INSTRUCTIONS_MAX,
         "hooks": {fmt: tool_review_hook.snippet(fmt) for fmt in tool_review_hook.FORMATS},
+        "users": users,
     }
 
 
