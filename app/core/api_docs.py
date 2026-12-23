@@ -194,6 +194,44 @@ class AutoModeReviewDismissed(TypedDict):
     ok: Literal[True]
 
 
+class McpFinding(TypedDict):
+    state: Annotated[Literal["ok", "warn", "fail", "skip"], Field(description="`skip`: it could not be tried.")]
+    text: str
+    fix: NotRequired[Annotated[str, Field(description="What to change.")]]
+
+
+class McpStep(McpFinding):
+    step: Annotated[str, Field(description="address, role, exchange or tools.")]
+
+
+class McpPoint(McpFinding):
+    point: Annotated[int, Field(description="The requirement's number.")]
+    title: str
+
+
+class McpManualPoint(TypedDict):
+    point: int
+    title: str
+    text: Annotated[str, Field(description="What the server's team has to show.")]
+
+
+class McpServerTest(TypedDict):
+    id: str
+    ok: Annotated[bool, Field(description="No step failed.")]
+    proved: Annotated[str, Field(description="How far it got: nothing, address or tools.")]
+    tools: Annotated[list[str], Field(description="The names of the tools it lists.")]
+    steps: list[McpStep]
+
+
+class McpServerContract(TypedDict):
+    id: str
+    ok: Annotated[bool, Field(description="No point failed.")]
+    complete: Annotated[bool, Field(description="Every point that can be checked from here was.")]
+    access: list[McpStep]
+    steps: list[McpPoint]
+    manual: list[McpManualPoint]
+
+
 # What every route under /dashboard can answer before its own answer. The
 # sign-in is the session cookie, which the proxy in front turns into the
 # access token; an API key is not one.

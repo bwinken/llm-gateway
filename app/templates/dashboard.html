@@ -106,6 +106,21 @@
             </div>
         </div>
         {% endif %}
+        {# Only where the site serves the MCP gateway (mcp_view.for_dashboard). #}
+        {% if mcp %}
+        <div class="gw-side-group" data-side-group="mcp">
+            <button type="button" class="gw-side-tab" data-tab="mcp" role="tab">
+                <svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>
+                <span class="gw-side-label">MCP</span>
+                <span class="gw-tab-count">beta</span>
+            </button>
+            <div class="gw-side-subs">
+                <button type="button" class="gw-side-sub" data-jump="mcp-connect">Connect</button>
+                <button type="button" class="gw-side-sub" data-jump="mcp-sources">What you can use</button>
+                {% if mcp.owned %}<button type="button" class="gw-side-sub" data-jump="mcp-owned">Servers you look after</button>{% endif %}
+            </div>
+        </div>
+        {% endif %}
         <div class="gw-side-group" data-side-group="guide">
             <button type="button" class="gw-side-tab" data-tab="guide" role="tab">
                 <svg class="gw-side-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg>
@@ -1896,6 +1911,96 @@
     {% endif %}
 </section>
 {% endfor %}
+</div>
+{% endif %}{# ── MCP (beta): how to connect to the MCP gateway, what this person is offered there, and
+      the servers an admin assigned to them, with their two checks. ── #}
+{% if mcp %}
+<div data-panel="mcp">
+<section class="gw-card p-6 mb-6 gw-anim" id="mcp-connect" data-spy aria-label="Connect to MCP">
+    <h2 class="gw-card-title mb-1">Company data in Claude Code <span class="gw-badge gw-tint-ab">beta</span></h2>
+    <p class="text-sm text-t3 mb-5 max-w-3xl">
+        Claude Code can look things up in the company's applications through one MCP server, this gateway.
+        You see there what you may see in each application. It is not billed. As a beta it may still change.
+    </p>
+    <ol class="space-y-4 text-sm text-t2">
+        <li>
+            <div class="mb-2"><span class="font-medium text-t1">1. Add it once</span>, in a terminal:</div>
+            <div class="gw-codebox">
+                <div class="gw-codebox-bar">
+                    <span>Terminal</span>
+                    <button type="button" class="gw-copy" data-copy="mcpAdd" aria-label="Copy the command"><span data-copy-label>Copy</span></button>
+                </div>
+                <pre id="mcpAdd" class="gw-codebox-pre">claude mcp add --transport http --client-id {{ mcp.client }} company {{ mcp.url }}</pre>
+            </div>
+        </li>
+        <li><span class="font-medium text-t1">2. Sign in.</span> In Claude Code type <code class="font-mono text-t1">/mcp</code>, choose <code class="font-mono text-t1">company</code> and sign in with your company account in the browser. No API key is needed, and none is accepted.</li>
+        <li><span class="font-medium text-t1">3. Ask.</span> Say what you want to know; Claude finds the tool for it.</li>
+    </ol>
+</section>
+
+<section class="gw-card p-6 mb-6 gw-anim" id="mcp-sources" data-spy aria-label="What you can use">
+    <h2 class="gw-card-title mb-1">What you can use</h2>
+    {% if mcp.sources %}
+    <p class="text-sm text-t3 mb-3 max-w-3xl">The applications you have access to.</p>
+    {% for s in mcp.sources %}
+    <div class="py-2.5 text-sm" style="border-top:1px solid rgb(var(--gw-t1) / 0.06)" data-mcp-source="{{ s.id }}">
+        <span class="font-medium text-t1">{{ s.title }}</span>
+        {% if s.description %}<span class="text-t3"> {{ s.description }}</span>{% endif %}
+    </div>
+    {% endfor %}
+    {% elif mcp.known %}
+    <p class="text-sm text-t3 max-w-3xl" id="mcp-sources-none">Nothing yet: no application connected here is open to your account. Access is given in each application, by whoever manages it.</p>
+    {% else %}
+    <p class="text-sm text-t3 max-w-3xl">Could not be read from your sign-in. Once connected, ask Claude which data sources you have.</p>
+    {% endif %}
+</section>
+
+{% if mcp.owned %}
+<section class="gw-card p-6 mb-6 gw-anim" id="mcp-owned" data-spy aria-label="Servers you look after">
+    <h2 class="gw-card-title mb-1">Servers you look after <span class="gw-badge gw-tint-ab">beta</span></h2>
+    <p class="text-sm text-t3 mb-4 max-w-3xl">
+        An administrator assigned these to you. Both checks use your own sign-in, so you need a role in the application, and neither calls a tool.
+        <span class="text-t2">Test</span> shows whether the gateway reaches the server and reads its tools; <span class="text-t2">Check contract</span> goes through what the gateway asks of a server, point by point.
+        The address and the switch are the administrator's: tell them when both pass.
+    </p>
+    {% for r in mcp.owned %}
+    <div class="mb-2 rounded px-3 py-2" style="border:1px solid rgb(var(--gw-t1) / 0.08)" data-mcp-owned="{{ r.id }}">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span class="font-mono text-sm text-t1">{{ r.id }}</span>
+            {% if r.enabled %}<span class="gw-badge gw-tint-ag">On</span>{% else %}<span class="gw-badge gw-badge-muted">Off</span>{% endif %}
+            {% if r.title %}<span class="text-sm text-t2">{{ r.title }}</span>{% endif %}
+            <span class="ml-auto flex flex-wrap items-center gap-2">
+                <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5" data-mcp-run="test">Test</button>
+                <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5" data-mcp-run="contract">Check contract</button>
+            </span>
+        </div>
+        <div class="mt-1 text-xs text-t3 break-all">
+            <span class="font-mono">{{ r.url }}</span>
+            <span class="text-t4">· Keycloak client</span> <span class="font-mono">{{ r.audience }}</span>
+            <span class="text-t4">· {% if r.roles %}roles {{ r.roles }}{% else %}any role of it{% endif %}</span>
+        </div>
+        <div class="hidden mt-2 p-3 rounded text-xs" style="background:rgb(var(--gw-t1) / 0.02);border:1px solid rgb(var(--gw-t1) / 0.06)"
+             data-mcp-owned-result role="status" aria-live="polite"></div>
+    </div>
+    {% endfor %}
+</section>
+{% include "_mcp_results_js.html" %}
+<script>
+    document.getElementById('mcp-owned').addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-mcp-run]');
+        if (!btn) return;
+        var row = btn.closest('[data-mcp-owned]'), kind = btn.getAttribute('data-mcp-run');
+        var box = row.querySelector('[data-mcp-owned-result]'), buttons = row.querySelectorAll('[data-mcp-run]');
+        buttons.forEach(function (b) { b.disabled = true; });
+        box.classList.remove('hidden');
+        box.textContent = 'Checking\u2026';
+        gwPost('/dashboard/mcp-servers/' + encodeURIComponent(row.getAttribute('data-mcp-owned')) + '/' + kind, new FormData())
+            .then(function (r) { gwMcpResult[kind](box, r, true); })
+            .catch(function (err) { box.textContent = 'Not checked: ' + err.message; })
+            .then(function () { buttons.forEach(function (b) { b.disabled = false; }); });
+    });
+</script>
+{% endif %}
 </div>
 {% endif %}{# ── How to use: how to call the gateway, for the account looking at it. The examples name
    the account's own models and never contain its key: GATEWAY_API_KEY stands for it (My API

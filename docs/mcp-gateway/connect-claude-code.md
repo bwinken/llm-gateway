@@ -27,7 +27,7 @@
 
 ## 設定與登入
 
-加一筆設定，然後登入一次。用指令：
+加一筆設定，然後登入一次。你的 dashboard 的 *MCP* 分頁（beta）有填好位址的指令可以直接複製，也列出你能用的應用程式。用指令：
 
 ```bash
 claude mcp add --transport http --client-id llm_gateway_tools company https://your-gateway/mcp

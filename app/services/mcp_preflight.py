@@ -36,8 +36,13 @@ is no:
 It reads and never writes: not the database, not Keycloak, not a setting,
 and it never calls the endpoint with a token (a first use would create the
 person's account). A registered server is asked what tools it has, and no
-tool of it is ever called. Nothing here runs in the gateway; it is a script's
-module, kept under ``app/services`` so the tests can reach it.
+tool of it is ever called.
+
+The admin's MCP gateway panel runs two parts of it, its *Sign-in check*:
+``setup_for_panel`` (everything that needs no token) and ``check_token`` (a
+token or its claims, pasted). The rest is the script's alone: it takes a
+person's token to Keycloak and to a server, and closes the HTTP client the
+gateway shares (``_read_catalog``).
 
 A check that could not be made is ``skip`` with its reason, never ``ok``,
 and what is merely not done yet is ``todo``. A token, a secret or
@@ -52,6 +57,7 @@ import os
 import re
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -513,9 +519,9 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
     lists = keycloak.role_settings()
     counted = [r for key in ("user", "subsidiary", "admin") for r in lists[key]]
     if mcp_gateway.GATEWAY_ROLES & set(keycloak.access_of(own, lists)[0]):
-        out.append(Check("token", "the gateway's read role", OK, f"roles of {sign_in}: {', '.join(sorted(own))}"))
+        out.append(Check("token", "a role that lets the person in", OK, f"roles of {sign_in}: {', '.join(sorted(own))}"))
     else:
-        out.append(Check("token", "the gateway's read role", FAIL,
+        out.append(Check("token", "a role that lets the person in", FAIL,
                          f"no {' or '.join(counted)} role of {sign_in} in resource_access" + (f" (it has: {', '.join(own)})" if own else ""),
                          f"The gateway answers 403 and makes no account. Either the person lacks the role, or the MCP "
                          f"client scope does not map it: Client scopes → the scope → Scope → add {sign_in}'s {' and '.join(counted)}"))
@@ -773,13 +779,10 @@ def check_source(token: str, server_id: str, roles: dict[str, list[str]]) -> lis
 # All of it
 # ---------------------------------------------------------------------------
 
-def run(
-    session: Session | None = None, *, token_text: str = "", applications: list[str] | None = None, url: str = "",
-    sources: list[str] | None = None,
-) -> list[Check]:
-    """Every check that can be made from here, in the order they depend on
-    each other. Reads only."""
-    s = mcp_gateway.settings()
+def check_setup(s: dict[str, Any], url: str = "") -> list[Check]:
+    """What the sign-in and the exchange depend on, without anyone's token:
+    the settings, the realm, the secret, the Keycloak clients, the endpoint
+    as people reach it."""
     checks = check_settings(s)
     if not s["issuer"]:
         return checks
@@ -807,7 +810,56 @@ def run(
         checks.append(Check("endpoint", "the address people configure", SKIP, "not given",
                             "Pass --url https://<gateway>/mcp (or set MCP_PUBLIC_URL): the check that nginx "
                             "answers a 401 and not the web sign-in"))
+    return checks
 
+
+class Busy(Exception):
+    """This worker is already running the checks."""
+
+
+# The panel's run: a thread of its own, one run at a time. The checks wait
+# for Keycloak, and must not do it on the threads that authenticate requests.
+_PANEL_WAIT_S = 60.0
+_panel_threads = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcp-check")
+_panel_running = False
+
+
+def _panel_done(_future: Any) -> None:
+    global _panel_running
+    _panel_running = False
+
+
+async def setup_for_panel() -> list[Check]:
+    """``check_setup`` for the admin's *Sign-in check*. Raises ``Busy``
+    while a run is under way; one that takes over ``_PANEL_WAIT_S`` is said
+    to, and ends by its own timeouts."""
+    global _panel_running
+    if _panel_running:
+        raise Busy
+    _panel_running = True
+    try:
+        future = asyncio.get_running_loop().run_in_executor(_panel_threads, lambda: check_setup(mcp_gateway.settings()))
+    except BaseException:
+        _panel_running = False
+        raise
+    future.add_done_callback(_panel_done)
+    try:
+        return await asyncio.wait_for(asyncio.shield(future), _PANEL_WAIT_S)
+    except asyncio.TimeoutError:
+        return [Check("realm", "the checks", FAIL, f"not finished after {_PANEL_WAIT_S:g} s",
+                      "Keycloak or the gateway's public address answers very slowly from this host")]
+
+
+def run(
+    session: Session | None = None, *, token_text: str = "", applications: list[str] | None = None, url: str = "",
+    sources: list[str] | None = None,
+) -> list[Check]:
+    """Every check that can be made from here, in the order they depend on
+    each other. Reads only."""
+    s = mcp_gateway.settings()
+    checks = check_setup(s, url)
+    if not s["issuer"]:
+        return checks
     checks += check_registry()
 
     applications = applications or []

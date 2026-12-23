@@ -13,7 +13,7 @@
     <h2 class="gw-card-title mb-1">MCP servers <span class="gw-card-hint">beta</span></h2>
     <p class="text-xs text-t4">
         The MCP servers of other applications that stand behind the MCP gateway (<span class="font-mono">POST /mcp</span>).
-        Add one <span class="text-t2">switched off</span>, press <span class="text-t2">Test</span>, then switch it on: while it is off nobody is offered it and nothing is sent to it.
+        Add one <span class="text-t2">switched off</span>, press <span class="text-t2">Test</span> and <span class="text-t2">Check contract</span>, then switch it on: while it is off nobody is offered it and nothing is sent to it.
         <a href="/admin/guide#mcp-servers" class="text-ab hover:underline">What each field does &rarr;</a>
     </p>
     </div>
@@ -42,9 +42,11 @@
         <span class="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5 gw-tip gw-tip-wide" data-mcp-test="{{ r.id }}"
                     data-tip="Asks the address without a token. If your own sign-in holds a role of the application's client, also asks Keycloak to exchange your token and the server for its tool list. No tool is called, and a server that is switched off is tested all the same.">Test</button>
+            <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5 gw-tip gw-tip-wide" data-mcp-contract="{{ r.id }}"
+                    data-tip="Checks point by point whether the server is built as docs/mcp-gateway/downstream.md asks, and names what only its team can answer. Reads its tool list without a token, with a spoilt one and with yours exchanged. No tool is called.">Check contract</button>
             <button type="button" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5" data-mcp-open="edit"
                     data-id="{{ r.id }}" data-url="{{ r.url }}" data-audience="{{ r.audience }}" data-title="{{ r.title }}"
-                    data-description="{{ r.description }}" data-keywords="{{ r.keywords }}" data-roles="{{ r.roles }}"
+                    data-description="{{ r.description }}" data-keywords="{{ r.keywords }}" data-roles="{{ r.roles }}" data-owners="{{ r.owners }}"
                     data-timeout="{{ r.timeout_s if r.custom_timeout else '' }}">Edit</button>
             <form action="/admin/mcp-servers/{{ r.id }}/enabled" method="POST" data-mcp-form="switch" data-id="{{ r.id }}">
                 <input type="hidden" name="enabled" value="{{ 'off' if r.enabled else 'on' }}">
@@ -60,6 +62,9 @@
         <span class="text-t4">· Keycloak client</span> <span class="font-mono">{{ r.audience }}</span>
         <span class="text-t4">· {% if r.roles %}roles {{ r.roles }}{% else %}any role of it{% endif %}{% if r.custom_timeout %} · {{ r.timeout_s }} s a call{% endif %}</span>
     </div>
+    {% if r.owner_rows %}
+    <div class="mt-1 text-xs text-t4" data-mcp-owners>Looked after by {% for o in r.owner_rows %}<span class="font-mono text-t3">{{ o.name }}</span>{% if o.state %} <span style="color:rgb(var(--gw-aa))">({{ o.state }})</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</div>
+    {% endif %}
     {% if r.description %}<div class="mt-1 text-xs text-t4">{{ r.description }}</div>{% endif %}
     <div class="hidden mt-2 p-3 rounded text-xs" style="background:rgb(var(--gw-t1) / 0.02);border:1px solid rgb(var(--gw-t1) / 0.06)"
          data-mcp-result="{{ r.id }}" role="status" aria-live="polite"></div>

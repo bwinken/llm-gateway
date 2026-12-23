@@ -69,7 +69,7 @@ _DESCRIPTION_MAX = 300
 _KEYWORDS_MAX = 30
 _WORD_MAX = 60
 _NAME_MAX = 200
-_KNOWN = frozenset({"url", "audience", "enabled", "title", "description", "keywords", "roles", "timeout_s"})
+_KNOWN = frozenset({"url", "audience", "enabled", "title", "description", "keywords", "roles", "timeout_s", "owners"})
 
 
 @dataclass(frozen=True)
@@ -87,6 +87,9 @@ class Server:
     # Empty: any role of the application's client. Else one of these.
     roles: tuple[str, ...] = ()
     timeout_s: float = DEFAULT_TIMEOUT_S
+    # Accounts (usernames) that look after it: they see the entry on their
+    # dashboard and run its checks there. Gives nobody the server's tools.
+    owners: tuple[str, ...] = ()
 
 
 def _line(value: Any, what: str, limit: int) -> str:
@@ -166,6 +169,7 @@ def entry(server_id: Any, raw: Any) -> Server:
         keywords=_words(raw.get("keywords", []), f"{what} keywords"),
         roles=roles,
         timeout_s=float(timeout),
+        owners=_words(raw.get("owners", []), f"{what} owners"),
     )
 
 
@@ -295,6 +299,8 @@ def dump(servers: tuple[Server, ...] | list[Server]) -> str:
             lines.append(f"roles = {_list(server.roles)}")
         if server.timeout_s != DEFAULT_TIMEOUT_S:
             lines.append(f"timeout_s = {server.timeout_s:g}")
+        if server.owners:
+            lines.append(f"owners = {_list(server.owners)}")
         parts.append("\n".join(lines) + "\n")
     return "\n".join(parts)
 

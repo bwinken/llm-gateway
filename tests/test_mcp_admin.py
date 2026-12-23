@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import re
+import threading
 from pathlib import Path
 
 import httpx
@@ -14,8 +15,8 @@ import pytest
 from sqlmodel import select
 
 from app.core import keycloak
-from app.models.schema import AuditLog
-from app.services import mcp_downstream, mcp_servers
+from app.models.schema import AuditLog, User
+from app.services import mcp_downstream, mcp_preflight, mcp_servers
 from tests.conftest import web_auth_header
 from tests.test_mcp_downstream import behind  # noqa: F401  (a fixture)
 from tests.test_mcp_gateway import AUDIENCE, _token, mcp_env  # noqa: F401  (mcp_env: a fixture)
@@ -97,7 +98,7 @@ class TestTheCard:
         window = window[:window.index("</form>")]
         assert window.startswith('id="mcpServerModal" class="fixed inset-0 hidden"')      # closed until asked for
         assert 'action="/admin/mcp-servers"' in window and 'data-mcp-form="add"' in window
-        for field in ("id", "url", "audience", "title", "description", "keywords", "roles", "timeout_s", "enabled", "mode"):
+        for field in ("id", "url", "audience", "title", "description", "keywords", "roles", "timeout_s", "owners", "enabled", "mode"):
             assert f'name="{field}"' in window, field
         # What must be filled comes first; the rest is folded and says it is optional.
         more = window.index('id="mcpServerMore"')
@@ -113,7 +114,7 @@ class TestTheCard:
         for said in ("A short name you choose for this server", "it cannot be changed later",
                      "The client the application itself has in Keycloak", "The name a model reads for this source",
                      "More words the tool search finds this source by",
-                     "Only people who hold one of these roles", "Empty: any role of that client is enough"):
+                     "Only people who hold one of these roles", "Empty: any role of that client is enough", "Usernames of the people who look after this server"):
             assert said in window, said
 
     def test_a_file_that_is_not_in_force_is_said(self, client, admin_user, registry):
@@ -474,11 +475,63 @@ class TestConnection:
         assert "exchange_async(" in tried and "to_thread" not in tried and " exchange(" not in tried
 
 
+class TestSignInCheck:
+    def test_the_setup_runs_on_a_thread_of_its_own_and_says_what_it_found(self, client, admin_user, registry, monkeypatch):
+        threads = []
+
+        def checks(s):
+            threads.append(threading.current_thread().name)
+            return [mcp_preflight.Check("realm", "PKCE", "fail", "off", "Turn it on"),
+                    mcp_preflight.Check("settings", "x", "todo", "later")]
+        monkeypatch.setattr(mcp_preflight, "check_setup", checks)
+        r = client.post("/admin/mcp-check/setup", headers=_admin())
+        assert r.json() == {"ok": False, "steps": [
+            {"area": "realm", "title": "PKCE", "state": "fail", "text": "off", "fix": "Turn it on"},
+            {"area": "settings", "title": "x", "state": "todo", "text": "later"}]}
+        assert threads[0].startswith("mcp-check")
+        assert client.post("/admin/mcp-check/setup", headers=_admin()).status_code == 200    # free again
+
+    def test_one_run_at_a_time(self, client, admin_user, registry, monkeypatch):
+        monkeypatch.setattr(mcp_preflight, "_panel_running", True)
+        assert client.post("/admin/mcp-check/setup", headers=_admin()).status_code == 409
+
+    def test_a_token_is_judged_by_the_endpoints_rule_with_the_sites_role_names(self, client, admin_user, mcp_env):  # noqa: F811
+        mcp_env.setenv("KEYCLOAK_USER_ROLES", "user-parent")
+        for role, ok in (("user-parent", True), ("read", False)):
+            pasted = _token(resource_access={AUDIENCE: {"roles": [role]}})
+            r = client.post("/admin/mcp-check/token", headers=_admin(), data={"token": pasted}).json()
+            assert r["ok"] is ok, r
+        assert "user-parent" in str([s for s in r["steps"] if s["state"] == "fail"])
+
+    def test_what_is_pasted_is_kept_nowhere(self, client, admin_user, mcp_env, db_session):  # noqa: F811
+        pasted = _token(preferred_username="newcomer")
+        with patch("app.services.audit._write") as audited:
+            r = client.post("/admin/mcp-check/token", headers=_admin(), data={"token": pasted})
+        assert r.status_code == 200 and pasted not in r.text and not audited.called
+        assert db_session.exec(select(User).where(User.username == "newcomer")).first() is None
+
+    @pytest.mark.parametrize("pasted", ["", "   ", "x" * 50_001])
+    def test_what_cannot_be_one_is_a_400(self, client, admin_user, mcp_env, pasted):  # noqa: F811
+        assert client.post("/admin/mcp-check/token", headers=_admin(), data={"token": pasted}).status_code == 400
+
+    def test_admins_only(self, client, test_user):
+        for path in ("setup", "token"):
+            assert client.post(f"/admin/mcp-check/{path}", headers=web_auth_header(sub="testuser"),
+                               data={"token": "x"}).status_code == 403
+
+
 class TestWiring:
     def test_the_service_names_no_preflight_and_the_router_tests_through_the_service(self):
         router = (ROOT / "app/routers/admin/mcp_panel.py").read_text(encoding="utf-8")
-        assert "mcp_gateway.try_source(" in router and "mcp_downstream" not in router and "mcp_preflight" not in router
-        assert "keycloak.decode_for(" in router      # the admin's token by the endpoint's own check
+        assert "mcp_gateway.try_source(" in router and "mcp_downstream" not in router
+        # Of the preflight the panel runs what takes nobody's token anywhere: check_source and
+        # run() send one on, and close the HTTP client the gateway shares.
+        assert set(re.findall(r"mcp_preflight\.(\w+)", router)) == {"FAIL", "Busy", "setup_for_panel", "check_token"}
+        service = (ROOT / "app/services/mcp_gateway.py").read_text(encoding="utf-8")
+        assert "mcp_preflight" not in service and "mcp_contract" not in service
+        # The token of whoever pressed the button, by the endpoint's own check.
+        assert "mcp_view.signed_in_caller" in router and "decode_for" not in router
+        assert "keycloak.decode_for(" in (ROOT / "app/services/mcp_view.py").read_text(encoding="utf-8")
 
     def test_the_card_is_a_section_with_a_guide_entry(self):
         from app.services import admin_guide, admin_nav
@@ -486,16 +539,6 @@ class TestWiring:
         assert ("mcp", "mcp-servers") in {(section.tab, section.id) for section in admin_nav.MCP_SECTIONS}
         assert "mcp-servers" not in {section.id for section in admin_nav.SECTIONS}
         assert "mcp-servers" in admin_guide.entry_ids()
-
-    def test_the_user_dashboard_says_nothing_of_it(self, client, test_user, registry, mcp_env):  # noqa: F811
-        # The owner's decision, for now: MCP is an admin's to set up, and a
-        # person's dashboard does not mention it, served and registered or not.
-        _add(client, enabled="on")
-        page = client.get("/dashboard", headers=web_auth_header(sub="testuser", scopes=["read"]))
-        assert page.status_code == 200 and "Usage" in page.text
-        assert "mcp" not in page.text.lower()
-        view = (ROOT / "app/services/dashboard_view.py").read_text(encoding="utf-8")
-        assert "mcp" not in view.lower()
 
     def test_the_hint_for_a_refused_exchange_is_one_reading(self):
         # The page's test and the preflight read Keycloak's refusal the same way.

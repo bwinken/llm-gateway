@@ -697,7 +697,7 @@ class TestBuild:
         mcp = system_status.build(db_session, {}, cards_of=system_status.MCP_CARDS)
         mcp_ids = [card["id"] for card in mcp["cards"]]
         assert mcp_ids == ["mcp-sign-in", "status-mcp"]
-        assert [section.id for section in admin_nav.MCP_SECTIONS] == ["mcp-status", *mcp_ids, "mcp-servers"]
+        assert [section.id for section in admin_nav.MCP_SECTIONS] == ["mcp-status", *mcp_ids, "mcp-check", "mcp-servers"]
 
     def test_every_row_has_its_shape_and_a_known_state(self, db_session):
         view = system_status.build(db_session, {})

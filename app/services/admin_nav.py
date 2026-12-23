@@ -105,7 +105,8 @@ MCP_SECTIONS: tuple[NavSection, ...] = (
     NavSection("mcp", "mcp-status", "Status at a glance", "mcp gateway health lights working 狀態", fold=False),
     NavSection("mcp", "mcp-sign-in", "MCP gateway", "served sign-in keycloak token exchange llm_gateway_tools 登入 換 token"),
     NavSection("mcp", "status-mcp", "MCP data sources", "mcp servers downstream registry mcp_servers.toml tools catalogue answers 下游 資料來源 登記"),
-    NavSection("mcp", "mcp-servers", "MCP servers", "add edit register switch remove test connection audience roles keywords 新增 編輯 測試連線 下游"),
+    NavSection("mcp", "mcp-check", "Sign-in check", "troubleshoot preflight keycloak evaluate token aud azp role 403 401 登入 檢查 除錯"),
+    NavSection("mcp", "mcp-servers", "MCP servers", "add edit register switch remove test connection contract audience roles keywords 新增 編輯 測試連線 規範 下游"),
 )
 
 

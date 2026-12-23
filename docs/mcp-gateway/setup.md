@@ -55,6 +55,7 @@ sequenceDiagram
 - **開了不等於能換 token**。沒設 `KEYCLOAK_CLIENT_SECRET` 時，登入和找工具都正常，只有換 token 會回「沒設定」。
 - **它不決定誰能用**。誰進得來是 token 和 `read` 角色決定的；哪些 client 可以帶人進來是 `MCP_ALLOWED_CLIENTS`。
 - **要緊急關掉**：把它拿掉或設成 `false`，重啟。已登入的 client 下一個請求就收到 404；模型 API 和 dashboard 完全不受影響。
+- **在頁面上檢查**：Admin → *MCP gateway* 面板 → *Sign-in check*。*Check the set-up* 查設定、realm、密鑰和對外位址；下面那一格貼 Keycloak *Evaluate* 的 Generated access token，會指出 `aud`、`azp` 或角色哪裡不對。貼上的內容不儲存、不寫 log。
 - **檢查設定對不對**：`uv run python scripts/mcp_preflight.py`，只讀不寫，會說三個條件哪一個不成立。
 - **在 admin 頁面看狀態**：Admin → *MCP gateway* 面板（`/admin/mcp`）的 *MCP gateway* 卡片，會說它有沒有開、開了但不能用的原因、`KEYCLOAK_CLIENT_SECRET` 有沒有設，以及畫這一頁的那個 worker 上一次換 token 的結果。開頁面時不會去問 Keycloak，所以還沒有人換過 token 時它寫的是「還沒試過」，不是「正常」；要從頭到尾驗證仍然是 preflight 加 `--token`、`--exchange`。
 

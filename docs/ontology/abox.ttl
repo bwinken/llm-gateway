@@ -568,6 +568,24 @@
     gw:path "/admin/ip-allowlist" ;
     rdfs:label "POST /admin/ip-allowlist" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-check/setup> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-check/setup" ;
+    rdfs:label "POST /admin/mcp-check/setup" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-check/token> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-check/token" ;
+    rdfs:label "POST /admin/mcp-check/token" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/contract> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/mcp-servers/{server_id}/contract" ;
+    rdfs:label "POST /admin/mcp-servers/{server_id}/contract" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/mcp-servers/%7Bserver_id%7D/delete> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.mcp_panel ;
     gw:onSurface gw:AdminPanel ;
@@ -883,6 +901,18 @@
     gw:onSurface gw:Dashboard ;
     gw:path "/dashboard/client-rules/all/resolved" ;
     rdfs:label "POST /dashboard/client-rules/all/resolved" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/mcp-servers/%7Bserver_id%7D/contract> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.dashboard.mcp ;
+    gw:onSurface gw:Dashboard ;
+    gw:path "/dashboard/mcp-servers/{server_id}/contract" ;
+    rdfs:label "POST /dashboard/mcp-servers/{server_id}/contract" .
+
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/mcp-servers/%7Bserver_id%7D/test> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.dashboard.mcp ;
+    gw:onSurface gw:Dashboard ;
+    gw:path "/dashboard/mcp-servers/{server_id}/test" ;
+    rdfs:label "POST /dashboard/mcp-servers/{server_id}/test" .
 
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/model-changes/%7Bchange_id%7D/applied> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.dashboard.actions ;
@@ -1204,7 +1234,7 @@ gw:McpMethod gw:implementedIn gw:mod.app.routers.mcp_api , gw:mod.app.services.m
 
 gw:McpProtocolVersion gw:implementedIn gw:mod.app.services.mcp_gateway .
 
-gw:McpSource gw:implementedIn gw:mod.app.routers.admin.mcp_panel , gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_servers .
+gw:McpSource gw:implementedIn gw:mod.app.routers.admin.mcp_panel , gw:mod.app.routers.dashboard.mcp , gw:mod.app.services.mcp_contract , gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway , gw:mod.app.services.mcp_servers , gw:mod.app.services.mcp_view .
 
 gw:McpSourceTool gw:implementedIn gw:mod.app.services.mcp_downstream , gw:mod.app.services.mcp_gateway .
 
@@ -1672,6 +1702,11 @@ gw:mod.app.routers.dashboard.common a gw:Module , owl:NamedIndividual ;
     gw:path "app/routers/dashboard/common.py" ;
     rdfs:label "app/routers/dashboard/common.py" .
 
+gw:mod.app.routers.dashboard.mcp a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.routers.dashboard ;
+    gw:path "app/routers/dashboard/mcp.py" ;
+    rdfs:label "app/routers/dashboard/mcp.py" .
+
 gw:mod.app.routers.dashboard.page a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers.dashboard ;
     gw:path "app/routers/dashboard/page.py" ;
@@ -1867,6 +1902,11 @@ gw:mod.app.services.mailer a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/mailer.py" ;
     rdfs:label "app/services/mailer.py" .
 
+gw:mod.app.services.mcp_contract a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_contract.py" ;
+    rdfs:label "app/services/mcp_contract.py" .
+
 gw:mod.app.services.mcp_downstream a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_downstream.py" ;
@@ -1886,6 +1926,11 @@ gw:mod.app.services.mcp_servers a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/mcp_servers.py" ;
     rdfs:label "app/services/mcp_servers.py" .
+
+gw:mod.app.services.mcp_view a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/mcp_view.py" ;
+    rdfs:label "app/services/mcp_view.py" .
 
 gw:mod.app.services.metrics a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

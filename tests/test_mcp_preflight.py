@@ -471,7 +471,7 @@ class TestToken:
 
     def test_no_read_role_is_the_403_people_will_see(self, mcp_env):
         checks, accepted = pf.check_token(_token(resource_access={"app-a": {"roles": ["viewer"]}}), mcp_gateway.settings())
-        assert _by(checks, "the gateway's read role").status == pf.FAIL
+        assert _by(checks, "a role that lets the person in").status == pf.FAIL
         own = _by(checks, "the gateway's own check")
         assert own.status == pf.FAIL and mcp_gateway.REFUSED_NO_READ in own.detail
         assert accepted == ""
@@ -479,15 +479,15 @@ class TestToken:
     def test_the_read_role_is_whichever_the_site_lists(self, mcp_env):
         mcp_env.setenv("KEYCLOAK_USER_ROLES", "user-parent")
         checks, accepted = pf.check_token(_token(), mcp_gateway.settings())
-        assert _by(checks, "the gateway's read role").status == pf.FAIL and accepted == ""
+        assert _by(checks, "a role that lets the person in").status == pf.FAIL and accepted == ""
         roles = {SIGN_IN_CLIENT: {"roles": ["user-parent"]}}
         checks, accepted = pf.check_token(_token(resource_access=roles), mcp_gateway.settings())
-        assert _by(checks, "the gateway's read role").status == pf.OK and accepted
+        assert _by(checks, "a role that lets the person in").status == pf.OK and accepted
 
     def test_an_admin_is_let_in(self, mcp_env):
         roles = {SIGN_IN_CLIENT: {"roles": ["admin"]}}
         checks, accepted = pf.check_token(_token(resource_access=roles), mcp_gateway.settings())
-        assert _by(checks, "the gateway's read role").status == pf.OK and accepted
+        assert _by(checks, "a role that lets the person in").status == pf.OK and accepted
 
     def test_a_token_for_another_client_is_none(self, mcp_env):
         """Not in aud and not the azp: the mapper is missing, a 401."""
@@ -985,13 +985,14 @@ class TestItOnlyReads:
         assert "client_secret\"]" in source           # read, to say whether it is set
         assert "_post_token" not in source and '"grant_type"' not in source and '"subject_token"' not in source
 
-    def test_nothing_of_it_runs_in_the_gateway(self):
+    def test_only_the_admins_panel_runs_any_of_it(self):
+        # Which parts: test_mcp_admin.py::TestWiring.
         root = Path(pf.__file__).resolve().parents[2]
         users = [
             str(path.relative_to(root)) for path in (root / "app").rglob("*.py")
             if "mcp_preflight" in path.read_text(encoding="utf-8") and path.name != "mcp_preflight.py"
         ]
-        assert users == []
+        assert users == ["app/routers/admin/mcp_panel.py"]
 
     def test_the_script_takes_a_token_as_a_file_never_as_an_argument(self):
         root = Path(pf.__file__).resolve().parents[2]

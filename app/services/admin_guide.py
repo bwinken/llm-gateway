@@ -981,6 +981,34 @@ SECTIONS: tuple[Section, ...] = (
                 ),
             ),
             Entry(
+                id="mcp-check",
+                name="Sign-in check: when a client cannot connect",
+                keys=("MCP_* and KEYCLOAK_* (.env)",),
+                default="nothing runs until a button is pressed",
+                what=(
+                    "Two checks on the panel. The set-up: the settings, what the realm publishes (PKCE, token "
+                    "exchange), whether Keycloak takes the gateway's client and its secret, the Keycloak clients "
+                    "where the leaver check's client may read them, and MCP_PUBLIC_URL asked as a client asks it. "
+                    "One person's token: paste the JSON Keycloak shows under Clients, the client people sign in "
+                    "with, Client scopes, Evaluate; it says which of aud, azp, the username and the roles would "
+                    "have the person refused, and what to change."
+                ),
+                why=(
+                    "Most sign-ins that fail do so because of the token, and the token is made in Keycloak. The "
+                    "roles that let a person in are the ones listed in KEYCLOAK_USER_ROLES, "
+                    "KEYCLOAK_SUBSIDIARY_ROLES and KEYCLOAK_ADMIN_ROLES; a role missing from the "
+                    "llm-gateway-access scope's Scope tab is missing from the token, whoever holds it."
+                ),
+                tradeoffs=(
+                    "What is pasted is read once: not stored, not logged, not in the audit log, and sent nowhere. "
+                    "The Evaluate JSON is no credential and is enough for everything but the signature.",
+                    "It runs on the gateway's host, so it does not see what a person's machine sees: a firewall or "
+                    "a certificate that machine does not trust.",
+                    "The exchange for an application is not tried here: a server's Test does that, and the MCP "
+                    "preflight script with --token FILE --exchange does it for another person.",
+                ),
+            ),
+            Entry(
                 id="mcp-servers",
                 name="MCP servers: registering, testing and switching one on",
                 keys=("mcp_servers.toml (CONFIG_DIR)",),
@@ -996,10 +1024,14 @@ SECTIONS: tuple[Section, ...] = (
                     "the server's own words are used), keywords (more words the tool search finds it by, such "
                     "as what people call it in Chinese when the server describes itself in English), roles "
                     "(only people holding one of these roles of the application's client; empty, any role of "
-                    "it) and the time a call may take. A row's buttons edit an entry, switch it on or off and "
+                    "it), the time a call may take, and owners (usernames of the people who look after the server: "
+                    "each sees it in the MCP section of their own dashboard and can run Test and Check contract "
+                    "there with their own sign-in, but not change or switch it). A row's buttons edit an entry, switch it on or off and "
                     "remove it. Test tries one server now: its "
                     "address without a token, and, when your own sign-in holds a role of the application's "
-                    "client, the token exchange at Keycloak and the server's tool list with the exchanged token."
+                    "client, the token exchange at Keycloak and the server's tool list with the exchanged token. "
+                    "Check contract goes through the points of docs/mcp-gateway/downstream.md: it says which the "
+                    "server keeps, which it breaks and how to correct it, and lists those only its team can show."
                 ),
                 why=(
                     "So that a server is added without a shell on the gateway's host, one at a time: registered "
@@ -1012,6 +1044,8 @@ SECTIONS: tuple[Section, ...] = (
                     "Test runs with your own sign-in. Without a role of the application's client the gateway "
                     "would not offer you the server, so nothing is asked in your name and only the address is "
                     "checked; the preflight script with the token of someone who holds a role proves the rest.",
+                    "Check contract is not proof of the points it lists for the team: what data a person may see, "
+                    "how arguments are checked and what an empty result says would need a tool to be called.",
                     "A test by exchange leaves a token exchange in your name in Keycloak's events, as a call "
                     "from an MCP client would.",
                     "A server is tested by its id, with the address the registry holds: the page never "
