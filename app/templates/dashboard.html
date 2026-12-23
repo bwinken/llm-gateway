@@ -1995,7 +1995,7 @@
         box.classList.remove('hidden');
         box.textContent = 'Checking\u2026';
         gwPost('/dashboard/mcp-servers/' + encodeURIComponent(row.getAttribute('data-mcp-owned')) + '/' + kind, new FormData())
-            .then(function (r) { gwMcpResult[kind](box, r); })
+            .then(function (r) { gwMcpResult[kind](box, r, true); })
             .catch(function (err) { box.textContent = 'Not checked: ' + err.message; })
             .then(function () { buttons.forEach(function (b) { b.disabled = false; }); });
     });

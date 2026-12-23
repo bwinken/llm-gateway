@@ -45,7 +45,7 @@
             lines(box, r.steps);
         }
         function count(steps, state) { return (steps || []).filter(function(s) { return s.state === state; }).length; }
-        function showContract(box, r) {
+        function showContract(box, r, mine) {   // mine: shown to an owner, who is the server's team
             var warned = count(r.steps, 'warn');
             box.textContent = '';
             heading(box, !r.ok ? 'Does not keep to the contract yet.'
@@ -58,7 +58,7 @@
             var ask = document.createElement('div');
             ask.className = 'mt-3';
             box.appendChild(ask);
-            heading(ask, 'Cannot be seen from here. Ask its team to show:', 'text-t2');
+            heading(ask, 'Cannot be seen from here. ' + (mine ? 'Check these yourself:' : 'Ask its team to show:'), 'text-t2');
             lines(ask, (r.manual || []).map(function(m) { return { state: 'ask', point: m.point, title: m.title, text: m.text }; }));
         }
         function showChecks(box, r) {

@@ -135,6 +135,14 @@ class TestAnOwnersChecks:
             assert client.post("/dashboard/mcp-servers/app-a/test", headers=headers).status_code == 409
         assert client.post("/dashboard/mcp-servers/app-a/test", headers=headers).status_code == 200
 
+    def test_the_points_no_read_can_show_are_the_owners_to_check(self, client, test_user, behind, monkeypatch):  # noqa: F811
+        # An owner is the server's team: "ask its team" is the admin's wording.
+        behind.register(MINE)
+        section = _section(client, _me(monkeypatch, app_a="viewer"))
+        assert "gwMcpResult[kind](box, r, true)" in section and "mine ? 'Check these yourself:'" in section
+        admin = (ROOT / "app/templates/admin_mcp.html").read_text(encoding="utf-8")
+        assert "showContract : show)(box, r)" in admin
+
     def test_an_owner_changes_nothing(self):
         # The address decides where an exchanged token goes: writing the registry stays the admin's.
         router = (ROOT / "app/routers/dashboard/mcp.py").read_text(encoding="utf-8")
