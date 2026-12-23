@@ -80,8 +80,9 @@ async def review_tool(request: Request, user: User = Depends(get_account_user)) 
     - Decided for `Bash`, `PowerShell` and `WebFetch`, and only while the session is in auto mode.
     - Nothing is decided when the model gives no readable answer within 20 seconds, or the action is
       longer than 16,000 characters: a failure never allows an action.
-    - Pushing, deploying, deleting recursively, `sudo`, `ssh` and running what was just downloaded are
-      always `ask`; the model is not consulted.
+    - Ordinary work is allowed, a plain `git push` included. A forced push, publishing, deploying,
+      wiping a whole folder tree, `sudo`, `ssh` and running what was just downloaded are always `ask`;
+      the model is not consulted.
     - The model is not shown the conversation, nor the description the agent gave of its action.
     - It is this gateway's own review, not Claude Code's server-side check. Never billed; it answers
       once the day's budget is spent. The action's text is not logged.
