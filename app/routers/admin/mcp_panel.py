@@ -2,8 +2,8 @@
 The admin's **MCP gateway** panel (``GET /admin/mcp``), a page of its own
 beside the LLM gateway's (``/admin``): what the MCP gateway depends on, as a
 row of lights and a card each (``system_status.MCP_CARDS``), and the MCP
-servers registered behind it (``mcp_servers.toml``): its entries and one
-server's *Test connection*. Everything of the MCP gateway an admin sets up is
+servers registered behind it (``mcp_servers.toml``): its entries, one
+server's *Test connection* and *Check contract*, and the *Sign-in check*. Everything of the MCP gateway an admin sets up is
 here, and nothing of it is on ``/admin``.
 """
 
@@ -20,7 +20,7 @@ from app.core.database import get_session
 from app.core.logger import logger
 from app.models.schema import User
 from app.routers.admin.common import _wants_json, router, templates
-from app.services import audit, mcp_gateway, mcp_servers
+from app.services import audit, mcp_contract, mcp_gateway, mcp_preflight, mcp_servers
 from app.services import system_status as status_view
 
 
@@ -247,3 +247,77 @@ async def test_mcp_server(
     logger.info("MCP server tested | id={} proved={} ok={} admin={}", server.id, result["proved"], result["ok"],
                 admin_user.username)
     return JSONResponse(result)
+
+
+@router.post("/mcp-servers/{server_id}/contract")
+async def check_mcp_contract(
+    server_id: str,
+    request: Request,
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+):
+    """*Check contract* of one registered MCP server, switched on or not:
+    point by point, whether it is built as ``docs/mcp-gateway/downstream.md``
+    asks (``mcp_contract.check``). Reads only (``initialize``,
+    ``tools/list``), no tool is called, and what no read can show is named
+    for the admin to ask its team. The address is the registry's."""
+    server = mcp_servers.get(server_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail=f"No server '{server_id[:40]}' is registered.")
+    caller, why_not = await run_in_threadpool(_admin_caller, request)
+    result = await mcp_contract.check(server, caller, why_not)
+    audit.note(mcp_server=server.id, mcp_server_contract="ok" if result["ok"] else "failed")
+    logger.info("MCP server contract checked | id={} ok={} complete={} admin={}", server.id, result["ok"],
+                result["complete"], admin_user.username)
+    return JSONResponse(result)
+
+
+# ---------------------------------------------------------------------------
+# Sign-in check: the preflight's checks that need no server
+# ---------------------------------------------------------------------------
+
+# More than any access token or Evaluate payload.
+_TOKEN_TEXT_MAX = 50_000
+
+
+def _checked(checks: list) -> dict:
+    return {
+        "ok": not any(check.status == mcp_preflight.FAIL for check in checks),
+        "steps": [{"area": check.area, "title": check.name, "state": check.status, "text": check.detail,
+                   **({"fix": check.fix} if check.fix else {})} for check in checks],
+    }
+
+
+@router.post("/mcp-check/setup")
+async def check_mcp_setup(admin_user: User = Security(get_web_user, scopes=["admin"])):
+    """The *Sign-in check* without a token: the settings, what the realm
+    publishes, whether Keycloak takes the gateway's client and secret, the
+    Keycloak clients, and ``MCP_PUBLIC_URL`` as a client finds it
+    (``mcp_preflight.setup_for_panel``, on a thread of its own). Writes
+    nothing. One run at a time a worker: a second is a 409."""
+    try:
+        checks = await mcp_preflight.setup_for_panel()
+    except mcp_preflight.Busy:
+        raise HTTPException(status_code=409, detail="The checks are already running. Try again in a minute.")
+    return JSONResponse(_checked(checks))
+
+
+@router.post("/mcp-check/token")
+def check_mcp_token(
+    token: str = Form(""),
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+    session: Session = Depends(get_session),
+):
+    """The *Sign-in check* of what an admin pasted: the JSON of Keycloak's
+    *Evaluate*, or an access token, judged by the endpoint's own rules
+    (``mcp_preflight.check_token``). It is read and forgotten: not stored,
+    logged or audited, sent nowhere, and never part of the answer; no
+    account is made. Plain ``def``: the realm's keys may be read over HTTP."""
+    if not token.strip():
+        raise HTTPException(status_code=400, detail="Paste the JSON from Evaluate, or an access token.")
+    if len(token) > _TOKEN_TEXT_MAX:
+        raise HTTPException(status_code=400, detail="That is too long to be an access token.")
+    s = mcp_gateway.settings()
+    if not s["issuer"]:
+        raise HTTPException(status_code=400, detail="KEYCLOAK_ISSUER_URL is not set: there is no realm to check against.")
+    checks, _accepted = mcp_preflight.check_token(token, s, session)
+    return JSONResponse(_checked(checks))

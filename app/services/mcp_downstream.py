@@ -243,9 +243,11 @@ def _request(method: str, params: dict) -> dict:
     return {"jsonrpc": "2.0", "id": next(_ids), "method": method, "params": params}
 
 
-async def _exchange_bytes(server: Server, token: str, payload: dict, timeout_s: float) -> tuple[int, str, bytes]:
+async def _exchange_bytes(server: Server, token: str, payload: dict, timeout_s: float) -> tuple[int, str, bytes, bool]:
+    """The status, the content type, the body, and whether the answer opened
+    a session (``Mcp-Session-Id``). ``token`` "" sends none (``ask``)."""
     headers = {
-        "Authorization": f"Bearer {token}",
+        **({"Authorization": f"Bearer {token}"} if token else {}),
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": PROTOCOL_VERSION,
@@ -253,21 +255,22 @@ async def _exchange_bytes(server: Server, token: str, payload: dict, timeout_s: 
     timeout = httpx.Timeout(timeout_s, connect=min(_CONNECT_TIMEOUT_S, timeout_s))
     async with _http().stream("POST", server.url, json=payload, headers=headers, timeout=timeout) as resp:
         kind = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+        session = "mcp-session-id" in resp.headers
         if resp.status_code != 200 or kind != "application/json":
-            return resp.status_code, kind, b""   # the body is of no use, and may never end
+            return resp.status_code, kind, b"", session   # the body is of no use, and may never end
         body = bytearray()
         async for chunk in resp.aiter_bytes():
             body += chunk
             if len(body) > MAX_RESPONSE_BYTES:
                 raise Failure(TOO_LARGE)
-        return resp.status_code, kind, bytes(body)
+        return resp.status_code, kind, bytes(body), session
 
 
-async def _post(server: Server, token: str, payload: dict, timeout_s: float) -> dict:
-    """One JSON-RPC request to a server: its ``result``. Raises ``Failure``.
-    ``timeout_s`` bounds the whole exchange, not each read."""
+async def _send(server: Server, token: str, payload: dict, timeout_s: float) -> tuple[int, str, bytes, bool]:
+    """``_exchange_bytes``, bounded as a whole (not each read); no answer at
+    all is a ``Failure``."""
     try:
-        status, kind, body = await asyncio.wait_for(_exchange_bytes(server, token, payload, timeout_s), timeout_s)
+        return await asyncio.wait_for(_exchange_bytes(server, token, payload, timeout_s), timeout_s)
     except Failure:
         raise
     except (asyncio.TimeoutError, httpx.TimeoutException) as exc:
@@ -275,6 +278,10 @@ async def _post(server: Server, token: str, payload: dict, timeout_s: float) -> 
     except Exception as exc:
         # An httpx error's text is a host or nothing: its type is the news.
         raise Failure(UNREACHABLE, type(exc).__name__) from None
+
+
+def _result(payload: dict, status: int, kind: str, body: bytes) -> dict:
+    """The JSON-RPC ``result`` in an answer. Raises ``Failure``."""
     if status == 401:
         raise Failure(UNAUTHORIZED, "http_401")
     if status == 403:
@@ -305,6 +312,57 @@ async def _post(server: Server, token: str, payload: dict, timeout_s: float) -> 
     if not isinstance(result, dict):
         raise Failure(BAD_ANSWER)
     return result
+
+
+async def _post(server: Server, token: str, payload: dict, timeout_s: float) -> dict:
+    """One JSON-RPC request to a server: its ``result``. Raises ``Failure``.
+    ``timeout_s`` bounds the whole exchange, not each read."""
+    status, kind, body, _session = await _send(server, token, payload, timeout_s)
+    return _result(payload, status, kind, body)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """How a server answered one read (``ask``): its ``result``, or the
+    ``kind`` of failure. ``status`` 0: no answer."""
+
+    status: int = 0
+    result: dict | None = None
+    kind: str = ""
+    error: str = ""
+    message: str = ""
+    session: bool = False      # the answer carried an Mcp-Session-Id
+    seconds: float = 0.0
+
+
+# The reads a check may ask: never ``tools/call`` (a tool may write).
+_READS = frozenset({"initialize", "tools/list"})
+
+
+async def ask(server: Server, token: str, method: str, params: dict | None = None) -> Asked:
+    """One read of a server, told whole: what the contract check
+    (``mcp_contract``) goes by. ``token`` "" asks without one. Nothing is
+    remembered, and a failed read is an answer, never an exception."""
+    if method not in _READS:
+        raise ValueError(f"{method} is not a read")
+    payload = _request(method, params or {})
+    began = time.monotonic()
+    status, session = 0, False
+    try:
+        status, kind, body, session = await _send(server, token, payload, CATALOG_TIMEOUT_S)
+        result = _result(payload, status, kind, body)
+    except Failure as failure:
+        return Asked(status, None, failure.kind, failure.error, failure.message, session, time.monotonic() - began)
+    return Asked(status, result, session=session, seconds=time.monotonic() - began)
+
+
+def initialize_params() -> dict:
+    """What the gateway says of itself in ``initialize``."""
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {},
+        "clientInfo": {"name": CLIENT_NAME, "version": GATEWAY_VERSION},
+    }
 
 
 async def reach(server: Server) -> int:
@@ -414,20 +472,29 @@ def _one_line(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _remote_tool(item: Any) -> RemoteTool | None:
+def tool_fault(item: Any) -> str:
+    """Why the gateway leaves a listed tool out, in words; "" when it does not."""
     if not isinstance(item, dict):
-        return None
+        return "not an object"
     name = item.get("name")
     if not isinstance(name, str) or not _TOOL_NAME.fullmatch(name):
+        return "a name that is not 1 to 100 letters, digits, _ . or -"
+    schema = item.get("inputSchema")
+    try:
+        if isinstance(schema, dict) and len(json.dumps(schema)) > _TOOL_SCHEMA_MAX:
+            return f"an input schema over {_TOOL_SCHEMA_MAX // 1000} kB"
+    except (TypeError, ValueError):
+        return "an input schema that is not JSON"
+    return ""
+
+
+def _remote_tool(item: Any) -> RemoteTool | None:
+    if tool_fault(item):
         return None
+    name = item["name"]
     schema = item.get("inputSchema")
     if not isinstance(schema, dict):
         schema = {"type": "object"}
-    try:
-        if len(json.dumps(schema)) > _TOOL_SCHEMA_MAX:
-            return None
-    except (TypeError, ValueError):
-        return None
     annotations = item.get("annotations")
     description = item.get("description")
     if isinstance(description, str) and len(description) > _TOOL_DESCRIPTION_MAX:
@@ -448,11 +515,7 @@ async def fetch_catalog(server: Server, token: str) -> Catalog:
     """Ask a server what it is and what tools it has (``initialize``, then
     ``tools/list`` to its last page, bounded). Raises ``Failure``. Two reads:
     nothing is called."""
-    info = await _post(server, token, _request("initialize", {
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {},
-        "clientInfo": {"name": CLIENT_NAME, "version": GATEWAY_VERSION},
-    }), CATALOG_TIMEOUT_S)
+    info = await _post(server, token, _request("initialize", initialize_params()), CATALOG_TIMEOUT_S)
     tools: dict[str, RemoteTool] = {}
     dropped = 0
     cursor = ""

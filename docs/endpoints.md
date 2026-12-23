@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-23，共 **158** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-23，共 **161** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -367,6 +367,9 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 | `POST /admin/mcp-servers/{server_id}/enabled` | `admin.mcp_panel.switch_mcp_server` |
 | `POST /admin/mcp-servers/{server_id}/delete` | `admin.mcp_panel.delete_mcp_server` |
 | `POST /admin/mcp-servers/{server_id}/test` | `admin.mcp_panel.test_mcp_server` |
+| `POST /admin/mcp-servers/{server_id}/contract` | `admin.mcp_panel.check_mcp_contract` |
+| `POST /admin/mcp-check/setup` | `admin.mcp_panel.check_mcp_setup` |
+| `POST /admin/mcp-check/token` | `admin.mcp_panel.check_mcp_token` |
 
 ### AD detector 頁面
 

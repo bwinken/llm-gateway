@@ -795,41 +795,15 @@ async def try_source(server: mcp_servers.Server, caller: Caller | None, why_not:
         steps.append(_step("address", "ok", f"The address answers (HTTP {status} to a request without a token)."))
     out["proved"] = "address"
 
-    if caller is None:
-        steps.append(_step("role", "skip", why_not or "Your sign-in carries no token to test with."))
+    token, how = await token_to_try(server, caller, why_not)
+    steps.extend(how)
+    if not token:
         return done()
-    held = caller.roles.get(server.audience) or []
-    if not may_use(server, caller.roles):
-        wanted = f"one of {', '.join(server.roles)}" if server.roles else "a role"
-        steps.append(_step(
-            "role", "skip",
-            f"Your own sign-in holds {('only ' + ', '.join(held)) if held else 'no role'} in the Keycloak client "
-            f"'{server.audience}' (the entry asks for {wanted}), so the gateway would not offer you this server "
-            "and nothing more was asked in your name.",
-            "Test it as someone who holds a role there: the MCP preflight script with --token FILE "
-            f"--source {server.id}. If you do hold one, the application's roles are not in the gateway's token "
-            "(docs/mcp-gateway/keycloak.md).",
-        ))
-        return done()
-    steps.append(_step("role", "ok", f"You hold {', '.join(held)} in the Keycloak client '{server.audience}'."))
-
-    result = await exchange_async(caller.token, server.audience)
-    if not result.get("ok"):
-        error = str(result.get("error") or "")[:80]
-        description = _short(result.get("error_description"))
-        steps.append(_step(
-            "exchange", "fail",
-            f"Keycloak gave no token for '{server.audience}': {error or 'no reason given'}"
-            + (f" ({description})" if description else "") + ".",
-            exchange_hint(error, description),
-        ))
-        return done()
-    steps.append(_step("exchange", "ok", f"Keycloak exchanged your token for one '{server.audience}' accepts."))
     out["proved"] = "exchange"
 
     try:
         kept = await asyncio.wait_for(
-            mcp_downstream.fetch_catalog(server, result["access_token"]), mcp_downstream.CATALOG_TOTAL_S,
+            mcp_downstream.fetch_catalog(server, token), mcp_downstream.CATALOG_TOTAL_S,
         )
     except asyncio.TimeoutError:
         steps.append(_step("tools", "fail", "The server did not list its tools in time."))
@@ -867,6 +841,47 @@ async def try_source(server: mcp_servers.Server, caller: Caller | None, why_not:
             + ", ".join(bare[:_TEST_TOOLS_NAMED]) + ".",
         ))
     return done()
+
+
+async def token_to_try(
+    server: mcp_servers.Server, caller: Caller | None, why_not: str = "",
+) -> tuple[str, list[dict[str, str]]]:
+    """The token a check may ask ``server`` with, in ``caller``'s name, and
+    how that went (the steps ``role`` and ``exchange``). "" when there is
+    none: nobody signed in, the gateway would not offer them the server
+    (then nothing is asked of Keycloak either), or Keycloak refused."""
+    steps: list[dict[str, str]] = []
+    if caller is None:
+        steps.append(_step("role", "skip", why_not or "Your sign-in carries no token to test with."))
+        return "", steps
+    held = caller.roles.get(server.audience) or []
+    if not may_use(server, caller.roles):
+        wanted = f"one of {', '.join(server.roles)}" if server.roles else "a role"
+        steps.append(_step(
+            "role", "skip",
+            f"Your own sign-in holds {('only ' + ', '.join(held)) if held else 'no role'} in the Keycloak client "
+            f"'{server.audience}' (the entry asks for {wanted}), so the gateway would not offer you this server "
+            "and nothing more was asked in your name.",
+            "Test it as someone who holds a role there: the MCP preflight script with --token FILE "
+            f"--source {server.id}. If you do hold one, the application's roles are not in the gateway's token "
+            "(docs/mcp-gateway/keycloak.md).",
+        ))
+        return "", steps
+    steps.append(_step("role", "ok", f"You hold {', '.join(held)} in the Keycloak client '{server.audience}'."))
+
+    result = await exchange_async(caller.token, server.audience)
+    if not result.get("ok"):
+        error = str(result.get("error") or "")[:80]
+        description = _short(result.get("error_description"))
+        steps.append(_step(
+            "exchange", "fail",
+            f"Keycloak gave no token for '{server.audience}': {error or 'no reason given'}"
+            + (f" ({description})" if description else "") + ".",
+            exchange_hint(error, description),
+        ))
+        return "", steps
+    steps.append(_step("exchange", "ok", f"Keycloak exchanged your token for one '{server.audience}' accepts."))
+    return result["access_token"], steps
 
 
 _ASCII_WORD = re.compile(r"[a-z0-9]+")

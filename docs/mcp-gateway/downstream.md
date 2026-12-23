@@ -40,6 +40,17 @@
 
 第 4、11 點在常見的 SDK 裡通常是啟動時的選項（例如官方 Python SDK 的 `stateless_http`、`json_response`；依 SDK 的文件，這裡沒有實測），不必自己實作協定。
 
+### 檢查有沒有符合
+
+Admin → *MCP gateway* 面板 → *MCP servers* → 那一列的 **Check contract**，用上表的編號逐條回報。它只送 `initialize` 和 `tools/list`，不呼叫任何工具；關著的下游也能檢查。按的人在該應用程式要有角色，沒有的話只檢查「不帶 token 會不會被拒絕」。
+
+| 結果 | 哪幾點 |
+|---|---|
+| 自動檢查 | 1（端點有回應、協定版本）、2（沒有 token、簽章被改過的 token 都要回 401；接受 Keycloak 換來的 token）、4（不先 `initialize` 也能 `tools/list`、不開 session）、5（有宣告 tools、連讀兩次清單一樣）、7（名稱、說明、有沒有中文詞）、8（`initialize`、`tools/list` 的時間）、9（參數有沒有 schema 和說明）、11（一個 JSON）、14（名稱、重複、數量） |
+| 列出來請團隊證明 | 2（別的應用程式的 token、過期的 token、不要求 `azp`）、3、5（不同的人看到同一份）、6、9（參數錯誤的訊息）、10、12、13 |
+
+全部通過只表示看得到的部分符合，第二列仍要由應用程式團隊示範。
+
 ## gateway 會對下游送什麼
 
 下游只會從 gateway 收到三種請求，都是對同一個網址的 `POST`：
@@ -220,7 +231,7 @@ sequenceDiagram
 | 4 | 應用程式團隊 | 網路層只讓 gateway 的主機連進來 | 能 |
 | 5 | gateway 管理者 | 驗證換得到 token：preflight 的 `--exchange app-a`，或 `gateway__exchange_check` | 能 |
 | 6 | gateway 管理者 | 登記一筆，先關著：Admin → *MCP gateway* 面板（`/admin/mcp`）→ *MCP servers* → *+ Add server*（彈出的視窗，預設 switched off），或在 `mcp_servers.toml` 加一筆並寫 `enabled = false`（[下游登記表](#下游登記表)）。這時沒有人看得到它 | 能 |
-| 7 | gateway 管理者 | 測試：卡片那一列的 *Test*（用管理者自己的登入，他在這個應用程式沒有角色時只測位址），或 `scripts/mcp_preflight.py --token 檔案 --source app-a`（用任何一個人的 token）。兩者問的一樣：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具 | 能 |
+| 7 | gateway 管理者 | 測試：卡片那一列的 *Test*（用管理者自己的登入，他在這個應用程式沒有角色時只測位址），或 `scripts/mcp_preflight.py --token 檔案 --source app-a`（用任何一個人的 token）。兩者問的一樣：這個人有沒有角色、換不換得到 token 2、下游用 token 2 回不回工具清單。關著的下游也照樣檢查；不會呼叫任何工具。再按 *Check contract*，看有沒有符合[要求](#檢查有沒有符合) | 能 |
 | 8 | gateway 管理者 | 打開：卡片上按 *Switch on*，或改成 `enabled = true`。Admin → *MCP gateway* 面板 → *MCP data sources* 多一列，幾分鐘內背景檢查會去敲一下它的位址（不帶 token），燈變綠表示它有回應 | 能 |
 | 9 | gateway 管理者 | 用有角色和沒角色的兩個帳號各試一次：有角色的找得到、叫得動；沒角色的看不到，硬呼叫回 Unknown tool | 能 |
 | 10 | 應用程式團隊 | 確認自己的 log 記到的是使用者本人 | 能 |

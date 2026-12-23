@@ -691,4 +691,4 @@ class TestWiring:
         assert source.count(".stream(") == 2 and source.count('.stream("GET", server.url') == 1
         reach = source.split("async def reach")[1].split("\n\n\n")[0]
         assert "Authorization" not in reach and "token" not in reach.split('"""')[2]
-        assert ".get(" not in source.split("async def _exchange_bytes")[1].split("async def _post")[0].replace("headers.get(", "")
+        assert ".get(" not in source.split("async def _exchange_bytes")[1].split("async def _send")[0].replace("headers.get(", "")

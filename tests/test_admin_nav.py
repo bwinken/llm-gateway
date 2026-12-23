@@ -115,7 +115,7 @@ class TestTwoPanels:
     def test_the_search_goes_to_the_mcp_panel(self, client, admin_user):
         index = _index(client.get("/admin", headers=_admin()).text)
         mcp = [s for s in index["sections"] if s["tab"] == "mcp"]
-        assert {s["id"] for s in mcp} == {"mcp-status", "mcp-sign-in", "status-mcp", "mcp-servers"}
+        assert {s["id"] for s in mcp} == {"mcp-status", "mcp-sign-in", "status-mcp", "mcp-check", "mcp-servers"}
         assert {s["tabLabel"] for s in mcp} == {"MCP gateway"}
         body = client.get("/admin/mcp", headers=_admin()).text
         assert 'id="adminSearchBtn"' in body and "location.href = item.data.tab === 'mcp' ? '/admin/mcp'" in body

@@ -13,7 +13,7 @@
     <h2 class="gw-card-title mb-1">MCP servers <span class="gw-card-hint">beta</span></h2>
     <p class="text-xs text-t4">
         The MCP servers of other applications that stand behind the MCP gateway (<span class="font-mono">POST /mcp</span>).
-        Add one <span class="text-t2">switched off</span>, press <span class="text-t2">Test</span>, then switch it on: while it is off nobody is offered it and nothing is sent to it.
+        Add one <span class="text-t2">switched off</span>, press <span class="text-t2">Test</span> and <span class="text-t2">Check contract</span>, then switch it on: while it is off nobody is offered it and nothing is sent to it.
         <a href="/admin/guide#mcp-servers" class="text-ab hover:underline">What each field does &rarr;</a>
     </p>
     </div>
@@ -42,6 +42,8 @@
         <span class="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5 gw-tip gw-tip-wide" data-mcp-test="{{ r.id }}"
                     data-tip="Asks the address without a token. If your own sign-in holds a role of the application's client, also asks Keycloak to exchange your token and the server for its tool list. No tool is called, and a server that is switched off is tested all the same.">Test</button>
+            <button type="button" class="gw-btn gw-btn-tonal text-xs px-3 py-1.5 gw-tip gw-tip-wide" data-mcp-contract="{{ r.id }}"
+                    data-tip="Checks point by point whether the server is built as docs/mcp-gateway/downstream.md asks, and names what only its team can answer. Reads its tool list without a token, with a spoilt one and with yours exchanged. No tool is called.">Check contract</button>
             <button type="button" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5" data-mcp-open="edit"
                     data-id="{{ r.id }}" data-url="{{ r.url }}" data-audience="{{ r.audience }}" data-title="{{ r.title }}"
                     data-description="{{ r.description }}" data-keywords="{{ r.keywords }}" data-roles="{{ r.roles }}"

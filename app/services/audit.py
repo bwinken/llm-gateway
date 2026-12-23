@@ -71,6 +71,8 @@ _NOT_AUDITED: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/admin/guardrails/test"),
     ("POST", "/admin/tool-review/test"),
     ("POST", "/admin/client-settings/check"),
+    ("POST", "/admin/mcp-check/setup"),
+    ("POST", "/admin/mcp-check/token"),   # its body is a person's token
 })
 _AUDITED_READS = re.compile(
     r"^/(admin/(users/\d+/api-key|api/export/.+)"

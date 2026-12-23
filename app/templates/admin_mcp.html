@@ -41,6 +41,34 @@
 {% set status_scope = 'mcp' %}
 {% include "_admin_status.html" %}
 
+{# ── Sign-in check: the preflight's checks that need no server (app/services/mcp_preflight.py) ── #}
+<div id="mcp-check" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
+    <h2 class="gw-card-title mb-1">Sign-in check <span class="gw-card-hint">beta</span></h2>
+    <p class="text-xs text-t4 mb-4 max-w-3xl">
+        For when a client such as Claude Code cannot connect. Nothing is changed here or in Keycloak.
+        <a href="/admin/guide#mcp-check" class="text-ab hover:underline">What is checked &rarr;</a>
+    </p>
+    <div class="mb-5">
+        <h3 class="text-sm font-medium text-t1 mb-1">1. The set-up</h3>
+        <p class="text-xs text-t4 mb-2">The settings, the realm, the gateway's client and its secret, and <span class="font-mono">MCP_PUBLIC_URL</span> as a client finds it.</p>
+        <button type="button" class="gw-btn gw-btn-tonal text-sm px-4 py-2" data-mcp-check="setup">Check the set-up</button>
+        <div class="hidden mt-3 p-3 rounded text-xs" style="background:rgb(var(--gw-t1) / 0.02);border:1px solid rgb(var(--gw-t1) / 0.06)"
+             data-mcp-check-result="setup" role="status" aria-live="polite"></div>
+    </div>
+    <form data-mcp-check-form>
+        <h3 class="text-sm font-medium text-t1 mb-1">2. One person's token</h3>
+        <label for="mcp-check-token" class="block text-xs text-t4 mb-2">
+            In Keycloak: Clients &rarr; the client people sign in with (<span class="font-mono">llm_gateway_tools</span>) &rarr; Client scopes &rarr; Evaluate &rarr; choose a person &rarr; Generated access token. Paste that JSON.
+            An access token works too, and then its signature is checked as well. It is read once: not stored, logged or sent anywhere.
+        </label>
+        <textarea id="mcp-check-token" name="token" rows="5" maxlength="50000" required autocomplete="off" spellcheck="false"
+                  class="gw-input w-full text-xs font-mono py-2 px-2.5 mb-2" placeholder='{ "azp": "llm_gateway_tools", "aud": "llm_gateway", ... }'></textarea>
+        <button type="submit" class="gw-btn gw-btn-tonal text-sm px-4 py-2">Check the token</button>
+        <div class="hidden mt-3 p-3 rounded text-xs" style="background:rgb(var(--gw-t1) / 0.02);border:1px solid rgb(var(--gw-t1) / 0.06)"
+             data-mcp-check-result="token" role="status" aria-live="polite"></div>
+    </form>
+</div>
+
 {# ── MCP servers: the registry behind the MCP gateway (app/services/mcp_servers.py) ── #}
 <div id="mcp-servers" data-section class="gw-card p-5 mb-6 gw-anim gw-d5">
     <div id="mcp-servers-body">
@@ -183,17 +211,17 @@
             document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
         }
         var MARKS = {
-            ok: ['\u2713', 'text-ag'], warn: ['!', 'text-aa'], fail: ['\u2715', 'text-ar'], skip: ['\u2013', 'text-t4']
+            ok: ['\u2713', 'text-ag'], warn: ['!', 'text-aa'], fail: ['\u2715', 'text-ar'], skip: ['\u2013', 'text-t4'],
+            todo: ['\u25CB', 'text-aa'], ask: ['?', 'text-t3']
         };
-        function show(box, r) {
-            box.textContent = '';
+        function heading(box, text, color) {
             var head = document.createElement('p');
-            head.className = 'font-semibold mb-2 ' + (!r.ok ? 'text-ar' : r.proved === 'tools' ? 'text-ag' : 'text-aa');
-            head.textContent = !r.ok ? 'Not working yet.'
-                : r.proved === 'tools' ? 'Works from end to end for your own sign-in: the exchange and the tool list. No tool was called.'
-                : 'Only the address was checked: see the last line.';
+            head.className = 'font-semibold mb-2 ' + color;
+            head.textContent = text;
             box.appendChild(head);
-            (r.steps || []).forEach(function(step) {
+        }
+        function lines(box, steps) {
+            (steps || []).forEach(function(step) {
                 var mark = MARKS[step.state] || MARKS.skip;
                 var line = document.createElement('div');
                 line.className = 'flex gap-2 mb-1';
@@ -202,7 +230,7 @@
                 sign.textContent = mark[0];
                 var text = document.createElement('div');
                 text.className = 'text-t2';
-                text.textContent = step.text;
+                text.textContent = (step.point ? step.point + '. ' : '') + (step.title ? step.title + ': ' : '') + step.text;
                 if (step.fix) {
                     var fix = document.createElement('div');
                     fix.className = 'text-t4 mt-0.5';
@@ -214,6 +242,54 @@
                 box.appendChild(line);
             });
         }
+        function show(box, r) {
+            box.textContent = '';
+            heading(box, !r.ok ? 'Not working yet.'
+                : r.proved === 'tools' ? 'Works from end to end for your own sign-in: the exchange and the tool list. No tool was called.'
+                : 'Only the address was checked: see the last line.',
+                !r.ok ? 'text-ar' : r.proved === 'tools' ? 'text-ag' : 'text-aa');
+            lines(box, r.steps);
+        }
+        function count(steps, state) { return (steps || []).filter(function(s) { return s.state === state; }).length; }
+        function showContract(box, r) {
+            var warned = count(r.steps, 'warn');
+            box.textContent = '';
+            heading(box, !r.ok ? 'Does not keep to the contract yet.'
+                : !r.complete ? 'Only partly checked: see the lines below.'
+                : warned ? 'Nothing breaks the contract; ' + warned + ' to look at.'
+                : 'Keeps to every point that can be checked from here.',
+                !r.ok ? 'text-ar' : r.complete && !warned ? 'text-ag' : 'text-aa');
+            lines(box, r.access);
+            lines(box, r.steps);
+            var ask = document.createElement('div');
+            ask.className = 'mt-3';
+            box.appendChild(ask);
+            heading(ask, 'Cannot be seen from here. Ask its team to show:', 'text-t2');
+            lines(ask, (r.manual || []).map(function(m) { return { state: 'ask', point: m.point, title: m.title, text: m.text }; }));
+        }
+        function showChecks(box, r) {
+            var left = count(r.steps, 'warn') + count(r.steps, 'todo') + count(r.steps, 'skip');
+            box.textContent = '';
+            heading(box, !r.ok ? count(r.steps, 'fail') + ' to correct.'
+                : left ? 'Nothing failed; ' + left + ' to look at.' : 'All in order.',
+                !r.ok ? 'text-ar' : left ? 'text-aa' : 'text-ag');
+            lines(box, r.steps);
+        }
+        function runCheck(what, btn, body) {
+            var box = document.querySelector('[data-mcp-check-result="' + what + '"]');
+            btn.disabled = true;
+            box.classList.remove('hidden');
+            box.textContent = 'Checking\u2026';
+            gwPost('/admin/mcp-check/' + what, body)
+                .then(function(r) { showChecks(box, r); })
+                .catch(function(err) { box.textContent = 'Not checked: ' + err.message; })
+                .then(function() { btn.disabled = false; });
+        }
+        document.querySelector('[data-mcp-check="setup"]').addEventListener('click', function() { runCheck('setup', this, new FormData()); });
+        document.querySelector('[data-mcp-check-form]').addEventListener('submit', function(e) {
+            e.preventDefault();
+            runCheck('token', this.querySelector('[type="submit"]'), new FormData(this));
+        });
         function submitted(e) {
             var form = e.target.closest('form[data-mcp-form]');
             if (!form) return;
@@ -225,7 +301,7 @@
             ask.then(function(yes) {
                 if (!yes) return;
                 gwPost(form.action, new FormData(form)).then(function(r) {
-                    var said = kind === 'add' ? r.id + ' registered, switched ' + (r.enabled ? 'on.' : 'off. Press Test, then switch it on.')
+                    var said = kind === 'add' ? r.id + ' registered, switched ' + (r.enabled ? 'on.' : 'off. Press Test and Check contract, then switch it on.')
                         : kind === 'edit' ? r.id + ' saved.'
                         : kind === 'switch' ? r.id + ' switched ' + (r.enabled ? 'on.' : 'off.')
                         : r.id + ' removed.';
@@ -240,16 +316,17 @@
         card.addEventListener('click', function(e) {
             var open = e.target.closest('[data-mcp-open]');
             if (open) { openModal(open); return; }
-            var btn = e.target.closest('[data-mcp-test]');
+            var btn = e.target.closest('[data-mcp-test], [data-mcp-contract]');
             if (!btn) return;
-            var id = btn.getAttribute('data-mcp-test');
+            var contract = btn.hasAttribute('data-mcp-contract');
+            var id = btn.getAttribute(contract ? 'data-mcp-contract' : 'data-mcp-test');
             var box = card.querySelector('[data-mcp-result="' + id + '"]');
             if (!box) return;
             btn.disabled = true;
             box.classList.remove('hidden');
             box.textContent = 'Testing\u2026';
-            gwPost('/admin/mcp-servers/' + encodeURIComponent(id) + '/test', new FormData())
-                .then(function(r) { show(box, r); })
+            gwPost('/admin/mcp-servers/' + encodeURIComponent(id) + (contract ? '/contract' : '/test'), new FormData())
+                .then(function(r) { (contract ? showContract : show)(box, r); })
                 .catch(function(err) { box.textContent = 'The test could not be run: ' + err.message; })
                 .then(function() { btn.disabled = false; });
         });
