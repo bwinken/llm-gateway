@@ -61,6 +61,20 @@ def _reject_retired_admin_flag(body: dict) -> None:
         )
 
 
+def _reject_retired_on_behalf_switch(body: dict) -> None:
+    """``acts_for_users`` was a switch per service account (see
+    ``schema.User``). Refused rather than ignored: a caller that sends
+    ``false`` would think it had closed something."""
+    if "acts_for_users" in body:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "acts_for_users no longer exists: a request of any service account is for the user it names "
+                "in X-On-Behalf-Of, and its own when it names none."
+            ),
+        )
+
+
 def _reject_retired_limits(body: dict) -> None:
     retired = [f for f in _RETIRED_LIMIT_FIELDS if f in body]
     if retired:

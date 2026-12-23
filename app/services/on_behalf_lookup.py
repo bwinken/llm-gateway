@@ -1,7 +1,7 @@
 """A person an application names who has no gateway account yet: ask the
 directory's change detector whether they are someone who may use the gateway.
 
-A service account that acts for its users names the person in
+A service account names the person a request is for in
 ``X-On-Behalf-Of`` (``app/core/deps.py``). A name the gateway has no account
 for used to be a 403 until that person had signed in to the dashboard once:
 the first sign-in was the proof that they are one of the company's people.

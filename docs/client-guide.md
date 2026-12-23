@@ -284,11 +284,11 @@ curl https://your-gateway/v1/service-accounts -H "Authorization: Bearer sk-your-
 - `month.models` is that month by model: one row per model and backend, in the dashboard's order, adding up to the month's totals. Every backend the service account used is listed, whatever your own access.
 - A service account's API key is not included, and no endpoint returns a key: `api_key_masked` is enough to recognise it, not to use it. See or regenerate it on the dashboard's *Service accounts* tab. `id` is the account's number there.
 - Called with your SSO access token instead of your key, each account that sent requests for its users this month also has `sent_for` (how many `users`, and one row per user and backend with requests, tokens and cost; the ten users with the highest cost by name, the rest as one row per backend with `others`), and the answer has `top_users`. A key is not told this: a leaked key must not say who uses an application.
-- `acts_for_users` and `on_behalf` are about an application that sends requests for its users, below: whether an administrator turned that on for the account, and what it sent for them this month (for how many `users`). That usage is billed to those users, so it is no part of `month`.
+- `on_behalf` is about an application that sends requests for its users, below: what it sent for them this month (for how many `users`). That usage is billed to those users, so it is no part of `month`. `acts_for_users` is always `true`: every service account may do this.
 
 ### An application with users of its own (`X-On-Behalf-Of`)
 
-An application people sign in to (a chat page, an internal tool) holds one service account key. So that the gateway knows who each request is for, and charges that person instead of the application, it names the user in a header:
+An application people sign in to (a chat page, an internal tool) holds one service account key. So that the gateway knows who a request is for, and charges that person instead of the application, it names the user in a header:
 
 ```bash
 curl https://your-gateway/v1/chat/completions \
@@ -298,14 +298,14 @@ curl https://your-gateway/v1/chat/completions \
   -d '{"model": "qwen3-coder", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-- **It only works once an administrator turned on *On behalf of users* for that service account.** Until then the header is ignored and the request is the service account's own. The dashboard's *Service accounts* tab says which it is, with a test to run.
+- **Each request decides who pays.** With the header it is the named user's. Without it, it is the service account's own: billed to it, on its own daily limit and cloud access. Any service account can do both, with nothing to turn on; the dashboard's *Service accounts* tab has a test of each to run.
 - The value is the user's gateway username (their sign-in name), one per request. Not an email address or a display name.
-- The request is then that user's: their daily limit and cloud cap, their cloud access, their bill and their dashboard. Nothing is charged to the service account.
-- With it on, every model request needs the header. `GET /v1/models` (or `/models`) with it lists the models that user may use, the same list they get with their own key.
+- A request with the header is that user's: their daily limit and cloud cap, their cloud access, their bill and their dashboard. Nothing is charged to the service account.
+- Send the header with every request that is a user's. The gateway cannot tell that one was forgotten: it bills the service account. `GET /v1/models` (or `/models`) with it lists the models that user may use, the same list they get with their own key.
 - The header is for model requests only. The account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`, ...) answer about the account the key belongs to: without the header they give the service account's own (a way to check the key works), with it they answer 403. An application cannot read a user's budget or anything else about them; the user sees that on their dashboard or with their own key, and a request for a user who is over their limit comes back as 429.
-- You may label a request with entries of your own, to look it up by later (which feature or module sent it, a ticket number): `-H "X-Gateway-Tags: module=invoice-ocr,ticket=4821"`. Comma-separated `key=value`, up to 16; a key is letters, digits and `_` (40 at most), a value up to 200 characters, percent-encoded when it is not plain ASCII (`team=%E8%B2%A1%E5%8B%99`). A malformed header is a 400. The labels are recorded with the request only: nothing is decided by them and they are not passed on to the model. With an SDK, send both headers through `default_headers` or the per-request `extra_headers`.
-- Refused: no header or more than one name (400); a username that has no account on the gateway, a disabled account or a service account (403; a person gets an account by opening the dashboard once); the user over their limit (429).
-- Your application is what vouches for the user: sign them in before you send their name, send it from your server, and keep the key there. Whoever holds the key can spend any user's budget.
+- You may label a request you send for a user with entries of your own, to look it up by later (which feature or module sent it, a ticket number): `-H "X-Gateway-Tags: module=invoice-ocr,ticket=4821"`. Comma-separated `key=value`, up to 16; a key is letters, digits and `_` (40 at most), a value up to 200 characters, percent-encoded when it is not plain ASCII (`team=%E8%B2%A1%E5%8B%99`). A malformed header is a 400. The labels are recorded with the request only: nothing is decided by them and they are not passed on to the model. With an SDK, send both headers through `default_headers` or the per-request `extra_headers`.
+- Refused: a header that is empty or holds more than one name (400); a username that has no account on the gateway, a disabled account or a service account (403; a person gets an account by opening the dashboard once); the user over their limit (429).
+- Your application is what vouches for the user: sign them in before you send their name, send it from your server, and keep the key there. Whoever holds a service account's key can spend any user's budget.
 
 ## Notices
 

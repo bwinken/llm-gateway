@@ -41,6 +41,7 @@ from app.routers.admin.common import (
     _local_label,
     _reject_retired_admin_flag,
     _reject_retired_limits,
+    _reject_retired_on_behalf_switch,
     _strict_bool,
     _wants_json,
     router,
@@ -85,7 +86,6 @@ USER_TABLE_STATUSES: dict[str, str] = {
     "waived": "Concurrency waived",
     "waiver_changed": "Waiver not the default",
     "no_overflow": "No cloud overflow",
-    "on_behalf": "On behalf of users",
     "disabled": "Disabled",
     # Not a permission: service accounts with an owner an admin should look
     # at (``stats.owners_to_review``). Deliberately not in SPECIAL_ACCESS_KEYS.
@@ -115,7 +115,7 @@ USER_TABLE_STATUSES: dict[str, str] = {
 # each linking to its filter. The waiver counts only what differs from an
 # account kind's default (users are created limited, service accounts waived).
 SPECIAL_ACCESS_KEYS: tuple[str, ...] = (
-    "azure", "bedrock", "cloud_cap", "waiver_changed", "no_overflow", "on_behalf", "disabled",
+    "azure", "bedrock", "cloud_cap", "waiver_changed", "no_overflow", "disabled",
 )
 
 
@@ -157,16 +157,13 @@ def _status_clause(status: str, is_apps: bool):
     """The WHERE clause of a Users / Apps table filter (None for "all").
     ``special`` is every account with something other than the defaults of
     its kind: a flag granted, its own cloud cap, the concurrency waiver
-    flipped from what new accounts of that kind get, (a person) peak
-    overflow turned off, or (a service account) acting for its users."""
+    flipped from what new accounts of that kind get, or (a person) peak
+    overflow turned off."""
     waived_differs = (User.concurrency_waived == False) if is_apps else (User.concurrency_waived == True)  # noqa: E712
     # Peak overflow is allowed unless an admin turned it off, and a service
     # account is never moved whatever its flag says: only a person with it
     # off differs from the default.
     no_overflow = sa_false() if is_apps else (User.can_overflow_cloud == False)  # noqa: E712
-    # Only a service account acts for users (X-On-Behalf-Of): the switch
-    # means nothing on a person's account.
-    on_behalf = (User.acts_for_users == True) if is_apps else sa_false()  # noqa: E712
     clauses = {
         "azure": User.can_use_azure == True,  # noqa: E712
         "bedrock": User.can_use_bedrock == True,  # noqa: E712
@@ -175,7 +172,6 @@ def _status_clause(status: str, is_apps: bool):
         "waived": User.concurrency_waived == True,  # noqa: E712
         "waiver_changed": waived_differs,
         "no_overflow": no_overflow,
-        "on_behalf": on_behalf,
         "disabled": User.is_disabled == True,  # noqa: E712
         "owner_review": _owner_review_clause() if is_apps else sa_false(),
         "sso_disabled": sa_false() if is_apps else offboarding.pending_clause(),
@@ -187,7 +183,7 @@ def _status_clause(status: str, is_apps: bool):
         "key_due": sa_false() if is_apps else unused_keys.due_clause(),
     }
     if status == "special":
-        return clauses["cloud"] | clauses["cloud_cap"] | waived_differs | no_overflow | on_behalf
+        return clauses["cloud"] | clauses["cloud_cap"] | waived_differs | no_overflow
     return clauses.get(status)
 
 
@@ -344,7 +340,6 @@ def _user_table(
             "can_use_bedrock": u.can_use_bedrock,
             "concurrency_waived": u.concurrency_waived,
             "can_overflow_cloud": u.can_overflow_cloud,
-            "acts_for_users": u.acts_for_users,
             "for_users_cost": for_users.get("cost", 0.0),
             "for_users_reqs": for_users.get("requests", 0),
             "for_users_count": for_users.get("users", 0),
@@ -1031,12 +1026,7 @@ def toggle_overflow(
     return RedirectResponse(url="/admin", status_code=303)
 
 
-# ── A service account that acts for its users ──
-#
-# ``acts_for_users``: every request of the account must name a person in
-# X-On-Behalf-Of and is then that person's (``deps._on_behalf_of``): it lets
-# whoever holds the account's key spend any person's budget, so it is an
-# explicit switch, counted in the Special access strip.
+# ── What a service account is, and the department it is for ──
 
 def known_departments(session: Session) -> list[str]:
     """Every department a person is in (their ``org_code``, from their
@@ -1149,45 +1139,6 @@ async def update_user_description(
     session.commit()
     if _wants_json(request):
         return JSONResponse({"ok": True, "description": target.description})
-    return RedirectResponse(url="/admin", status_code=303)
-
-
-def _acts_for_users_or_400(target: User, enabled: bool) -> None:
-    """Only a service account acts for users: on a person's account the
-    switch would let that person put requests on a colleague's bill."""
-    if enabled and not target.is_service_account:
-        raise HTTPException(status_code=400, detail="Only a service account can act for its users.")
-
-
-@router.post("/users/{user_id}/acts-for-users")
-async def set_acts_for_users(
-    user_id: int,
-    request: Request,
-    admin_user: User = Security(get_web_user, scopes=["admin"]),
-    session: Session = Depends(get_session),
-):
-    """Turn a service account's ``acts_for_users`` on or off (explicit
-    ``enabled=on|off``, never a flip: this decides whose budget its requests
-    spend). On: every request must name a person in ``X-On-Behalf-Of`` and
-    is billed to that person; off: its requests are its own again and the
-    header is ignored."""
-    target = session.exec(select(User).where(User.id == user_id)).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found.")
-    form = await request.form()
-    value = str(form.get("enabled") or "")
-    if value not in ("on", "off"):
-        raise HTTPException(status_code=400, detail="enabled must be on or off.")
-    _acts_for_users_or_400(target, value == "on")
-    target.acts_for_users = value == "on"
-    session.add(target)
-    session.commit()
-    logger.info(
-        "Acts for users {} | service_account={} admin={}",
-        "on" if target.acts_for_users else "off", target.username, admin_user.username,
-    )
-    if _wants_json(request):
-        return JSONResponse({"ok": True, "acts_for_users": target.acts_for_users})
     return RedirectResponse(url="/admin", status_code=303)
 
 
@@ -1317,7 +1268,6 @@ def list_users_api(
             "concurrency_waived": u.concurrency_waived,
             "can_overflow_cloud": u.can_overflow_cloud,
             "is_service_account": u.is_service_account,
-            "acts_for_users": u.acts_for_users,
             "description": u.description,
             "owner_ids": app_owners_map.get(u.id, []),
             "display_name": u.display_name,
@@ -1344,6 +1294,7 @@ def create_user_api(
 
     _reject_retired_limits(body)
     _reject_retired_admin_flag(body)
+    _reject_retired_on_behalf_switch(body)
     # What kind of account: "is_service_account" says so, and nothing else
     # does. A name starting with ``app_`` makes a person's account like any
     # other name (it made an app account when the name was the test).
@@ -1411,6 +1362,7 @@ def update_user_api(
 
     _reject_retired_limits(body)
     _reject_retired_admin_flag(body)
+    _reject_retired_on_behalf_switch(body)
     if "daily_limit_usd" in body:
         target.daily_limit_usd = _limit_usd(body["daily_limit_usd"], "daily_limit_usd")
     if "cloud_daily_limit_usd" in body:
@@ -1423,10 +1375,6 @@ def update_user_api(
     overflow_written = "can_overflow_cloud" in body
     if overflow_written:
         target.can_overflow_cloud = _strict_bool(body["can_overflow_cloud"], "can_overflow_cloud")
-    if "acts_for_users" in body:
-        enabled = _strict_bool(body["acts_for_users"], "acts_for_users")
-        _acts_for_users_or_400(target, enabled)
-        target.acts_for_users = enabled
     if "description" in body:
         description = _description(body["description"])
         _description_or_400(target, description)

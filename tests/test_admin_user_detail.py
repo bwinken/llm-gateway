@@ -161,7 +161,6 @@ class TestControls:
         body = _detail(client, admin_user, test_user)
         for action in ("limit", "cloud-limit", "azure", "bedrock", "waive", "overflow", "disable", "delete"):
             assert f'data-action="{action}"' in body, action
-        assert 'data-action="onbehalf"' not in body and "acts-for-users" not in body
         for path in ("limit", "cloud-limit", "toggle-azure", "toggle-bedrock", "toggle-concurrency-waive",
                      "toggle-overflow", "toggle-disable", "delete"):
             assert f'action="/admin/users/{test_user.id}/{path}"' in body, path
@@ -171,65 +170,15 @@ class TestControls:
         assert "onsubmit" not in body and "confirm(" not in body
 
     def test_a_service_accounts_controls(self, client, db_session, admin_user):
-        app = User(username="billing-etl", is_service_account=True, acts_for_users=True)
+        app = User(username="billing-etl", is_service_account=True)
         db_session.add(app)
         db_session.commit()
         db_session.refresh(app)
         body = _detail(client, admin_user, app)
         assert 'data-um-kind="apps"' in body
-        assert 'data-action="onbehalf"' in body and 'name="enabled" value="off"' in body   # on: the next click asks for off
+        assert "acts-for-users" not in body and "data-ud-on-behalf" in body   # no switch: any may name a user
         assert 'data-action="owner"' in body
         assert 'data-action="overflow"' not in body   # a service account is never moved to the cloud
-
-    def test_acting_for_its_users_its_own_limits_and_access_are_not_in_force(self, client, db_session, admin_user):
-        """Every request such an account sends is the named user's, so its
-        own limit, cloud cap, cloud access and waiver are never read: the
-        drawer says so and does not take a value for them."""
-        import re
-
-        app = User(username="chat-app", is_service_account=True, acts_for_users=True, can_use_azure=True,
-                   daily_limit_usd=50.0, cloud_daily_limit_usd=5.0, concurrency_waived=True)
-        db_session.add(app)
-        db_session.commit()
-        db_session.refresh(app)
-        body = _detail(client, admin_user, app)
-        assert "data-ud-not-in-force" in body and "not in force" in body
-        # Today is not measured against a limit that decides nothing.
-        assert "data-ud-today-idle" in body and "daily limit ·" not in body and "% used" not in body
-
-        def form(action: str) -> str:
-            return re.search(rf'<form[^>]*data-action="{action}".*?</form>', body, re.S).group(0)
-
-        for action in ("limit", "cloud-limit"):
-            assert "data-ud-idle" in form(action), action
-            assert re.search(r"<input[^>]*\bdisabled\b", form(action), re.S), action
-        assert 'value="50.0"' in form("limit") and 'value="5.0"' in form("cloud-limit")   # shown, and kept
-        for action in ("azure", "bedrock", "waive"):
-            assert re.search(r"<button[^>]*\bdisabled\b", form(action), re.S), action
-            assert "is-idle" in form(action) and "Not in force" in form(action), action
-        # What still is the account's own stays usable: the switch itself, its owners, disabling it.
-        for action in ("onbehalf", "owner", "description", "department", "disable"):
-            assert "disabled" not in re.sub(r'data-action="disable"|toggle-disable|um-disabled-badge', "", form(action)), action
-
-    def test_acting_for_its_users_the_server_still_takes_its_limits_and_access(self, client, db_session, admin_user):
-        """The owner's decision: the greying is the page's. The routes take
-        the values and keep them (a script sets one before the switch is
-        turned off, a bulk change includes such an account), so nothing
-        is refused: they are only not in force meanwhile."""
-        app = User(username="chat-app", is_service_account=True, acts_for_users=True, daily_limit_usd=50.0)
-        db_session.add(app)
-        db_session.commit()
-        db_session.refresh(app)
-        hdr = {**_hdr(admin_user), "Accept": "application/json"}
-        assert client.post(f"/admin/users/{app.id}/limit", headers=hdr, data={"new_limit": "12.5"}).status_code == 200
-        assert client.post(f"/admin/users/{app.id}/cloud-limit", headers=hdr, data={"new_cloud_limit": "3"}).status_code == 200
-        assert client.post(f"/admin/users/{app.id}/toggle-azure", headers=hdr).status_code == 200
-        bulk = client.post("/admin/users/bulk-update", headers=hdr,
-                           data={"ids": str(app.id), "action": "limit", "value": "20"})
-        assert bulk.status_code == 200 and not bulk.json().get("skipped")
-        db_session.refresh(app)
-        assert (app.daily_limit_usd, app.cloud_daily_limit_usd, app.can_use_azure) == (20.0, 3.0, True)
-        assert app.acts_for_users is True       # and the switch is not moved by any of it
 
     def test_a_service_account_that_is_itself_keeps_its_controls(self, client, db_session, admin_user, test_user):
         app = User(username="nightly-etl", is_service_account=True, can_use_azure=True)

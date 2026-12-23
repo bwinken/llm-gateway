@@ -284,11 +284,11 @@ curl https://your-gateway/v1/service-accounts -H "Authorization: Bearer sk-your-
 - `month.models` 是當月依模型拆開的用量：每個模型和後端一列，順序和 dashboard 相同，加總等於當月合計。服務帳號用過的後端都會列出，和你自己的權限無關。
 - 不包含服務帳號的 API key，任何端點都不會回傳 key：`api_key_masked` 足以認出是哪一把，但不能拿來用。要查看或重新產生，請到 dashboard 的 *Service accounts* 分頁。`id` 是這個帳號在那裡的編號。
 - 改帶 SSO access token（而不是 key）呼叫時，這個月替使用者送過請求的帳號會多一個 `sent_for`（`users` 是幾位使用者；每位使用者每個後端一列，有請求數、token 和費用；費用最高的十位列出名字，其餘合併成每個後端一列、以 `others` 表示人數），回應另有 `top_users`。用 key 不會拿到這些：外洩的 key 不應該說出誰在用某個應用程式。
-- `acts_for_users` 和 `on_behalf` 是給「替自己的使用者送請求」的應用用的（見下一節）：管理員是否為這個帳號開啟此功能，以及它本月替使用者送了多少（`users` 是幾位使用者）。這些用量記在使用者頭上，所以不在 `month` 裡。
+- `on_behalf` 是給「替自己的使用者送請求」的應用用的（見下一節）：它本月替使用者送了多少（`users` 是幾位使用者）。這些用量記在使用者頭上，所以不在 `month` 裡。`acts_for_users` 一律是 `true`：每個服務帳號都可以這樣做。
 
 ### 有自己使用者的應用（`X-On-Behalf-Of`）
 
-讓人登入使用的應用（聊天頁面、內部工具）只持有一把服務帳號的 key。為了讓 gateway 知道每個請求是替誰送的，並把費用記在那個人而不是應用頭上，應用要在 header 裡寫出使用者：
+讓人登入使用的應用（聊天頁面、內部工具）只持有一把服務帳號的 key。為了讓 gateway 知道一個請求是替誰送的，並把費用記在那個人而不是應用頭上，應用要在 header 裡寫出使用者：
 
 ```bash
 curl https://your-gateway/v1/chat/completions \
@@ -298,14 +298,14 @@ curl https://your-gateway/v1/chat/completions \
   -d '{"model": "qwen3-coder", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-- **只有管理員為該服務帳號開啟 *On behalf of users* 之後才有效。** 在那之前這個 header 會被忽略，請求算服務帳號自己的。dashboard 的 *Service accounts* 分頁會寫明目前是哪一種，並附上可以直接執行的測試。
+- **由每個請求決定記在誰頭上。** 帶這個 header，請求就是該使用者的；不帶，就是服務帳號自己的：記在它的帳上，用它自己的每日額度和雲端權限。每個服務帳號兩種都可以用，不需要先開啟什麼；dashboard 的 *Service accounts* 分頁兩種都附上可以直接執行的測試。
 - 值是使用者在 gateway 的帳號名稱（登入名稱），一個請求一個。不是 email，也不是顯示名稱。
-- 之後這個請求就是該使用者的：用他的每日額度和雲端上限、他的雲端權限，記在他的帳上，出現在他的 dashboard。服務帳號不會被扣款。
-- 開啟後每個模型請求都要帶這個 header。帶著它呼叫 `GET /v1/models` （或 `/models`）會列出該使用者可用的模型，和他用自己的 key 看到的一樣。
+- 帶 header 的請求就是該使用者的：用他的每日額度和雲端上限、他的雲端權限，記在他的帳上，出現在他的 dashboard。服務帳號不會被扣款。
+- 屬於使用者的請求每一個都要帶這個 header。gateway 分辨不出是不是漏帶，漏帶就會記在服務帳號帳上。帶著它呼叫 `GET /v1/models` （或 `/models`）會列出該使用者可用的模型，和他用自己的 key 看到的一樣。
 - 這個 header 只對模型請求有效。帳號端點（`/v1/me`、`/v1/status`、`/v1/usage` ...）只回答這把 key 所屬的帳號：不帶 header 會回服務帳號自己的資料（可以用來確認 key 有效），帶了會回 403。應用讀不到使用者的額度或其他任何資料；使用者自己在 dashboard 或用自己的 key 看，而替額度已用完的使用者送請求時會收到 429。
-- 可以替請求加上自己的標籤，之後用來查詢（哪個功能模組送的、工單編號等）：`-H "X-Gateway-Tags: module=invoice-ocr,ticket=4821"`。以逗號分隔的 `key=value`，最多 16 個；key 由英數字和 `_` 組成（最多 40 字元），值最多 200 字元，非 ASCII 的值要 percent-encode（`team=%E8%B2%A1%E5%8B%99`）。格式不對會回 400。標籤只會跟著請求被記錄，不影響任何判斷，也不會轉送給模型。使用 SDK 時，兩個 header 都用 `default_headers` 或單次請求的 `extra_headers` 帶。
-- 會被拒絕的情況：沒帶 header 或寫了多個名稱（400）；該名稱在 gateway 沒有帳號、帳號已停用、或是服務帳號（403；使用者打開一次 dashboard 就會有帳號）；使用者額度用完（429）。
-- 使用者的身分由你的應用擔保：先讓使用者登入再送出名稱，從你的伺服器送，key 也只放在伺服器上。拿到 key 的人可以花任何使用者的額度。
+- 可以替為使用者送的請求加上自己的標籤，之後用來查詢（哪個功能模組送的、工單編號等）：`-H "X-Gateway-Tags: module=invoice-ocr,ticket=4821"`。以逗號分隔的 `key=value`，最多 16 個；key 由英數字和 `_` 組成（最多 40 字元），值最多 200 字元，非 ASCII 的值要 percent-encode（`team=%E8%B2%A1%E5%8B%99`）。格式不對會回 400。標籤只會跟著請求被記錄，不影響任何判斷，也不會轉送給模型。使用 SDK 時，兩個 header 都用 `default_headers` 或單次請求的 `extra_headers` 帶。
+- 會被拒絕的情況：header 是空的或寫了多個名稱（400）；該名稱在 gateway 沒有帳號、帳號已停用、或是服務帳號（403；使用者打開一次 dashboard 就會有帳號）；使用者額度用完（429）。
+- 使用者的身分由你的應用擔保：先讓使用者登入再送出名稱，從你的伺服器送，key 也只放在伺服器上。拿到服務帳號 key 的人可以花任何使用者的額度。
 
 ## 通知
 

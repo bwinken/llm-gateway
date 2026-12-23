@@ -175,12 +175,11 @@ class User(SQLModel, table=True):
     # never mailed. Formerly "app accounts", recognised by an ``app_`` name;
     # the name is free now and this column is the only test.
     is_service_account: bool = Field(default=False)
-    # A service account that sends requests for the people using it: every
-    # request must name one in ``X-On-Behalf-Of`` and is then that person's
-    # (their budget, limits and access; billed to them), with this account
-    # recorded as the way it came in (``usage_logs.via_user_id``). Off for
-    # everyone until an admin turns it on; means nothing on a person's
-    # account. See ``deps._on_behalf_of``.
+    # Retired, read and written by nothing: any service account may name a
+    # person in ``X-On-Behalf-Of`` (``deps._on_behalf_of``). It was an
+    # admin's switch per account until 0.7.0, which keeps the column because
+    # the release before it reads it while the instances are restarted one
+    # after the other; a later migration drops it.
     acts_for_users: bool = Field(default=False)
     # What a service account is, in an admin's words ("HR chat page"): shown
     # beside its name wherever an account sees it, on the owner's dashboard
@@ -235,7 +234,7 @@ class User(SQLModel, table=True):
 
 
 # ── Acting for a user ──
-# A request a service account sends for a person (``users.acts_for_users``)
+# A request a service account sends for a person (``X-On-Behalf-Of``)
 # is authenticated into that person's account. The service account rides
 # along on the object for the one request: it is not a column, so it is kept
 # outside the model's fields (SQLModel refuses unknown attributes).
@@ -387,7 +386,7 @@ class UsageLog(SQLModel, table=True):
     # the cloud model's, as billed; this only says why it went there.
     overflow: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
     # The service account that sent this request for ``user_id``
-    # (``X-On-Behalf-Of``; ``users.acts_for_users``), 0 when the account used
+    # (``X-On-Behalf-Of``), 0 when the account used
     # its own key. The row is the person's in every way (bill, limits,
     # reports); this only says which application it came through. No foreign
     # key, like ``user_id``: usage outlives a deleted account.

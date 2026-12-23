@@ -128,7 +128,7 @@ class TestWhatAKeyIsNotShown:
 
         app = _add(
             db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True,
-            acts_for_users=True, concurrency_waived=True,
+            concurrency_waived=True,
         )
         alice = _add(db_session, username="alice", api_key="sk-alice")
         db_session.add(AppOwner(app_id=app.id, owner_id=test_user.id))
@@ -238,7 +238,7 @@ class TestAKeyKeepsItsRules:
         account, and naming a user (``X-On-Behalf-Of``) is refused."""
         _add(
             db_session, username="hr-chat", api_key="sk-hr-chat-secret", is_service_account=True,
-            acts_for_users=True, concurrency_waived=True,
+            concurrency_waived=True,
         )
         own = client.get(f"/v1/{name}", headers=auth_header("sk-hr-chat-secret"))
         assert own.status_code == 200

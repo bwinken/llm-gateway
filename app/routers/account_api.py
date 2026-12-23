@@ -273,7 +273,7 @@ def owned_service_accounts(user: User = Depends(get_account_user)):
     | `[].daily_limit_usd` | number | Its own daily limit |
     | `[].api_key_masked`, `legacy_key` | string, bool | Its key, masked, and whether it is of the older format |
     | `[].month` | object | `requests`, `input_tokens`, `output_tokens`, `cost_usd`, and `models` (one row per model and backend, adding up to the totals) |
-    | `[].acts_for_users` | bool | It sends model requests for the people using it (`X-On-Behalf-Of`) |
+    | `[].acts_for_users` | bool | Always `true`: any service account may send a model request for a person (`X-On-Behalf-Of`) |
     | `[].on_behalf` | object | What it sent for them this month: `users`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`. Billed to those users, so no part of `month` |
     | `withheld` | array | Accounts assigned to the caller that are not shown now: `username`, `department` |
 

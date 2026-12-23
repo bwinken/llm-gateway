@@ -523,8 +523,8 @@ SECTIONS: tuple[Section, ...] = (
                 default="empty",
                 what=(
                     "One line saying what the account is, such as \"HR chat page\". It is shown beside the "
-                    "account's name on its owners' dashboards and, for an account that acts for its users, on the "
-                    "dashboard of every person it sent requests for: under Spent today and in the Usage Flow card."
+                    "account's name on its owners' dashboards and on the dashboard of every person it sent requests "
+                    "for (X-On-Behalf-Of): under Spent today and in the Usage Flow card."
                 ),
                 why=(
                     "A person who finds part of their spend came \"through svc-hr-01\" has only a name to go by. "
@@ -537,17 +537,18 @@ SECTIONS: tuple[Section, ...] = (
             ),
             Entry(
                 id="account-acts-for-users",
-                name="On behalf of users (a service account that sends requests for its users)",
-                keys=("users.acts_for_users", "usage_logs.via_user_id"),
-                default="off",
+                name="On behalf of a user (X-On-Behalf-Of, from any service account)",
+                keys=("usage_logs.via_user_id",),
+                default="always available; each request decides",
                 what=(
-                    "An application people sign in to sends each request with the header X-On-Behalf-Of: <username>. "
-                    "The request is then that person's: their daily limit and cloud cap, their cloud access, their "
+                    "Each request of a service account decides whose it is. With the header X-On-Behalf-Of: <username> "
+                    "it is that person's: their daily limit and cloud cap, their cloud access, their "
                     "bill and their dashboard. The service account is recorded as the way it came in. The application "
                     "may also label a request with entries of its own (X-Gateway-Tags: module=invoice-ocr,ticket=4821); "
                     "those are recorded in Langfuse with the request, so it can be looked up later, and go no further. A request "
-                    "without the header, or naming someone who has no account here, a disabled account or a "
-                    "service account, is refused."
+                    "without the header is the service account's own: its daily limit, its access, its bill. One that names "
+                    "someone who has no account here, a disabled account or a service account is refused, and so is an "
+                    "empty header: a request meant for a person never lands on the service account's bill instead."
                 ),
                 why=(
                     "So that an application shared by many people does not hide who is using it: usage is known and "
@@ -555,17 +556,20 @@ SECTIONS: tuple[Section, ...] = (
                 ),
                 tradeoffs=(
                     "The name is the application's word, not proof. The gateway authenticates the application (its key); the application authenticated the person. It is enough to know and charge who used it, not to prove it against someone who denies it.",
-                    "Whoever holds this account's key can spend any person's daily budget. Keep the key on the application's server only, and give the account an IP allowlist rule for that server.",
+                    "Whoever holds a service account's key, any service account's, can spend any person's daily budget. Keep the key on the application's server only, and give the account an IP allowlist rule for that server.",
+                    "The gateway cannot tell a forgotten header from a request of the account's own: both are billed to the service account. Its own daily limit is what bounds that, so set it to what the application itself should spend.",
                     "The application cannot give a person more than they have: a cloud model is served only to a user with that cloud access, and a user over their limit gets the usual 429.",
-                    "The header is honoured from a service account with this switch on, and from nobody else. A person's key that sends it is served as that person.",
+                    "The header is honoured from a service account, and from nobody else. A person's key that sends it is served as that person.",
                     "The key, its last use and the IP allowlist stay the application's; the concurrency limit counts on the person, together with what they send themselves.",
-                    "While the switch is on, the account's own daily limit, cloud cap, Azure / AWS access and concurrency waiver are not in force: each request uses the named user's. The account's panel shows them greyed and does not take a value, and the table reads \"each user's own\". They are kept, and apply again once the switch is turned off. There is no total cap per application: what bounds it is each user's own limit.",
+                    "The service account's own daily limit, cloud cap, Azure / AWS access and concurrency waiver apply to its own requests only. There is no total cap on what an application sends for its users: what bounds that is each user's own limit.",
                     "The header is for model requests only. On behalf of a user the application sends requests and reads the model list (/v1/models). It cannot read anything about the user's account: /v1/me, /v1/status, usage history, notices and settings answer 403 with the header, and without it they answer about the service account itself.",
                     "The model list it gets is the named user's own: the models that user would see with their own key. Which models are listed at all is one tick per model for everyone, Listed in GET /v1/models on the Models page; there is no list per application.",
                     "Client rules ignore these requests: what they show is the application's setup, not the person's client.",
                 ),
                 decided=(
-                    "Usage through such an application is charged to the user, not to the service account. A user "
+                    "Any service account may name a user, with no switch to turn on first, and a request that names "
+                    "nobody is charged to the service account. "
+                    "Usage sent for a user is charged to the user, not to the service account. A user "
                     "who has no account on the gateway is refused, never created on the application's word. "
                     "An application cannot read a user's budget or status: the header only says whose model "
                     "request this is."

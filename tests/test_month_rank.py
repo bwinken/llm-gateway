@@ -85,7 +85,7 @@ class TestThePlace:
 
     def test_what_an_application_sent_for_a_person_is_the_persons(self, client, db_session, test_user):
         ann = _person(db_session, "ann")
-        app = _person(db_session, "portal", is_service_account=True, acts_for_users=True)
+        app = _person(db_session, "portal", is_service_account=True)
         _use(db_session, ann, "3", 1_000)
         _use(db_session, test_user, "1", 500)
         _use(db_session, test_user, "5", 5_000, via_user_id=app.id)

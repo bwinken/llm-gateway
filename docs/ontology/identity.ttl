@@ -57,7 +57,7 @@ gw:ServiceAccount a owl:Class ;
     rdfs:comment "An account for a program: API key only, nobody signs in under its name. Created by an admin; may have owners, a department and a one-line description."@en ,
                  "給程式用的帳號：只有 API key，沒有人能用它的名字登入。由管理員建立，可以有擁有者、部門和一行說明。"@zh-TW ;
     gw:area "identity" ;
-    gw:storedIn "users.is_service_account" , "users.description" , "users.acts_for_users" ;
+    gw:storedIn "users.is_service_account" , "users.description" ;
     gw:code "app/models/schema.py" , "app/routers/admin/users.py" , "app/services/stats.py" ;
     gw:route "GET /v1/service-accounts" ;
     gw:doc "docs/architecture.md#service-accounts" ;

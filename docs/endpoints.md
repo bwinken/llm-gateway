@@ -1,6 +1,6 @@
 # Endpoint 盤點
 
-Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-23，共 **159** 條（另有 `/static` 靜態檔掛載，不算在內）。
+Gateway 目前註冊的每一條路由：誰在呼叫、用什麼驗證、要不要留。日期：2026-12-23，共 **158** 條（另有 `/static` 靜態檔掛載，不算在內）。
 
 這份清單和程式是對齊的：`tests/test_endpoint_inventory.py` 會比對這裡每一列和實際註冊的路由，新增或刪除路由而沒改這份文件，測試會失敗。
 
@@ -298,7 +298,6 @@ SDK、Claude Code 與其他 client 呼叫的推論 API：會送到後端模型�
 | `POST /admin/users/{user_id}/toggle-overflow` | `admin.users.toggle_overflow` |
 | `POST /admin/users/{user_id}/department` | `admin.users.update_user_department` |
 | `POST /admin/users/{user_id}/description` | `admin.users.update_user_description` |
-| `POST /admin/users/{user_id}/acts-for-users` | `admin.users.set_acts_for_users` |
 | `POST /admin/users/{user_id}/delete` | `admin.users.delete_user` |
 | `GET /admin/users/{user_id}/api-key` | `admin.users.reveal_user_key` |
 | `POST /admin/users/{user_id}/refresh-key` | `admin.users.refresh_user_key` |

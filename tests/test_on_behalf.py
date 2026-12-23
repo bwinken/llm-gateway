@@ -1,10 +1,10 @@
-"""A service account that acts for its users (``X-On-Behalf-Of``).
+"""A service account that sends requests for a user (``X-On-Behalf-Of``).
 
-An application people sign in to holds one service account key. With
-``users.acts_for_users`` on, every request it sends names the person it is
-for, and is then that person's request: their limit, their access, their
-bill, with the service account recorded as the way it came in
-(``usage_logs.via_user_id``). ``GET /v1/models`` then lists the models that
+An application people sign in to holds one service account key. A request
+that names the person it is for is that person's: their limit, their access,
+their bill, with the service account recorded as the way it came in
+(``usage_logs.via_user_id``). One that names nobody is the service
+account's own. ``GET /v1/models`` then lists the models that
 person sees with their own key."""
 
 from __future__ import annotations
@@ -55,10 +55,10 @@ def _add(db_session: Session, **fields) -> User:
 
 @pytest.fixture()
 def chat_app(db_session) -> User:
-    """A service account that acts for its users."""
+    """A service account people's application holds."""
     return _add(
         db_session, username="chat-app", api_key=APP_KEY, is_service_account=True,
-        concurrency_waived=True, acts_for_users=True, daily_limit_usd=50.0,
+        concurrency_waived=True, daily_limit_usd=50.0,
     )
 
 
@@ -200,11 +200,6 @@ class TestTheRequestIsTheUsers:
 # ── What is refused ──
 
 class TestRefused:
-    def test_without_the_header(self, client, chat_app, alice):
-        resp, calls = _chat(client, _for(None))
-        assert resp.status_code == 400 and HEADER in resp.json()["detail"]
-        assert calls == [] and _rows() == []
-
     def test_a_user_the_gateway_does_not_have(self, client, db_session, chat_app):
         resp, calls = _chat(client, _for("nobody"))
         assert resp.status_code == 403 and "no account" in resp.json()["detail"]
@@ -294,9 +289,9 @@ class TestItsOwnLabels:
             )
         assert resp.status_code == 200 and captured[0].request_tags == {"module": "a", "ticket": "1"}
 
-    def test_they_need_a_named_user_like_every_request(self, client, chat_app, alice):
-        resp, calls = _chat(client, {**_for(None), TAGS: "module=a"})
-        assert resp.status_code == 400 and HEADER in resp.json()["detail"] and calls == []
+    def test_they_are_read_only_beside_a_named_user(self, client, chat_app, alice):
+        resp, [rec] = self._records(client, {**_for(None), TAGS: "module=a"})
+        assert resp.status_code == 200 and rec.request_tags == {}
 
     def test_a_request_without_them_carries_none(self, client, chat_app, alice):
         resp, [rec] = self._records(client, _for("alice"))
@@ -346,36 +341,59 @@ class TestItsOwnLabels:
     def test_the_body_names_nobody(self, client, chat_app, alice):
         """``metadata.user_id`` is not a second way to name the user (it was
         built and taken out by the owner's decision): the header is."""
-        resp, calls = _chat(client, _for(None), {**_CHAT, "metadata": {"user_id": "alice"}})
-        assert resp.status_code == 400 and calls == []
+        resp, _ = _chat(client, _for(None), {**_CHAT, "metadata": {"user_id": "alice"}})
+        assert resp.status_code == 200
+        assert [(r.user_id, r.via_user_id) for r in _rows()] == [(chat_app.id, 0)]
 
 
 # ── Who may speak for someone ──
 
-class TestOnlyFromSuchAServiceAccount:
+class TestOnlyFromAServiceAccount:
     def test_a_persons_key_cannot_put_a_request_on_someone_else(self, client, chat_app, alice, test_user):
         resp, _ = _chat(client, _for("testuser", key="sk-alice"))
         assert resp.status_code == 200
         [row] = _rows()
         assert (row.user_id, row.via_user_id) == (alice.id, 0)
 
-    def test_a_service_account_without_the_switch_is_itself(self, client, db_session, alice):
-        batch = _add(db_session, username="batch", api_key="sk-batch", is_service_account=True)
-        resp, _ = _chat(client, _for("alice", key="sk-batch"))
-        assert resp.status_code == 200
-        [row] = _rows()
-        assert (row.user_id, row.via_user_id) == (batch.id, 0)
-        # ... and needs no header.
-        resp, _ = _chat(client, _for(None, key="sk-batch"))
-        assert resp.status_code == 200
-
-    def test_the_switch_means_nothing_on_a_persons_account(self, client, db_session, alice, test_user):
-        alice.acts_for_users = True  # not reachable through the admin panel
-        db_session.add(alice)
+    def test_the_retired_switch_is_read_by_nothing(self, client, db_session, chat_app, alice, test_user):
+        # The column stays for the release before; off on one account, on for a person: no difference.
+        chat_app.acts_for_users, alice.acts_for_users = False, True
+        db_session.add_all([chat_app, alice])
         db_session.commit()
-        resp, _ = _chat(client, _for("testuser", key="sk-alice"))
-        assert resp.status_code == 200
-        assert [(r.user_id, r.via_user_id) for r in _rows()] == [(alice.id, 0)]
+        assert _chat(client, _for("testuser", key="sk-alice"))[0].status_code == 200
+        assert _chat(client, _for("alice"))[0].status_code == 200
+        assert [(r.user_id, r.via_user_id) for r in _rows()] == [(alice.id, 0), (alice.id, chat_app.id)]
+
+
+class TestWithoutTheHeader:
+    """A request that names nobody is the service account's own."""
+
+    def test_billed_to_the_service_account(self, client, chat_app, alice):
+        resp, calls = _chat(client, _for(None))
+        assert resp.status_code == 200 and calls == ["vllm"]
+        assert [(r.user_id, r.via_user_id) for r in _rows()] == [(chat_app.id, 0)]
+
+    def test_its_own_daily_limit_decides_and_only_for_its_own(self, client, db_session, chat_app, alice):
+        _sent_for(db_session, chat_app, None, "50")     # its $50 are spent
+        resp, calls = _chat(client, _for(None))
+        assert resp.status_code == 429 and calls == []
+        assert _chat(client, _for("alice"))[0].status_code == 200
+        # ... and what it sent for alice is no part of its own spending.
+        _sent_for(db_session, alice, None, "10")
+        assert _chat(client, _for("alice"))[0].status_code == 429
+
+    def test_its_own_cloud_access_decides(self, client, db_session, chat_app, alice):
+        assert client.get("/azure/v1/models", headers=_for(None)).status_code == 403
+        chat_app.can_use_azure = True
+        db_session.add(chat_app)
+        db_session.commit()
+        assert client.get("/azure/v1/models", headers=_for(None)).status_code == 200
+        assert client.get("/azure/v1/models", headers=_for("alice")).status_code == 403   # hers, not its own
+
+    @pytest.mark.parametrize("value", ["", "  ", "alice,bob"])
+    def test_a_header_that_names_nobody_is_refused_not_billed_to_it(self, client, chat_app, alice, value):
+        resp, calls = _chat(client, _for(value))
+        assert resp.status_code == 400 and calls == [] and _rows() == []
 
 
 # ── Every route ──
@@ -400,10 +418,10 @@ class TestEveryRoute:
         return getattr(client, method)(path, headers=headers, **kwargs)
 
     @pytest.mark.parametrize("method,path", ROUTES)
-    def test_it_needs_the_header_and_a_real_user(self, client, chat_app, alice, method, path):
+    def test_a_name_in_the_header_must_be_a_real_user(self, client, chat_app, alice, method, path):
         mock, calls = _downstream(client)
         with mock:
-            assert self._call(client, method, path, _for(None)).status_code == 400
+            assert self._call(client, method, path, _for("")).status_code == 400
             assert self._call(client, method, path, _for("nobody")).status_code == 403
         assert calls == [] and _rows() == []
 
@@ -458,11 +476,7 @@ class TestAccountEndpoints:
         for path in self.READS:
             assert client.get(path, headers=auth_header("sk-alice")).status_code == 200, path
 
-    def test_a_service_account_that_does_not_act_for_users_is_as_before(self, client, db_session, alice):
-        # The header means nothing from any other key: it is not read.
-        _add(db_session, username="batch", api_key="sk-batch", is_service_account=True, concurrency_waived=True)
-        body = client.get("/v1/me", headers=_for("alice", key="sk-batch")).json()
-        assert body["username"] == "batch"
+    def test_from_a_persons_key_the_header_is_not_read(self, client, alice, test_user):
         assert client.get("/v1/me", headers=_for("testuser", key="sk-alice")).json()["username"] == "alice"
 
     def test_the_model_list_is_still_the_users(self, client, chat_app, alice):
@@ -548,7 +562,7 @@ class TestReports:
         db_session.commit()
         _sent_for(db_session, alice, chat_app, "1.5")
         [account] = client.get("/v1/service-accounts", headers=auth_header()).json()["service_accounts"]
-        assert account["acts_for_users"] is True
+        assert account["acts_for_users"] is True       # always: there is no switch any more
         assert account["on_behalf"] == {
             "users": 1, "requests": 1, "input_tokens": 1000, "output_tokens": 500, "cost_usd": 1.5,
         }
@@ -568,6 +582,29 @@ class TestReports:
         _sent_for(db_session, batch, None, "2.25")
         page = client.get("/dashboard", headers=web_auth_header(sub="testuser")).text
         assert 'data-service-figures="own"' in page and "Cost this month" in page and "$2.25" in page
+
+    def test_who_pays_is_said_without_opening_anything(self, client, db_session, chat_app, alice, test_user):
+        page = client.get("/dashboard", headers=web_auth_header(sub="testuser")).text
+        assert "data-service-billing" not in page            # owns no service account: nothing to explain
+        db_session.add(AppOwner(app_id=chat_app.id, owner_id=test_user.id))
+        db_session.commit()
+        page = client.get("/dashboard", headers=web_auth_header(sub="testuser")).text
+        box = page.split("data-service-billing", 1)[1].split("</section>", 1)[0]
+        assert "<details" not in box and "X-On-Behalf-Of" in box
+        for said in ("that user", "the service account", "Without the header", "cannot tell that the header was forgotten"):
+            assert said in box, said
+
+    def test_an_account_with_both_shows_both(self, client, db_session, chat_app, alice, test_user):
+        db_session.add(AppOwner(app_id=chat_app.id, owner_id=test_user.id))
+        db_session.commit()
+        _sent_for(db_session, chat_app, None, "2.25")
+        _sent_for(db_session, alice, chat_app, "1.5")
+        [account] = client.get("/v1/service-accounts", headers=auth_header()).json()["service_accounts"]
+        assert (account["month"]["cost_usd"], account["on_behalf"]["cost_usd"]) == (2.25, 1.5)
+        page = client.get("/dashboard", headers=web_auth_header(sub="testuser")).text
+        own, sent = page.index('data-service-figures="own"'), page.index('data-service-figures="for-users"')
+        assert own < page.index("$2.25", own) < sent < page.index("$1.50", sent)
+        assert "Nothing was billed to this account itself" not in page
 
     def test_the_admin_leaderboard_ranks_what_went_through_it(self, client, db_session, admin_user, chat_app, alice):
         batch = _add(db_session, username="batch", api_key="sk-batch", is_service_account=True)
@@ -615,7 +652,7 @@ class TestWhereItCameFrom:
         return resp.json()
 
     def test_the_users_own_key_and_each_application_apart(self, client, db_session, chat_app, alice):
-        ocr = _add(db_session, username="invoice-ocr", api_key="sk-ocr", is_service_account=True, acts_for_users=True)
+        ocr = _add(db_session, username="invoice-ocr", api_key="sk-ocr", is_service_account=True)
         _sent_for(db_session, alice, None, "2")
         _sent_for(db_session, alice, chat_app, "1.25")
         _sent_for(db_session, alice, chat_app, "0.25")
@@ -833,24 +870,16 @@ class TestOwnersDashboard:
 
     def test_it_says_how_to_send_a_request_for_a_user_and_check_it(self, client, db_session, chat_app, test_user):
         card = self._card(client, db_session, test_user, chat_app)
-        assert card.startswith('data-service-howto="for-users"')
+        assert "billed to this account" in card and "billed to that user" in card
         # A test the owner can run as it stands: on their own budget.
         assert '-H "X-On-Behalf-Of: testuser"' in card
         # On the one base URL (the root), like every example on the page.
-        assert "curl http://testserver/models" in card and "curl http://testserver/chat/completions" in card
+        assert card.count("curl http://testserver/chat/completions") == 2
         assert "through chat-app" in card
         for status in ("400", "403", "429"):
             assert f">{status}<" in card, status
         # The key is never written into the instructions.
         assert "$SERVICE_ACCOUNT_KEY" in card and APP_KEY not in card
-
-    def test_it_only_works_once_an_admin_turned_it_on(self, client, db_session, test_user):
-        batch = _add(db_session, username="batch", api_key="sk-batch", is_service_account=True)
-        card = self._card(client, db_session, test_user, batch)
-        assert card.startswith('data-service-howto="own"')
-        assert "off for this account" in card and "the header is ignored" in card
-        assert "an administrator has turned on" in card
-        assert '-H "X-On-Behalf-Of' not in card  # no example that would not do what it shows
 
 
 # ── The admin's side ──
@@ -863,68 +892,32 @@ _JSON = {"Accept": "application/json"}
 
 
 class TestAdmin:
-    def _switch(self, client, user: User, value: str | None):
-        data = {} if value is None else {"enabled": value}
-        return client.post(f"/admin/users/{user.id}/acts-for-users", data=data, headers={**_admin(), **_JSON})
-
-    def test_the_switch_takes_a_value_never_a_flip(self, client, db_session, admin_user):
-        batch = _add(db_session, username="batch", api_key="sk-batch", is_service_account=True)
-        assert self._switch(client, batch, "on").json() == {"ok": True, "acts_for_users": True}
-        assert self._switch(client, batch, "on").json()["acts_for_users"] is True  # asked twice: still on
-        assert self._switch(client, batch, None).status_code == 400
-        assert self._switch(client, batch, "maybe").status_code == 400
-        db_session.expire_all()
-        assert db_session.get(User, batch.id).acts_for_users is True
-        assert self._switch(client, batch, "off").json()["acts_for_users"] is False
-
-    def test_only_a_service_account_can_act_for_users(self, client, db_session, admin_user, alice):
-        resp = self._switch(client, alice, "on")
-        assert resp.status_code == 400 and "service account" in resp.json()["detail"]
-        resp = client.patch(f"/admin/users/{alice.id}", json={"acts_for_users": True}, headers=_admin())
+    def test_there_is_no_switch_any_more(self, client, db_session, admin_user, chat_app):
+        resp = client.post(f"/admin/users/{chat_app.id}/acts-for-users", data={"enabled": "off"}, headers=_admin())
+        assert resp.status_code in (404, 405)
+        # Refused, not ignored: a script that sends "off" must not think it closed something.
+        for value in (True, False):
+            resp = client.patch(f"/admin/users/{chat_app.id}", json={"acts_for_users": value}, headers=_admin())
+            assert resp.status_code == 400 and "no longer exists" in resp.json()["detail"]
+        resp = client.post("/admin/users", json={"username": "x", "is_service_account": True, "acts_for_users": True}, headers=_admin())
         assert resp.status_code == 400
-        db_session.expire_all()
-        assert db_session.get(User, alice.id).acts_for_users is False
-
-    def test_admins_only(self, client, db_session, chat_app, test_user):
-        resp = client.post(f"/admin/users/{chat_app.id}/acts-for-users", data={"enabled": "off"},
-                           headers=web_auth_header(sub="testuser"))
-        assert resp.status_code == 403
-
-    def test_the_json_api(self, client, db_session, admin_user, chat_app):
-        resp = client.patch(f"/admin/users/{chat_app.id}", json={"acts_for_users": False}, headers=_admin())
-        assert resp.status_code == 200, resp.text
-        assert client.patch(f"/admin/users/{chat_app.id}", json={"acts_for_users": "yes"}, headers=_admin()).status_code == 400
         [row] = [u for u in client.get("/admin/users", headers=_admin()).json() if u["username"] == "chat-app"]
-        assert row["acts_for_users"] is False and "model_list" not in row
+        assert "acts_for_users" not in row and "model_list" not in row
 
-    def test_it_is_special_access(self, client, db_session, admin_user, chat_app, alice):
+    def test_it_is_no_special_access(self, client, db_session, admin_user, chat_app):
         from app.routers.admin.users import _special_access_summary
 
-        _add(db_session, username="batch", api_key="sk-batch", is_service_account=True, concurrency_waived=True)
         summary = {s["key"]: (s["users"], s["apps"]) for s in _special_access_summary(db_session)}
-        assert summary["on_behalf"] == (0, 1)
-        assert summary["special"][1] == 1
+        assert "on_behalf" not in summary and summary["special"][1] == 0
 
-        def names(kind, status):
-            body = client.get("/admin/user-table", params={"kind": kind, "status": status}, headers=_admin()).text
-            return sorted(n for n in ("chat-app", "batch", "alice") if f'data-username="{n}"' in body)
-
-        assert names("apps", "on_behalf") == ["chat-app"]
-        assert names("apps", "special") == ["chat-app"]
-        assert names("users", "on_behalf") == []
-
-    def test_the_row_has_the_switch_and_what_went_through(self, client, db_session, admin_user, chat_app, alice):
+    def test_the_row_has_what_went_through(self, client, db_session, admin_user, chat_app, alice):
         _sent_for(db_session, alice, chat_app, "1.5")
         apps = client.get("/admin/user-table", params={"kind": "apps"}, headers=_admin()).text
-        assert "um-chip-onbehalf" in apps and "for 1 user" in apps
-        # The switch is in the account's drawer.
+        assert "for 1 user" in apps
+        # The drawer says whose limits apply, and has them open to change.
         drawer = client.get(f"/admin/users/{chat_app.id}/detail", headers=_admin()).text
-        assert f'action="/admin/users/{chat_app.id}/acts-for-users"' in drawer
-        assert 'name="enabled" value="off"' in drawer  # it is on: the next click asks for off
-        # People have neither.
-        users = client.get("/admin/user-table", params={"kind": "users"}, headers=_admin()).text
-        assert "um-chip-onbehalf" not in users
-        assert "acts-for-users" not in client.get(f"/admin/users/{alice.id}/detail", headers=_admin()).text
+        assert "data-ud-on-behalf" in drawer and "acts-for-users" not in drawer
+        assert "data-ud-on-behalf" not in client.get(f"/admin/users/{alice.id}/detail", headers=_admin()).text
         # No list of models per account: which models are listed is Admin → Models (Hidden).
         assert "data-model-list" not in apps and "model-list" not in apps
 
@@ -934,16 +927,3 @@ class TestAdmin:
         _sent_for(db_session, alice, chat_app, "5")
         body = client.get("/admin/user-table", params={"kind": "apps", "sort": "spend"}, headers=_admin()).text
         assert body.index('data-username="chat-app"') < body.index('data-username="batch"')
-
-    def test_the_change_is_in_the_audit_log(self, client, db_session, admin_user, chat_app):
-        from app.models.schema import AuditLog
-
-        # AuditMiddleware is part of the test app: nothing in the handler writes this.
-        resp = client.post(f"/admin/users/{chat_app.id}/acts-for-users", data={"enabled": "off"},
-                           headers={**_admin(), **_JSON})
-        assert resp.status_code == 200
-        db_session.expire_all()
-        rows = db_session.exec(select(AuditLog)).all()
-        [row] = [r for r in rows if "acts-for-users" in r.route]
-        detail = json.loads(row.detail)
-        assert (row.actor, detail["target"], detail["request"]) == ("admin", "chat-app", {"enabled": "off"})
