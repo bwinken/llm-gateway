@@ -562,6 +562,8 @@ claude mcp add --transport http --client-id llm_gateway_tools company https://yo
 
 下載腳本後，每台機器跑一次，再重新啟動 Claude Code：Windows 跑 `.bat`，Linux / macOS 執行 `sh claude-code-auto-mode-review.sh`。它只在 `~/.claude/settings.json` 加一個 hook，其他設定不動，原檔備份成 `settings.json.bak`。腳本裡沒有 key：hook 用的是 Claude Code 現有的網址和 key，之後重新產生 key 不用重跑。
 
+用 Setup 頁的 Windows 安裝檔安裝的人，如果站台的安裝檔有包含這一步，安裝時就會一起裝好，不用再跑這個腳本。
+
 - `git push`、部署、遞迴或強制刪除、`sudo`、`ssh`、執行剛下載的東西，一律會問你。
 - 模型沒有回應或回覆讀不懂時不會放行：會改成問你；`claude -p` 沒有人可以問，那個動作就不會執行。
 - 模型看不到你和 Claude 的對話，只看得到指令、網址和工作目錄。

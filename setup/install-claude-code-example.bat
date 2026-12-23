@@ -329,16 +329,20 @@ echo ^>^> Writing %USERPROFILE%\.claude\settings.json
 
 if not exist "%USERPROFILE%\.claude" mkdir "%USERPROFILE%\.claude" >nul 2>&1
 
-REM Build env hashtable inside PowerShell. We pass every relevant
-REM variable through -ArgumentList so the inline script stays the
-REM same regardless of which knobs the user enabled.
+REM Everything already in the file stays: only the env variables below
+REM (and "model", with DEFAULT_MODEL) are set. The file from before is
+REM kept as settings.json.bak. One that is not valid JSON is not touched,
+REM and the install stops here. This runs in Windows PowerShell 5.1, which
+REM has no ConvertFrom-Json -AsHashtable.
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference='Stop';" ^
   "$f=Join-Path $env:USERPROFILE '.claude\settings.json';" ^
-  "$s=@{};" ^
-  "if(Test-Path $f){try{$s=Get-Content $f -Raw|ConvertFrom-Json -AsHashtable}catch{Copy-Item $f \"$f.bak\" -Force; $s=@{}}};" ^
-  "if(-not $s.ContainsKey('env')){$s['env']=@{}};" ^
-  "$e=$s['env'];" ^
+  "$s=New-Object PSObject;" ^
+  "if(Test-Path -LiteralPath $f){$t=[IO.File]::ReadAllText($f);" ^
+  "  if($t.Trim()){if(-not $t.Trim().StartsWith('{')){throw 'settings.json is not a JSON object'};$s=$t|ConvertFrom-Json};" ^
+  "  Copy-Item -LiteralPath $f -Destination ($f+'.bak') -Force};" ^
+  "$e=[ordered]@{};" ^
+  "if($null -ne $s.env){foreach($p in $s.env.PSObject.Properties){$e[$p.Name]=$p.Value}};" ^
   "$e['ANTHROPIC_BASE_URL']='%GATEWAY_URL%';" ^
   "$e['ANTHROPIC_AUTH_TOKEN']='%API_KEY%';" ^
   "$e.Remove('ANTHROPIC_API_KEY');" ^
@@ -359,15 +363,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  if('%CUSTOM_MODEL_CAPABILITIES%'){$e['ANTHROPIC_CUSTOM_MODEL_OPTION_SUPPORTED_CAPABILITIES']='%CUSTOM_MODEL_CAPABILITIES%'}};" ^
   "if('%SKIP_TLS_VERIFY%' -eq '1'){$e['NODE_TLS_REJECT_UNAUTHORIZED']='0'};" ^
   "if('%PROXY_URL%'){$e['HTTP_PROXY']='%PROXY_URL%';$e['HTTPS_PROXY']='%PROXY_URL%';$e['NO_PROXY']='%NO_PROXY%'};" ^
-  "if('%DEFAULT_MODEL%'){$s['model']='%DEFAULT_MODEL%';$e['ANTHROPIC_MODEL']='%DEFAULT_MODEL%'};" ^
+  "if('%DEFAULT_MODEL%'){$s|Add-Member -NotePropertyName model -NotePropertyValue '%DEFAULT_MODEL%' -Force;$e['ANTHROPIC_MODEL']='%DEFAULT_MODEL%'};" ^
   "if('%SMALL_FAST_MODEL%'){$e['ANTHROPIC_SMALL_FAST_MODEL']='%SMALL_FAST_MODEL%'};" ^
   "if('%AUTO_MODE_CLIENT_CHECK%' -eq '1'){$e['CLAUDE_CODE_AUTO_MODE_SERVER']='0'};" ^
   "if('%AUTO_MODE_MODEL%'){$e['CLAUDE_CODE_AUTO_MODE_MODEL']='%AUTO_MODE_MODEL%'};" ^
-  "$s|ConvertTo-Json -Depth 10|Set-Content -Path $f -Encoding UTF8;" ^
+  "$s|Add-Member -NotePropertyName env -NotePropertyValue $e -Force;" ^
+  "Remove-TypeData System.Array -ErrorAction SilentlyContinue;" ^
+  "[IO.File]::WriteAllText($f,(ConvertTo-Json -InputObject $s -Depth 100),(New-Object System.Text.UTF8Encoding $false));" ^
   "Write-Host '   [OK] Wrote' $f"
 
 if errorlevel 1 (
-    echo    [ERR] Failed to update settings.json
+    echo    [ERR] Failed to update settings.json. If the message above says it is
+    echo          not valid JSON, correct or rename the file and run this again.
     pause
     exit /b 1
 )
@@ -398,6 +405,14 @@ if defined GIT_BASH_PATH (
     echo      CLAUDE_CODE_GIT_BASH_PATH = ^(not set^)
 )
 if not "%PROXY_URL%"=="" echo      HTTP_PROXY / HTTPS_PROXY  = %PROXY_URL%
+
+REM ============================================================
+REM  Auto mode review: the gateway puts the step that adds its hook in
+REM  place of the next line while the review is on, and leaves the line
+REM  otherwise. Keep it at the start of a line, outside any ( ) block,
+REM  after settings.json is written.
+REM ============================================================
+REM __AUTO_MODE_REVIEW__
 
 REM ============================================================
 REM  8. Verify

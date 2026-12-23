@@ -1107,7 +1107,7 @@ gw:Application gw:implementedIn gw:mod.app.services.observability .
 gw:AuditRow gw:implementedIn gw:mod.app.services.audit ;
     gw:inTable gw:table.audit_log .
 
-gw:AutoModeReview gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/auto-mode-review/hook.%7Bfmt%7D> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/auto-mode-review/dismissed> ;
+gw:AutoModeReview gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/auto-mode-review/hook.%7Bfmt%7D> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/install-claude-code.bat> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/auto-mode-review/dismissed> ;
     gw:implementedIn gw:mod.app.services.tool_review , gw:mod.app.services.tool_review_hook , gw:mod.app.services.tool_review_users ;
     gw:inTable gw:table.tool_review_users .
 

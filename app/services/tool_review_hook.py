@@ -102,7 +102,7 @@ _NODE = r"""(function () {
   }
   kept.push(entry);
   settings.hooks['__EVENT__'] = kept;
-  if (there) fs.copyFileSync(file, file + '.bak');
+  if (there) fs.copyFileSync(file, file + '__BAK__');
   else fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', 'utf8');
   console.log('   [OK] Updated ' + file);
@@ -142,7 +142,7 @@ for group in groups:
 kept.append(entry)
 settings['hooks']['__EVENT__'] = kept
 if there:
-    shutil.copyfile(path, path + '.bak')
+    shutil.copyfile(path, path + '__BAK__')
 else:
     os.makedirs(folder, exist_ok=True)
 with open(path, 'w', encoding='utf-8') as f:
@@ -208,24 +208,32 @@ REM  file is saved next to it as settings.json.bak. Running it again
 REM  replaces the hook. To undo it, delete the hook that names
 REM  __ROUTE__.
 REM ============================================================
-set "GW_HOOK_SELF=%~f0"
 echo.
 echo  __TITLE__ - auto mode review for Claude Code
 echo.
-where node >nul 2>&1
-if errorlevel 1 goto use_powershell
-node -e "const fs=require('fs');const t=fs.readFileSync(process.env.GW_HOOK_SELF,'utf8');const a=t.indexOf('//GW-NODE-'+'BEGIN'),b=t.indexOf('//GW-NODE-'+'END');try{eval(t.slice(a,b))}catch(e){console.error('   [ERR] '+e.message);process.exit(1)}"
-goto done
-:use_powershell
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:GW_HOOK_SELF); $i=$t.IndexOf('#GW-HOOK-BEGIN'+[char]35); Invoke-Expression $t.Substring($i)"
-:done
-set "RC=%ERRORLEVEL%"
+__STEP__
 echo.
-if "%RC%"=="0" echo    Done. Restart Claude Code to use it.
-if not "%RC%"=="0" echo    The hook was not added. Your settings were not changed.
+if "%GW_HOOK_RC%"=="0" echo    Done. Restart Claude Code to use it.
+if not "%GW_HOOK_RC%"=="0" echo    The hook was not added. Your settings were not changed.
 echo.
 pause
-exit /b %RC%
+exit /b %GW_HOOK_RC%
+"""
+
+# The part of a .bat that adds the hook and leaves the result in GW_HOOK_RC.
+# The .bat is its own data: cmd jumps over the two runtimes' parts, which are
+# read back from the file. It also runs inside the site's installer, where
+# delayed expansion is on: no exclamation mark on a line cmd reads.
+_BAT_STEP = r"""set "GW_HOOK_SELF=%~f0"
+where node >nul 2>&1
+if errorlevel 1 goto gw_hook_powershell
+node -e "const fs=require('fs');const t=fs.readFileSync(process.env.GW_HOOK_SELF,'utf8');const a=t.indexOf('//GW-NODE-'+'BEGIN'),b=t.indexOf('//GW-NODE-'+'END');try{eval(t.slice(a,b))}catch(e){console.error('   [ERR] '+e.message);process.exit(1)}"
+goto gw_hook_done
+:gw_hook_powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:GW_HOOK_SELF); $i=$t.IndexOf('#GW-HOOK-BEGIN'+[char]35); $j=$t.IndexOf('#GW-HOOK-END'+[char]35); Invoke-Expression $t.Substring($i,$j-$i)"
+:gw_hook_done
+set "GW_HOOK_RC=%ERRORLEVEL%"
+goto gw_hook_end
 
 //GW-NODE-BEGIN
 __NODE__
@@ -271,7 +279,7 @@ try {
     # Windows PowerShell 5.1 may write an array as {"value": [...], "Count": n} without this.
     Remove-TypeData System.Array -ErrorAction SilentlyContinue
     $json = ConvertTo-Json -InputObject $settings -Depth 100
-    if ($there) { Copy-Item -LiteralPath $file -Destination ($file + '.bak') -Force }
+    if ($there) { Copy-Item -LiteralPath $file -Destination ($file + '__BAK__') -Force }
     elseif (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     [IO.File]::WriteAllText($file, $json + "`r`n", (New-Object System.Text.UTF8Encoding $false))
     Write-Host ('   [OK] Updated ' + $file)
@@ -279,17 +287,41 @@ try {
     Write-Host ('   [ERR] ' + $_.Exception.Message)
     exit 1
 }
+#GW-HOOK-END#
+
+:gw_hook_end"""
+
+# In the installer: it has just written settings.json and kept the file from
+# before as settings.json.bak, so this step's own copy gets another name.
+_INSTALLER_STEP = r"""echo.
+echo ^>^> Adding the auto mode review to Claude Code
+__STEP__
+if not "%GW_HOOK_RC%"=="0" echo    [WARN] The auto mode review was not added. The dashboard has a script that adds it.
 """
+INSTALLER_MARK = "REM __AUTO_MODE_REVIEW__"
+
+
+def _fill(script: str, fmt: str, filename: str = "", bak: str = ".bak") -> str:
+    payload = base64.b64encode(json.dumps(entry(fmt)).encode("utf-8")).decode("ascii")
+    for mark, text in (
+        ("__STEP__", _BAT_STEP), ("__NODE__", _NODE), ("__PYTHON__", _PYTHON), ("__ENTRY_B64__", payload),
+        ("__EVENT__", EVENT), ("__ROUTE__", ROUTE), ("__BAK__", bak),
+        ("__TITLE__", _bat_text(APP_TITLE)), ("__FILE__", _bat_text(filename)),
+    ):
+        script = script.replace(mark, text)
+    return script
 
 
 def render(fmt: str, filename: str) -> str:
     """The script that adds the hook, in one of ``FORMATS``."""
-    payload = base64.b64encode(json.dumps(entry(fmt)).encode("utf-8")).decode("ascii")
-    script = _BAT if fmt == "bat" else _SH
-    for mark, text in (
-        ("__NODE__", _NODE), ("__PYTHON__", _PYTHON), ("__ENTRY_B64__", payload), ("__EVENT__", EVENT),
-        ("__ROUTE__", ROUTE), ("__TITLE__", _bat_text(APP_TITLE)), ("__FILE__", _bat_text(filename)),
-    ):
-        script = script.replace(mark, text)
+    script = _fill(_BAT if fmt == "bat" else _SH, fmt, filename)
     # cmd.exe misreads LF-only files.
     return script.replace("\n", "\r\n") if fmt == "bat" else script
+
+
+def into_installer(template: str) -> str:
+    """The site's Windows installer (``setup/install-claude-code.bat``) with
+    the step that adds the hook in place of its ``INSTALLER_MARK`` line. A
+    template without that line, one made before there was a review, is
+    returned as it is. The caller asks whether the review is on."""
+    return template.replace(INSTALLER_MARK, _fill(_INSTALLER_STEP, "bat", bak=".hook.bak").rstrip("\n"), 1)

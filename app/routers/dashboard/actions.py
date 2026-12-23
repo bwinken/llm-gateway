@@ -18,7 +18,7 @@ from sqlmodel import Session, select
 
 from app.core import api_docs
 from app.core.auth import get_web_user
-from app.core.config import setup_page_enabled
+from app.core.config import get_tool_review_settings, setup_page_enabled
 from app.core.database import get_session
 from app.core.logger import logger
 from app.models.schema import AppOwner, User, in_department, issue_api_key
@@ -477,6 +477,8 @@ def personalized_claude_installer(
     - Windows only (a `.bat`, with Windows line endings whatever the template had).
     - The key in it is the one the account has now: after regenerating, download it again or run the
       key script (`/dashboard/api-key/patch.bat`).
+    - While the auto mode review is on, it also adds the review's hook to Claude Code (what
+      `/dashboard/auto-mode-review/hook.bat` does), if the site's installer has the line for it.
     - Off for a site that set `SETUP_PAGE_ENABLED=false`; `site.installer` in `GET /v1/me` says whether
       it can be downloaded.
 
@@ -494,6 +496,8 @@ def personalized_claude_installer(
     script = template_path.read_text(encoding="utf-8").replace(
         "__USER_API_KEY__", user.api_key
     )
+    if get_tool_review_settings()["mode"] == "on":
+        script = tool_review_hook.into_installer(script)
     # cmd.exe is fragile with LF-only files (it can merge lines, swallow REM
     # blocks, and end up running comment text as commands). Normalize all
     # line endings to CRLF regardless of how the operator saved the template

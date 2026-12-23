@@ -2146,7 +2146,7 @@ function submitExportCsv() {
     {% endif %}
     <details class="mt-4">
         <summary class="text-xs text-t3 cursor-pointer">What users add to Claude Code</summary>
-        <p class="text-xs text-t4 mt-2 mb-2">Once the review is On, the dashboard asks everyone who uses Claude Code to add this hook, until it has called or they say they don't use auto mode; the <i>My API Key</i> window keeps offering the script, which adds it to <span class="font-mono">~/.claude/settings.json</span>. While it is on Monitor, send your testers the links. The script holds no key: the hook uses the key and the address Claude Code already has.</p>
+        <p class="text-xs text-t4 mt-2 mb-2">Once the review is On, the dashboard asks everyone who uses Claude Code to add this hook, until it has called or they say they don't use auto mode; the <i>My API Key</i> window keeps offering the script, which adds it to <span class="font-mono">~/.claude/settings.json</span>. While it is on Monitor, send your testers the links. The script holds no key: the hook uses the key and the address Claude Code already has. While the review is On, the Windows installer of the Setup page adds the hook too, if this site's <span class="font-mono">setup/install-claude-code.bat</span> has the line <span class="font-mono">REM __AUTO_MODE_REVIEW__</span> (see <span class="font-mono">setup/README.md</span>).</p>
         <div class="flex flex-wrap items-center gap-2 mb-2">
             <a href="/dashboard/auto-mode-review/hook.bat" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Windows (.bat)</a>
             <a href="/dashboard/auto-mode-review/hook.sh" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Linux / macOS (.sh)</a>
