@@ -160,9 +160,9 @@
 
 {# ── Needs your attention: everything that asks something of this person, in one card,
    one item each (the key replaced, older-format keys, client-rule notices, model changes,
-   getting started). Nothing to do, no card. ── #}
+   the auto mode review's hook, getting started). Nothing to do, no card. ── #}
 {% set first_steps = total_reqs == 0 and today_reqs == 0 and setup_page_enabled() %}
-{% if key_replaced_on or legacy_key or legacy_app_keys or client_notices or model_changes or first_steps %}
+{% if key_replaced_on or legacy_key or legacy_app_keys or client_notices or model_changes or auto_mode_notice or first_steps %}
 <section id="attention" class="gw-card gw-attn mb-6 gw-anim gw-d1" aria-label="Needs your attention">
 
 {# The gateway replaced this person's API key because it had gone unused (the unused-key job) #}
@@ -201,6 +201,32 @@
 
 {# Model changes shown to this account: the shared partial #}
 {% include "_model_changes.html" %}
+
+{# The auto mode review's hook: until this account's hook has called, or it says it has no use for it
+   (app/services/tool_review_users.py). The script stays in the My API Key window. #}
+{% if auto_mode_notice %}
+<div id="autoModeNotice" class="gw-attn-item gw-attn-ab">
+    <div class="gw-attn-row text-sm">
+        <div class="text-t1 font-medium mb-0.5">Using Claude Code's auto mode? Add the gateway's review</div>
+        <div class="text-t3">
+            From 16 February 2027, Claude Code can no longer check auto mode's commands by itself through this gateway, so it
+            asks you before running them. With this added, a model here decides which may run without asking you.
+        </div>
+        <div class="flex flex-wrap items-center gap-2 mt-3">
+            <a href="/dashboard/auto-mode-review/hook.bat" class="gw-btn gw-btn-primary text-sm px-3 py-1.5">Windows (.bat)</a>
+            <a href="/dashboard/auto-mode-review/hook.sh" class="gw-btn gw-btn-primary text-sm px-3 py-1.5">Linux / macOS (.sh)</a>
+            <form action="/dashboard/auto-mode-review/dismissed" method="POST" data-auto-mode-dismissed>
+                <button type="submit" class="gw-btn gw-btn-ghost text-sm px-3 py-1.5">I don't use auto mode</button>
+            </form>
+        </div>
+        <div class="text-t4 text-xs mt-2">
+            Windows: double-click the file. Linux and macOS: <code class="font-mono">sh claude-code-auto-mode-review.sh</code>.
+            Run it on each machine and restart Claude Code. This note goes away once Claude Code has run a command with it;
+            the script stays under <b>My API Key</b> for your other machines.
+        </div>
+    </div>
+</div>
+{% endif %}
 
 {# First-time setup: only until the account has made its first request,
    and only where the Setup page is offered (SETUP_PAGE_ENABLED) #}
@@ -2237,7 +2263,7 @@ ranked = requests.post(
 <script>gwSideNav('dashTabs', 'dashTab', 'dashPanels');</script>
 <script>
 /* "I've applied it" on a client-rule notice and "I've switched" on a model
-   change: post it, then load the page again, so the panels, the one patch
+   change, "I don't use auto mode" on the auto mode note: post it, then load the page again, so the panels, the one patch
    and what it covers are what the server has now. The message is shown
    after the reload. */
 (function() {
@@ -2265,6 +2291,8 @@ ranked = requests.post(
             message = 'Marked as done. The notice returns only if the gateway still sees the problem after {{ client_quiet_days }} days.';
         } else if (form.hasAttribute('data-model-change-applied')) {
             message = 'Marked as done. The notice and its script stay here for your other machines.';
+        } else if (form.hasAttribute('data-auto-mode-dismissed')) {
+            message = 'Noted. If you need the script later, it is under My API Key.';
         } else {
             return;
         }

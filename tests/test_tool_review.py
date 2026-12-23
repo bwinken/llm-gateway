@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -17,7 +18,9 @@ import httpx
 import pytest
 from loguru import logger
 
-from app.services import tool_review, tool_review_hook
+from app.models.schema import ClientVersion, ToolReviewUser, User
+from app.services import tool_review, tool_review_hook, tool_review_users
+from app.services.client_rules import utcnow
 from tests.conftest import auth_header, web_auth_header
 
 URL = "/v1/hooks/tool-review"
@@ -449,3 +452,117 @@ class TestTheDownload:
         with patch.dict("app.core.config.APP_CONFIG", {**ON, "tool_review_mode": mode}):
             assert client.get("/dashboard/auto-mode-review/hook.sh", headers=web_auth_header()).status_code == download
             assert ('id="dashAutoModeReview"' in client.get("/dashboard", headers=web_auth_header()).text) is shown
+
+
+NOTICE = 'id="autoModeNotice"'
+
+
+def _used_claude_code(session, username: str, days_ago: int = 0) -> None:
+    at = utcnow() - timedelta(days=days_ago)
+    session.add(ClientVersion(username=username, client="claude-code", version="2.1.355", first_seen_at=at, last_seen_at=at))
+    session.commit()
+
+
+def _dashboard(client) -> str:
+    resp = client.get("/dashboard", headers=web_auth_header())
+    assert resp.status_code == 200
+    return resp.text
+
+
+class TestWhoHasTheHook:
+    """app/services/tool_review_users.py: the dashboard asks for the hook until
+    it has called, and the admin's card counts."""
+
+    @pytest.fixture(autouse=True)
+    def _account(self, test_user):
+        self.user = test_user
+
+    @pytest.mark.parametrize("mode,asked", [("off", False), ("monitor", False), ("on", True)])
+    def test_a_claude_code_user_is_asked_once_the_review_is_on(self, client, db_session, mode, asked):
+        _used_claude_code(db_session, "testuser")
+        with patch.dict("app.core.config.APP_CONFIG", {**ON, "tool_review_mode": mode}):
+            assert (NOTICE in _dashboard(client)) is asked
+
+    def test_someone_who_does_not_use_claude_code_is_not_asked(self, client, db_session):
+        _used_claude_code(db_session, "someone-else")
+        _used_claude_code(db_session, "testuser", days_ago=tool_review_users.DAYS + 1)
+        with patch.dict("app.core.config.APP_CONFIG", ON):
+            page = _dashboard(client)
+        assert NOTICE not in page and 'id="dashAutoModeReview"' in page
+
+    @pytest.mark.parametrize("mode", ["on", "monitor"])
+    def test_the_first_call_of_the_hook_ends_the_notice_and_the_script_stays(self, client, db_session, mode):
+        _used_claude_code(db_session, "testuser")
+        with _review(_says("allow"), app={**ON, "tool_review_mode": mode}):
+            # In whatever permission mode, and whatever is decided: the hook is there.
+            client.post(URL, json=_event(permission_mode="default"), headers=auth_header())
+        with patch.dict("app.core.config.APP_CONFIG", ON):
+            page = _dashboard(client)
+        assert NOTICE not in page and 'id="dashAutoModeReview"' in page
+
+    def test_an_account_is_written_once(self, client, db_session):
+        with _review(_says("allow")), patch.object(
+            tool_review_users, "_record_hook", side_effect=tool_review_users._record_hook,
+        ) as record:
+            for _ in range(3):
+                client.post(URL, json=_event(), headers=auth_header())
+            assert record.call_count == 1
+            first = db_session.get(ToolReviewUser, "testuser").hook_seen_at
+            tool_review_users.reset()       # another worker, or a restart
+            client.post(URL, json=_event(), headers=auth_header())
+        db_session.expire_all()
+        assert db_session.get(ToolReviewUser, "testuser").hook_seen_at == first
+
+    def test_what_is_no_hook_call_is_not_recorded(self, client, db_session):
+        with _review(_says("allow")):
+            client.post(URL, json={}, headers=auth_header())
+            client.post(URL, json=_event(hook_event_name="Stop"), headers=auth_header())
+        assert db_session.get(ToolReviewUser, "testuser") is None
+
+    def test_a_record_that_fails_never_fails_the_answer(self, client, db_session):
+        with _review(_says("allow")), patch.object(tool_review_users, "_record_hook", side_effect=RuntimeError("no table")) as record:
+            for _ in range(2):
+                assert _decision(client.post(URL, json=_event(), headers=auth_header())) == "allow"
+        assert record.call_count == 2       # tried again, not taken as recorded
+
+    def test_a_dashboard_without_the_table_still_opens(self, client, db_session):
+        with patch.dict("app.core.config.APP_CONFIG", ON), patch.object(tool_review_users, "notice_due", side_effect=RuntimeError("no table")):
+            assert NOTICE not in _dashboard(client)
+
+    def test_i_dont_use_auto_mode(self, client, db_session):
+        _used_claude_code(db_session, "testuser")
+        url = "/dashboard/auto-mode-review/dismissed"
+        assert client.post(url, headers=web_auth_header()).status_code == 404      # off
+        with patch.dict("app.core.config.APP_CONFIG", ON):
+            assert client.post(url, headers=auth_header()).status_code in (401, 403)
+            resp = client.post(url, headers={**web_auth_header(), "Accept": "application/json"})
+            assert resp.json() == {"ok": True}
+            assert client.post(url, headers=web_auth_header(), follow_redirects=False).status_code == 303
+            assert NOTICE not in _dashboard(client)
+        with _review(_says("allow")):       # added later all the same: it counts as added
+            client.post(URL, json=_event(), headers=auth_header())
+        view = tool_review_users.overview(db_session)
+        assert (view["installed"], view["dismissed"], view["missing"]) == (1, 0, [])
+
+    def test_the_admin_sees_how_far_it_is(self, client, db_session):
+        accounts = {"has-it": {}, "no-need": {}, "not-yet": {}, "long-gone": {}, "left": {"is_disabled": True},
+                    "a-service": {"is_service_account": True}}
+        for name, fields in accounts.items():
+            db_session.add(User(username=name, api_key=f"sk-{name}", **fields))
+            _used_claude_code(db_session, name, days_ago=60 if name == "long-gone" else 1)
+        _used_claude_code(db_session, "deleted-account")
+        db_session.add(ToolReviewUser(username="has-it", hook_seen_at=utcnow()))
+        db_session.add(ToolReviewUser(username="no-need", dismissed_at=utcnow()))
+        db_session.commit()
+        assert tool_review_users.overview(db_session) == {
+            "days": 30, "people": 3, "installed": 1, "dismissed": 1, "missing": ["not-yet"],
+        }
+        admin = web_auth_header(sub="root", scopes=["admin"])
+        with patch.dict("app.core.config.APP_CONFIG", ON):
+            page = client.get("/admin", headers=admin).text
+            block = page.split('id="tool-review-users"')[1].split("</div>")[0]
+            assert "not-yet" in block and "1 said they don't use auto mode" in block and "long-gone" not in block
+            with patch.object(tool_review_users, "overview", side_effect=RuntimeError("no table")):
+                assert client.get("/admin", headers=admin).status_code == 200
+        with patch.dict("app.core.config.APP_CONFIG", {**ON, "tool_review_mode": "off"}):
+            assert 'id="tool-review-users"' not in client.get("/admin", headers=admin).text

@@ -711,6 +711,20 @@ class ClientVersion(SQLModel, table=True):
     last_seen_at: NaiveDatetime = Field()
 
 
+class ToolReviewUser(SQLModel, table=True):
+    """What is known of one account and the auto mode review's hook
+    (app/services/tool_review_users.py): when its hook first called
+    (``hook_seen_at``), and when the person said they don't use auto mode
+    (``dismissed_at``). Each is written once; an account neither happened to
+    has no row. ``username`` is not a foreign key: deleting an account leaves
+    the row. Timestamps are naive UTC."""
+    __tablename__ = "tool_review_users"
+
+    username: str = Field(primary_key=True)
+    hook_seen_at: NaiveDatetime | None = Field(default=None)
+    dismissed_at: NaiveDatetime | None = Field(default=None)
+
+
 class ClientEvent(SQLModel, table=True):
     """What a setup tool reported about its user's machine
     (``POST /v1/events``, app/services/client_events.py): which account

@@ -1,7 +1,6 @@
 ---
 paths:
-  - "app/services/tool_review.py"
-  - "app/services/tool_review_hook.py"
+  - "app/services/tool_review*.py"
   - "app/routers/hooks_api.py"
   - "tests/test_tool_review.py"
 ---
@@ -11,7 +10,7 @@ Claude Code loads this file when it reads a file its `paths` name; any other age
 
 ## Overview
 
-- **[Auto mode review](../../docs/architecture.md#auto-mode-review-appservicestool_reviewpy)**: an on-prem model decides which shell commands and web fetches of Claude Code's auto mode run without asking the person. A `PreToolUse` hook on the user's machine posts each to `POST /v1/hooks/tool-review` (their API key), and is answered `allow`, `ask`, `deny` or nothing. Admin *Auto mode review* card (Security tab): mode (`off` default / `monitor` / `on`), the model (an on-prem alias), the instructions (built-in, or the site's own), *Try a command*; `[app].tool_review_*` in `config.toml`. The user adds the hook with a script (`GET /dashboard/auto-mode-review/hook.{bat,sh}`, offered in the *My API Key* window while the mode is `on`).
+- **[Auto mode review](../../docs/architecture.md#auto-mode-review-appservicestool_reviewpy)**: an on-prem model decides which shell commands and web fetches of Claude Code's auto mode run without asking the person. A `PreToolUse` hook on the user's machine posts each to `POST /v1/hooks/tool-review` (their API key), and is answered `allow`, `ask`, `deny` or nothing. Admin *Auto mode review* card (Security tab): mode (`off` default / `monitor` / `on`), the model (an on-prem alias), the instructions (built-in, or the site's own), *Try a command*; `[app].tool_review_*` in `config.toml`. The user adds the hook with a script (`GET /dashboard/auto-mode-review/hook.{bat,sh}`, offered in the *My API Key* window while the mode is `on`). `tool_review_users` records whose hook has called: until then the dashboard's attention card asks people who use Claude Code to add it, and the admin card counts them.
 
 ## Rules
 
@@ -26,5 +25,6 @@ Each of these has broken production or a test before. The parenthesized test pin
 - The hook is a command, not `type: "http"`: Claude Code leaves `ANTHROPIC_AUTH_TOKEN` empty in an http hook's headers, and a second copy of the key goes stale on the next regenerate. It reads the key and the address from the variables Claude Code has; neither is in the script (`test_neither_hook_holds_a_key_or_an_address`).
 - A hook that fails exits with 1, never 2: 2 is Claude Code's "block this action", and `sh` exits with 2 on a syntax error, so `HOOK_SH` is plain POSIX (a bash-only `<( )` there blocked every command) (`test_a_failure_exits_with_1_and_says_nothing_on_stdout`).
 - The scripts touch the review's own entry under `hooks.PreToolUse` and nothing else, and refuse a file they do not understand. They carry nothing an admin typed; they are not a settings patch, so don't move them into `client_patch`, and don't widen its patches to hooks. The tests run the Node and Python parts, not the PowerShell one: change it with care (`TestTheScript`).
+- What is recorded of a hook's call is the account and the time of its first one, nothing of the action, and a record that fails never fails the answer. It is an account and not a machine: never say a machine has the hook, and never decide a review by the table (`TestWhoHasTheHook`).
 - Its settings are its own (`tool_review_*`): never read Guardrails' judge or default to it. A mode that is not one of the three is off.
 - Never billed, never a Langfuse generation, never through `_log_usage`; a log line has the account, the tool, the decision and the time, never the command or the model's reason (`test_the_command_is_never_logged_and_nothing_is_billed`).

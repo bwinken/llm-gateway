@@ -23,7 +23,7 @@ from app.core.database import get_session
 from app.core.logger import logger
 from app.models.schema import AppOwner, User, in_department, issue_api_key
 from app.routers.dashboard.common import router, script_response, wants_html, wants_json
-from app.services import client_patch, client_rules, dashboard_view, model_changes, tool_review, tool_review_hook
+from app.services import client_patch, client_rules, dashboard_view, model_changes, tool_review, tool_review_hook, tool_review_users
 
 
 # ── API keys ──
@@ -506,3 +506,47 @@ def personalized_claude_installer(
             "Content-Disposition": 'attachment; filename="install-claude-code.bat"',
         },
     )
+
+
+@router.post(
+    "/dashboard/auto-mode-review/dismissed", summary="Stop asking the account to add the auto mode review",
+    responses={
+        **api_docs.answers(api_docs.AutoModeReviewDismissed),
+        404: {"description": "The review is off."},
+    },
+)
+def auto_mode_review_dismissed(
+    request: Request,
+    user: User = Security(get_web_user, scopes=["read"]),
+    session: Session = Depends(get_session),
+):
+    """*I don't use auto mode*: the dashboard no longer asks the signed-in person to add the hook.
+
+    **Sign-in.** SSO only: the session cookie, which the proxy in front turns into the access token. An API key is not accepted.
+
+    **Response**
+
+    | Key | Type | Meaning |
+    |---|---|---|
+    | `ok` | bool | `true` |
+
+    **Limits and things to know**
+
+    - Only the notice ends. The script stays in the *My API Key* window, and a hook that is added later
+      works as any other.
+    - With `Accept: application/json` the answer is the JSON above. A plain form submit is answered
+      with a redirect (303) to `/dashboard`.
+    - Refused (403) when another site's page sent it. In the audit log.
+
+    **Errors**
+
+    | Status | When |
+    |---|---|
+    | 404 | The review is not switched on |
+    """
+    if not tool_review.is_on():
+        raise HTTPException(status_code=404, detail="Not found.")
+    tool_review_users.dismiss(session, user.username)
+    if wants_json(request):
+        return JSONResponse({"ok": True})
+    return RedirectResponse(url="/dashboard", status_code=303)

@@ -532,6 +532,7 @@ _ALL_PATCHES = [
     lambda: patch("app.services.ip_allowlist.engine", _test_engine),
     lambda: patch("app.services.client_rules.engine", _test_engine),
     lambda: patch("app.services.client_mail.engine", _test_engine),
+    lambda: patch("app.services.tool_review_users.engine", _test_engine),
     # /v1/settings reads a per-site file: tests see the shipped example, never a
     # developer's own client_settings.json (tests of the file patch this again).
     lambda: patch("app.services.client_settings.SETTINGS_PATH", Path("/nonexistent/client_settings.json")),
@@ -580,6 +581,8 @@ def _patch_all():
     guardrails.reset()  # and which request fields each Guardrails judge's server took or refused
     import app.services.ad_detector as ad_detector
     ad_detector.reset()  # and the refused deliveries a worker counted and has not written yet
+    import app.services.tool_review_users as tool_review_users
+    tool_review_users.reset()  # and whose auto mode hook a worker has on record
     from app.core import config as app_config
     app_config.reset_guardrails_file()  # and what a worker last read of guardrails.toml
     from app.core.deps import reset_key_use_cache

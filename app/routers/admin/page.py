@@ -304,7 +304,7 @@ def admin_page(
             "site_links": get_site_links(),
             "audit_recent": _audit_rows(session, limit=20),
             "guardrails": _guardrails_view(),
-            "tool_review": _tool_review_view(),
+            "tool_review": _tool_review_view(session),
             "guardrails_default_instructions": GUARDRAILS_DEFAULT_INSTRUCTIONS,
             "guardrails_scopes": GUARDRAILS_SCOPES,
             "guardrails_groups": GUARDRAILS_GROUPS,

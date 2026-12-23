@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from app.core import api_docs
 from app.core.deps import get_account_user
 from app.models.schema import User
-from app.services import tool_review
+from app.services import tool_review, tool_review_users
 
 _MAX_BODY_BYTES = 1024 * 1024
 
@@ -85,6 +85,8 @@ async def review_tool(request: Request, user: User = Depends(get_account_user)) 
     - The model is not shown the conversation, nor the description the agent gave of its action.
     - It is this gateway's own review, not Claude Code's server-side check. Never billed; it answers
       once the day's budget is spent. The action's text is not logged.
+    - The account's first call is recorded, by account and time: the dashboard then stops asking the
+      person to add the hook.
     - Off unless an admin switched it on; only at this path, with the `/v1` prefix. In the `monitor`
       mode every answer is empty.
 
@@ -98,4 +100,7 @@ async def review_tool(request: Request, user: User = Depends(get_account_user)) 
     """
     if not tool_review.is_on():
         raise HTTPException(status_code=404, detail="Not found.")
-    return JSONResponse(await tool_review.review(user.username, await _event(request)))
+    event = await _event(request)
+    if event.get("hook_event_name") == tool_review.EVENT:
+        await tool_review_users.hook_called(user.username)
+    return JSONResponse(await tool_review.review(user.username, event))

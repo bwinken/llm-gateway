@@ -30,7 +30,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | 區塊 | 分頁 | 說明 |
 |---|---|---|
 | **Header** | — | 「Set up Claude Code」連結（→ `/setup`）與 **My API Key** 按鈕（開啟 key modal） |
-| **Needs your attention** | — | 一張卡片，每件事一個項目、左側一條顏色，沒有事就沒有卡片：gateway 換掉的 key、舊格式的 key、client rule 通知、模型更換，以及 *Get started*（帳號本月尚無任何請求時，連到 `/setup`）。client rule 通知（`_client_notices.html`），有未處理項目時才顯示。最上面只有**一組** patch 下載（`.bat` / `.sh`），修正所有腳本能修的項目，並標明哪些通知不在腳本範圍內；有兩則以上時另有 *I've applied everything*。每一列說明一則通知、列出手動設定用的變數，並有 *I've applied it*；各列沒有自己的下載 |
+| **Needs your attention** | — | 一張卡片，每件事一個項目、左側一條顏色，沒有事就沒有卡片：gateway 換掉的 key、舊格式的 key、client rule 通知、模型更換、自動模式審查的 hook（兩個腳本和 *I don't use auto mode*，hook 來問過之後就消失），以及 *Get started*（帳號本月尚無任何請求時，連到 `/setup`）。client rule 通知（`_client_notices.html`），有未處理項目時才顯示。最上面只有**一組** patch 下載（`.bat` / `.sh`），修正所有腳本能修的項目，並標明哪些通知不在腳本範圍內；有兩則以上時另有 *I've applied everything*。每一列說明一則通知、列出手動設定用的變數，並有 *I've applied it*；各列沒有自己的下載 |
 | ↳ **Please regenerate your API key** | — | 使用者自己的 key，或他擁有的服務帳號的 key，早於目前的 256 bits 格式時顯示（`schema.is_legacy_api_key`）。請他在方便更新 client 設定時重新產生；不強制，舊 key 照常可用。使用者重新產生自己的 key 後當場移除 |
 | **Spent today（預算主卡）** | — | 今日費用對比 `daily_limit_usd`、Remaining、距重置（當地午夜）時間，以及一條進度條（Remaining 依比例變色：ok < 70 % · warn < 90 % · crit < 100 % · over）。`daily_limit_usd = 0` 時顯示 "No daily budget on this account"。使用者可用任一雲端後端時（token 帶 admin scope 的人一律可用），進度條依後端分段（on-prem 綠、Azure 紫、AWS 橘），下方圖例列出各後端金額，只列使用者有權使用的後端；另有一條細的 **Cloud (Azure + AWS)** 線，顯示今日雲端合計費用對比使用者的雲端上限（`deps.effective_cloud_limit`；無上限時不顯示） |
 | **This month** | — | 本月費用、請求數、Tokens in / out（附今日數字） |

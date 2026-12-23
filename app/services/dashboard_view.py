@@ -38,7 +38,7 @@ from app.models.schema import (
     has_legacy_service_name,
     is_legacy_api_key,
 )
-from app.services import client_patch, client_rules, model_changes, unused_keys
+from app.services import client_patch, client_rules, model_changes, tool_review_users, unused_keys
 from app.services.model_catalog import (
     catalog_keys,
     fallback_target,
@@ -301,6 +301,17 @@ def shown_model_changes(session: Session, user: User) -> list[dict]:
     return changes
 
 
+def auto_mode_notice(session: Session, user: User) -> bool:
+    """Whether to ask this person to add the auto mode review's hook (never
+    takes the page down)."""
+    try:
+        return tool_review_users.notice_due(session, user)
+    except Exception as exc:  # e.g. before `alembic upgrade`
+        session.rollback()
+        logger.warning("Auto mode notice failed | user={} error={}: {}", user.username, type(exc).__name__, exc)
+        return False
+
+
 def _onprem_groups(pricing_map: dict, order: dict[str, dict[str, int]]) -> dict[str, list[dict]]:
     """The dashboard's on-prem model table, keyed by raw type (hidden models
     skipped). Each entry carries the optional metadata for the capability
@@ -475,6 +486,7 @@ def page_context(session: Session, user: User) -> dict:
         client_notice_days=client_rules.WINDOW_DAYS,
         client_quiet_days=client_rules.RESOLVED_QUIET_DAYS,
         auto_mode_review=get_tool_review_settings()["mode"] == "on",
+        auto_mode_notice=auto_mode_notice(session, user),
         api_key_env=client_patch.API_KEY_ENV,
         api_key_env_retired=client_patch.API_KEY_ENV_RETIRED,
         server_groups=server_groups,

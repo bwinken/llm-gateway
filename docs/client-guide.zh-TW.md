@@ -558,7 +558,9 @@ claude mcp add --transport http --client-id llm_gateway_tools company https://yo
 
 站台開啟後，Claude Code 的自動模式在執行 shell 指令或抓網頁之前，會先問 gateway，由地端模型決定：直接執行、問你，或拒絕。沒有開啟時這個端點是 404，dashboard 也看不到下面的腳本。
 
-在 dashboard 的 *My API Key* 視窗下載腳本，每台機器跑一次，再重新啟動 Claude Code：Windows 跑 `.bat`，Linux / macOS 執行 `sh claude-code-auto-mode-review.sh`。它只在 `~/.claude/settings.json` 加一個 hook，其他設定不動，原檔備份成 `settings.json.bak`。腳本裡沒有 key：hook 用的是 Claude Code 現有的網址和 key，之後重新產生 key 不用重跑。
+用 Claude Code 但還沒裝的人，dashboard 最上方的 *Needs your attention* 會有下載按鈕，裝好並執行過一次指令後就會消失；用不到自動模式的人可以按 *I don't use auto mode*。*My API Key* 視窗裡一直都能下載，給其他機器用。
+
+下載腳本後，每台機器跑一次，再重新啟動 Claude Code：Windows 跑 `.bat`，Linux / macOS 執行 `sh claude-code-auto-mode-review.sh`。它只在 `~/.claude/settings.json` 加一個 hook，其他設定不動，原檔備份成 `settings.json.bak`。腳本裡沒有 key：hook 用的是 Claude Code 現有的網址和 key，之後重新產生 key 不用重跑。
 
 - `git push`、部署、遞迴或強制刪除、`sudo`、`ssh`、執行剛下載的東西，一律會問你。
 - 模型沒有回應或回覆讀不懂時不會放行：會改成問你；`claude -p` 沒有人可以問，那個動作就不會執行。

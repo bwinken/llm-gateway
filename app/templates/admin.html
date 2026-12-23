@@ -2128,9 +2128,25 @@ function submitExportCsv() {
             <p id="tool-review-result" class="text-xs mt-2"></p>
         </div>
     </form>
+    {% if tr.users %}
+    {% set who = tr.users %}
+    <div id="tool-review-users" class="mt-4 text-xs text-t3">
+        <span class="gw-tip gw-tip-wide" data-tip="People who sent a request from Claude Code in the last {{ who.days }} days, disabled accounts and service accounts aside. Someone has the hook once it has called from one of their machines: the gateway sees the account, not which machine, and does not notice a hook that is taken out again.">Who has the hook</span>:
+        {% if who.people %}
+        <span class="text-t1 font-medium">{{ who.installed }}</span> of <span class="text-t1 font-medium">{{ who.people }}</span> people using Claude Code
+        {%- if who.dismissed %} · {{ who.dismissed }} said they don't use auto mode{% endif %} · {{ who.missing|length }} not yet
+        {% if who.missing %}
+        <details class="mt-1">
+            <summary class="cursor-pointer">Who has not</summary>
+            <p class="font-mono text-t2 mt-1" style="overflow-wrap:anywhere">{{ who.missing|join(', ') }}</p>
+        </details>
+        {% endif %}
+        {% else %}nobody used Claude Code in the last {{ who.days }} days.{% endif %}
+    </div>
+    {% endif %}
     <details class="mt-4">
         <summary class="text-xs text-t3 cursor-pointer">What users add to Claude Code</summary>
-        <p class="text-xs text-t4 mt-2 mb-2">Once the review is On, the dashboard's <i>My API Key</i> window offers a script that adds this hook to <span class="font-mono">~/.claude/settings.json</span>. While it is on Monitor, send your testers the links. The script holds no key: the hook uses the key and the address Claude Code already has.</p>
+        <p class="text-xs text-t4 mt-2 mb-2">Once the review is On, the dashboard asks everyone who uses Claude Code to add this hook, until it has called or they say they don't use auto mode; the <i>My API Key</i> window keeps offering the script, which adds it to <span class="font-mono">~/.claude/settings.json</span>. While it is on Monitor, send your testers the links. The script holds no key: the hook uses the key and the address Claude Code already has.</p>
         <div class="flex flex-wrap items-center gap-2 mb-2">
             <a href="/dashboard/auto-mode-review/hook.bat" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Windows (.bat)</a>
             <a href="/dashboard/auto-mode-review/hook.sh" class="gw-btn gw-btn-tonal text-sm px-3 py-1.5">Linux / macOS (.sh)</a>

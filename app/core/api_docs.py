@@ -190,6 +190,10 @@ class ModelChangeApplied(TypedDict):
     id: Annotated[int, Field(description="The model change's number (3 for MC3).")]
 
 
+class AutoModeReviewDismissed(TypedDict):
+    ok: Literal[True]
+
+
 # What every route under /dashboard can answer before its own answer. The
 # sign-in is the session cookie, which the proxy in front turns into the
 # access token; an API key is not one.

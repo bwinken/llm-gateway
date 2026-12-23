@@ -872,6 +872,12 @@
     gw:path "/dashboard/app/{app_id}/refresh-key" ;
     rdfs:label "POST /dashboard/app/{app_id}/refresh-key" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/auto-mode-review/dismissed> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.dashboard.actions ;
+    gw:onSurface gw:Dashboard ;
+    gw:path "/dashboard/auto-mode-review/dismissed" ;
+    rdfs:label "POST /dashboard/auto-mode-review/dismissed" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/client-rules/%7Brule_id%7D/resolved> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.dashboard.actions ;
     gw:onSurface gw:Dashboard ;
@@ -1101,8 +1107,9 @@ gw:Application gw:implementedIn gw:mod.app.services.observability .
 gw:AuditRow gw:implementedIn gw:mod.app.services.audit ;
     gw:inTable gw:table.audit_log .
 
-gw:AutoModeReview gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/auto-mode-review/hook.%7Bfmt%7D> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review> ;
-    gw:implementedIn gw:mod.app.services.tool_review , gw:mod.app.services.tool_review_hook .
+gw:AutoModeReview gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/dashboard/auto-mode-review/hook.%7Bfmt%7D> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/tool-review> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/dashboard/auto-mode-review/dismissed> ;
+    gw:implementedIn gw:mod.app.services.tool_review , gw:mod.app.services.tool_review_hook , gw:mod.app.services.tool_review_users ;
+    gw:inTable gw:table.tool_review_users .
 
 gw:Backend gw:implementedIn gw:mod.app.core.server_state , gw:mod.app.routers.v1_api , gw:mod.app.services.aws_sigv4 , gw:mod.app.services.azure_proxy , gw:mod.app.services.bedrock_proxy , gw:mod.app.services.downstream , gw:mod.app.services.health , gw:mod.app.services.stats , gw:mod.app.services.vllm_proxy ;
     gw:inTable gw:table.usage_logs .
@@ -1996,6 +2003,11 @@ gw:mod.app.services.tool_review_hook a gw:Module , owl:NamedIndividual ;
     gw:path "app/services/tool_review_hook.py" ;
     rdfs:label "app/services/tool_review_hook.py" .
 
+gw:mod.app.services.tool_review_users a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/tool_review_users.py" ;
+    rdfs:label "app/services/tool_review_users.py" .
+
 gw:mod.app.services.unused_keys a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/unused_keys.py" ;
@@ -2214,6 +2226,10 @@ gw:table.scheduled_jobs a gw:Table , owl:NamedIndividual ;
 gw:table.status_probes a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;
     rdfs:label "status_probes" .
+
+gw:table.tool_review_users a gw:Table , owl:NamedIndividual ;
+    gw:definedIn gw:mod.app.models.schema ;
+    rdfs:label "tool_review_users" .
 
 gw:table.usage_daily a gw:Table , owl:NamedIndividual ;
     gw:definedIn gw:mod.app.models.schema ;
