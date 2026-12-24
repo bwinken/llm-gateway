@@ -11,6 +11,7 @@ paths:
   - "app/services/bedrock_proxy.py"
   - "app/services/downstream.py"
   - "app/services/*_adapter.py"
+  - "app/services/chat_stream.py"
   - "app/services/aws_*.py"
   - "app/services/model_*.py"
   - "app/services/reasoning_effort.py"
@@ -95,7 +96,7 @@ Each of these has broken production or a test before. The parenthesized test pin
 - A lease is renewed because its request is running, never because the row carries the worker's name: the heartbeat (`concurrency.renew_and_sweep`) renews only the ids the worker holds in memory (`concurrency._held`), and the dependency's exit gives the lease up (`concurrency.forget`, nothing to await) **before** it tries the `DELETE`. Renewed by `worker_id`, a row whose `DELETE` had failed never expired, and its account got `429 ... already in flight` for days with nothing running, until a restart. Don't renew by `worker_id` alone, don't move `forget` after anything that can fail or be cancelled, and add a lease to `_held` only once its row is committed (`TestALeaseNobodyHolds`).
 - Off-peak hours lift the **local** limit only, and a local request still takes its lease then (`enforce=False`), so the count is true when the window closes: never skip the lease off-peak, and never extend the off-peak to the cloud pool. Whether it is off-peak is `concurrency.is_offpeak` (never raises; a broken setting keeps the limit), nowhere else (`TestOffpeak`).
 - An exhausted cloud cap is a **429**, not a silent vLLM fallback, unless `[app].cloud_budget_fallback` is on, and that only applies on `/v1/*`.
-- Cloud spending has **one** cap for Azure + Bedrock together: a user's own `users.cloud_daily_limit_usd`, whose NULL means **follow `[app].cloud_daily_limit_usd`**, not "no cap". Read it only through `deps.effective_cloud_limit`. It only applies to users with Azure or AWS access. Don't reintroduce per-backend amounts: `azure_daily_limit_usd` / `bedrock_daily_limit_usd` are retired and unread, and the admin API 400s those fields (`tests/test_cloud_limit.py`).
+- Cloud spending has **one** cap for Azure + Bedrock together: a user's own `users.cloud_daily_limit_usd`, whose NULL means **follow `[app].cloud_daily_limit_usd`**, not "no cap". Read it only through `deps.effective_cloud_limit`. It only applies to users with Azure or AWS access. Don't reintroduce per-backend amounts: `azure_daily_limit_usd` / `bedrock_daily_limit_usd` are retired and not in the code, and the admin API 400s those fields (`tests/test_cloud_limit.py`).
 - `rate_limit_fallback` stays on the **same backend**, and the request body is rebuilt per attempt from a deep copy of the original.
 - Reasoning effort: no nearest-level guessing. Forward what was asked, what config maps it to, or nothing. An undeclared route is byte-faithful. `max` is a level of its own, not a spelling of `xhigh`. `reasoning_effort` is only emitted for `is_reasoning` models.
 - Thinking history replayed downstream carries **both** `reasoning` and `reasoning_content` (vLLM ≥ 0.20 reads only the former).

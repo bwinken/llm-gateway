@@ -25,11 +25,11 @@ need a second Anthropic-aware translator on the Responses side.
 from __future__ import annotations
 
 import json
-import time
 import uuid
 from typing import Any, Iterator
 
 from app.core.logger import logger
+from app.services.chat_stream import ChatChunkStream
 
 
 # ---------------------------------------------------------------------------
@@ -415,7 +415,7 @@ def is_rate_limit_event(event: dict[str, Any]) -> bool:
     return False
 
 
-class ResponsesToChatStreamTranslator:
+class ResponsesToChatStreamTranslator(ChatChunkStream):
     """Convert Azure Responses SSE events into OpenAI chat completion chunks.
 
     The translator is stateful: it tracks the running token counts and the
@@ -434,46 +434,10 @@ class ResponsesToChatStreamTranslator:
     """
 
     def __init__(self, model_alias: str):
-        self.model_alias = model_alias
-        self.chunk_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
-        self.created = int(time.time())
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.cached_tokens = 0
-        self.finish_reason: str | None = None
-        self.emitted_text_chars = 0
-        self.emitted_reasoning_chars = 0
+        super().__init__(model_alias)
         self._tool_item_to_index: dict[str, int] = {}
         self._tool_meta_sent: set[str] = set()
-        self._next_tool_index = 0
         self._saw_function_call = False
-        # Diagnostics: collect event types we processed (with a counter) and
-        # any error payloads Azure emitted mid-stream so the proxy can
-        # surface a meaningful error to the client instead of an empty
-        # stream-ended-normally.
-        self.event_type_counts: dict[str, int] = {}
-        self.error_payloads: list[dict[str, Any]] = []
-
-    def _chunk(
-        self,
-        delta: dict[str, Any] | None = None,
-        finish_reason: str | None = None,
-        usage: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        choice = {"index": 0, "delta": delta or {}, "finish_reason": finish_reason}
-        chunk: dict[str, Any] = {
-            "id": self.chunk_id,
-            "object": "chat.completion.chunk",
-            "created": self.created,
-            "model": self.model_alias,
-            "choices": [choice],
-        }
-        if usage is not None:
-            chunk["usage"] = usage
-        return chunk
-
-    def start(self) -> Iterator[dict[str, Any]]:
-        yield self._chunk(delta={"role": "assistant", "content": ""})
 
     def handle_event(self, event: dict[str, Any]) -> Iterator[dict[str, Any]]:
         etype = event.get("type", "")
@@ -544,20 +508,6 @@ class ResponsesToChatStreamTranslator:
             # Capture the error payload so the proxy can surface it as an
             # actual error to the client instead of an empty completion.
             self.error_payloads.append(event)
-
-    def finish(self) -> Iterator[dict[str, Any]]:
-        usage_payload: dict[str, Any] = {
-            "prompt_tokens": self.input_tokens,
-            "completion_tokens": self.output_tokens,
-            "total_tokens": self.input_tokens + self.output_tokens,
-        }
-        if self.cached_tokens:
-            usage_payload["prompt_tokens_details"] = {"cached_tokens": self.cached_tokens}
-        yield self._chunk(
-            delta={},
-            finish_reason=self.finish_reason or "stop",
-            usage=usage_payload,
-        )
 
     def derive_error_message(self) -> str | None:
         """Best-effort extraction of an error message from collected

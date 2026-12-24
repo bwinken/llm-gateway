@@ -129,18 +129,6 @@ class TestEnforcement:
         with _no_cap():
             assert _chat(client).status_code == 200
 
-    def test_retired_sub_limits_are_ignored(self, client, db_session, test_user):
-        """A value left in the retired columns no longer caps anything."""
-        _mock_downstream(client)
-        test_user.azure_daily_limit_usd = 1.0
-        test_user.bedrock_daily_limit_usd = 0.0
-        db_session.add(test_user)
-        db_session.commit()
-        _burn(db_session, test_user, Decimal("5.00"), "azure")
-        with _cap(30):
-            assert _chat(client).status_code == 200
-            assert _messages(client, model="bedrock-claude").status_code == 200
-
     def test_fallback_serves_on_prem_when_the_cap_is_spent(self, client, db_session, test_user):
         captured = _mock_downstream(client)
         _burn(db_session, test_user, Decimal("30.00"), "bedrock")

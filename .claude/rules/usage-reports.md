@@ -8,7 +8,6 @@ paths:
   - "app/core/timeutil.py"
   - "app/services/report_content.py"
   - "scripts/rollup_usage_daily.py"
-  - "scripts/repair_native_input.py"
   - "tests/test_cache_tokens.py"
   - "tests/test_month_rank.py"
   - "tests/test_usage_rollup.py"
@@ -16,7 +15,6 @@ paths:
   - "tests/test_monthly_overview.py"
   - "tests/test_model_breakdown.py"
   - "tests/test_pricing.py"
-  - "tests/test_repair_native_input.py"
   - "tests/test_admin_overview_spend.py"
 ---
 # Usage reports

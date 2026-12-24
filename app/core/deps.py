@@ -1167,6 +1167,5 @@ def limited(
 # embeddings / rerank / systemone keep the plain auth dependencies.
 # ``/v1/*`` serves all three backends, so it builds its own with a resolver
 # (``v1_api.limited_v1_user``); the dedicated cloud surfaces are always cloud.
-limited_current_user = limited(get_current_user)
 limited_azure_access = limited(require_azure_access, pool="cloud")
 limited_bedrock_access = limited(require_bedrock_access, pool="cloud")

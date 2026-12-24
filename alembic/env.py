@@ -17,6 +17,23 @@ if config.config_file_name is not None:
 
 target_metadata = SQLModel.metadata
 
+# Columns the code no longer knows and the database still has: the release
+# before names them in its queries while the instances are restarted one after
+# the other, so they are dropped one release later (docs/tech-debt.md). Until
+# then `alembic check` and --autogenerate must not take them for drift.
+RETIRED_COLUMNS = {
+    ("users", "password_hash"),
+    ("users", "azure_daily_limit_usd"),
+    ("users", "bedrock_daily_limit_usd"),
+    ("users", "acts_for_users"),
+    ("client_rule_settings", "auto_email"),
+    ("client_rule_settings", "email_repeat_days"),
+}
+
+
+def include_object(obj, name, type_, reflected, compare_to) -> bool:
+    return not (type_ == "column" and reflected and compare_to is None and (obj.table.name, name) in RETIRED_COLUMNS)
+
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
@@ -26,6 +43,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -42,7 +60,7 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata, include_object=include_object,
         )
 
         with context.begin_transaction():

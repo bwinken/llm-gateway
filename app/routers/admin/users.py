@@ -23,6 +23,7 @@ from app.core.auth import get_web_user
 from app.core.config import get_cloud_daily_limit
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.util import wants_json
 from app.models.schema import (
     AnomalyEvent,
     AppOwner,
@@ -43,7 +44,6 @@ from app.routers.admin.common import (
     _reject_retired_limits,
     _reject_retired_on_behalf_switch,
     _strict_bool,
-    _wants_json,
     router,
     templates,
 )
@@ -831,7 +831,7 @@ async def create_app_account_web(
         session.add(AppOwner(app_id=user.id, owner_id=owner.id))
     session.commit()
 
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "username": user.username, "owners": [o.username for o in owners]})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -883,7 +883,7 @@ async def update_user_limit(
         session.add(target)
         session.commit()
 
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "daily_limit_usd": target.daily_limit_usd})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -914,7 +914,7 @@ async def update_user_cloud_limit(
         session.add(target)
         session.commit()
 
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "cloud_daily_limit_usd": target.cloud_daily_limit_usd})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -935,7 +935,7 @@ def toggle_disable(
     target.is_disabled = not target.is_disabled
     session.add(target)
     session.commit()
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "is_disabled": target.is_disabled})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -954,7 +954,7 @@ def toggle_azure(
     target.can_use_azure = not target.can_use_azure
     session.add(target)
     session.commit()
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "can_use_azure": target.can_use_azure})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -973,7 +973,7 @@ def toggle_bedrock(
     target.can_use_bedrock = not target.can_use_bedrock
     session.add(target)
     session.commit()
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "can_use_bedrock": target.can_use_bedrock})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -998,7 +998,7 @@ def toggle_concurrency_waive(
         "waived" if target.concurrency_waived else "applied",
         target.username, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "concurrency_waived": target.concurrency_waived})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -1021,7 +1021,7 @@ def toggle_overflow(
     session.add(target)
     session.commit()
     _overflow_changed(session, target, admin_user)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "can_overflow_cloud": target.can_overflow_cloud})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -1091,7 +1091,7 @@ async def update_user_department(
         target.org_code = department
         session.add(target)
         session.commit()
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "org_code": target.org_code, "outside": _owners_outside(session, target)})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -1137,7 +1137,7 @@ async def update_user_description(
     target.description = description
     session.add(target)
     session.commit()
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "description": target.description})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -1196,7 +1196,7 @@ def delete_user(
         admin_user.username, *deleted,
     )
 
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "deleted": user_id})
     return RedirectResponse(url="/admin", status_code=303)
 

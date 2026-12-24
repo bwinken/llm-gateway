@@ -64,7 +64,8 @@ class TestWhichPagesOfferBothThemes:
         import re
         for name in ("dashboard.html", "_client_notices.html", "_model_changes.html",
                      "admin.html", "admin_models.html", "admin_guide.html", "admin_ad_detector.html", "_admin_tabs.html",
-                     "_admin_user_table.html", "_admin_user_detail.html", "_admin_macros.html", "setup.html"):
+                     "_admin_user_table.html", "_admin_user_detail.html", "_admin_macros.html", "setup.html",
+                     *sorted((TEMPLATES.resolve().parent / "static" / "js").rglob("*.js"))):
             text = (TEMPLATES / name).read_text()
             assert not re.search(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![\w-])", re.sub(r"\{#.*?#\}", "", text, flags=re.S).replace("href=\"#", "")), name
             assert "rgba(" not in text.replace("'rgba(' +", ""), name

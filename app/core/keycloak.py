@@ -73,6 +73,7 @@ import httpx
 import jwt
 
 from app.core.logger import logger
+from app.core.util import first_text
 
 # Asymmetric only. The key always comes from the JWKS and the token's ``alg``
 # must be the one that key is published for, so a token cannot pick its own.
@@ -336,13 +337,6 @@ def keys_status() -> dict[str, Any]:
 # Token check
 # ---------------------------------------------------------------------------
 
-def _text(value: Any) -> str:
-    """A claim as text. A multivalued user attribute arrives as a list."""
-    if isinstance(value, list):
-        value = value[0] if value else ""
-    return value.strip() if isinstance(value, str) else ""
-
-
 def _issued_for(claims: dict, client_id: str) -> bool:
     return client_id in _audiences(claims) or claims.get("azp") == client_id
 
@@ -425,7 +419,7 @@ def decode(token: str) -> dict | None:
     if not _issued_for(claims, s["client_id"]):
         logger.warning("JWT audience mismatch")
         return None
-    username = _text(claims.get(s["username_claim"]))
+    username = first_text(claims.get(s["username_claim"]))
     if not username:
         logger.warning("JWT validation failed: no '{}' claim to name the account", s["username_claim"])
         return None
@@ -435,8 +429,8 @@ def decode(token: str) -> dict | None:
         "sub": username,
         "scopes": scopes,
         "affiliation": affiliation,
-        "display_name": _text(claims.get("name")),
-        "org_code": _text(claims.get(s["org_claim"])),
+        "display_name": first_text(claims.get("name")),
+        "org_code": first_text(claims.get(s["org_claim"])),
     }
 
 
@@ -466,7 +460,7 @@ def decode_for(token: str, audience: str) -> dict | None:
     if not _issued_for(claims, audience):
         logger.warning("JWT audience mismatch: not issued for '{}'", audience)
         return None
-    username = _text(claims.get(s["username_claim"]))
+    username = first_text(claims.get(s["username_claim"]))
     if not username:
         logger.warning("JWT validation failed: no '{}' claim to name the account", s["username_claim"])
         return None
@@ -475,9 +469,9 @@ def decode_for(token: str, audience: str) -> dict | None:
     scopes, affiliation = access_of(roles.get(audience, []))
     return {
         "sub": username,
-        "display_name": _text(claims.get("name")),
-        "org_code": _text(claims.get(s["org_claim"])),
-        "client": _text(claims.get("azp")),
+        "display_name": first_text(claims.get("name")),
+        "org_code": first_text(claims.get(s["org_claim"])),
+        "client": first_text(claims.get("azp")),
         "audiences": audiences,
         "roles": roles,
         "scopes": scopes,

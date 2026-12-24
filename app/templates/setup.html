@@ -149,8 +149,8 @@
                             ("DISABLE_INTERLEAVED_THINKING", "Set to 1 to suppress interleaved thinking blocks."),
                         ]),
                         ("Auto mode", [
-                            ("CLAUDE_CODE_AUTO_MODE_SERVER", "Set to 0 on this gateway. Otherwise Claude Code waits for a server-side safety check that the gateway's models do not provide, and auto mode refuses every action. With 0, Claude Code runs the check itself as ordinary requests, which count toward your usage."),
-                            ("CLAUDE_CODE_AUTO_MODE_MODEL", "The gateway model those checks run on (Claude Code 2.1.302+). Pick a capable one: it decides which commands may run unattended."),
+                            ("CLAUDE_CODE_AUTO_MODE_SERVER", "Set to 0 on this gateway. Otherwise Claude Code waits for a server-side safety check that the gateway's models do not provide, and auto mode refuses every action. With 0, Claude Code runs the check itself as ordinary requests, which count toward your usage. From 16 February 2027 Claude Code 2.1.345 and later ignores the 0 and asks you before running commands; the gateway's auto mode review, where the dashboard offers it, takes its place."),
+                            ("CLAUDE_CODE_AUTO_MODE_MODEL", "The gateway model those checks run on (Claude Code 2.1.302+). Pick a capable one: it decides which commands may run unattended. No use once Claude Code no longer runs the checks itself (see above)."),
                         ]),
                         ("Telemetry & updates", [
                             ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "Master switch bundling DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, feedback/surveys and the auto-updater. Presence counts — even \"0\" enables it; remove the key to turn it off. Gateway model discovery is not affected (Claude Code 2.1.257 and later)."),

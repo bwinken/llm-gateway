@@ -16,7 +16,7 @@ graph TD
     auth --> |AccountDisabledError| deps
     auth --> |Security: get_web_user| WebUI["routers/web_ui.py"]
     auth --> |Security: get_web_user| Admin["routers/admin/<br/>(Web UI + REST API)"]
-    deps --> |get_current_user / limited_current_user<br/>check_cloud_budget| LLM_API["routers/v1_api.py"]
+    deps --> |get_current_user / limited<br/>check_cloud_budget| LLM_API["routers/v1_api.py"]
     deps --> |require_azure_access / limited_azure_access| AzureAPI["routers/azure_api.py"]
     deps --> |require_bedrock_access / limited_bedrock_access| AwsAPI["routers/aws_api.py"]
     browser["browser_security.py<br/>CORS + cross-site guard"] --> |add_browser_security| Main["main.py"]
@@ -154,7 +154,7 @@ The auth dependencies open their **own short-lived `Session(engine)`** and close
 | `get_account_user(request, credentials, x_api_key)` | `User` | Auth for the account endpoints (`/v1/me`, `/v1/status`, `/v1/usage`, ...): the account's API key, handed to `_authenticate` like `get_current_user` (IP allowlist included) but without the daily-limit check, so these routes answer once the budget is spent, or the person's SSO sign-in (`_authenticate_sso`: the web UI's `_decode_jwt` and `_sync_user`, the `read` scope, admin by the token's scope, a write refused cross-site, no IP allowlist). The key comes first; only a bearer value that is no account's key and is shaped like a token is checked as one. `schema.signed_in_by_sso(user)` says which it was. The answer is about the credential's own account: `X-On-Behalf-Of` is not honoured here (`acts_for=False`), a service account is itself, and a request carrying the header is a 403 |
 | `require_azure_access(user)` | `User` | Wraps `get_current_user`; 403 if `not user.can_use_azure`, then `ensure_azure_budget`. Used by `/azure/v1/*` |
 | `require_bedrock_access(user)` | `User` | Same for `can_use_bedrock` + `ensure_bedrock_budget`. Used by `/aws/v1/*` |
-| `limited_current_user` / `limited_azure_access` / `limited_bedrock_access` | `User` (yield) | The three dependencies above wrapped by `_limited`, holding a concurrency lease until the response (stream included) has been sent. Inference endpoints only (chat / responses / messages) |
+| `limited(...)`: `limited_azure_access` / `limited_bedrock_access` / `v1_api.limited_v1_user` | `User` (yield) | The three dependencies above wrapped by `_limited`, holding a concurrency lease until the response (stream included) has been sent. Inference endpoints only (chat / responses / messages) |
 | `_concurrency_slot(user, endpoint)` | async ctx manager | `off` and `concurrency_waived` users: no-op. `monitor`: logs over-limit. `enforce`: 429 with `Retry-After: 5`. Store failure fails **open**. Release is shielded from cancellation |
 | `effective_cloud_limit(user)` | `float \| None` | The user's `cloud_daily_limit_usd` when set (0 included), else `get_cloud_daily_limit()`. The only place to read the cloud cap |
 | `check_cloud_budget(user, backend, *, allow_fallback=False)` | `bool` | Cloud-cap check with its own short-lived session, for the unified `/v1/*` handlers. Returns `False` only with `allow_fallback` (serve on-prem); otherwise raises 429. Blocking: call via `run_in_threadpool` |

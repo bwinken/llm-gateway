@@ -45,7 +45,7 @@ graph LR
 
 ## `v1_api.py` — 模型 API：統一的 `/v1/*` 推論（OpenAI 與 Anthropic 相容）
 
-**認證**：`deps.get_current_user`（API key + daily limit 檢查）。`chat/completions`、`responses`、`messages` 改用 `deps.limited_current_user`（相同檢查，另外佔一個並行名額）；`/v1/me` 是帳號端點（見下），用 `deps.get_account_user`（不做每日額度 429）。
+**認證**：`deps.get_current_user`（API key + daily limit 檢查）。`chat/completions`、`responses`、`messages` 改用 `limited_v1_user`（相同檢查，另外佔一個並行名額）；`/v1/me` 是帳號端點（見下），用 `deps.get_account_user`（不做每日額度 429）。
 
 `v1_api.py` 是模型 API，也是主要的公開入口：這裡每一條路由都會呼叫模型（或列出模型給 client 的選單）。同樣在 `/v1` 底下的帳號端點在 `account_api.py`（下一節）。
 
@@ -87,7 +87,7 @@ alias 在 AZURE_MODELS / BEDROCK_MODELS 但無權限          → vLLM 路徑(�
 
 要送往雲端的請求（含 count_tokens）接著會經過 `_cloud_budget_gate`（每日雲端上限，Azure + Bedrock 合計）。用完時預設回 429；若開啟 `[app].cloud_budget_fallback = true`（admin panel → Cloud Budget Fallback），請求改走 vLLM 路徑，回應帶 `X-Budget-Fallback` header。整體每日額度仍在認證階段檢查，所以各處額度都用完的使用者無論如何都會收到一般的 429；`/azure/v1/*` 與 `/aws/v1/*` 一律不 fallback。
 
-**並行上限**：`chat_completions`、`responses`、`messages`（以及 `/azure/v1/*`、`/aws/v1/*` 對應的路由）改用 `deps.limited_current_user` / `limited_azure_access` / `limited_bedrock_access` 做認證。這些 dependency 會在 `concurrency_leases` 佔一筆租約，直到回應（含 stream）送完才歸還；模式為 `enforce` 時，已經有 `[app].concurrency_limit` 個 request 在跑的帳號會收到 429（admin panel → Concurrency Limit 設定；被 waive 的帳號不受限）。`count_tokens`、`tokenize`、`render`、`models`、embeddings、rerank、systemone 不計入。詳見 `app/services/concurrency.py`。
+**並行上限**：`chat_completions`、`responses`、`messages`（以及 `/azure/v1/*`、`/aws/v1/*` 對應的路由）改用 `v1_api.limited_v1_user` / `deps.limited_azure_access` / `deps.limited_bedrock_access` 做認證。這些 dependency 會在 `concurrency_leases` 佔一筆租約，直到回應（含 stream）送完才歸還；模式為 `enforce` 時，已經有 `[app].concurrency_limit` 個 request 在跑的帳號會收到 429（admin panel → Concurrency Limit 設定；被 waive 的帳號不受限）。`count_tokens`、`tokenize`、`render`、`models`、embeddings、rerank、systemone 不計入。詳見 `app/services/concurrency.py`。
 
 「沒旗標的 user 打雲端 alias → fallback 到 vLLM」這個分支沿用 gateway 一向「對未知 alias 寬容」的設計。雲端後端的存在感是透過 per-user `/v1/models` 過濾隱藏，而不是用 404 在請求時擋。`MODEL_ROUTING`、`AZURE_MODELS`、`BEDROCK_MODELS` 不能有同名 alias — `_build_config` 啟動時會 `ValueError`，`PUT /admin/api/config` 也會在寫入前拒絕重複。
 

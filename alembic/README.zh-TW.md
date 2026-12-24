@@ -90,7 +90,8 @@ alembic/
 | `e4b7c2d91a58` | 僅資料變更：將既有 `app_*` 帳號的 `concurrency_waived` 設為 `true`。Downgrade 不做任何事 | 2026-10-02 |
 | `c2d5a8f3e917` | 新增 nullable 的 `users.cloud_daily_limit_usd`（每人雲端上限；NULL 沿用 `[app].cloud_daily_limit_usd`） | 2026-10-19 |
 | `b81f4c2a6d35` | 建立 `usage_daily`（`usage_logs` 以台北日為單位的彙總，複合主鍵 `(day, user_id, backend, model, model_type, endpoint)`，索引 `ix_usage_daily_user_day`）與 `usage_rollup_state`（結算進度）。兩張表一開始都是空的，由 gateway 在背景回填。純 `CREATE TABLE`，可在線上流量中執行 | 2026-10-31 |
-| `d6e3a9f17b42` | 建立 `scheduled_jobs`（gateway 內建週期性工作的認領紀錄）。**目前 head** | 2026-10-31 |
+| `d6e3a9f17b42` | 建立 `scheduled_jobs`（gateway 內建週期性工作的認領紀錄）。 | 2026-10-31 |
+| `b3d7f15a8c24` | `users.password_hash` 加上預設值（空字串）：移除六個停用欄位的第一步 | 2026-12-24 |
 
 ## 資料庫 Schema
 
@@ -208,11 +209,11 @@ erDiagram
 |---|---|---|
 | `id` | `INTEGER` PK | 自動遞增主鍵 |
 | `username` | `VARCHAR` UNIQUE | 使用者名稱（OAuth2 SSO 的 `sub` claim）；App 帳號以 `app_` 開頭 |
-| `password_hash` | `VARCHAR` | 未使用，預設空字串（歷史欄位） |
+| `password_hash` | `VARCHAR` | **已停用**：0.7.4 起程式不再有它，預設空字串，下一版移除 |
 | `api_key` | `VARCHAR` UNIQUE | 自動產生，格式 `sk-internal-{timestamp}-{hex8}` |
 | `daily_limit_usd` | `FLOAT` | 每日用量上限，預設 10.0 USD。`0` 代表 $0 預算，不是無上限 |
-| `azure_daily_limit_usd` | `FLOAT` NULL | **已停用，不再讀取**。保留到有 migration 移除為止 |
-| `bedrock_daily_limit_usd` | `FLOAT` NULL | **已停用，不再讀取**。保留到有 migration 移除為止 |
+| `azure_daily_limit_usd` | `FLOAT` NULL | **已停用**：0.7.4 起程式不再有它，下一版移除 |
+| `bedrock_daily_limit_usd` | `FLOAT` NULL | **已停用**：0.7.4 起程式不再有它，下一版移除 |
 | `cloud_daily_limit_usd` | `FLOAT` NULL | 每人 Azure + Bedrock 合計的花費上限。NULL 沿用 `[app].cloud_daily_limit_usd`（不是「無上限」） |
 | `is_admin` | `BOOLEAN` | 資料庫中的管理員標記（Web UI admin 由 JWT scope 決定） |
 | `is_disabled` | `BOOLEAN` | 預設 `false`。`true` 時 API key 與 JWT 認證皆會回 403(admin 免檢查) |

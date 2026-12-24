@@ -340,6 +340,7 @@ def test_about_prints_the_reason_with_its_sources(graph):
 # about. `about` still answers for them with the rules and their test file.
 PLUMBING = {
     "app/core/logger.py": "where the log files go; what a line may hold is AGENTS.md's Security and logs",
+    "app/core/util.py": "small helpers with several users, each explained where it is used",
     "app/services/redact.py": "what a log line and an error shown to a client may hold: rules, no concept of its own",
 }
 

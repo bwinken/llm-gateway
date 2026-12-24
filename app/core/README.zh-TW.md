@@ -16,7 +16,7 @@ graph TD
     auth --> |AccountDisabledError| deps
     auth --> |Security: get_web_user| WebUI["routers/web_ui.py"]
     auth --> |Security: get_web_user| Admin["routers/admin/<br/>(Web UI + REST API)"]
-    deps --> |get_current_user / limited_current_user<br/>check_cloud_budget| LLM_API["routers/v1_api.py"]
+    deps --> |get_current_user / limited<br/>check_cloud_budget| LLM_API["routers/v1_api.py"]
     deps --> |require_azure_access / limited_azure_access| AzureAPI["routers/azure_api.py"]
     deps --> |require_bedrock_access / limited_bedrock_access| AwsAPI["routers/aws_api.py"]
     browser["browser_security.py<br/>CORS + 跨站防護"] --> |add_browser_security| Main["main.py"]
@@ -154,7 +154,7 @@ FastAPI dependency：驗證 API key、檢查每日額度與雲端上限，並佔
 | `get_account_user(request, credentials, x_api_key)` | `User` | 帳號端點（`/v1/me`、`/v1/status`、`/v1/usage` ...）的認證：帳號的 API key（和 `get_current_user` 一樣交給 `_authenticate`，含 IP 白名單，但不檢查每日額度，所以額度用完照樣回應），或使用者的 SSO 登入（`_authenticate_sso`：web UI 的 `_decode_jwt` 與 `_sync_user`、`read` scope、admin 依 token 的 scope、跨站的寫入會被拒絕、不過 IP 白名單）。先當 key 查；只有不是任何帳號的 key、而且長得像 token 的值才當 token 驗。`schema.signed_in_by_sso(user)` 回答這次是哪一種。回應只關於憑證自己的帳號：這裡不處理 `X-On-Behalf-Of`（`acts_for=False`），替使用者送請求的服務帳號就是它自己，帶了這個 header 的請求回 403 |
 | `require_azure_access(user)` | `User` | 包裝 `get_current_user`；若 `not user.can_use_azure` 則回 403，再呼叫 `ensure_azure_budget`。`/azure/v1/*` 使用 |
 | `require_bedrock_access(user)` | `User` | 同上，檢查 `can_use_bedrock` + `ensure_bedrock_budget`。`/aws/v1/*` 使用 |
-| `limited_current_user` / `limited_azure_access` / `limited_bedrock_access` | `User`（yield） | 以 `_limited` 包裝上面三個 dependency，持有併發 lease 直到回應（含串流）送完。僅用於推論端點（chat / responses / messages） |
+| `limited(...)`: `limited_azure_access` / `limited_bedrock_access` / `v1_api.limited_v1_user` | `User`（yield） | 以 `_limited` 包裝上面三個 dependency，持有併發 lease 直到回應（含串流）送完。僅用於推論端點（chat / responses / messages） |
 | `_concurrency_slot(user, endpoint)` | async context manager | `off`、admin 與 `concurrency_waived` 使用者：不做事。`monitor`：超量只記錄。`enforce`：回 429 並帶 `Retry-After: 5`。lease 儲存失敗時 **fail open**。釋放時以 shield 防止被取消 |
 | `effective_cloud_limit(user)` | `float \| None` | 使用者自己的 `cloud_daily_limit_usd`（有設定時，含 0），否則 `get_cloud_daily_limit()`。讀取雲端上限的唯一入口 |
 | `check_cloud_budget(user, backend, *, allow_fallback=False)` | `bool` | 以自己的短期 session 檢查雲端上限，供統一 `/v1/*` handler 使用。只有在 `allow_fallback` 時才回 `False`（改由地端服務）；否則丟出 429。屬阻塞呼叫：請透過 `run_in_threadpool` |

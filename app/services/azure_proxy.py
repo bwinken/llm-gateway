@@ -73,6 +73,7 @@ from app.services.downstream import (
     _STREAM_TIMEOUT,
     _error_response,
     _pump_sse_lines,
+    anthropic_events,
 )
 
 
@@ -876,10 +877,7 @@ async def _stream_messages(
         output_acc = StreamingChatOutput()  # Phase 2: assistant turn for Langfuse output
 
         def _feed(chat_chunks) -> Iterator:
-            for ch in chat_chunks:
-                if _capture_io:
-                    output_acc.add_delta((ch.get("choices") or [{}])[0].get("delta") or {})
-                yield from anthropic_xlat.handle_chunk(ch)
+            return anthropic_events(chat_chunks, anthropic_xlat, output_acc if _capture_io else None)
 
         try:
             for event in anthropic_xlat.start():

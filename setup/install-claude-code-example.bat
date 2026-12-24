@@ -67,6 +67,10 @@ REM  mode is unavailable: its safety check does not run for this session").
 REM  1 = write CLAUDE_CODE_AUTO_MODE_SERVER=0, so Claude Code runs the check
 REM  itself, as ordinary requests through the gateway (billed like any
 REM  other). 0 = leave the setting alone.
+REM  From 16 February 2027 Claude Code 2.1.345 and later ignores both
+REM  settings below. What works after that is the gateway's own Auto mode
+REM  review: while an admin has it On, the line __AUTO_MODE_REVIEW__ further
+REM  down adds its hook.
 set "AUTO_MODE_CLIENT_CHECK=1"
 
 REM  The model those checks run on (CLAUDE_CODE_AUTO_MODE_MODEL, Claude

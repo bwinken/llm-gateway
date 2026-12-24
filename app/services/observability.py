@@ -1159,3 +1159,85 @@ def record_generation(rec: GenerationRecord) -> None:
                 gen.score(name=s["name"], value=s["value"], data_type=s["data_type"])
     except Exception as exc:  # never break the proxy
         logger.warning("Langfuse record_generation failed: {}", exc)
+
+
+@dataclass
+class ToolReviewRecord:
+    """One verdict of the auto mode review (``tool_review``), for Langfuse."""
+    username: str
+    endpoint: str                       # the review's route -> `name`
+    tool: str
+    decision: str                       # allow | ask | deny | none
+    by: str                             # "model" or "gateway" (its own rules)
+    mode: str                           # monitor | on
+    latency_ms: float = 0.0
+    model: str = ""                     # the reviewing model's alias, when it was asked
+    problem: str = ""                   # why there is no decision
+    rule: str = ""                      # the gateway's rule that asked, as its fixed text
+    session_id: str | None = None       # the Claude Code session the hook ran in
+    # Only with LANGFUSE_CAPTURE_IO on: a command can carry a password, and
+    # the model's reason can quote the command.
+    action: dict[str, str] | None = None
+    reason: str | None = None
+
+
+def record_tool_review(rec: ToolReviewRecord) -> None:
+    """Fire-and-forget: one Langfuse observation for one reviewed action.
+
+    A ``guardrail`` observation and not a generation, and without ``model``:
+    the weekly report takes latency and error rate per model over every
+    observation, and the review's short calls are not the model's traffic
+    (its alias is in the metadata). No usage and no cost: a review is never
+    billed. Sampled like a request; never raises.
+    """
+    client = get_langfuse()
+    if client is None or not _should_sample():
+        return
+    try:
+        from langfuse import propagate_attributes
+
+        metadata: dict[str, Any] = {
+            "tool": rec.tool, "decision": rec.decision, "decided_by": rec.by,
+            "mode": rec.mode, "latency_ms": rec.latency_ms,
+        }
+        if rec.model:
+            metadata["review_model"] = rec.model
+        if rec.rule:
+            metadata["rule"] = rec.rule
+        if rec.problem:
+            metadata["problem"] = rec.problem
+        output = None
+        if rec.reason is not None:
+            output = {"decision": rec.decision, "reason": rec.reason}
+        anchor_ns = time.time_ns()
+        with propagate_attributes(
+            user_id=rec.username,
+            session_id=rec.session_id,
+            tags=[f"tool_review:{rec.decision}", f"tool:{rec.tool}"],
+            trace_name=rec.endpoint,
+        ):
+            span = client.start_observation(
+                name=rec.endpoint,
+                as_type="guardrail",
+                metadata=metadata,
+                level="WARNING" if rec.problem else "DEFAULT",
+                status_message=rec.problem or None,
+                input=rec.action,
+                output=output,
+            )
+            if rec.action is not None or output is not None:
+                # A short text for the Tracing list, as in ``record_generation``.
+                try:
+                    span.set_trace_io(
+                        input=trace_input_preview("\n".join((rec.action or {}).values()) or None),
+                        output=trace_output_preview(f"{rec.decision}: {rec.reason}" if rec.reason else rec.decision),
+                    )
+                except Exception as exc:
+                    logger.warning("Langfuse trace input/output not set: {}", exc)
+            span.end(end_time=anchor_ns + int(rec.latency_ms * 1_000_000))
+            # Scores are what the Metrics API counts by: one number per decision.
+            span.score(name="tool_review_decision", value=rec.decision, data_type="CATEGORICAL")
+            if rec.rule:
+                span.score(name="tool_review_rule", value=rec.rule, data_type="CATEGORICAL")
+    except Exception as exc:  # never break the review
+        logger.warning("Langfuse record_tool_review failed: {}", exc)

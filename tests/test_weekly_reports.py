@@ -479,6 +479,16 @@ class TestUsageReport:
         _log(db_session, test_user.id, date(2026, 10, 28), "vllm", "test-llm", 2000, 200)           # the week before
         db_session.commit()
 
+    def test_an_observation_without_a_model_is_no_request(self):
+        rows = [
+            {"providedModelName": None, "level": "DEFAULT", "count_count": "50"},
+            {"providedModelName": "", "level": "WARNING", "count_count": "5"},
+            {"providedModelName": "m", "level": "DEFAULT", "count_count": "7"},
+        ]
+        with patch.object(report_content.langfuse_reader, "metrics", return_value=rows):
+            seen = report_content._observations(None, WEEK.start, WEEK.end, [])
+        assert list(seen) == ["m"] and seen["m"]["ok"] == 7
+
     def test_tokens_by_backend_and_day(self, db_session, week_of_usage):
         figures = report_content.usage_figures(db_session, WEEK)
         assert figures["backends"] == ["vllm", "azure", "bedrock"]

@@ -690,6 +690,7 @@ SECTIONS: tuple[Section, ...] = (
                     "The built-in instructions allow ordinary work, a plain git push included, and stop only what is dangerous. A forced push, publishing, deploying, wiping a whole folder tree, sudo, ssh and running a download are always asked about; the model is not consulted. These rules read the command's text, so they are a safety net and not a wall.",
                     "No readable answer allows nothing: the person is asked, and where nobody can be asked (claude -p) the action does not run.",
                     "Each user runs the script once per machine. The card counts the people whose hook has called; it sees the account and not the machine, so a second machine without it goes unnoticed. Switched Off while people still have the hook, it answers each of their commands with a 404: use Monitor instead.",
+                    "With Langfuse configured each verdict is recorded there by account, tool and decision. The command and the reason go with it only while LANGFUSE_CAPTURE_IO is on: a command can carry a password.",
                 ),
                 decided="The owner chose an on-prem model of the gateway as the judge, picked in the admin panel (2026-12-22).",
             ),

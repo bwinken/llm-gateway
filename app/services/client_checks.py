@@ -41,6 +41,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from app.core import config
@@ -94,6 +95,12 @@ def version_key(version: str) -> tuple[int, ...]:
 # version that honors CLAUDE_CODE_AUTO_MODE_MODEL.
 MIN_CLAUDE_CODE_VERSION = "2.1.302"
 
+# CC001: from this moment Claude Code of this version or later ignores
+# CLAUDE_CODE_AUTO_MODE_SERVER=0, the setting the check tells people to add
+# (code.claude.com/docs/en/auto-mode-classifier-billing).
+AUTO_MODE_SETTING_ENDS = datetime(2027, 2, 16, 18, 0, tzinfo=timezone.utc)
+AUTO_MODE_SETTING_ENDS_VERSION = "2.1.345"
+
 
 # ── Settings every patch carries ──
 
@@ -111,10 +118,20 @@ BASELINE_ENV = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1"
 
 # ── Detection ──
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _auto_mode_server_review(f: Facts) -> bool:
     # Claude Code attaches this field when auto mode expects the upstream to
     # review each action. No backend here does, and the field is dropped.
-    return "safeguards" in f.body
+    if "safeguards" not in f.body:
+        return False
+    # Where the setting does nothing any more, everyone's requests carry the
+    # field and nobody could make the notice go away. What helps those people
+    # is the gateway's own review (``tool_review``), which has its own note.
+    ignored = version_key(f.version) >= version_key(AUTO_MODE_SETTING_ENDS_VERSION)
+    return not (ignored and _now() >= AUTO_MODE_SETTING_ENDS)
 
 
 def _plain_http(f: Facts) -> bool:
@@ -155,7 +172,9 @@ CHECKS: tuple[Check, ...] = (
         description=(
             "Claude Code's auto mode asks the upstream to review each action and waits for its verdict. "
             "No model behind this gateway gives one, so auto mode refuses every action. The fix is on the "
-            "client: run the check itself, on a model named in the patch."
+            "client: run the check itself, on a model named in the patch. From 16 February 2027 Claude Code "
+            "2.1.345 and later ignores that setting, so the check no longer lists them from then on: switch on the "
+            "Auto mode review (Security tab) before that day."
         ),
         detect=_auto_mode_server_review,
         title="Claude Code auto mode needs a setting to work here",
@@ -164,11 +183,17 @@ CHECKS: tuple[Check, ...] = (
             "so auto mode refuses every action (\"Auto mode is unavailable: its safety check does not run "
             "for this session\").\n"
             "Apply the settings below and restart Claude Code: it then runs the check itself, as ordinary "
-            "requests that count toward your usage."
+            "requests that count toward your usage.\n"
+            "From 16 February 2027 Claude Code 2.1.345 and later ignores this setting and asks you before running "
+            "commands. If your dashboard offers the gateway's auto mode review, add it: it keeps working."
         ),
         env="CLAUDE_CODE_AUTO_MODE_SERVER=0",
         enabled=True,
         needs_patch=True,
+        deprecated=(
+            "From 16 February 2027 Claude Code 2.1.345 and later ignores the setting it hands out. "
+            "The Auto mode review (Security tab) replaces it."
+        ),
     ),
     Check(
         id="CC002",

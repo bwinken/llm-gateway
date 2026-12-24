@@ -57,6 +57,7 @@ import httpx
 from sqlmodel import Session, select
 
 from app.core.logger import logger
+from app.core.util import first_text
 from app.models.schema import ScheduledJob, User, service_account_clause
 from app.services import audit
 from app.services.scheduler import Job, env_seconds
@@ -198,13 +199,6 @@ class Reading(NamedTuple):
     usernames: set[str]
 
 
-def _first(value: Any) -> str:
-    """A user attribute as text: Keycloak holds each one as a list."""
-    if isinstance(value, list):
-        value = value[0] if value else ""
-    return value.strip() if isinstance(value, str) else ""
-
-
 def read(s: dict[str, Any] | None = None, *, everyone: bool | None = None) -> Reading:
     """Ask Keycloak. Blocking.
 
@@ -263,9 +257,9 @@ def read(s: dict[str, Any] | None = None, *, everyone: bool | None = None) -> Re
                     attrs = row.get("attributes")
                     if everyone and isinstance(attrs, dict):
                         for key, value in attrs.items():
-                            if _first(value):
+                            if first_text(value):
                                 attributes[str(key)] = attributes.get(str(key), 0) + 1
-                        org = _first(attrs.get(s["org_attr"])) if s["org_attr"] else ""
+                        org = first_text(attrs.get(s["org_attr"])) if s["org_attr"] else ""
                         if org:
                             departments[name] = org
                 if len(rows) < _PAGE:

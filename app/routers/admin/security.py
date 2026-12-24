@@ -52,8 +52,9 @@ from app.core.config import (
 from app.core.database import get_session
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
+from app.core.util import wants_json
 from app.models.schema import IpAllowRule, User
-from app.routers.admin.common import _local_label, _wants_json, router
+from app.routers.admin.common import _local_label, router
 from app.services import audit, guardrails, ip_allowlist, tool_review, tool_review_hook, tool_review_users
 
 
@@ -125,7 +126,7 @@ def update_ip_allowlist(
         raise HTTPException(status_code=400, detail=f"mode must be one of: {', '.join(IP_ALLOWLIST_MODES)}.")
     set_ip_allowlist_settings(mode)
     logger.info("IP allowlist mode set | mode={} admin={}", mode, admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "mode": mode})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -164,7 +165,7 @@ def add_ip_allow_rule(
         rule.id, rule.cidr, rule.label, _who_text(rule), rule.starts_at or "now", rule.expires_at or "never",
         admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "rule": _ip_rule_view(rule, ip_allowlist.utcnow())})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -201,7 +202,7 @@ def set_ip_allow_rule_who(
         "IP allowlist rule edited | id={} cidr={} for: {} -> {} admin={}",
         rule.id, rule.cidr, before, _who_text(rule), admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "rule": _ip_rule_view(rule, ip_allowlist.utcnow())})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -225,7 +226,7 @@ def end_ip_allow_rule(
         "IP allowlist rule ended | id={} cidr={} label={!r} admin={}",
         rule_id, cidr, label, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "ended": rule_id})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -573,7 +574,7 @@ async def update_guardrails(
         ) or "all off",
         len(changes), admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "guardrails": _guardrails_view()})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -688,7 +689,7 @@ def update_tool_review(
         "Auto mode review set | mode={} model={} instructions={} admin={}",
         mode, model or "-", "own" if instructions else "built-in", admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "mode": mode, "model": model})
     return RedirectResponse(url="/admin", status_code=303)
 

@@ -126,6 +126,12 @@ _FORM = {
 
 
 @pytest.fixture(autouse=True)
+def _auto_mode_still_mails(cc001_active):
+    """Most tests use CC001 for how a check works while it is active. As
+    shipped it is deprecated: ``test_cc001_is_deprecated``."""
+
+
+@pytest.fixture(autouse=True)
 def _no_baseline(monkeypatch):
     """Most tests are about one check's own patch: the settings every patch
     carries are switched off here and covered by ``TestBaseline``."""
@@ -271,8 +277,9 @@ class TestLifecycle:
         assert "No violation has ever been recorded." in body.split('id="client-rule-CC002"', 1)[1]
 
     def test_a_check_is_never_both_stages_ambiguously(self):
+        active, retired = ({c.id for c in stage} for stage in (client_checks.ACTIVE, client_checks.RETIRED))
         for check in client_checks.CHECKS:
-            assert (check in client_checks.ACTIVE) != (check in client_checks.RETIRED)
+            assert (check.id in active) != (check.id in retired)
 
 
 class TestChecks:
@@ -281,6 +288,20 @@ class TestChecks:
     def test_cc001_auto_mode_server_review(self):
         detect = client_checks.BY_ID[AUTO].detect
         assert detect(_facts(body={"safeguards": {}})) and not detect(_facts(body={"model": "x"}))
+
+    def test_cc001_is_deprecated(self):
+        assert [c.id for c in client_checks.CHECKS if c.deprecated] == [AUTO]
+        shipped = next(c for c in client_checks.CHECKS if c.id == AUTO)
+        assert "Auto mode review" in shipped.deprecated and shipped.enabled and not shipped.retired
+
+    def test_cc001_ends_where_claude_code_ignores_its_setting(self):
+        detect, asks = client_checks.BY_ID[AUTO].detect, {"safeguards": {}}
+        ends = client_checks.AUTO_MODE_SETTING_ENDS
+        with patch.object(client_checks, "_now", return_value=ends - timedelta(seconds=1)):
+            assert detect(_facts(body=asks, version="2.1.345"))
+        with patch.object(client_checks, "_now", return_value=ends):
+            assert not detect(_facts(body=asks, version="2.1.345")) and not detect(_facts(body=asks, version="2.2.0"))
+            assert detect(_facts(body=asks, version="2.1.344"))       # still honors the setting
 
     def test_cc002_plain_http(self):
         detect = client_checks.BY_ID[HTTP].detect
@@ -369,14 +390,14 @@ class TestRequestPath:
         columns = set(ClientRuleSetting.__table__.columns.keys())
         assert columns == {
             "rule_id", "enabled", "action", "title", "message", "patch", "patch_azure", "patch_aws",
-            "email_subject", "auto_email", "email_repeat_days", "updated_by", "updated_at",   # the last two mail columns are retired, unread
+            "email_subject", "updated_by", "updated_at",
         }
 
     def test_access_flags_reach_the_check(self, client, db_session, test_user):
         _configure(db_session, NO_CLOUD_ACCESS)
         _messages(client, model="bedrock-claude")                   # the test user has cloud access
         assert _violators(db_session, NO_CLOUD_ACCESS) == []
-        db_session.add(User(username="local.only", password_hash="x", api_key="sk-localonly", daily_limit_usd=10.0))
+        db_session.add(User(username="local.only", api_key="sk-localonly", daily_limit_usd=10.0))
         db_session.commit()
         assert _messages(client, key="sk-localonly", model="bedrock-claude")[0].status_code == 200
         assert _violators(db_session, NO_CLOUD_ACCESS) == ["local.only"]
@@ -467,7 +488,7 @@ class TestReminder:
         assert _messages(client, safeguards={})[0].status_code == 200
 
     def test_app_accounts_are_never_reminded(self, client, db_session):
-        db_session.add(User(username="app_batch", password_hash="x", api_key="sk-appkey", daily_limit_usd=10.0, is_service_account=True))
+        db_session.add(User(username="app_batch", api_key="sk-appkey", daily_limit_usd=10.0, is_service_account=True))
         db_session.commit()
         _configure(db_session, AUTO, action="remind")
         assert _messages(client, key="sk-appkey", safeguards={})[0].status_code == 200
@@ -1132,7 +1153,7 @@ class TestAdminSettings:
         rule = client_rules.get_rule(db_session, AUTO)
         assert rule.customized and rule.updated_by == "admin" and rule.title == "Fix auto mode"
         row = db_session.get(ClientRuleSetting, AUTO)
-        assert (row.auto_email, row.email_repeat_days) == (False, 0)      # retired: a form that still sends them changes nothing
+        assert row.title == "Fix auto mode"        # and the two retired fields changed nothing
         assert json.loads(rule.patch_aws) == {"CLAUDE_CODE_AUTO_MODE_MODEL": "claude-m"}
 
         _messages(client, safeguards={})          # still live in this worker
@@ -1352,7 +1373,7 @@ class TestMail:
         assert client.post(self._SEND, headers=_admin(admin_user)).status_code == 400
 
     def test_manual_send_reaches_violating_accounts_once(self, client, db_session, admin_user, test_user, mail_on):
-        db_session.add(User(username="app_batch", password_hash="x", api_key="sk-appkey", daily_limit_usd=1.0, is_service_account=True))
+        db_session.add(User(username="app_batch", api_key="sk-appkey", daily_limit_usd=1.0, is_service_account=True))
         db_session.commit()
         for name in ("testuser", "admin", "app_batch", "deleted-account"):
             _violation(db_session, AUTO, name)
@@ -1726,7 +1747,7 @@ class TestPacedMail:
     def _people(self, db_session, count: int) -> list[str]:
         names = [f"user{i:02d}" for i in range(count)]
         for name in names:
-            db_session.add(User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0))
+            db_session.add(User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0))
             db_session.add(ClientViolation(rule_id=AUTO, username=name, first_seen_at=_now(), last_seen_at=_now()))
         db_session.commit()
         return names
@@ -1754,7 +1775,7 @@ class TestPacedMail:
         monkeypatch.setenv("CLIENT_RULE_MAIL_BATCH", "1")
         self._people(db_session, 2)                       # user00, user01 under CC001
         _configure(db_session, HTTP)
-        db_session.add(User(username="zoe", password_hash="x", api_key="sk-zoe", daily_limit_usd=1.0))
+        db_session.add(User(username="zoe", api_key="sk-zoe", daily_limit_usd=1.0))
         db_session.commit()
         _violation(db_session, HTTP, "zoe")
         now = _now()
@@ -1892,7 +1913,7 @@ class TestMonthlyReminder:
     def _open(self, db_session, when: datetime, *names: str, rule_id: str = AUTO, **kw) -> None:
         for name in names:
             if db_session.exec(select(User).where(User.username == name)).first() is None:
-                db_session.add(User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0))
+                db_session.add(User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0))
             db_session.add(ClientViolation(rule_id=rule_id, username=name, first_seen_at=when, last_seen_at=when, **kw))
         db_session.commit()
 
@@ -2025,20 +2046,6 @@ class TestNothingIsMailedUnasked:
             assert client_mail.run_auto_mail(db_session, first) == "sent=1 failed=0 waiting=0 monthly_queued=1"
         assert [to for to, _, _ in mail_on] == ["testuser@example.test"]
 
-    def test_a_setting_saved_by_an_older_release_mails_nobody(self, db_session, test_user, mail_on):
-        """``auto_email`` used to make a check mail by itself. The column is
-        still there; nothing reads it."""
-        _configure(db_session, AUTO)
-        row = db_session.get(ClientRuleSetting, AUTO)
-        row.auto_email, row.email_repeat_days = True, 7
-        db_session.add(row)
-        db_session.commit()
-        client_rules.refresh()
-        _violation(db_session, AUTO, "testuser")
-        assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0" and mail_on == []
-        rule = client_rules.get_rule(db_session, AUTO)
-        assert not hasattr(rule, "auto_email") and not hasattr(rule, "email_repeat_days")
-
     def test_the_rule_form_says_so_and_offers_no_automatic_mail(self, client, db_session, admin_user):
         card = self._card(client, admin_user)
         assert 'name="auto_email"' not in card and 'name="email_repeat_days"' not in card
@@ -2113,7 +2120,7 @@ class TestMailLog:
         return list(db_session.exec(select(ClientMailLog).order_by(ClientMailLog.id)).all())
 
     def _person(self, db_session, name: str, rule_id: str = AUTO) -> None:
-        db_session.add(User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0))
+        db_session.add(User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0))
         db_session.commit()
         _violation(db_session, rule_id, name)
 

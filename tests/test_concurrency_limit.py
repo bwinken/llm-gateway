@@ -644,7 +644,7 @@ class TestStore:
         alive = f"{host}:{os.getppid()}:cafe"  # our parent certainly exists
         _add_lease(test_user.id, worker=dead)
         _add_lease(test_user.id, worker=alive)
-        with patch.object(concurrency, "_pid_alive", side_effect=lambda pid: pid != 999999):
+        with patch.object(concurrency, "pid_alive", side_effect=lambda pid: pid != 999999):
             concurrency.renew_and_sweep()
         assert [lease.worker_id for lease in _leases(test_user.id)] == [alive]
 
@@ -658,15 +658,15 @@ class TestStore:
         assert [lease.id for lease in _leases(test_user.id)] == [mine]
 
     def test_pid_alive(self):
-        assert concurrency._pid_alive(os.getpid()) is True
+        assert concurrency.pid_alive(os.getpid()) is True
         with patch("os.kill", side_effect=ProcessLookupError):
-            assert concurrency._pid_alive(12345) is False
+            assert concurrency.pid_alive(12345) is False
         with patch("os.kill", side_effect=PermissionError):
-            assert concurrency._pid_alive(12345) is True  # exists, not ours
+            assert concurrency.pid_alive(12345) is True  # exists, not ours
 
     def test_pid_alive_never_signals_on_windows(self):
         with patch.object(concurrency.os, "name", "nt"), patch("os.kill") as kill:
-            assert concurrency._pid_alive(12345) is True
+            assert concurrency.pid_alive(12345) is True
         kill.assert_not_called()
 
     def test_unparseable_owner_is_kept(self, db_session, test_user):

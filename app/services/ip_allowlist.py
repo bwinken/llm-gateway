@@ -36,7 +36,7 @@ address uvicorn's proxy-header middleware took from ``X-Forwarded-For``
 never parses the header itself, so a client cannot spoof it.
 
 Every worker keeps an in-memory snapshot of the active and upcoming rules,
-reloaded every ``REFRESH_S`` seconds (``refresh_loop``) and right after a
+reloaded every ``REFRESH_S`` seconds (``scheduler.refresh_loop``) and right after a
 change made through this worker. The request path never touches the
 database. A rule's own window is checked against the clock on every request,
 so a preset end time is exact; a new rule, an edit, or a rule ended early
@@ -47,7 +47,6 @@ began inside a window runs to the end.
 
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import time
 from dataclasses import dataclass
@@ -226,13 +225,6 @@ def reset() -> None:
     global _snapshot, _loaded
     _snapshot, _loaded = (), False
     _last_logged.clear()
-
-
-async def refresh_loop(interval: float = REFRESH_S) -> None:
-    """Background task, one per worker (started from the lifespan)."""
-    while True:
-        await asyncio.sleep(interval)
-        await asyncio.to_thread(refresh)
 
 
 def verdict(addr: IPAddress | None, username: str, org_code: str = "", now: datetime | None = None) -> str:

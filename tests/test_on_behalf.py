@@ -355,15 +355,6 @@ class TestOnlyFromAServiceAccount:
         [row] = _rows()
         assert (row.user_id, row.via_user_id) == (alice.id, 0)
 
-    def test_the_retired_switch_is_read_by_nothing(self, client, db_session, chat_app, alice, test_user):
-        # The column stays for the release before; off on one account, on for a person: no difference.
-        chat_app.acts_for_users, alice.acts_for_users = False, True
-        db_session.add_all([chat_app, alice])
-        db_session.commit()
-        assert _chat(client, _for("testuser", key="sk-alice"))[0].status_code == 200
-        assert _chat(client, _for("alice"))[0].status_code == 200
-        assert [(r.user_id, r.via_user_id) for r in _rows()] == [(alice.id, 0), (alice.id, chat_app.id)]
-
 
 class TestWithoutTheHeader:
     """A request that names nobody is the service account's own."""

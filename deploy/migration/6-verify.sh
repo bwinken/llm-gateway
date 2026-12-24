@@ -111,8 +111,8 @@ section "API"
 key="$(drill_psql "SELECT api_key FROM users WHERE username = 'migration_drill'")"
 if [ -z "$key" ]; then
     key="sk-drill-$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
-    drill_psql "INSERT INTO users (username, password_hash, api_key, daily_limit_usd, is_admin, is_disabled, can_use_azure, can_use_bedrock, created_at)
-                VALUES ('migration_drill', '', '$key', 1, false, false, false, false, now())" >/dev/null
+    drill_psql "INSERT INTO users (username, api_key, daily_limit_usd, is_admin, is_disabled, can_use_azure, can_use_bedrock, created_at)
+                VALUES ('migration_drill', '$key', 1, false, false, false, false, now())" >/dev/null
 fi
 [ "$(http_code -H "Authorization: Bearer $key" "$BASE/v1/me")" = 200 ] \
     && pass "API key 驗證通過（/v1/me）" || fail "API key 驗證通過（/v1/me）"

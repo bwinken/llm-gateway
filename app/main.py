@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
     # Periodic jobs that used to be systemd timers. Every worker runs the
     # loops; a claim in scheduled_jobs lets one worker run each interval.
     from app.services.anomaly_scan import SCAN_JOB
-    from app.services.scheduler import job_loop
+    from app.services.scheduler import job_loop, refresh_loop
     from app.services.usage_retention import RETENTION_JOB
     from app.services import client_mail, client_rules, offboarding, status_probe, unused_keys, weekly_reports
     job_tasks = [
@@ -95,14 +95,14 @@ async def lifespan(app: FastAPI):
     # Client rules: this worker's copy of the enabled rules (a failed load
     # means no notices, never a refused request).
     await asyncio.to_thread(client_rules.refresh)
-    client_rules_task = asyncio.create_task(client_rules.refresh_loop())
+    client_rules_task = asyncio.create_task(refresh_loop(client_rules.refresh, client_rules.REFRESH_S))
 
     # API IP allowlist: load the rules before serving (an enforcing
     # allowlist with no snapshot would refuse everyone), then keep this
     # worker's copy fresh.
     from app.services import ip_allowlist
     await asyncio.to_thread(ip_allowlist.refresh)
-    allowlist_task = asyncio.create_task(ip_allowlist.refresh_loop())
+    allowlist_task = asyncio.create_task(refresh_loop(ip_allowlist.refresh, ip_allowlist.REFRESH_S))
 
     # Peak overflow: one worker a round reads the on-prem queues and moves
     # accounts onto the cloud or back (its own, shorter tick: the health
@@ -110,7 +110,7 @@ async def lifespan(app: FastAPI):
     from app.services import overflow
     job_tasks.append(asyncio.create_task(job_loop(overflow.JOB, tick=max(overflow.tick_seconds(), 5.0))))
     await asyncio.to_thread(overflow.refresh)
-    overflow_task = asyncio.create_task(overflow.refresh_loop())
+    overflow_task = asyncio.create_task(refresh_loop(overflow.refresh, overflow.REFRESH_S))
 
     # Launch background health checker
     health_task = asyncio.create_task(health_check_loop(interval=30))

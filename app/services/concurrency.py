@@ -72,6 +72,7 @@ from app.core.config import get_concurrency_offpeak
 from app.core.database import engine
 from app.core.logger import logger
 from app.core.timeutil import LOCAL_TZ
+from app.core.util import pid_alive
 from app.models.schema import ConcurrencyLease, User
 
 POOL_LOCAL = "local"
@@ -214,22 +215,6 @@ def release(lease_id: str) -> None:
         session.commit()
 
 
-def _pid_alive(pid: int) -> bool:
-    """Whether ``pid`` exists on this host. Unknown → True (keep the lease;
-    the TTL is the backstop), so a lease is only ever swept on proof."""
-    if os.name != "posix":
-        # On Windows os.kill(pid, 0) would *terminate* the process
-        # (signal 0 is CTRL_C_EVENT there) — never probe.
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:  # PermissionError: exists but belongs to someone else
-        return True
-    return True
-
-
 def _owner_is_dead(owner: str) -> bool:
     """True when ``owner`` (a lease's ``worker_id``) provably no longer runs."""
     me = worker_id()
@@ -248,7 +233,7 @@ def _owner_is_dead(owner: str) -> bool:
         # Our own pid: either this process, or a dead worker whose pid the
         # kernel recycled for us — the boot token tells them apart.
         return token != my_token
-    return not _pid_alive(pid)
+    return not pid_alive(pid)
 
 
 def renew_and_sweep() -> tuple[int, int]:

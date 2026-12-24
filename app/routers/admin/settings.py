@@ -29,8 +29,9 @@ from app.core.config import (
 )
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.util import wants_json
 from app.models.schema import ReportSchedule, User
-from app.routers.admin.common import _limit_usd, _wants_json, router
+from app.routers.admin.common import _limit_usd, router
 from app.services import audit, concurrency, mailer, langfuse_reader, overflow, weekly_reports
 
 
@@ -129,7 +130,7 @@ def save_report_schedule(
         "Weekly report schedule saved | report={} enabled={} weekday={} time={} recipients={} admin={}",
         row.name, row.enabled, row.weekday, row.send_time, row.recipients, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         view = next(r for r in weekly_reports.schedules(session) if r["name"] == report.name)
         return JSONResponse({"ok": True, **view})
     return RedirectResponse(url="/admin", status_code=303)
@@ -250,7 +251,7 @@ async def update_cloud_budget_fallback(
         "Cloud budget fallback {} | admin={}",
         "enabled" if enabled else "disabled", admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "cloud_budget_fallback": enabled})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -307,7 +308,7 @@ async def update_concurrency_limit(
         "Concurrency limit set | mode={} limit={} cloud_limit={} admin={}",
         mode, limit, cloud_limit, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "mode": mode, "limit": limit, "cloud_limit": cloud_limit})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -351,7 +352,7 @@ async def update_concurrency_offpeak(
         "Concurrency off-peak hours set | start={} end={} weekends={} admin={}",
         start or "-", end or "-", weekends, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({
             "ok": True, "start": start, "end": end, "weekends": weekends,
             "active": concurrency.is_offpeak(),
@@ -419,6 +420,6 @@ async def update_overflow(
         if moved_back:
             logger.info("Cloud overflow switched off: {} account(s) moved back on-prem", moved_back)
     overflow.refresh()
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, **values})
     return RedirectResponse(url="/admin", status_code=303)

@@ -1204,7 +1204,7 @@ gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/doc
 
 gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azure_api , gw:mod.app.routers.v1_api .
 
-gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
+gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.chat_stream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
 
 gw:GuardrailsVerdict gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails> ;
     gw:implementedIn gw:mod.app.services.guardrails , gw:mod.app.services.langfuse_reader .
@@ -1398,8 +1398,8 @@ gw:billedTo gw:inTable gw:table.usage_logs .
 gw:byAccount gw:inTable gw:table.client_violations .
 
 gw:check.CC001 a gw:ClientCheck , owl:NamedIndividual ;
-    gw:status "active" ;
-    rdfs:comment "Claude Code's auto mode asks the upstream to review each action and waits for its verdict. No model behind this gateway gives one, so auto mode refuses every action. The fix is on the client: run the check itself, on a model named in the patch."@en ;
+    gw:status "deprecated" ;
+    rdfs:comment "Claude Code's auto mode asks the upstream to review each action and waits for its verdict. No model behind this gateway gives one, so auto mode refuses every action. The fix is on the client: run the check itself, on a model named in the patch. From 16 February 2027 Claude Code 2.1.345 and later ignores that setting, so the check no longer lists them from then on: switch on the Auto mode review (Security tab) before that day."@en ;
     rdfs:label "CC001 Auto mode waits for a server-side check" .
 
 gw:check.CC002 a gw:ClientCheck , owl:NamedIndividual ;
@@ -1601,6 +1601,11 @@ gw:mod.app.core.timeutil a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.core ;
     gw:path "app/core/timeutil.py" ;
     rdfs:label "app/core/timeutil.py" .
+
+gw:mod.app.core.util a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.core ;
+    gw:path "app/core/util.py" ;
+    rdfs:label "app/core/util.py" .
 
 gw:mod.app.main a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app ;
@@ -1826,6 +1831,11 @@ gw:mod.app.services.billing a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/billing.py" ;
     rdfs:label "app/services/billing.py" .
+
+gw:mod.app.services.chat_stream a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/chat_stream.py" ;
+    rdfs:label "app/services/chat_stream.py" .
 
 gw:mod.app.services.client_checks a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

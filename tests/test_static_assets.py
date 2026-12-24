@@ -102,7 +102,8 @@ class TestContentSecurityPolicy:
 # were served unstyled while every test passed.
 
 _TEMPLATES = Path(__file__).resolve().parent.parent / "app" / "templates"
-_STYLESHEET = Path(__file__).resolve().parent.parent / "app" / "static" / "css" / "tailwind.css"
+_STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
+_STYLESHEET = _STATIC / "css" / "tailwind.css"
 
 # What each page is made of: its own file, base.html, and the partials rendered
 # into it. Their <style> blocks, with the built stylesheet, are all it loads.
@@ -122,6 +123,8 @@ _OWN_CLASS = re.compile(r"^(?:(?:ag|gr|gw|mc|op|sa|ud|um)-[a-z][\w-]*[a-z0-9]|op
 # Classes that are only looked up by a script and have no look of their own.
 _SCRIPT_HOOKS = {"gw-attention", "gw-tip-wide", "gw-checkbox", "mc-test-result", "um-disabled-badge"}
 
+# A page's own script (app/static/js), whose classes are the page's too.
+_PAGE_SCRIPT = re.compile(r"static_url\('(js/[^']+)'\)")
 _STYLE_BLOCK = re.compile(r"<style[^>]*>(.*?)</style>", re.S)
 _CLASS_ATTR = re.compile(r"""class(?:Name)?\s*=\s*(["'])(.*?)\1""", re.S)
 _CLASS_LIST = re.compile(r"classList\.(?:add|remove|toggle)\(\s*'([\w-]+)'")
@@ -135,6 +138,8 @@ def _rules(css: str) -> set[str]:
 def _classes_without_a_rule(page: str) -> dict[str, list[str]]:
     parts = ["base.html", page, *_PAGE_PARTS[page]]
     text = {name: (_TEMPLATES / name).read_text(encoding="utf-8") for name in parts}
+    text |= {name: (_STATIC / name).read_text(encoding="utf-8")
+             for source in list(text.values()) for name in _PAGE_SCRIPT.findall(source)}
     defined = _rules(_STYLESHEET.read_text(encoding="utf-8"))
     for source in text.values():
         defined |= _rules("".join(_STYLE_BLOCK.findall(source)))
@@ -161,6 +166,15 @@ class TestEveryClassHasARule:
         # A new partial is added to _PAGE_PARTS, or its classes go unchecked.
         listed = {"base.html", *_PAGE_PARTS} | {part for parts in _PAGE_PARTS.values() for part in parts}
         assert {p.name for p in _TEMPLATES.glob("*.html")} == listed
+
+    def test_every_script_file_is_loaded_by_a_page(self):
+        # So its classes are checked with that page's; and a template's braces mean nothing in it.
+        loaded = {name for page in _TEMPLATES.glob("*.html") for name in _PAGE_SCRIPT.findall(page.read_text(encoding="utf-8"))}
+        files = {p.relative_to(_STATIC).as_posix() for p in (_STATIC / "js").rglob("*.js")}
+        assert files == loaded and "js/admin/users.js" in files
+        for name in files:
+            source = (_STATIC / name).read_text(encoding="utf-8")
+            assert "{{" not in source and "{%" not in source, name
 
     def test_the_check_sees_what_was_lost(self):
         # The rules that went missing, by name: the check must really read them.

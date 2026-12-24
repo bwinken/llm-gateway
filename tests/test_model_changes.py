@@ -64,7 +64,7 @@ def _change(db_session, shown: bool = True, **kw) -> ModelChange:
 
 
 def _person(db_session, name: str, **kw) -> User:
-    user = User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0, **kw)
+    user = User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0, **kw)
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)
@@ -127,9 +127,9 @@ class TestRenames:
         with pytest.raises(ValueError):
             client_patch.parse_renames("\n".join(f"old-{i} -> new-{i}" for i in range(21)))
 
-    def test_stored_renames_round_trip_to_the_admins_lines(self):
+    def test_stored_renames_round_trip(self):
         renames = client_patch.parse_renames("old-a -> new-a\nold-b -> new-b")
-        assert client_patch.rename_lines(client_patch.load_renames(client_patch.dump_renames(renames))) == "old-a -> new-a\nold-b -> new-b"
+        assert client_patch.load_renames(client_patch.dump_renames(renames)) == {"old-a": "new-a", "old-b": "new-b"}
         assert client_patch.dump_renames({}) == "" and client_patch.load_renames("{broken") == {}
         assert client_patch.load_renames('{"ok": "fine", "bad name": "x", "n": 3}') == {"ok": "fine"}
 
@@ -570,7 +570,7 @@ class TestMail:
     def _people(self, db_session, count: int) -> list[str]:
         names = [f"user{i:02d}" for i in range(count)]
         for name in names:
-            db_session.add(User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0))
+            db_session.add(User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0))
         db_session.commit()
         return names
 
@@ -637,7 +637,7 @@ class TestMail:
         assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0"
         assert sorted(to for to, _, _ in mail_on) == sorted(f"{n}@example.test" for n in names)   # each exactly once
 
-    def test_it_shares_the_batch_with_the_notices_mail(self, db_session, mail_on, monkeypatch):
+    def test_it_shares_the_batch_with_the_notices_mail(self, db_session, mail_on, monkeypatch, cc001_active):
         monkeypatch.setenv("CLIENT_RULE_MAIL_BATCH", "3")
         names = self._people(db_session, 5)
         for name in names[:2]:

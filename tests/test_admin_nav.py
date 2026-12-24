@@ -5,6 +5,7 @@ it (``_admin_tabs.html``) and the account search behind the quick search."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 
 from app.models.schema import User
@@ -199,6 +200,10 @@ class TestTheIndex:
         # scrollIntoView on a card that may be folded, or on another tab, shows nothing.
         page = body[body.index('data-panel="overview"'):body.index("gwSideNav('adminTabs', 'adminTab'")]
         assert "scrollIntoView" not in page
+        scripts = {p.name: p.read_text(encoding="utf-8") for p in Path("app/static/js/admin").glob("*.js")}
+        assert "users.js" in scripts
+        for name, text in scripts.items():  # the owner picker's own list is no card
+            assert "scrollIntoView" not in text.replace("li.scrollIntoView(", ""), name
 
 
 class TestAccountSearch:

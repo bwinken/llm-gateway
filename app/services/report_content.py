@@ -398,7 +398,9 @@ _TTFT = [{"measure": "timeToFirstToken", "aggregation": "p50"}, {"measure": "tim
 def _observations(client, start: date, end: date, measures: list[dict]) -> dict[str, dict[str, Any]]:
     """Per model over local days ``[start, end)``: requests that succeeded,
     failed (level ERROR) or were refused or cut by Guardrails (WARNING), and the
-    percentiles of the ones that succeeded."""
+    percentiles of the ones that succeeded. An observation without a model is
+    no request (the auto mode review's verdicts) and is left out here: the
+    queries carry no filters."""
     rows = langfuse_reader.metrics(client, {
         "view": "observations",
         "dimensions": [{"field": "providedModelName"}, {"field": "level"}],
@@ -409,7 +411,9 @@ def _observations(client, start: date, end: date, measures: list[dict]) -> dict[
     })
     out: dict[str, dict[str, Any]] = {}
     for row in rows:
-        model = str(row.get("providedModelName") or "(no model)")
+        model = str(row.get("providedModelName") or "")
+        if not model:
+            continue
         level = str(row.get("level") or "DEFAULT").upper()
         entry = out.setdefault(model, {"ok": 0, "errors": 0, "blocked": 0})
         number = langfuse_reader.count(row)

@@ -554,6 +554,25 @@ The full documents are in [mcp-gateway/](mcp-gateway/README.md) (in Traditional 
 | Admins: the steps in Keycloak and on the gateway | [keycloak.md](mcp-gateway/keycloak.md), [setup.md](mcp-gateway/setup.md) |
 | Put your own application's MCP server behind the gateway | [downstream.md](mcp-gateway/downstream.md) |
 
+## Claude Code auto mode: reviewed by an on-prem model
+
+Where the site has it on, Claude Code's auto mode asks the gateway before it runs a shell command or fetches a page, and an on-prem model decides: run it, ask you, or refuse. Where it is off, the endpoint is a 404 and the dashboard does not offer the scripts below.
+
+From 2027-02-16 (18:00 UTC), Claude Code 2.1.345 and later ignores `CLAUDE_CODE_AUTO_MODE_SERVER=0` and no longer runs auto mode's check itself. Without this review, auto mode then asks you before an action and `claude -p` refuses it, so add it before that day.
+
+If you use Claude Code and have not added it, *Needs your attention* at the top of the dashboard has the download; it goes away once the review has been asked about a first command. If you don't use auto mode, press *I don't use auto mode*. The *My API Key* window keeps offering the script for your other machines.
+
+Run the script once on each machine and restart Claude Code: the `.bat` on Windows, `sh claude-code-auto-mode-review.sh` on Linux and macOS. It adds one hook to `~/.claude/settings.json`, leaves every other setting alone and keeps the old file as `settings.json.bak`. It holds no key: the hook uses the address and the key Claude Code already has, so a regenerated key needs no second run.
+
+If you installed Claude Code with the Windows installer of the Setup page, and the site's installer includes this step, the hook is already there.
+
+- Ordinary work, a plain `git push` or deleting a build folder included, usually runs. A forced push, publishing a package, deploying, deleting a whole folder tree (the root, your home, the whole project), `git reset --hard`, `sudo`, `ssh` and running what was just downloaded are always asked about.
+- Only reading a password, a key or a `.env` file is asked about; sending one elsewhere is usually refused.
+- When the model does not answer, or its answer cannot be read, nothing is allowed: you are asked. `claude -p` has nobody to ask, so the action does not run.
+- The model does not see your conversation, only the command, the address and the working folder.
+- Your own `deny` and `ask` rules still win.
+- It is not billed, and the command is not written to the gateway's log. Where the site uses Langfuse, each review records the account, the Claude Code session, the tool, the decision, which built-in rule asked, if one did, and the time; the command or address and the reason only if the site also records prompts (`LANGFUSE_CAPTURE_IO`).
+
 ## Tool calling: pick the right client mode
 
 The two paths differ in how strictly they check tool calls.
