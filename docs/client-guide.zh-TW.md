@@ -568,7 +568,7 @@ claude mcp add --scope user --transport http --client-id llm_gateway_tools compa
 - 模型沒有回應或回覆讀不懂時不會放行：會改成問你；`claude -p` 沒有人可以問，那個動作就不會執行。
 - 模型看不到你和 Claude 的對話，只看得到指令、網址和工作目錄。
 - 你自己設定的 `deny` 和 `ask` 規則仍然優先。
-- 不計費，指令內容不會寫進 gateway 的紀錄。
+- 不計費，指令內容不會寫進 gateway 的 log。站台有接 Langfuse 時，每次審查會記下帳號、工具、決定和時間；只有站台也開啟記錄 prompt 內容（`LANGFUSE_CAPTURE_IO`）時，才會一併記下指令或網址與理由。
 
 ## Tool calling：選對 client 模式
 
