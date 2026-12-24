@@ -19,8 +19,9 @@ from app.core.auth import get_web_user
 from app.core.config import get_client_monthly_mail, set_client_monthly_mail
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.util import wants_json
 from app.models.schema import User
-from app.routers.admin.common import _local_label, _wants_json, router
+from app.routers.admin.common import _local_label, router
 from app.services import (
     audit, client_checks, client_events, client_mail, client_patch, client_rules, client_settings, mailer,
     model_changes,
@@ -200,7 +201,7 @@ def set_client_rules_monthly_mail(
     on = enabled.strip().lower() == "on"
     set_client_monthly_mail(on)
     logger.info("Client rules monthly mail {} | admin={}", "on" if on else "off", admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "enabled": on})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -230,7 +231,7 @@ def send_client_rules_mail_all(
         queued, unmailed_only, admin_user.username,
     )
     audit.note(mail_queued=queued)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({
             "ok": True, "queued": queued, "batch": pace["batch"],
             "interval_minutes": round(pace["interval_s"] / 60, 1),
@@ -345,7 +346,7 @@ def save_client_rule(
         "Client rule saved | id={} enabled={} action={} admin={}",
         rule.id, rule.enabled, rule.action, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": rule.id})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -363,7 +364,7 @@ def reset_client_rule(
     client_rules.reset_settings(session, rule.id)
     client_rules.refresh()
     logger.info("Client rule reset to defaults | id={} admin={}", rule.id, admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": rule.id})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -395,7 +396,7 @@ def save_client_settings(
         raise HTTPException(status_code=400, detail=str(exc))
     audit.note(client_settings_fields=[field.name for field in fields])
     logger.info("Client settings saved | fields={} admin={}", len(fields), admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse(_client_setup_reply())
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -424,7 +425,7 @@ def reset_client_settings(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     logger.info("Client settings reset to the shipped example | admin={}", admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse(_client_setup_reply())
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -458,7 +459,7 @@ def send_client_rule_mail(
         rule.id, queued, unmailed_only, admin_user.username,
     )
     audit.note(mail_queued=queued)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({
             "ok": True, "queued": queued, "batch": pace["batch"],
             "interval_minutes": round(pace["interval_s"] / 60, 1),
@@ -593,7 +594,7 @@ def create_model_change(
         model_changes.ref(change.id), model_changes.audience_label(change), on, admin_user.username,
     )
     audit.note(model_change=model_changes.ref(change.id))
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": change.id, "ref": model_changes.ref(change.id), "shown": on})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -618,7 +619,7 @@ def save_model_change(
         "Model change saved | id={} audience={} shown={} admin={}",
         model_changes.ref(change.id), model_changes.audience_label(change), change.shown, admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": change.id, "ref": model_changes.ref(change.id)})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -644,7 +645,7 @@ def set_model_change_shown(
         "Model change switched {} | id={} admin={}", "on" if change.shown else "off",
         model_changes.ref(change.id), admin_user.username,
     )
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": change.id, "shown": change.shown})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -691,7 +692,7 @@ def send_model_change_mail(
         model_changes.ref(change.id), queued, ",".join(names) or "all", only_unmailed == "on", admin_user.username,
     )
     audit.note(mail_queued=queued)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({
             "ok": True, "queued": queued, "skipped": skipped, "batch": pace["batch"],
             "interval_minutes": round(pace["interval_s"] / 60, 1),

@@ -51,7 +51,6 @@ per check.
 
 from __future__ import annotations
 
-import asyncio
 import re
 import threading
 import time
@@ -298,13 +297,6 @@ def reset() -> None:
     with _lock:
         _last.clear()
         _reminded.clear()
-
-
-async def refresh_loop(interval: float = REFRESH_S) -> None:
-    """Background task, one per worker (started from the lifespan)."""
-    while True:
-        await asyncio.sleep(interval)
-        await asyncio.to_thread(refresh)
 
 
 def _due(key: tuple, now: float | None = None) -> bool:

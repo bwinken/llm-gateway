@@ -21,8 +21,9 @@ from app.core.auth import get_web_user
 from app.core.config import get_tool_review_settings, setup_page_enabled
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.util import wants_json
 from app.models.schema import AppOwner, User, in_department, issue_api_key
-from app.routers.dashboard.common import router, script_response, wants_html, wants_json
+from app.routers.dashboard.common import router, script_response, wants_html
 from app.services import client_patch, client_rules, dashboard_view, model_changes, tool_review, tool_review_hook, tool_review_users
 
 

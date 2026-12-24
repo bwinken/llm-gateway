@@ -9,6 +9,8 @@ What the three backends share when they call a downstream.
     ``_release_stream``);
   - ``_relay_native_anthropic_sse``, the relay of a native Anthropic Messages
     stream, used by the vLLM-native and the Bedrock-native paths;
+  - ``anthropic_events``, the second stage of both cloud Messages streams:
+    translated chat chunks as Anthropic events;
   - ``_error_response``, a downstream's non-200 body passed on as it is.
 
 Nothing here knows which backend it serves, and nothing here bills: the
@@ -19,14 +21,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Iterator
 
 import httpx
 from fastapi.responses import JSONResponse
 
 from app.core.logger import logger
-from app.services.anthropic_adapter import empty_turn_warning
+from app.services.anthropic_adapter import AnthropicStreamTranslator, empty_turn_warning
 from app.services.observability import (
+    StreamingChatOutput,
     first_output_seen,
     is_output_sse_line,
     mark_first_output,
@@ -424,3 +427,16 @@ async def _relay_native_anthropic_sse(
     if diag:
         logger.warning(diag)
     on_finish(usage, capture.as_message() if capture is not None else None)
+
+
+def anthropic_events(
+    chat_chunks: Iterable[dict[str, Any]],
+    translator: AnthropicStreamTranslator,
+    output: StreamingChatOutput | None,
+) -> Iterator[Any]:
+    """OpenAI chat chunks through the Anthropic translator. ``output``
+    collects the turn for Langfuse; None when I/O capture is off."""
+    for chunk in chat_chunks:
+        if output is not None:
+            output.add_delta((chunk.get("choices") or [{}])[0].get("delta") or {})
+        yield from translator.handle_chunk(chunk)

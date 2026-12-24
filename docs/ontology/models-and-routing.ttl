@@ -54,7 +54,7 @@ gw:FormatAdapter a owl:Class ;
     rdfs:comment "The translation between the shape a client sends and the shape a backend takes: Anthropic Messages to and from OpenAI chat (the internal pivot format), chat to Azure's Responses API, chat to Bedrock's Converse API and its binary event stream. Stateless, one module per shape."@en ,
                  "client 送來的格式和後端收的格式之間的轉換：Anthropic Messages 和 OpenAI chat 互轉（chat 是內部的中介格式）、chat 轉 Azure 的 Responses API、chat 轉 Bedrock 的 Converse API 和它的二進位 event stream。不保存狀態，一種格式一個模組。"@zh-TW ;
     gw:area "models-and-routing" ;
-    gw:code "app/services/anthropic_adapter.py" , "app/services/responses_adapter.py" , "app/services/converse_adapter.py" , "app/services/aws_eventstream.py" ;
+    gw:code "app/services/anthropic_adapter.py" , "app/services/responses_adapter.py" , "app/services/converse_adapter.py" , "app/services/chat_stream.py" , "app/services/aws_eventstream.py" ;
     gw:doc "docs/architecture.md#anthropic-messages-api-appservicesanthropic_adapterpy" , "docs/architecture.md#responses-adapter-appservicesresponses_adapterpy" ;
     gw:test "tests/test_messages.py" , "tests/test_responses_adapter.py" ;
     gw:caution "System messages appear only at index 0: a system or developer entry in the middle of a conversation is merged into the adjacent user turn as <system-reminder> text, never hoisted (that would break prefix caching). Thinking history replayed downstream carries both reasoning and reasoning_content."@en ,

@@ -1204,7 +1204,7 @@ gw:EffortPolicy gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/doc
 
 gw:Endpoint gw:implementedIn gw:mod.app.routers.aws_api , gw:mod.app.routers.azure_api , gw:mod.app.routers.v1_api .
 
-gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
+gw:FormatAdapter gw:implementedIn gw:mod.app.services.anthropic_adapter , gw:mod.app.services.aws_eventstream , gw:mod.app.services.chat_stream , gw:mod.app.services.converse_adapter , gw:mod.app.services.responses_adapter .
 
 gw:GuardrailsVerdict gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails/test> , <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/POST/admin/guardrails> ;
     gw:implementedIn gw:mod.app.services.guardrails , gw:mod.app.services.langfuse_reader .
@@ -1602,6 +1602,11 @@ gw:mod.app.core.timeutil a gw:Module , owl:NamedIndividual ;
     gw:path "app/core/timeutil.py" ;
     rdfs:label "app/core/timeutil.py" .
 
+gw:mod.app.core.util a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.core ;
+    gw:path "app/core/util.py" ;
+    rdfs:label "app/core/util.py" .
+
 gw:mod.app.main a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app ;
     gw:path "app/main.py" ;
@@ -1826,6 +1831,11 @@ gw:mod.app.services.billing a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;
     gw:path "app/services/billing.py" ;
     rdfs:label "app/services/billing.py" .
+
+gw:mod.app.services.chat_stream a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/chat_stream.py" ;
+    rdfs:label "app/services/chat_stream.py" .
 
 gw:mod.app.services.client_checks a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

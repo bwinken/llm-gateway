@@ -11,6 +11,7 @@ paths:
   - "app/services/bedrock_proxy.py"
   - "app/services/downstream.py"
   - "app/services/*_adapter.py"
+  - "app/services/chat_stream.py"
   - "app/services/aws_*.py"
   - "app/services/model_*.py"
   - "app/services/reasoning_effort.py"

@@ -56,6 +56,7 @@ import httpx
 from sqlmodel import Session, select
 
 from app.core import keycloak
+from app.core.util import first_text
 from app.models.schema import User, service_account_clause
 from app.services import offboarding
 
@@ -745,7 +746,7 @@ def check_token(text: str, kc: dict[str, str], session: Session | None = None) -
         out.append(Check("token", "aud / azp", FAIL,
                          f"issued for azp={claims.get('azp')!r} aud={claims.get('aud')!r}, not for {client_id}",
                          "KEYCLOAK_CLIENT_ID must be the client oauth2-proxy signs in with (or add an Audience mapper)"))
-    username = keycloak._text(claims.get(kc["username_claim"]))
+    username = first_text(claims.get(kc["username_claim"]))
     if not username:
         out.append(Check("token", kc["username_claim"], FAIL, "missing: nothing names the account",
                          "The built-in 'profile' client scope adds preferred_username; keep it a default scope of the client"))
@@ -769,7 +770,7 @@ def check_token(text: str, kc: dict[str, str], session: Session | None = None) -
         out.append(Check("token", "roles", FAIL,
                          f"no client role {_or(counted)} of {client_id} in resource_access{hint}",
                          "Assign the client's role to the person or their group; the 'roles' client scope must be a default scope"))
-    org = keycloak._text(claims.get(kc["org_claim"]))
+    org = first_text(claims.get(kc["org_claim"]))
     out.append(Check("token", kc["org_claim"], OK if org else WARN, org or "not in the token",
                      "" if org else "The person's department will not follow their sign-in (see 'org code in the token')"))
 

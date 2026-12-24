@@ -109,6 +109,7 @@ from app.services.downstream import (
     _error_response,
     _next_queued,
     _relay_native_anthropic_sse,
+    anthropic_events,
     anthropic_usage_tokens as _native_usage_tokens,
     _release_stream,
 )
@@ -872,10 +873,7 @@ async def _stream_messages(
         output_acc = StreamingChatOutput()
 
         def _feed(chat_chunks) -> Iterator:
-            for ch in chat_chunks:
-                if _capture_io:
-                    output_acc.add_delta((ch.get("choices") or [{}])[0].get("delta") or {})
-                yield from anthropic_xlat.handle_chunk(ch)
+            return anthropic_events(chat_chunks, anthropic_xlat, output_acc if _capture_io else None)
 
         try:
             for event in anthropic_xlat.start():

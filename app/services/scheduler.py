@@ -140,3 +140,12 @@ async def job_loop(job: Job, tick: float = TICK_S) -> None:
     while True:
         await asyncio.to_thread(run_if_due, job)
         await asyncio.sleep(tick + random.uniform(0.0, 5.0))
+
+
+async def refresh_loop(refresh: Callable[[], object], interval: float) -> None:
+    """Keep one worker's in-memory copy fresh (client rules, the IP allowlist,
+    who is on the cloud): not a job, every worker runs its own, started from
+    the lifespan after a first ``refresh``. ``refresh`` never raises."""
+    while True:
+        await asyncio.sleep(interval)
+        await asyncio.to_thread(refresh)

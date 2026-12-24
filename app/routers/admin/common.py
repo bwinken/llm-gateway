@@ -13,7 +13,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request, Security
+from fastapi import APIRouter, HTTPException, Security
 from fastapi.templating import Jinja2Templates
 
 from app.core.auth import get_web_user
@@ -109,16 +109,6 @@ def _local_label(value: datetime | None) -> str:
     if value is None:
         return ""
     return value.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M")
-
-
-def _wants_json(request: Request) -> bool:
-    """True when the caller asked for a JSON reply (``Accept: application/json``).
-
-    The admin page's in-place toggles send this so a click updates one
-    button instead of reloading (and re-scrolling) the whole page; a plain
-    form submit keeps the classic POST → 303 → ``/admin`` round-trip.
-    """
-    return "application/json" in (request.headers.get("accept") or "").lower()
 
 
 def _strict_bool(value: object, field: str) -> bool:

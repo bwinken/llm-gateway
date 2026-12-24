@@ -58,6 +58,7 @@ import jwt
 from app.core import keycloak
 from app.core.api_versions import GATEWAY_VERSION
 from app.core.logger import logger
+from app.core.util import first_text
 from app.services import mcp_downstream, mcp_servers
 
 # The MCP revisions this endpoint answers, newest first. A client that asks
@@ -520,8 +521,8 @@ async def _exchange_check(caller: Caller, arguments: dict) -> tuple[dict, bool]:
     return {
         "exchanged": True,
         "audience": audience,
-        "username": keycloak._text(claims.get(keycloak.settings()["username_claim"])),
-        "issued_to": keycloak._text(claims.get("azp")),
+        "username": first_text(claims.get(keycloak.settings()["username_claim"])),
+        "issued_to": first_text(claims.get("azp")),
         "token_audiences": keycloak._audiences(claims),
         "roles": keycloak._client_roles(claims).get(audience, []),
         "token_expires_in_s": _seconds_left(int(exp)) if isinstance(exp, (int, float)) else 0,

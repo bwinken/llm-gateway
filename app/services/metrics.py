@@ -54,6 +54,7 @@ from typing import Any
 
 from app.core import config
 from app.core.logger import logger
+from app.core.util import pid_alive
 
 _PREFIX = "llm_gateway"
 
@@ -75,29 +76,17 @@ def _base_dir() -> Path:
     return Path(os.getenv("METRICS_DIR", "").strip() or Path(tempfile.gettempdir()) / "llm-gateway-metrics")
 
 
-def _pid_alive(pid: int) -> bool:
-    if os.name != "posix":  # os.kill(pid, 0) terminates the process on Windows
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
 def _clean_stale(base: Path, run_dir: Path) -> None:
     """Delete directories of server runs whose supervisor is gone, and drop
     the live gauges of workers of this run that died uncleanly."""
     from prometheus_client import multiprocess
 
     for child in base.iterdir():
-        if child != run_dir and child.is_dir() and child.name.isdigit() and not _pid_alive(int(child.name)):
+        if child != run_dir and child.is_dir() and child.name.isdigit() and not pid_alive(int(child.name)):
             shutil.rmtree(child, ignore_errors=True)
     pids = {int(m.group(1)) for f in run_dir.glob("*.db") if (m := re.search(r"_(\d+)\.db$", f.name))}
     for pid in pids:
-        if pid != os.getpid() and not _pid_alive(pid):
+        if pid != os.getpid() and not pid_alive(pid):
             multiprocess.mark_process_dead(pid, str(run_dir))
 
 

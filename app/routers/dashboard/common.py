@@ -22,13 +22,6 @@ from fastapi.responses import Response
 router = APIRouter(tags=["web"], responses=api_docs.DASHBOARD_ERRORS)
 
 
-def wants_json(request: Request) -> bool:
-    """True when the caller asked for a JSON reply (``Accept:
-    application/json``): a script on the page, or a frontend of its own.
-    A plain form submit gets the POST → 303 → ``/dashboard`` round trip."""
-    return "application/json" in (request.headers.get("accept") or "").lower()
-
-
 def wants_html(request: Request) -> bool:
     """True for a browser navigating (a link in a mail, a typed address)."""
     return "text/html" in (request.headers.get("accept") or "").lower()

@@ -37,7 +37,6 @@ why it went there. Guardrails judges it under its cloud scopes.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -201,13 +200,6 @@ def reset() -> None:
     """Forget the snapshot (tests)."""
     global _snapshot
     _snapshot = _Snapshot()
-
-
-async def refresh_loop(interval: float = REFRESH_S) -> None:
-    """Background task, one per worker (started from the lifespan)."""
-    while True:
-        await asyncio.sleep(interval)
-        await asyncio.to_thread(refresh)
 
 
 def budget_state(s: dict[str, Any], spent: float) -> str:

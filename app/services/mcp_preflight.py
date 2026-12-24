@@ -66,6 +66,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
 from app.core import keycloak
+from app.core.util import first_text
 from app.models.schema import User
 from app.services import mcp_downstream, mcp_gateway, mcp_servers, offboarding
 from app.services.sso_preflight import (
@@ -440,8 +441,8 @@ def _payload(claims: dict, kc: dict[str, str]) -> dict:
     """The claims in the shape ``keycloak.decode_for`` returns, for a JSON
     payload that has no signature to verify."""
     return {
-        "sub": keycloak._text(claims.get(kc["username_claim"])),
-        "client": keycloak._text(claims.get("azp")),
+        "sub": first_text(claims.get(kc["username_claim"])),
+        "client": first_text(claims.get("azp")),
         "audiences": keycloak._audiences(claims),
         "roles": keycloak._client_roles(claims),
     }
@@ -611,12 +612,12 @@ def check_exchange(token: str, application: str, s: dict[str, Any], username: st
     else:
         out.append(Check("exchange", f"{name}: aud", FAIL, f"{audiences or '(none)'}: {application} is not in it",
                          "The application will refuse the token"))
-    issued_to = keycloak._text(claims.get("azp"))
+    issued_to = first_text(claims.get("azp"))
     out.append(Check("exchange", f"{name}: azp", OK if issued_to == s["client_id"] else WARN,
                      f"issued to {issued_to or '(nobody)'}"
                      + (": the application must accept a token by its aud, not require azp to be itself"
                         if issued_to == s["client_id"] else f", expected {s['client_id']}")))
-    person = keycloak._text(claims.get(kc["username_claim"]))
+    person = first_text(claims.get(kc["username_claim"]))
     out.append(Check("exchange", f"{name}: the person", OK if person == username else FAIL,
                      person if person == username else f"{person or '(nobody)'}, but the token was {username}'s",
                      "" if person == username else "The application would see another person, or none"))
@@ -887,7 +888,7 @@ def run(
                             "the token is not one the gateway lets in, so nothing was asked of Keycloak"))
     else:
         claims, _ = _unverified_claims(accepted)
-        username = keycloak._text((claims or {}).get(keycloak.settings()["username_claim"]))
+        username = first_text((claims or {}).get(keycloak.settings()["username_claim"]))
         for application in applications:
             checks += check_exchange(accepted, application, s, username)
 

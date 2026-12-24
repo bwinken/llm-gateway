@@ -22,8 +22,9 @@ from sqlmodel import Session
 from app.core.auth import get_web_user
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.util import wants_json
 from app.models.schema import User
-from app.routers.admin.common import _local_label, _wants_json, router, templates
+from app.routers.admin.common import _local_label, router, templates
 from app.routers.admin.users import _STATE_DEFAULTS, _admin_url
 from app.services import ad_detector, audit
 from app.services import system_status as status_view
@@ -158,6 +159,6 @@ def ask_for_resync(
     audit.note(ad_detector_resync="asked", sync_id=sync_id, mode=s["mode"])
     logger.warning("AD detector | resync asked for by an admin | sync_id={} people={} mode={} admin={}",
                    sync_id, people, s["mode"], admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "sync_id": sync_id, "people": people})
     return RedirectResponse(url=PAGE, status_code=303)

@@ -46,6 +46,7 @@ import uuid
 from typing import Any, Iterator
 
 from app.core.logger import logger
+from app.services.chat_stream import ChatChunkStream
 from app.services.reasoning_effort import canonical_effort
 
 
@@ -459,7 +460,7 @@ def converse_to_openai_chat_response(
 _RETRYABLE_EXCEPTIONS = ("throttling", "serviceunavailable", "modelnotready")
 
 
-class ConverseToChatStreamTranslator:
+class ConverseToChatStreamTranslator(ChatChunkStream):
     """Convert decoded ConverseStream events into OpenAI chat chunks.
 
     Mirrors ``ResponsesToChatStreamTranslator``'s surface (start / handle_event
@@ -472,42 +473,10 @@ class ConverseToChatStreamTranslator:
     """
 
     def __init__(self, model_alias: str):
-        self.model_alias = model_alias
-        self.chunk_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
-        self.created = int(time.time())
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.cached_tokens = 0
-        self.finish_reason: str | None = None
-        self.emitted_text_chars = 0
-        self.emitted_reasoning_chars = 0
+        super().__init__(model_alias)
         self._block_to_tool_index: dict[int, int] = {}
         self._tool_meta_sent: set[int] = set()
-        self._next_tool_index = 0
         self._saw_tool_use = False
-        self.event_type_counts: dict[str, int] = {}
-        self.error_payloads: list[dict[str, Any]] = []
-
-    def _chunk(
-        self,
-        delta: dict[str, Any] | None = None,
-        finish_reason: str | None = None,
-        usage: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        choice = {"index": 0, "delta": delta or {}, "finish_reason": finish_reason}
-        chunk: dict[str, Any] = {
-            "id": self.chunk_id,
-            "object": "chat.completion.chunk",
-            "created": self.created,
-            "model": self.model_alias,
-            "choices": [choice],
-        }
-        if usage is not None:
-            chunk["usage"] = usage
-        return chunk
-
-    def start(self) -> Iterator[dict[str, Any]]:
-        yield self._chunk(delta={"role": "assistant", "content": ""})
 
     def handle_event(
         self, event_type: str, payload: dict[str, Any],
@@ -574,20 +543,6 @@ class ConverseToChatStreamTranslator:
             self.error_payloads.append({"type": event_type, **(payload or {})})
 
         # messageStart / contentBlockStop: no chunk to emit.
-
-    def finish(self) -> Iterator[dict[str, Any]]:
-        usage_payload: dict[str, Any] = {
-            "prompt_tokens": self.input_tokens,
-            "completion_tokens": self.output_tokens,
-            "total_tokens": self.input_tokens + self.output_tokens,
-        }
-        if self.cached_tokens:
-            usage_payload["prompt_tokens_details"] = {"cached_tokens": self.cached_tokens}
-        yield self._chunk(
-            delta={},
-            finish_reason=self.finish_reason or "stop",
-            usage=usage_payload,
-        )
 
     def derive_error_message(self) -> str | None:
         for payload in self.error_payloads:

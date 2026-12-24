@@ -17,8 +17,9 @@ from sqlmodel import Session, select
 from app.core.auth import get_web_user
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.util import wants_json
 from app.models.schema import User
-from app.routers.admin.common import _wants_json, router, templates
+from app.routers.admin.common import router, templates
 from app.services import audit, mcp_contract, mcp_gateway, mcp_preflight, mcp_servers, mcp_view
 from app.services import system_status as status_view
 
@@ -197,7 +198,7 @@ def save_mcp_server(
     logger.info("MCP server {} | id={} audience={} enabled={} admin={}",
                 "registered" if mode == "add" else "changed", server.id, server.audience, server.enabled,
                 admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": server.id, "enabled": server.enabled})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -219,7 +220,7 @@ def switch_mcp_server(
     audit.note(mcp_server=server.id, mcp_server_change="switched on" if server.enabled else "switched off")
     logger.info("MCP server switched {} | id={} admin={}", "on" if server.enabled else "off", server.id,
                 admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": server.id, "enabled": server.enabled})
     return RedirectResponse(url="/admin", status_code=303)
 
@@ -238,7 +239,7 @@ def delete_mcp_server(
         raise _mcp_refused(exc)
     audit.note(mcp_server=server_id, mcp_server_change="removed")
     logger.info("MCP server removed | id={} left={} admin={}", server_id, len(left), admin_user.username)
-    if _wants_json(request):
+    if wants_json(request):
         return JSONResponse({"ok": True, "id": server_id, "servers": len(left)})
     return RedirectResponse(url="/admin", status_code=303)
 
