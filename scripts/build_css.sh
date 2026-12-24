@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build app/static/css/tailwind.css, the stylesheet of every web page, from
-# the class names used in app/templates/ (settings: frontend/tailwind.config.js).
+# the class names used in app/templates/ and app/static/js/ (settings: frontend/tailwind.config.js).
 #
 #   bash scripts/build_css.sh           rebuild it (run after changing a template)
 #   bash scripts/build_css.sh --check   only say whether it is up to date (CI runs this)

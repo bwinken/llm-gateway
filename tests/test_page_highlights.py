@@ -410,6 +410,8 @@ class TestOneWayToWriteMoney:
         for name in ("dashboard.html", "admin.html", "_admin_user_table.html", "_admin_user_detail.html"):
             text = (templates / name).read_text().replace(macro[0], "")  # the macro is the one place
             assert '"%.4f"|format' not in text and "toFixed(4)" not in text, name
+        scripts = list(Path("app/static/js").rglob("*.js"))
+        assert scripts and not [p.name for p in scripts if "toFixed(4)" in p.read_text(encoding="utf-8")]
 
 
 class TestReadableHints:

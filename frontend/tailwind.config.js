@@ -11,7 +11,7 @@ module.exports = {
   // Paths are relative to this file, wherever the build is run from.
   content: {
     relative: true,
-    files: ['../app/templates/**/*.html'],
+    files: ['../app/templates/**/*.html', '../app/static/js/**/*.js'],
   },
   theme: {
     extend: {

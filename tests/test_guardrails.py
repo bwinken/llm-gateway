@@ -7,6 +7,7 @@ card and its routes."""
 
 from __future__ import annotations
 
+import re
 import asyncio
 import json
 import threading
@@ -2183,6 +2184,12 @@ def _form(**over) -> dict:
     return form
 
 
+def _settings_script(client) -> str:
+    """The script of the admin page's cards, as the page loads it."""
+    page = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+    return client.get(re.search(r'src="(/static/js/admin/settings\.js[^"]*)"', page).group(1)).text
+
+
 class TestAdmin:
 
     def _post(self, client, path="/admin/guardrails", stored=None, **over):
@@ -2408,7 +2415,7 @@ class TestAdmin:
         with patch("app.services.guardrails.get_judge_client", return_value=_judge(thought)):
             resp, _ = self._post(client, "/admin/guardrails/test", test_scope="input_cloud", thinking=["off"])
         assert resp.json()["ok"] and resp.json()["thought"] is True and resp.json()["thinking_asked"] is False
-        body = client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        body = _settings_script(client)
         assert "the model thought before it answered" in body and "the switch did not reach it" in body
 
     def test_try_a_text_shows_what_the_judges_server_said(self, client, admin_user):
@@ -2418,7 +2425,7 @@ class TestAdmin:
         assert resp.json()["detail"] == "HTTP 400"
         (line,) = resp.json()["server_said"]
         assert line.startswith("HTTP 400") and line.endswith(": reasoning_effort: Input should be 'low'")
-        assert "the judge\\'s server said: " in client.get("/admin", headers=web_auth_header(**_ADMIN)).text
+        assert "the judge\\'s server said: " in _settings_script(client)
 
     def test_try_a_text_needs_a_scope(self, client, admin_user):
         resp, _ = self._post(client, "/admin/guardrails/test", test_scope="everything")

@@ -19,15 +19,16 @@
 
 ## 1. 這些檔案是什麼
 
-網頁（dashboard、admin）需要三種「前端檔案」才能正常顯示。現在它們全部放在 repo 的 `app/static/` 裡，由我們自己的網站提供，不再從網路上的 CDN 載入：
+網頁（dashboard、admin）需要四種「前端檔案」才能正常顯示。現在它們全部放在 repo 的 `app/static/` 裡，由我們自己的網站提供，不再從網路上的 CDN 載入：
 
 | 檔案 | 用途 | 怎麼來的 | 多久要更新 |
 |---|---|---|---|
 | `app/static/css/tailwind.css` | 整個網站的樣式（顏色、間距、排版） | `scripts/build_css.sh` 從模板產生 | **改了模板的 class 就要重新產生** |
 | `app/static/vendor/chart.umd.min.js` | 畫圖表的程式（Chart.js） | `scripts/vendor_frontend.sh` 下載 | 幾乎不用，要升級版本時才動 |
+| `app/static/js/admin/*.js` | 管理頁（`/admin`）自己的程式 | 手寫，直接改 | 用到新的 class 時，**一樣要重新產生 `tailwind.css`** |
 | `app/static/fonts/*.woff2`、`fonts.css` | 兩種字型（Roboto、Roboto Mono） | `scripts/vendor_frontend.sh` 下載 | 幾乎不用 |
 
-這三種檔案都**已經 commit 在 repo 裡**，所以伺服器上不需要裝 Node.js，也不需要做任何 build。
+這四種檔案都**已經 commit 在 repo 裡**，所以伺服器上不需要裝 Node.js，也不需要做任何 build。
 
 ### 為什麼 `tailwind.css` 要「build」？
 
