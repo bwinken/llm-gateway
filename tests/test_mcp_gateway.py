@@ -111,7 +111,7 @@ def mcp_env(monkeypatch):
     for name in (
         "KEYCLOAK_JWKS_URL", "KEYCLOAK_USERNAME_CLAIM", "KEYCLOAK_ORG_CLAIM", "KEYCLOAK_CA_FILE",
         "MCP_KEYCLOAK_CLIENT_ID", "MCP_KEYCLOAK_CLIENT_SECRET", "MCP_KEYCLOAK_TOKEN_URL", "MCP_ALLOWED_CLIENTS",
-        "MCP_PUBLIC_URL", "MCP_SCOPES", "MCP_DIAGNOSTIC_TOOLS",
+        "MCP_PUBLIC_URL", "MCP_SCOPES", "MCP_DIAGNOSTIC_TOOLS", "MCP_CLIENT_NAME",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", ISSUER)

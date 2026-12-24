@@ -539,10 +539,10 @@ What is different from the model API:
 Claude Code needs one entry and one sign-in (the client id is the one your admin gives you):
 
 ```bash
-claude mcp add --transport http --client-id llm_gateway_tools company https://your-gateway/mcp
+claude mcp add --scope user --transport http --client-id llm_gateway_tools company https://your-gateway/mcp; claude mcp login company --no-browser
 ```
 
-Then type `/mcp` in Claude Code, pick `company` and sign in.
+It prints an address: open it in your own computer's browser and sign in. On a remote machine (SSH) the browser then stops at a `localhost` page that does not load: paste that page's address back in the terminal.
 
 The full documents are in [mcp-gateway/](mcp-gateway/README.md) (in Traditional Chinese), one file per thing you may want to do:
 

@@ -112,6 +112,19 @@ INTERNAL_ERROR = -32603
 RETIRED_SECRET = "MCP_KEYCLOAK_CLIENT_SECRET"
 
 
+# What a person's MCP client calls this gateway, in the command the dashboard
+# gives them. It is pasted into a terminal and becomes part of every tool's
+# name there (``mcp__<name>__gateway__search_tools``, 64 characters at most).
+DEFAULT_CLIENT_NAME = "company"
+_CLIENT_NAME = re.compile(r"(?!.*__)[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+
+
+def client_name(raw: str) -> str:
+    """``MCP_CLIENT_NAME`` as given, or the default for one a client would
+    not take (the preflight says so)."""
+    return raw if _CLIENT_NAME.fullmatch(raw) else DEFAULT_CLIENT_NAME
+
+
 def settings() -> dict[str, Any]:
     """The MCP gateway's settings, read from the environment on each call."""
     kc = keycloak.settings()
@@ -143,6 +156,8 @@ def settings() -> dict[str, Any]:
         ],
         # https://<gateway>/mcp as clients reach it. Empty: taken from the request.
         "public_url": os.getenv("MCP_PUBLIC_URL", "").strip().rstrip("/"),
+        # The name the dashboard's command gives this gateway in a person's client.
+        "client_name": client_name(os.getenv("MCP_CLIENT_NAME", "").strip()),
         "scopes": os.getenv("MCP_SCOPES", "").split(),
         "diagnostics": os.getenv("MCP_DIAGNOSTIC_TOOLS", "").strip().lower() not in _FALSE,
         "issuer": kc["issuer"],

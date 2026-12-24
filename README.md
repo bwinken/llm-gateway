@@ -342,6 +342,7 @@ Leave a group unset and that feature is simply off. Within a group, every variab
 | **MCP gateway (beta)** | `MCP_GATEWAY_ENABLED` | **required** (`true` turns it on) | Serve `POST /mcp` and its sign-in metadata |
 | | `KEYCLOAK_CLIENT_SECRET` | **required** for token exchange | The secret of the gateway's own client (`KEYCLOAK_CLIENT_ID`, the value oauth2-proxy has as `OAUTH2_CLIENT_SECRET`); without it people can connect but no token is exchanged. MCP has no client of its own: a caller's token is one issued for the gateway's client |
 | | `MCP_ALLOWED_CLIENTS` | optional (any) | The sign-in clients (`azp`) accepted, comma-separated |
+| | `MCP_CLIENT_NAME` | optional (`company`) | The name the dashboard's command gives the gateway in a person's MCP client |
 | | `MCP_PUBLIC_URL`, `MCP_SCOPES` | optional (from the request; none) | The endpoint's public address and the scopes named in its sign-in metadata |
 | | `MCP_KEYCLOAK_TOKEN_URL`, `MCP_DIAGNOSTIC_TOOLS` | optional (beside the signing keys; `true`) | Keycloak's token endpoint; `false` removes the two diagnostic tools (the gateway's own data source) |
 | | `MCP_CA_FILE` | optional (`KEYCLOAK_CA_FILE`, else the system's CAs) | The CA file for the MCP servers behind the gateway, when their certificates are an internal CA's. The servers themselves are registered in `mcp_servers.toml` in `CONFIG_DIR` (from `mcp_servers.toml.example`), not in `.env` |

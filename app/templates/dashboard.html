@@ -1924,16 +1924,16 @@
     </p>
     <ol class="space-y-4 text-sm text-t2">
         <li>
-            <div class="mb-2"><span class="font-medium text-t1">1. Add it once</span>, in a terminal:</div>
+            <div class="mb-2"><span class="font-medium text-t1">1. Run this once</span>, in a terminal on the machine where you use Claude Code (your own computer, or a server you reach over SSH):</div>
             <div class="gw-codebox">
                 <div class="gw-codebox-bar">
                     <span>Terminal</span>
                     <button type="button" class="gw-copy" data-copy="mcpAdd" aria-label="Copy the command"><span data-copy-label>Copy</span></button>
                 </div>
-                <pre id="mcpAdd" class="gw-codebox-pre">claude mcp add --transport http --client-id {{ mcp.client }} company {{ mcp.url }}</pre>
+                <pre id="mcpAdd" class="gw-codebox-pre">claude mcp add --scope user --transport http --client-id {{ mcp.client }} {{ mcp.name }} {{ mcp.url }}; claude mcp login {{ mcp.name }} --no-browser</pre>
             </div>
         </li>
-        <li><span class="font-medium text-t1">2. Sign in.</span> In Claude Code type <code class="font-mono text-t1">/mcp</code>, choose <code class="font-mono text-t1">company</code> and sign in with your company account in the browser. No API key is needed, and none is accepted.</li>
+        <li><span class="font-medium text-t1">2. Sign in.</span> It prints an address: open all of it in your own computer's browser and sign in with your company account. On a remote machine the browser then stops at a <code class="font-mono text-t1">localhost</code> page that does not load: copy that page's address, paste it back in the terminal and press Enter. No API key is needed, and none is accepted. To sign in again later: <code class="font-mono text-t1">claude mcp login {{ mcp.name }} --no-browser</code></li>
         <li><span class="font-medium text-t1">3. Ask.</span> Say what you want to know; Claude finds the tool for it.</li>
     </ol>
 </section>

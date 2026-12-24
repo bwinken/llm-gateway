@@ -539,10 +539,10 @@ curl https://your-gateway/v1/chat/completions \
 Claude Code 加一筆設定、登入一次就能用（client id 以管理員給的為準）：
 
 ```bash
-claude mcp add --transport http --client-id llm_gateway_tools company https://your-gateway/mcp
+claude mcp add --scope user --transport http --client-id llm_gateway_tools company https://your-gateway/mcp; claude mcp login company --no-browser
 ```
 
-然後在 Claude Code 裡輸入 `/mcp`，選 `company`，選登入。
+它會印出一個網址：在自己電腦的瀏覽器打開並登入。在遠端主機（SSH）上，瀏覽器最後會停在打不開的 `localhost` 頁面，把那一頁的網址貼回終端機。
 
 完整的說明在 [mcp-gateway/](mcp-gateway/README.md)，依你要做的事分成幾份：
 

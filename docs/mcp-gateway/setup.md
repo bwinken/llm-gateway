@@ -68,6 +68,7 @@ sequenceDiagram
 | `MCP_GATEWAY_ENABLED` | 關 | 總開關：要不要提供 `/mcp` 和它的登入資訊。還要 `KEYCLOAK_ISSUER_URL` 才會真的開（[總開關](#總開關mcp_gateway_enabled)） |
 | `KEYCLOAK_CLIENT_SECRET` | 無 | gateway 的 client（`KEYCLOAK_CLIENT_ID`，例如 `llm_gateway`）的密鑰，和 oauth2-proxy 的 `OAUTH2_CLIENT_SECRET` 同一把。沒設：連得上，但換不了 token。名稱和 `KEYCLOAK_CLIENT_ID` 成對，因為就是那個 client 的密鑰 |
 | `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `llm_gateway_tools,chat-web`） |
+| `MCP_CLIENT_NAME` | `company` | dashboard *MCP* 分頁那行指令裡，這個 gateway 在使用者 client 中的名字。英數字、`-`、`_`（不能連續兩個 `_`），最長 32 字元；不合格就用預設值，preflight 會標 `WARN`。已經加過的人不受影響，要換名字得移除再加、重新登入 |
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
 | `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`llm-gateway-access` 是預設 scope 時留空 |
 | `MCP_KEYCLOAK_TOKEN_URL` | 跟著金鑰位址 | Keycloak 的 token 端點 |
