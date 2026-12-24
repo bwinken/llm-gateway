@@ -183,6 +183,7 @@ class Verdict:
     by: str = "gateway"        # "model" or "gateway"
     problem: str = ""          # why there is no decision, when the model should have given one
     latency_ms: float = 0.0
+    rule: str = ""             # which of the gateway's own rules asked: fixed text, nothing of the action
 
 
 # Servers that refused the two fields the gateway adds (per worker).
@@ -221,14 +222,15 @@ def by_rule(tool: str, tool_input: dict[str, Any]) -> Verdict | None:
     if shown is None:
         return Verdict(NONE, problem="unreadable_input")
     if tool_input.get("dangerouslyDisableSandbox"):
-        return Verdict(ASK, "Ask first: it asks to run outside the sandbox.")
+        why = "it asks to run outside the sandbox"
+        return Verdict(ASK, f"Ask first: {why}.", rule=why)
     # Before the patterns: over a megabyte they would hold the event loop.
     if sum(len(value) for value in shown.values()) > MAX_CHARS:
         return Verdict(NONE, problem="too_long")
     if tool != "WebFetch":
         for why, pattern in ASK_FIRST:
             if pattern.search(shown["command"]):
-                return Verdict(ASK, f"Ask first: {why}.")
+                return Verdict(ASK, f"Ask first: {why}.", rule=why)
         if _plain_read(shown["command"]):
             return Verdict(NONE)
     return None
@@ -335,7 +337,7 @@ def _record(username: str, tool: str, event: dict[str, Any], verdict: Verdict, s
         billing._submit_background(record_tool_review, ToolReviewRecord(
             username=username, endpoint=ROUTE, tool=tool,
             decision=verdict.decision, by=verdict.by, mode=settings["mode"],
-            latency_ms=verdict.latency_ms, problem=verdict.problem,
+            latency_ms=verdict.latency_ms, problem=verdict.problem, rule=verdict.rule,
             model=settings["model"] if verdict.by == "model" else "",
             session_id=_session_id(event),
             action=_shown(tool, event["tool_input"]) if captured else None,

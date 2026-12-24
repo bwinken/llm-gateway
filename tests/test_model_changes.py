@@ -127,9 +127,9 @@ class TestRenames:
         with pytest.raises(ValueError):
             client_patch.parse_renames("\n".join(f"old-{i} -> new-{i}" for i in range(21)))
 
-    def test_stored_renames_round_trip_to_the_admins_lines(self):
+    def test_stored_renames_round_trip(self):
         renames = client_patch.parse_renames("old-a -> new-a\nold-b -> new-b")
-        assert client_patch.rename_lines(client_patch.load_renames(client_patch.dump_renames(renames))) == "old-a -> new-a\nold-b -> new-b"
+        assert client_patch.load_renames(client_patch.dump_renames(renames)) == {"old-a": "new-a", "old-b": "new-b"}
         assert client_patch.dump_renames({}) == "" and client_patch.load_renames("{broken") == {}
         assert client_patch.load_renames('{"ok": "fine", "bad name": "x", "n": 3}') == {"ok": "fine"}
 

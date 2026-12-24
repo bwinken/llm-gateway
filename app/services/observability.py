@@ -1173,6 +1173,7 @@ class ToolReviewRecord:
     latency_ms: float = 0.0
     model: str = ""                     # the reviewing model's alias, when it was asked
     problem: str = ""                   # why there is no decision
+    rule: str = ""                      # the gateway's rule that asked, as its fixed text
     session_id: str | None = None       # the Claude Code session the hook ran in
     # Only with LANGFUSE_CAPTURE_IO on: a command can carry a password, and
     # the model's reason can quote the command.
@@ -1201,6 +1202,8 @@ def record_tool_review(rec: ToolReviewRecord) -> None:
         }
         if rec.model:
             metadata["review_model"] = rec.model
+        if rec.rule:
+            metadata["rule"] = rec.rule
         if rec.problem:
             metadata["problem"] = rec.problem
         output = None
@@ -1234,5 +1237,7 @@ def record_tool_review(rec: ToolReviewRecord) -> None:
             span.end(end_time=anchor_ns + int(rec.latency_ms * 1_000_000))
             # Scores are what the Metrics API counts by: one number per decision.
             span.score(name="tool_review_decision", value=rec.decision, data_type="CATEGORICAL")
+            if rec.rule:
+                span.score(name="tool_review_rule", value=rec.rule, data_type="CATEGORICAL")
     except Exception as exc:  # never break the review
         logger.warning("Langfuse record_tool_review failed: {}", exc)

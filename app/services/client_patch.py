@@ -211,11 +211,6 @@ def load_renames(stored: str | None) -> dict[str, str]:
     }
 
 
-def rename_lines(renames: dict[str, str]) -> str:
-    """Renames as the admin edits them: ``old -> new`` lines."""
-    return "\n".join(f"{old} -> {new}" for old, new in renames.items())
-
-
 def is_model_variable(name: str) -> bool:
     """An ``env`` variable that holds a model name, by its own name
     (``ANTHROPIC_MODEL``, ``ANTHROPIC_SMALL_FAST_MODEL``,

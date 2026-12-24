@@ -571,7 +571,7 @@ If you installed Claude Code with the Windows installer of the Setup page, and t
 - When the model does not answer, or its answer cannot be read, nothing is allowed: you are asked. `claude -p` has nobody to ask, so the action does not run.
 - The model does not see your conversation, only the command, the address and the working folder.
 - Your own `deny` and `ask` rules still win.
-- It is not billed, and the command is not written to the gateway's log. Where the site uses Langfuse, each review records the account, the Claude Code session, the tool, the decision and the time; the command or address and the reason only if the site also records prompts (`LANGFUSE_CAPTURE_IO`).
+- It is not billed, and the command is not written to the gateway's log. Where the site uses Langfuse, each review records the account, the Claude Code session, the tool, the decision, which built-in rule asked, if one did, and the time; the command or address and the reason only if the site also records prompts (`LANGFUSE_CAPTURE_IO`).
 
 ## Tool calling: pick the right client mode
 

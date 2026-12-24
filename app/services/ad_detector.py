@@ -153,10 +153,9 @@ TOO_LARGE = "too_large"
 NOT_AN_EVENT = "validation_error"        # signed, and not an event the gateway can read
 UNSUPPORTED_VERSION = "unsupported_version"
 FAILED = "failed"                        # the gateway's own failure: answered with a 5xx
-# The kinds that say something is wrong between the detector and the gateway.
-# A request without a signature is not the detector's (it always signs), and
-# the probe is an admin's own.
-REFUSALS_TO_LOOK_AT = frozenset({BAD_SIGNATURE, TOO_LARGE, NOT_AN_EVENT, UNSUPPORTED_VERSION, FAILED})
+# Which of them say something is wrong is ``system_status._REFUSED``. A request
+# without a signature is not the detector's (it always signs), and the probe
+# is an admin's own.
 # What ``scripts/ad_detector_preflight.py --url`` sends: a header that could
 # be a signature and is nobody's, so its 401 is known for what it is.
 PROBE_SIGNATURE = "0" * 64

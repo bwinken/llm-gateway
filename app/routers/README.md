@@ -46,7 +46,7 @@ graph LR
 
 ## `v1_api.py` — The Model API: Unified `/v1/*` Inference (OpenAI- and Anthropic-compatible)
 
-**Auth**: `deps.get_current_user` (API key + daily limit check). `chat/completions`, `responses` and `messages` use `deps.limited_current_user` (same check plus a concurrency slot); `/v1/me` is an account endpoint (below) and uses `deps.get_account_user` (no daily-limit 429).
+**Auth**: `deps.get_current_user` (API key + daily limit check). `chat/completions`, `responses` and `messages` use `limited_v1_user` (same check plus a concurrency slot); `/v1/me` is an account endpoint (below) and uses `deps.get_account_user` (no daily-limit 429).
 
 `v1_api.py` is the model API, the main public entry: every route here calls a model (or lists them for a client's picker). The account endpoints, which share the `/v1` prefix, are in `account_api.py` (next section).
 
@@ -88,7 +88,7 @@ anything else                                             → vLLM path
 
 A cloud-bound request (count_tokens included) then passes `_cloud_budget_gate` (the daily cloud cap, Azure + Bedrock together). Exhausted → 429 by default; with `[app].cloud_budget_fallback = true` (admin panel → Cloud Budget Fallback) the request drops through to the vLLM path instead and the response carries `X-Budget-Fallback`. The overall daily limit is still enforced at auth, so a user with no budget left anywhere gets the usual 429 either way; `/azure/v1/*` and `/aws/v1/*` never fall back.
 
-**Concurrency limit**: `chat_completions`, `responses` and `messages` (and their `/azure/v1/*` / `/aws/v1/*` counterparts) authenticate through `deps.limited_current_user` / `limited_azure_access` / `limited_bedrock_access` instead of the plain auth dependencies. Those hold a row in `concurrency_leases` until the response — stream included — has been sent, and 429 an account already at `[app].concurrency_limit` in-flight requests when the mode is `enforce` (admin panel → Concurrency Limit; waived accounts exempt). `count_tokens`, `tokenize`, `render`, `models`, embeddings, rerank and systemone are not counted. See `app/services/concurrency.py`.
+**Concurrency limit**: `chat_completions`, `responses` and `messages` (and their `/azure/v1/*` / `/aws/v1/*` counterparts) authenticate through `v1_api.limited_v1_user` / `deps.limited_azure_access` / `deps.limited_bedrock_access` instead of the plain auth dependencies. Those hold a row in `concurrency_leases` until the response — stream included — has been sent, and 429 an account already at `[app].concurrency_limit` in-flight requests when the mode is `enforce` (admin panel → Concurrency Limit; waived accounts exempt). `count_tokens`, `tokenize`, `render`, `models`, embeddings, rerank and systemone are not counted. See `app/services/concurrency.py`.
 
 The "cloud alias from a user without the flag → vLLM fallback" branch matches the gateway's longstanding liberal alias handling. Cloud-backend existence is hidden via the per-user `/v1/models` filter rather than a 404 at request time. `MODEL_ROUTING`, `AZURE_MODELS` and `BEDROCK_MODELS` must not share alias names — `_build_config` raises `ValueError` at startup if they do, and `PUT /admin/api/config` rejects a collision before writing.
 

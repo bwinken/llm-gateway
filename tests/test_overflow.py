@@ -36,7 +36,6 @@ from tests.conftest import (
 )
 
 LLM_URL = TEST_MODEL_ROUTING["test-llm"]["base_url"]
-VLM_URL = TEST_MODEL_ROUTING["test-vlm"]["base_url"]
 
 _CHAT = {"model": "test-llm", "messages": [{"role": "user", "content": "Hi"}]}
 _MESSAGES = {"model": "test-llm", "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]}

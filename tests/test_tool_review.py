@@ -351,6 +351,11 @@ class TestLangfuse:
             client.post(URL, json=_event("sudo ls"), headers=auth_header())
             client.post(URL, json=_event("make"), headers=auth_header())
         ruled, missing = (c.kwargs for c in start.call_args_list)
+        assert ruled["metadata"]["rule"] == "it runs with another account's rights, or on another machine"
+        assert "rule" not in missing["metadata"]
+        scores = {c.kwargs["name"]: c.kwargs["value"] for c in start.return_value.score.call_args_list}
+        assert scores["tool_review_rule"] == ruled["metadata"]["rule"]
+        assert "sudo" not in str(start.mock_calls)                 # the rule, nothing of the command
         assert ruled["metadata"]["decided_by"] == "gateway" and "review_model" not in ruled["metadata"]
         assert missing["metadata"]["decision"] == "none" and missing["level"] == "WARNING"
         assert missing["status_message"] == "unreadable_reply"
