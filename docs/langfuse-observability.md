@@ -260,6 +260,7 @@ LANGFUSE_SAMPLE_RATE   # float 0.0–1.0, default 1.0 — fraction of requests r
 | `/v1/responses`, `/azure/v1/responses` | ✅ | ✅ input + output, non-stream + stream (native Responses shape — Langfuse renders it; stream output read from `response.output_text.delta` events) |
 | `/v1/systemone` | ✅ | ✅ input (`{state, questions}` as posted) + output (`answers`). A decision about one item — the same content class as a chat prompt and its reply, not a bulk corpus |
 | **`/v1/embeddings` / `/v1/rerank` / `/v1/score`** | ✅ | ❌ **metrics only — never store I/O.** Embedding output is a large vector (noise + storage); input is bulk text (PII). `rerank` query-only capture is a possible future option, never docs/scores/vectors. |
+| `/v1/hooks/tool-review` | a `guardrail` observation, not a generation: decision, tool, time (no model, usage or cost) | ✅ input (the command or address) + output (decision and reason) |
 
 Status: Phase 2 I/O capture wired for all conversational paths on both backends (vLLM + Azure), stream + non-stream. All gated on `LANGFUSE_CAPTURE_IO` (default off).
 

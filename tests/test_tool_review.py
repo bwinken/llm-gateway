@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -292,6 +292,80 @@ class TestTheRoute:
         said = "".join(lines)
         assert "decision=allow" in said and "SECRET-WORD" not in said and "REASON-TEXT" not in said
         assert db_session.exec(select(UsageLog)).all() == []
+
+
+class TestLangfuse:
+    """Each verdict is one observation; what it says is there only with I/O capture on."""
+
+    @contextmanager
+    def _langfuse(self, monkeypatch, capture: bool):
+        from app.services import observability
+        monkeypatch.setenv("LANGFUSE_CAPTURE_IO", "true" if capture else "false")
+        lf = MagicMock()
+        with (
+            patch("app.services.tool_review.get_langfuse", return_value=lf),
+            patch.object(observability, "get_langfuse", return_value=lf),
+            patch.object(observability, "_should_sample", return_value=True),
+            patch("langfuse.propagate_attributes") as attrs,
+        ):
+            yield lf.start_observation, attrs
+
+    def test_a_verdict_without_its_content(self, client, db_session, test_user, monkeypatch):
+        with self._langfuse(monkeypatch, False) as (start, attrs), _review(_says("deny", "REASON-TEXT")):
+            assert _decision(client.post(URL, json=_event("make SECRET-WORD"), headers=auth_header())) == "deny"
+        start.assert_called_once()
+        sent = start.call_args.kwargs
+        assert sent["as_type"] == "guardrail" and sent["name"] == URL
+        assert "model" not in sent and "usage_details" not in sent and "cost_details" not in sent
+        assert sent["metadata"]["decision"] == "deny" and sent["metadata"]["tool"] == "Bash"
+        assert sent["metadata"]["review_model"] == MODEL and sent["metadata"]["mode"] == "on"
+        assert attrs.call_args.kwargs["user_id"] == test_user.username
+        assert "tool_review:deny" in attrs.call_args.kwargs["tags"]
+        start.return_value.score.assert_called_once_with(
+            name="tool_review_decision", value="deny", data_type="CATEGORICAL")
+        everything = f"{start.mock_calls} {attrs.mock_calls}"
+        assert "SECRET-WORD" not in everything and "REASON-TEXT" not in everything
+        start.return_value.set_trace_io.assert_not_called()
+
+    def test_with_capture_on_the_action_and_the_reason(self, client, db_session, monkeypatch):
+        with self._langfuse(monkeypatch, True) as (start, _), _review(_says("ask", "REASON-TEXT")):
+            client.post(URL, json=_event("make thing"), headers=auth_header())
+        sent = start.call_args.kwargs
+        assert sent["input"] == {"command": "make thing"}       # and not the agent's description
+        assert sent["output"] == {"decision": "ask", "reason": "REASON-TEXT"}
+
+    def test_a_rules_verdict_and_a_missing_one(self, client, db_session, monkeypatch):
+        with self._langfuse(monkeypatch, False) as (start, _), _review("nonsense"):
+            client.post(URL, json=_event("sudo ls"), headers=auth_header())
+            client.post(URL, json=_event("make"), headers=auth_header())
+        ruled, missing = (c.kwargs for c in start.call_args_list)
+        assert ruled["metadata"]["decided_by"] == "gateway" and "review_model" not in ruled["metadata"]
+        assert missing["metadata"]["decision"] == "none" and missing["level"] == "WARNING"
+        assert missing["status_message"] == "unreadable_reply"
+
+    def test_what_was_not_reviewed_is_not_recorded(self, client, db_session, monkeypatch):
+        with self._langfuse(monkeypatch, True) as (start, _), _review(_says("allow")):
+            client.post(URL, json=_event("git status"), headers=auth_header())
+            client.post(URL, json=_event(permission_mode="plan"), headers=auth_header())
+        start.assert_not_called()
+
+    def test_monitor_is_recorded_too(self, client, db_session, monkeypatch):
+        app = {**ON, "tool_review_mode": "monitor"}
+        with self._langfuse(monkeypatch, False) as (start, _), _review(_says("deny"), app=app):
+            assert client.post(URL, json=_event(), headers=auth_header()).json() == {}
+            for _ in range(20):   # each request turns the app's event loop
+                if start.called:
+                    break
+                client.get("/health")
+        assert start.call_args.kwargs["metadata"]["mode"] == "monitor"
+
+    def test_a_failure_there_changes_no_answer(self, client, db_session, monkeypatch):
+        with self._langfuse(monkeypatch, True) as (start, _), _review(_says("allow")):
+            start.side_effect = RuntimeError("langfuse down")
+            assert _decision(client.post(URL, json=_event(), headers=auth_header())) == "allow"
+            with patch("app.services.tool_review.record_tool_review"), \
+                 patch("app.services.tool_review.billing._submit_background", side_effect=RuntimeError("x")):
+                assert _decision(client.post(URL, json=_event(), headers=auth_header())) == "allow"
 
 
 class TestTheAdminsCard:
