@@ -90,7 +90,8 @@ alembic/
 | `e4b7c2d91a58` | Data-only: set `concurrency_waived = true` on existing `app_*` accounts. Downgrade is a no-op | 2026-10-02 |
 | `c2d5a8f3e917` | Add nullable `users.cloud_daily_limit_usd` (per-user cloud cap; NULL follows `[app].cloud_daily_limit_usd`) | 2026-10-19 |
 | `b81f4c2a6d35` | Create `usage_daily` (per-local-day rollup of `usage_logs`, composite PK `(day, user_id, backend, model, model_type, endpoint)`, index `ix_usage_daily_user_day`) and `usage_rollup_state` (watermark). Both start empty; the gateway backfills in the background. Pure `CREATE TABLE`, safe under live traffic | 2026-10-31 |
-| `d6e3a9f17b42` | Create `scheduled_jobs` (claims of the in-gateway periodic jobs). **Current head** | 2026-10-31 |
+| `d6e3a9f17b42` | Create `scheduled_jobs` (claims of the in-gateway periodic jobs). | 2026-10-31 |
+| `b3d7f15a8c24` | Give `users.password_hash` a default (empty string): first of the two steps that drop six retired columns | 2026-12-24 |
 
 ## Database Schema
 
@@ -208,11 +209,11 @@ erDiagram
 |---|---|---|
 | `id` | `INTEGER` PK | Auto-increment primary key |
 | `username` | `VARCHAR` UNIQUE | Username (OAuth2 SSO `sub` claim); app accounts start with `app_` |
-| `password_hash` | `VARCHAR` | Unused, defaults to empty string (legacy field) |
+| `password_hash` | `VARCHAR` | **Retired:** not in the code since 0.7.4; defaults to an empty string; the next release drops it |
 | `api_key` | `VARCHAR` UNIQUE | Auto-generated, format `sk-internal-{timestamp}-{hex8}` |
 | `daily_limit_usd` | `FLOAT` | Daily usage limit, default 10.0 USD. `0` is a $0 budget, not unlimited |
-| `azure_daily_limit_usd` | `FLOAT` NULL | **Retired, unread.** Kept until a migration drops it |
-| `bedrock_daily_limit_usd` | `FLOAT` NULL | **Retired, unread.** Kept until a migration drops it |
+| `azure_daily_limit_usd` | `FLOAT` NULL | **Retired:** not in the code since 0.7.4; the next release drops it |
+| `bedrock_daily_limit_usd` | `FLOAT` NULL | **Retired:** not in the code since 0.7.4; the next release drops it |
 | `cloud_daily_limit_usd` | `FLOAT` NULL | Per-user cap on Azure + Bedrock spend together. NULL follows `[app].cloud_daily_limit_usd` (not "no cap") |
 | `is_admin` | `BOOLEAN` | Admin flag in DB (Web UI admin determined by JWT scope) |
 | `is_disabled` | `BOOLEAN` | Default `false`. When `true`, both API key and JWT auth reject the user with 403 (admins bypass) |

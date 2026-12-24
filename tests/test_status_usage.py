@@ -470,7 +470,7 @@ class TestMe:
 class TestApps:
     def _app(self, db_session, owner: User, name: str, **fields) -> User:
         fields.setdefault("daily_limit_usd", 50.0)
-        app = User(username=name, password_hash="x", api_key=f"sk-{name}-secret", **fields)
+        app = User(username=name, api_key=f"sk-{name}-secret", **fields)
         db_session.add(app)
         db_session.commit()
         db_session.refresh(app)

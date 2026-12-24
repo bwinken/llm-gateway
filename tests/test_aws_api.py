@@ -889,13 +889,13 @@ class TestUnifiedDispatchToBedrock:
         assert resp.status_code == 429
         assert "Cloud (Azure + Bedrock)" in resp.json()["detail"]
 
-    def test_vllm_not_affected_by_bedrock_sub_limit(self, client, db_session, test_user):
+    def test_vllm_not_affected_by_a_spent_cloud_cap(self, client, db_session, test_user):
         from datetime import datetime, timezone
         from decimal import Decimal
 
         from app.models.schema import UsageLog
 
-        test_user.bedrock_daily_limit_usd = 0.5
+        test_user.cloud_daily_limit_usd = 0.5
         db_session.add(test_user)
         db_session.add(UsageLog(
             user_id=test_user.id, model="bedrock-claude", model_type="llm",

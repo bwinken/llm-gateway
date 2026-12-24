@@ -17,11 +17,8 @@ erDiagram
     users {
         INTEGER id PK "自動遞增主鍵"
         VARCHAR username UK "使用者名稱 (SSO sub claim)"
-        VARCHAR password_hash "未使用，預設空字串"
         VARCHAR api_key UK "API 金鑰 sk-internal-{hex64}"
         FLOAT daily_limit_usd "每日費用上限 (USD)，0 = $0 預算"
-        FLOAT azure_daily_limit_usd "已停用，不再讀取 (nullable)"
-        FLOAT bedrock_daily_limit_usd "已停用，不再讀取 (nullable)"
         FLOAT cloud_daily_limit_usd "雲端上限 Azure+Bedrock (NULL = [app] 預設)"
         BOOLEAN is_admin "管理員標記"
         BOOLEAN is_disabled "已停用 (拒絕認證)"
@@ -141,11 +138,8 @@ classDiagram
     class User {
         +int id
         +str username
-        +str password_hash
         +str api_key
         +float daily_limit_usd
-        +float|None azure_daily_limit_usd
-        +float|None bedrock_daily_limit_usd
         +float|None cloud_daily_limit_usd
         +bool is_admin
         +bool is_disabled
@@ -165,11 +159,8 @@ classDiagram
 |---|---|---|---|---|
 | `id` | `INTEGER` | PK, auto-increment | — | 主鍵，資料庫自動產生 |
 | `username` | `VARCHAR` | UNIQUE, INDEX | — | 一般使用者是 SSO 登入時的 `sub` claim；服務帳號可以是任何名稱（舊的是 `app_*`；名稱不決定任何事，見 `is_service_account`） |
-| `password_hash` | `VARCHAR` | — | `""` | **未使用**。歷史欄位，保留以維持向後相容 |
 | `api_key` | `VARCHAR` | UNIQUE, INDEX | `_generate_api_key()` | 自動產生，格式 `sk-internal-` + 64 位 hex（256 bits 隨機）。舊格式 `sk-internal-{unix_timestamp}-{8位hex}` 仍可使用，由 `is_legacy_api_key` 辨識。用於 API 認證。Admin 列表顯示 `mask_api_key(...)` |
 | `daily_limit_usd` | `FLOAT` | — | `10.0` | 所有 backend 合計的每日花費上限（USD）。超過時 API 回傳 429 Too Many Requests。一律為有限值且 ≥ 0：**`0` 代表 $0 預算，不是無上限**。SSO 自動建立的使用者取 `[app].default_daily_limit_usd` |
-| `azure_daily_limit_usd` | `FLOAT` | NULLABLE | `None` | **已停用，不再讀取**。舊的每人 Azure 子上限；保留到有 migration 移除為止。Admin API 收到此欄位會回 400 |
-| `bedrock_daily_limit_usd` | `FLOAT` | NULLABLE | `None` | **已停用，不再讀取**。舊的每人 Bedrock 子上限；狀態同上 |
 | `cloud_daily_limit_usd` | `FLOAT` | NULLABLE | `None` | 使用者的雲端上限：Azure + Bedrock 合計的每日花費。**NULL 代表沿用 `[app].cloud_daily_limit_usd`**，不是「無上限」；設定值（含 `0`，即拒絕雲端）則取代預設。只能透過 `deps.effective_cloud_limit` 讀取。僅適用於有 Azure 或 AWS 權限的使用者 |
 | `is_admin` | `BOOLEAN` | — | `False` | **已退役。** 誰是 admin 由登入 token 的 `admin` scope 決定（gateway 的 Keycloak client 的 role，`keycloak.access_of`）。這個欄位不再給予任何權限：API key 驗證時會清掉這個屬性、管理 API 收到此欄位回 400、任何列表都不顯示。`get_web_user` 只在單次請求中借用這個屬性，把 scope 帶給頁面 |
 | `is_disabled` | `BOOLEAN` | — | `False` | `True` 時 API key 與 JWT 認證皆會丟出 `AccountDisabledError`(HTML 頁或 JSON 403)。在 Web UI 上，token 帶 admin scope 的人不受此限；API 上沒有例外。透過 `POST /admin/users/{id}/toggle-disable` 切換(禁止停用自己) |

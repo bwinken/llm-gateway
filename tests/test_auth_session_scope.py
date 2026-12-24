@@ -48,7 +48,7 @@ def pooled_engine(tmp_path):
     )
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:
-        s.add(User(username="pooluser", password_hash="unused", api_key=_KEY, daily_limit_usd=10.0))
+        s.add(User(username="pooluser", api_key=_KEY, daily_limit_usd=10.0))
         s.commit()
     assert engine.pool.checkedout() == 0
     with patch("app.core.deps.engine", engine):
@@ -88,8 +88,6 @@ class TestDependenciesReleaseConnection:
         user = deps.get_current_user(request=None, credentials=_bearer(), x_api_key=None)
         user.can_use_azure = True
         user.can_use_bedrock = True
-        user.azure_daily_limit_usd = 5.0
-        user.bedrock_daily_limit_usd = 5.0
 
         assert deps.require_azure_access(user=user) is user
         assert pooled_engine.pool.checkedout() == 0

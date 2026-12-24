@@ -610,7 +610,6 @@ def db_session():
 def test_user(db_session: Session) -> User:
     user = User(
         username="testuser",
-        password_hash="unused",
         api_key="sk-testkey123",
         daily_limit_usd=100.0,
         is_admin=False,
@@ -628,7 +627,6 @@ def test_user(db_session: Session) -> User:
 def admin_user(db_session: Session) -> User:
     user = User(
         username="admin",
-        password_hash="unused",
         api_key="sk-adminkey456",
         daily_limit_usd=999.0,
         is_admin=True,

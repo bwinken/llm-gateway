@@ -31,7 +31,7 @@ def warnings():
 
 
 def _user() -> User:
-    return User(id=1, username="slowuser", password_hash="", api_key="sk-slow", daily_limit_usd=10.0)
+    return User(id=1, username="slowuser", api_key="sk-slow", daily_limit_usd=10.0)
 
 
 def _log(latency_ms):

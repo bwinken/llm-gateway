@@ -48,7 +48,7 @@ def _fits(shape, body) -> None:
 
 
 def _add(db_session: Session, **fields) -> User:
-    user = User(password_hash="x", **fields)
+    user = User(**fields)
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)

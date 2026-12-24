@@ -64,7 +64,7 @@ def _change(db_session, shown: bool = True, **kw) -> ModelChange:
 
 
 def _person(db_session, name: str, **kw) -> User:
-    user = User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0, **kw)
+    user = User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0, **kw)
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)
@@ -570,7 +570,7 @@ class TestMail:
     def _people(self, db_session, count: int) -> list[str]:
         names = [f"user{i:02d}" for i in range(count)]
         for name in names:
-            db_session.add(User(username=name, password_hash="x", api_key=f"sk-{name}", daily_limit_usd=1.0))
+            db_session.add(User(username=name, api_key=f"sk-{name}", daily_limit_usd=1.0))
         db_session.commit()
         return names
 

@@ -62,8 +62,8 @@ def _reject_retired_admin_flag(body: dict) -> None:
 
 
 def _reject_retired_on_behalf_switch(body: dict) -> None:
-    """``acts_for_users`` was a switch per service account (see
-    ``schema.User``). Refused rather than ignored: a caller that sends
+    """``acts_for_users`` was a switch per service account.
+    Refused rather than ignored: a caller that sends
     ``false`` would think it had closed something."""
     if "acts_for_users" in body:
         raise HTTPException(

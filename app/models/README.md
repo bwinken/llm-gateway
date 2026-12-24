@@ -17,11 +17,8 @@ erDiagram
     users {
         INTEGER id PK "Auto-increment primary key"
         VARCHAR username UK "Username (SSO sub claim)"
-        VARCHAR password_hash "Unused, defaults to empty string"
         VARCHAR api_key UK "API key sk-internal-{hex64}"
         FLOAT daily_limit_usd "Daily cost limit (USD), 0 = $0 budget"
-        FLOAT azure_daily_limit_usd "Retired, unread (nullable)"
-        FLOAT bedrock_daily_limit_usd "Retired, unread (nullable)"
         FLOAT cloud_daily_limit_usd "Cloud cap Azure+Bedrock (NULL = [app] default)"
         BOOLEAN is_admin "Admin flag"
         BOOLEAN is_disabled "Disabled (rejects auth)"
@@ -141,11 +138,8 @@ classDiagram
     class User {
         +int id
         +str username
-        +str password_hash
         +str api_key
         +float daily_limit_usd
-        +float|None azure_daily_limit_usd
-        +float|None bedrock_daily_limit_usd
         +float|None cloud_daily_limit_usd
         +bool is_admin
         +bool is_disabled
@@ -165,11 +159,8 @@ classDiagram
 |---|---|---|---|---|
 | `id` | `INTEGER` | PK, auto-increment | — | Primary key, auto-generated |
 | `username` | `VARCHAR` | UNIQUE, INDEX | — | SSO `sub` claim for a person; any name for a service account (older ones are `app_*`; the name decides nothing, see `is_service_account`) |
-| `password_hash` | `VARCHAR` | — | `""` | **Unused.** Legacy field kept for backward compatibility |
 | `api_key` | `VARCHAR` | UNIQUE, INDEX | `_generate_api_key()` | Auto-generated, format `sk-internal-` + 64 hex (256 random bits). Keys issued earlier (`sk-internal-{unix_timestamp}-{8-char hex}`) keep working; `is_legacy_api_key` flags them. Used for API auth. Admin listings show `mask_api_key(...)` |
 | `daily_limit_usd` | `FLOAT` | — | `10.0` | Daily spend limit (USD) for all backends. API returns 429 when exceeded. Always finite and ≥ 0: **`0` is a $0 budget, not unlimited**. SSO-created users get `[app].default_daily_limit_usd` |
-| `azure_daily_limit_usd` | `FLOAT` | NULLABLE | `None` | **Retired, unread.** Former per-user Azure sub-limit; kept until a migration drops it. The admin API answers 400 to this field |
-| `bedrock_daily_limit_usd` | `FLOAT` | NULLABLE | `None` | **Retired, unread.** Former per-user Bedrock sub-limit; same status as above |
 | `cloud_daily_limit_usd` | `FLOAT` | NULLABLE | `None` | The user's cloud cap: Azure + Bedrock spend together, per day. **NULL follows `[app].cloud_daily_limit_usd`**, not "no cap"; a value (`0` included, which refuses cloud) replaces it. Read only through `deps.effective_cloud_limit`. Applies only to users with Azure or AWS access |
 | `is_admin` | `BOOLEAN` | — | `False` | **Retired.** Who is an admin is the sign-in token's `admin` scope (a role of the gateway's Keycloak client, `keycloak.access_of`). Nothing grants anything from this column: API-key auth clears the attribute, the admin API 400s the field, no listing shows it. `get_web_user` reuses the attribute for one request to carry the scope to the pages |
 | `is_disabled` | `BOOLEAN` | — | `False` | When `True`, both API key auth and JWT web auth raise `AccountDisabledError` (HTML page or JSON 403). On the web UI an admin by the token's scope is let in regardless; on the API nobody is. Toggled via `POST /admin/users/{id}/toggle-disable` (refuses self-disable) |

@@ -133,15 +133,8 @@ class User(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True)
-    password_hash: str = Field(default="")
     api_key: str = Field(index=True, unique=True, default_factory=_generate_api_key)
     daily_limit_usd: float = Field(default=10.0)
-    # Retired per-user Azure / Bedrock sub-limits: nothing reads or writes
-    # them any more (cloud spend has one cap for everyone,
-    # [app].cloud_daily_limit_usd). The columns stay until a migration drops
-    # them, so an older release can still run against this database.
-    azure_daily_limit_usd: float | None = Field(default=None)
-    bedrock_daily_limit_usd: float | None = Field(default=None)
     # This user's cloud cap (Azure + Bedrock together, per day). NULL is not
     # "no cap": it follows [app].cloud_daily_limit_usd, the gateway-wide
     # default (deps.effective_cloud_limit).
@@ -175,12 +168,6 @@ class User(SQLModel, table=True):
     # never mailed. Formerly "app accounts", recognised by an ``app_`` name;
     # the name is free now and this column is the only test.
     is_service_account: bool = Field(default=False)
-    # Retired, read and written by nothing: any service account may name a
-    # person in ``X-On-Behalf-Of`` (``deps._on_behalf_of``). It was an
-    # admin's switch per account until 0.7.0, which keeps the column because
-    # the release before it reads it while the instances are restarted one
-    # after the other; a later migration drops it.
-    acts_for_users: bool = Field(default=False)
     # What a service account is, in an admin's words ("HR chat page"): shown
     # beside its name wherever an account sees it, on the owner's dashboard
     # and on the dashboard of a person it sent requests for. One line of
@@ -634,10 +621,7 @@ class ClientRuleSetting(SQLModel, table=True):
     ``remind``), the notice text, the settings patch
     (environment variables for the ``env`` block of settings.json, as JSON:
     the base for every account and what Azure / AWS accounts get on top) and
-    the mail's subject. ``auto_email`` and ``email_repeat_days`` are retired:
-    a check no longer mails by itself (mail goes out on an admin's click or
-    by the monthly reminder), nothing reads or writes them, and the columns
-    stay so an older release can still run against this database.
+    the mail's subject.
     No row means the check's defaults. A row whose check was retired or
     removed from the code is ignored. Nothing here is part of a check's
     judgment: thresholds are constants in the code too.
@@ -653,8 +637,6 @@ class ClientRuleSetting(SQLModel, table=True):
     patch_azure: str = Field(default="", sa_column=sa.Column(sa.Text, nullable=False, server_default=""))
     patch_aws: str = Field(default="", sa_column=sa.Column(sa.Text, nullable=False, server_default=""))
     email_subject: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
-    auto_email: bool = Field(default=False, sa_column=sa.Column(sa.Boolean, nullable=False, server_default=sa.false()))
-    email_repeat_days: int = Field(default=0, sa_column=sa.Column(sa.Integer, nullable=False, server_default="0"))
     updated_by: str = Field(default="", sa_column=sa.Column(sa.String, nullable=False, server_default=""))
     updated_at: NaiveDatetime = Field()
 
