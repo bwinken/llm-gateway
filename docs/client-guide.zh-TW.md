@@ -558,6 +558,8 @@ claude mcp add --scope user --transport http --client-id llm_gateway_tools compa
 
 站台開啟後，Claude Code 的自動模式在執行 shell 指令或抓網頁之前，會先問 gateway，由地端模型決定：直接執行、問你，或拒絕。沒有開啟時這個端點是 404，dashboard 也看不到下面的腳本。
 
+從 2027-02-16（18:00 UTC）起，Claude Code 2.1.345 以上的版本會忽略 `CLAUDE_CODE_AUTO_MODE_SERVER=0`，不再自己執行自動模式的檢查。沒有這個審查，自動模式會在執行前問你，`claude -p` 則會拒絕，所以請在那之前裝好。
+
 用 Claude Code 但還沒裝的人，dashboard 最上方的 *Needs your attention* 會有下載按鈕，裝好並執行過一次指令後就會消失；用不到自動模式的人可以按 *I don't use auto mode*。*My API Key* 視窗裡一直都能下載，給其他機器用。
 
 下載腳本後，每台機器跑一次，再重新啟動 Claude Code：Windows 跑 `.bat`，Linux / macOS 執行 `sh claude-code-auto-mode-review.sh`。它只在 `~/.claude/settings.json` 加一個 hook，其他設定不動，原檔備份成 `settings.json.bak`。腳本裡沒有 key：hook 用的是 Claude Code 現有的網址和 key，之後重新產生 key 不用重跑。
@@ -567,8 +569,9 @@ claude mcp add --scope user --transport http --client-id llm_gateway_tools compa
 - 一般開發工作（包括普通的 `git push`、刪除 build 目錄）通常直接放行。強制推送、發佈套件、部署、刪除整個目錄樹（根目錄、家目錄、整個專案）、`git reset --hard`、`sudo`、`ssh`、執行剛下載的東西，一律會問你。
 - 模型沒有回應或回覆讀不懂時不會放行：會改成問你；`claude -p` 沒有人可以問，那個動作就不會執行。
 - 模型看不到你和 Claude 的對話，只看得到指令、網址和工作目錄。
+- 只是讀取密碼、key 或 `.env` 會問你；把它們送到別的地方通常直接拒絕。
 - 你自己設定的 `deny` 和 `ask` 規則仍然優先。
-- 不計費，指令內容不會寫進 gateway 的 log。站台有接 Langfuse 時，每次審查會記下帳號、工具、決定和時間；只有站台也開啟記錄 prompt 內容（`LANGFUSE_CAPTURE_IO`）時，才會一併記下指令或網址與理由。
+- 不計費，指令內容不會寫進 gateway 的 log。站台有接 Langfuse 時，每次審查會記下帳號、Claude Code 的 session、工具、決定和時間；只有站台也開啟記錄 prompt 內容（`LANGFUSE_CAPTURE_IO`）時，才會一併記下指令或網址與理由。
 
 ## Tool calling：選對 client 模式
 

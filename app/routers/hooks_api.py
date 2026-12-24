@@ -64,7 +64,7 @@ async def review_tool(request: Request, user: User = Depends(get_account_user)) 
     **Sign-in.** API key, as `Authorization: Bearer`. An SSO access token works too.
 
     **Body.** What Claude Code posts for its `PreToolUse` hook (`type: "http"`), as JSON. Read are
-    `hook_event_name`, `permission_mode`, `tool_name`, `tool_input` and `cwd`.
+    `hook_event_name`, `permission_mode`, `tool_name`, `tool_input`, `cwd` and `session_id`.
 
     **Response**
 
@@ -86,7 +86,7 @@ async def review_tool(request: Request, user: User = Depends(get_account_user)) 
     - The model is not shown the conversation, nor the description the agent gave of its action.
     - It is this gateway's own review, not Claude Code's server-side check. Never billed; it answers
       once the day's budget is spent. The action's text is not logged.
-    - Where the site uses Langfuse, each verdict is recorded there: account, tool, decision and time. The
+    - Where the site uses Langfuse, each verdict is recorded there: account, session, tool, decision and time. The
       action's text and the reason are included only if the site records prompts too.
     - The account's first call is recorded, by account and time: the dashboard then stops asking the
       person to add the hook.

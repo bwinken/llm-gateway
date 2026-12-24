@@ -1398,8 +1398,8 @@ gw:billedTo gw:inTable gw:table.usage_logs .
 gw:byAccount gw:inTable gw:table.client_violations .
 
 gw:check.CC001 a gw:ClientCheck , owl:NamedIndividual ;
-    gw:status "active" ;
-    rdfs:comment "Claude Code's auto mode asks the upstream to review each action and waits for its verdict. No model behind this gateway gives one, so auto mode refuses every action. The fix is on the client: run the check itself, on a model named in the patch."@en ;
+    gw:status "deprecated" ;
+    rdfs:comment "Claude Code's auto mode asks the upstream to review each action and waits for its verdict. No model behind this gateway gives one, so auto mode refuses every action. The fix is on the client: run the check itself, on a model named in the patch. From 16 February 2027 Claude Code 2.1.345 and later ignores that setting, so the check no longer lists them from then on: switch on the Auto mode review (Security tab) before that day."@en ;
     rdfs:label "CC001 Auto mode waits for a server-side check" .
 
 gw:check.CC002 a gw:ClientCheck , owl:NamedIndividual ;

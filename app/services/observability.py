@@ -1173,6 +1173,7 @@ class ToolReviewRecord:
     latency_ms: float = 0.0
     model: str = ""                     # the reviewing model's alias, when it was asked
     problem: str = ""                   # why there is no decision
+    session_id: str | None = None       # the Claude Code session the hook ran in
     # Only with LANGFUSE_CAPTURE_IO on: a command can carry a password, and
     # the model's reason can quote the command.
     action: dict[str, str] | None = None
@@ -1208,6 +1209,7 @@ def record_tool_review(rec: ToolReviewRecord) -> None:
         anchor_ns = time.time_ns()
         with propagate_attributes(
             user_id=rec.username,
+            session_id=rec.session_id,
             tags=[f"tool_review:{rec.decision}", f"tool:{rec.tool}"],
             trace_name=rec.endpoint,
         ):

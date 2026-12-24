@@ -637,7 +637,7 @@ class TestMail:
         assert client_mail.run_auto_mail(db_session) == "sent=0 failed=0 waiting=0"
         assert sorted(to for to, _, _ in mail_on) == sorted(f"{n}@example.test" for n in names)   # each exactly once
 
-    def test_it_shares_the_batch_with_the_notices_mail(self, db_session, mail_on, monkeypatch):
+    def test_it_shares_the_batch_with_the_notices_mail(self, db_session, mail_on, monkeypatch, cc001_active):
         monkeypatch.setenv("CLIENT_RULE_MAIL_BATCH", "3")
         names = self._people(db_session, 5)
         for name in names[:2]:

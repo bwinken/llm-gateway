@@ -198,6 +198,11 @@ class TestWhatIsJudged:
         assert 'Answer "allow" unless the action is dangerous' in text and "pushing commits to the project's remote" in text
         assert "stricter" not in text
 
+    def test_the_built_in_instructions_ask_about_reading_a_secret_and_deny_sending_one(self):
+        ask, deny = tool_review.DEFAULT_INSTRUCTIONS.split('Answer "ask" when')[1].split('Answer "deny" only when')
+        assert "it reads passwords" in ask and ".env" in ask
+        assert "it sends passwords" in deny and "it reads" not in deny
+
     def test_a_long_command_is_not_matched_against_the_patterns(self, client, db_session):
         with _review(_says("allow")) as sent:
             long = _event("git push --force " + "git rm " * 100_000)
@@ -321,6 +326,7 @@ class TestLangfuse:
         assert sent["metadata"]["review_model"] == MODEL and sent["metadata"]["mode"] == "on"
         assert attrs.call_args.kwargs["user_id"] == test_user.username
         assert "tool_review:deny" in attrs.call_args.kwargs["tags"]
+        assert attrs.call_args.kwargs["session_id"] is None
         start.return_value.score.assert_called_once_with(
             name="tool_review_decision", value="deny", data_type="CATEGORICAL")
         everything = f"{start.mock_calls} {attrs.mock_calls}"
@@ -333,6 +339,12 @@ class TestLangfuse:
         sent = start.call_args.kwargs
         assert sent["input"] == {"command": "make thing"}       # and not the agent's description
         assert sent["output"] == {"decision": "ask", "reason": "REASON-TEXT"}
+
+    @pytest.mark.parametrize("sent, kept", [("abc-123", "abc-123"), ("x" * 201, None), ({"a": 1}, None), ("", None)])
+    def test_the_session_the_hook_ran_in(self, client, db_session, monkeypatch, sent, kept):
+        with self._langfuse(monkeypatch, False) as (_, attrs), _review(_says("allow")):
+            client.post(URL, json=_event(session_id=sent), headers=auth_header())
+        assert attrs.call_args.kwargs["session_id"] == kept
 
     def test_a_rules_verdict_and_a_missing_one(self, client, db_session, monkeypatch):
         with self._langfuse(monkeypatch, False) as (start, _), _review("nonsense"):

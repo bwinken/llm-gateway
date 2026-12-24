@@ -171,7 +171,7 @@ class TestTreatedAsOne:
         assert [row["username"] for row in overview["app_leaderboard"]] == ["billing-etl"]
         assert [row["username"] for row in overview["user_leaderboard"]] == ["testuser"]
 
-    def test_never_mailed(self, db_session, test_user):
+    def test_never_mailed(self, db_session, test_user, cc001_active):
         from app.models.schema import ClientViolation
         from app.services import client_mail, client_rules
 

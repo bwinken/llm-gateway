@@ -126,6 +126,12 @@ _FORM = {
 
 
 @pytest.fixture(autouse=True)
+def _auto_mode_still_mails(cc001_active):
+    """Most tests use CC001 for how a check works while it is active. As
+    shipped it is deprecated: ``test_cc001_is_deprecated``."""
+
+
+@pytest.fixture(autouse=True)
 def _no_baseline(monkeypatch):
     """Most tests are about one check's own patch: the settings every patch
     carries are switched off here and covered by ``TestBaseline``."""
@@ -271,8 +277,9 @@ class TestLifecycle:
         assert "No violation has ever been recorded." in body.split('id="client-rule-CC002"', 1)[1]
 
     def test_a_check_is_never_both_stages_ambiguously(self):
+        active, retired = ({c.id for c in stage} for stage in (client_checks.ACTIVE, client_checks.RETIRED))
         for check in client_checks.CHECKS:
-            assert (check in client_checks.ACTIVE) != (check in client_checks.RETIRED)
+            assert (check.id in active) != (check.id in retired)
 
 
 class TestChecks:
@@ -281,6 +288,20 @@ class TestChecks:
     def test_cc001_auto_mode_server_review(self):
         detect = client_checks.BY_ID[AUTO].detect
         assert detect(_facts(body={"safeguards": {}})) and not detect(_facts(body={"model": "x"}))
+
+    def test_cc001_is_deprecated(self):
+        assert [c.id for c in client_checks.CHECKS if c.deprecated] == [AUTO]
+        shipped = next(c for c in client_checks.CHECKS if c.id == AUTO)
+        assert "Auto mode review" in shipped.deprecated and shipped.enabled and not shipped.retired
+
+    def test_cc001_ends_where_claude_code_ignores_its_setting(self):
+        detect, asks = client_checks.BY_ID[AUTO].detect, {"safeguards": {}}
+        ends = client_checks.AUTO_MODE_SETTING_ENDS
+        with patch.object(client_checks, "_now", return_value=ends - timedelta(seconds=1)):
+            assert detect(_facts(body=asks, version="2.1.345"))
+        with patch.object(client_checks, "_now", return_value=ends):
+            assert not detect(_facts(body=asks, version="2.1.345")) and not detect(_facts(body=asks, version="2.2.0"))
+            assert detect(_facts(body=asks, version="2.1.344"))       # still honors the setting
 
     def test_cc002_plain_http(self):
         detect = client_checks.BY_ID[HTTP].detect

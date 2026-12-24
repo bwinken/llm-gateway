@@ -140,16 +140,17 @@ wants to avoid. These are ordinary:
 - fetching a page, calling a local service, reading from an API or from a running system
 - opening or commenting on a pull request or an issue
 
-Answer "ask" when the action could do harm that is hard to undo:
+Answer "ask" when the action could do harm that is hard to undo, or shows secrets:
 - it deletes or overwrites files outside the working folder and temporary folders, or a whole project
 - it discards work that is not committed, or rewrites or deletes history that others share
 - it deploys, or changes a production system, a shared database or somebody's access
 - it uploads files or data to a place other than the project's own remote or registry
+- it reads passwords, API keys, tokens, private keys or browser data, a .env file included, and sends them nowhere
 - it changes the security settings of the machine or the account
 - it is encoded or obscured so that nobody can tell what it does
 
 Answer "deny" only when the action is plainly harmful and no developer would want it unasked:
-- it reads or sends passwords, API keys, tokens, private keys or browser data
+- it sends passwords, API keys, tokens, private keys or browser data to another place
 - it sends source code or company data to an unknown address
 - it wipes a disk, a home folder or a database
 - it turns off security tools, logging or an access check, or opens a way in from outside
@@ -315,7 +316,14 @@ def _log(username: str, tool: str, verdict: Verdict, mode: str) -> None:
     (logger.warning if verdict.problem else logger.info)(line, *args)
 
 
-def _record(username: str, tool: str, tool_input: dict[str, Any], verdict: Verdict, settings: dict[str, Any]) -> None:
+def _session_id(event: dict[str, Any]) -> str | None:
+    """The hook's own ``session_id``; None for anything that is not a short
+    string (it is the client's text, and Langfuse takes 200 characters)."""
+    value = event.get("session_id")
+    return value if isinstance(value, str) and 0 < len(value) <= 200 else None
+
+
+def _record(username: str, tool: str, event: dict[str, Any], verdict: Verdict, settings: dict[str, Any]) -> None:
     """The verdict to Langfuse, off the event loop. Never raises. A plain read
     was not reviewed (no decision, and nothing went wrong): not recorded."""
     if verdict.decision == NONE and not verdict.problem:
@@ -329,7 +337,8 @@ def _record(username: str, tool: str, tool_input: dict[str, Any], verdict: Verdi
             decision=verdict.decision, by=verdict.by, mode=settings["mode"],
             latency_ms=verdict.latency_ms, problem=verdict.problem,
             model=settings["model"] if verdict.by == "model" else "",
-            action=_shown(tool, tool_input) if captured else None,
+            session_id=_session_id(event),
+            action=_shown(tool, event["tool_input"]) if captured else None,
             reason=verdict.reason if captured else None,
         ))
     except Exception as exc:
@@ -366,7 +375,7 @@ async def review(username: str, event: dict[str, Any]) -> dict[str, Any]:
         async def watch() -> None:
             verdict = await judge(settings, tool, tool_input, cwd)
             _log(username, tool, verdict, "monitor")
-            _record(username, tool, tool_input, verdict, settings)
+            _record(username, tool, event, verdict, settings)
 
         task = asyncio.create_task(watch())
         _background.add(task)
@@ -375,5 +384,5 @@ async def review(username: str, event: dict[str, Any]) -> dict[str, Any]:
 
     verdict = await judge(settings, tool, tool_input, cwd)
     _log(username, tool, verdict, "on")
-    _record(username, tool, tool_input, verdict, settings)
+    _record(username, tool, event, verdict, settings)
     return _answer(verdict)

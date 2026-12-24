@@ -678,3 +678,18 @@ def earlier_today(minutes_ago: int = 5) -> datetime:
 
 def auth_header(api_key: str = "sk-testkey123") -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
+
+
+@pytest.fixture
+def cc001_active(monkeypatch):
+    """``CC001`` as it was before it was deprecated, for the tests that use it
+    to show how a check reminds and mails (a deprecated one does neither)."""
+    from dataclasses import replace
+
+    from app.services import client_checks, client_rules
+
+    checks = tuple(replace(c, deprecated="") if c.id == "CC001" else c for c in client_checks.CHECKS)
+    monkeypatch.setattr(client_checks, "ACTIVE", tuple(c for c in checks if not c.retired))
+    monkeypatch.setattr(client_checks, "BY_ID", {c.id: c for c in checks})
+    monkeypatch.setattr(client_rules, "_snapshot", tuple(
+        client_rules._rule(c, None) for c in client_checks.ACTIVE if c.enabled))
