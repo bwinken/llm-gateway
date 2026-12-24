@@ -80,6 +80,7 @@ def for_dashboard(username: str, authorization: str | None, base_url: str) -> di
         return {
             "url": mcp_gateway.resource_url(base_url, s),
             "client": tools_client(s),
+            "name": s["client_name"],
             # Whether the token said what the person may use; False is "not known", not "nothing".
             "known": caller is not None,
             "sources": [{"id": one.id, "title": one.title, "description": one.description} for one in offered],

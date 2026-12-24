@@ -11,7 +11,7 @@ import pytest
 from sqlmodel import select
 
 from app.models.schema import AuditLog, User
-from app.services import mcp_servers, mcp_view
+from app.services import mcp_gateway, mcp_preflight, mcp_servers, mcp_view
 from tests.conftest import web_auth_header
 from tests.test_mcp_admin import JSON, _add, _admin, _signed_in, registry  # noqa: F401  (registry: a fixture)
 from tests.test_mcp_downstream import REGISTRY, behind  # noqa: F401  (behind: a fixture)
@@ -47,8 +47,21 @@ class TestTheSection:
         tab = text[text.index('data-tab="mcp"'):]
         assert "beta" in tab[:tab.index("</button>")]
         section = _section(client, headers)
-        assert "claude mcp add --transport http --client-id llm_gateway_tools company https://gw.test/mcp<" in section
+        assert ("claude mcp add --scope user --transport http --client-id llm_gateway_tools company https://gw.test/mcp; "
+                "claude mcp login company --no-browser<") in section
         assert test_user.api_key not in section
+
+    @pytest.mark.parametrize("named,shown", [
+        ("acme-ai", "acme-ai"), ("", "company"), ("two words", "company"), ("x; rm -rf ~", "company"),
+        ("--scope", "company"), ("a__b", "company"), ("a" * 33, "company"),
+    ])
+    def test_the_site_names_the_server_in_the_command(self, client, test_user, behind, monkeypatch, named, shown):  # noqa: F811
+        monkeypatch.setenv("MCP_PUBLIC_URL", "https://gw.test/mcp")
+        monkeypatch.setenv("MCP_CLIENT_NAME", named)
+        section = _section(client, _me(monkeypatch))
+        assert f"--client-id llm_gateway_tools {shown} https://gw.test/mcp; claude mcp login {shown} --no-browser<" in section
+        warned = [c for c in mcp_preflight.check_settings(mcp_gateway.settings()) if c.name == "MCP_CLIENT_NAME"]
+        assert bool(warned) == bool(named and named != shown)
 
     def test_only_the_applications_the_person_may_use_are_named(self, client, test_user, behind, monkeypatch):  # noqa: F811
         section = _section(client, _me(monkeypatch, app_a="viewer"))

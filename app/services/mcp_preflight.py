@@ -139,6 +139,11 @@ def check_settings(s: dict[str, Any]) -> list[Check]:
         out.append(Check("settings", "MCP_ALLOWED_CLIENTS", WARN,
                          "not set: any client of the realm whose tokens name the gateway's client may bring a person",
                          "Name the clients people sign in with, for example MCP_ALLOWED_CLIENTS=llm_gateway_tools"))
+    named = os.getenv("MCP_CLIENT_NAME", "").strip()
+    if named and named != s["client_name"]:
+        out.append(Check("settings", "MCP_CLIENT_NAME", WARN,
+                         f"{named[:60]!r} is not a name a client takes: the dashboard says {s['client_name']}",
+                         "Letters, digits, - and _ (no two _ together), starting with a letter or digit, 32 at most"))
     url = s["public_url"]
     if not url:
         out.append(Check("settings", "MCP_PUBLIC_URL", WARN, "not set: the address is taken from each request",

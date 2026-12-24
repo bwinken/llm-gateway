@@ -30,7 +30,7 @@
 加一筆設定，然後登入一次。你的 dashboard 的 *MCP* 分頁（beta）有填好位址的指令可以直接複製，也列出你能用的應用程式。用指令：
 
 ```bash
-claude mcp add --transport http --client-id llm_gateway_tools company https://your-gateway/mcp
+claude mcp add --scope user --transport http --client-id llm_gateway_tools company https://your-gateway/mcp; claude mcp login company --no-browser
 ```
 
 或寫在專案的 `.mcp.json`（整個團隊共用同一份）：
@@ -49,11 +49,14 @@ claude mcp add --transport http --client-id llm_gateway_tools company https://yo
 }
 ```
 
-- `company` 是這個 server 在 Claude Code 裡的名字，可以自己取。
+- 這一行做兩件事：加設定、登入，本機和 SSH 主機都適用（在用 Claude Code 的那台機器上執行）。`--scope user` 讓每個目錄都看得到它；不加的話只有執行指令時所在的專案有。cmd.exe 不認得 `;`，請分兩行執行。沒有 `claude mcp login` 的舊版請先更新 Claude Code，或照下面用 `/mcp` 登入。
+- `company` 是這個 server 在 Claude Code 裡的名字，可以自己取。管理員可以用 `MCP_CLIENT_NAME` 決定 dashboard 指令裡的名字。
 - `llm_gateway_tools` 是 Keycloak 上給「裝在使用者電腦上的工具」登入用的 client。實際的名字以管理員給的為準。
 - 設定裡**沒有密碼、沒有 key、也沒有 Keycloak 的位址**：都不需要。
 
-登入：
+用上面那一行時，它會印出一個網址：在自己電腦的瀏覽器打開整段網址並登入。Claude Code 在本機的話會自動完成；在遠端的話，瀏覽器會停在打不開的 `http://localhost:...` 頁面，把那一頁的網址貼回終端機。
+
+用 `.mcp.json`，或之後要重新登入：
 
 1. 在 Claude Code 裡輸入 `/mcp`，選 `company`，選登入。
 2. 瀏覽器開啟公司的 Keycloak 登入頁。登入後自動跳回，Claude Code 顯示已連線。
