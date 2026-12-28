@@ -218,7 +218,7 @@ access token 過期（預設 5 分鐘）不用重新登入：client 自己拿 re
 
 1. 確認使用者有 realm role `offline_access`（Users → 使用者 → Role mapping，要顯示繼承來的角色）。它預設包在 `default-roles-<realm>` 裡；改過預設角色的 realm，挑一個 AD 同步進來的人看。**先做這一步**：沒有這個角色的人會整個登入失敗（`Offline tokens not allowed for the user or client`），不會退回一般的 refresh token。
 2. `llm_gateway_tools` → Client scopes：`offline_access` 改成 **Default**。只改這個 client，不要改 realm 的預設 scope，也不要加在 `llm_gateway` 上，不然其他應用程式和網頁登入也會產生 offline session。
-3. Realm settings → Sessions：決定 Offline Session Idle（預設 30 天）要不要調短，要不要開 Offline Session Max Limited 設絕對上限。這兩項是整個 realm 的。
+3. 決定閒置多久要重新登入（不設就是 realm 的 30 天）。只改這個 client：`llm_gateway_tools` → Advanced → Advanced settings 的 **Client Offline Session Idle**，例如 7 天。要整個 realm 一起改：Realm settings → Sessions 的 Offline Session Idle。要「不管有沒有在用，滿幾天一定重新登入」，先開 realm 的 Offline Session Max Limited、設 Offline Session Max（影響所有 offline session），要更短再設 client 的 Client Offline Session Max。改了之後，已經登入的人下次續期就照新的算（實測），不必重新登入。
 4. 已經登入的人重新登入一次才會換成新的：Claude Code 裡 `/mcp` → 選這個 server → Clear authentication，再登入。
 
 設好後，登入拿到的 `refresh_expires_in` 從 1800 變成 2592000（秒），Keycloak 上這個 client 的 Sessions 會有 Offline 的 session。
