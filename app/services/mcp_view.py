@@ -7,8 +7,10 @@ otherwise ``for_dashboard`` is None and the page does not mention it.
 
 Two different questions, never mixed:
 
-- *what may this person use* is ``mcp_gateway.servers_for``, by the roles in
-  their own sign-in's token. An application they hold no role in is not
+- *what may this person use* is ``mcp_gateway.servers_for``, by the roles
+  their web sign-in's token carries: it is issued to the gateway's own
+  client, so they are what Keycloak would answer that client
+  (``mcp_gateway.held_roles``), as of the sign-in. An application they hold no role in is not
   named here either.
 - *what does this person look after* is the registry's ``owners`` (an admin
   assigns it). It lets them see that entry and run its two checks with their
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 from app.core import keycloak
@@ -76,6 +79,9 @@ def for_dashboard(username: str, authorization: str | None, base_url: str) -> di
         if mcp_gateway.unavailable_reason(s) is not None:
             return None
         caller, _why_not = signed_in_caller(authorization)
+        # Only a token issued to the gateway's client says what the person
+        # holds in the applications; a page does not wait for Keycloak.
+        caller = replace(caller, applications=caller.roles) if caller and caller.client == s["client_id"] else None
         offered = [mcp_gateway.source_of(server) for server in mcp_gateway.servers_for(caller)] if caller else []
         return {
             "url": mcp_gateway.resource_url(base_url, s),

@@ -84,6 +84,15 @@ class TestTheSection:
         assert 'data-mcp-owned="app-a"' in section and 'data-mcp-owned="app-b"' not in section
         assert "data-mcp-source=" not in section
 
+    def test_a_token_of_another_client_does_not_say_what_they_hold(self, client, test_user, behind, monkeypatch):  # noqa: F811
+        """Only the web sign-in's token carries what Keycloak shows the
+        gateway's client; the page does not ask, and does not say "nothing"."""
+        headers = _signed_in(monkeypatch, preferred_username="testuser", sub="uuid-t", azp="llm_gateway_tools",
+                             resource_access={AUDIENCE: {"roles": ["read"]}})
+        section = _section(client, headers)
+        assert "Could not be read from your sign-in" in section and "mcp-sources-none" not in section
+        assert behind.asked == []
+
     def test_a_token_that_cannot_be_read_is_not_told_as_no_access(self, client, test_user, behind):  # noqa: F811
         section = _section(client, web_auth_header(sub="testuser"))
         assert "Could not be read from your sign-in" in section and "mcp-sources-none" not in section

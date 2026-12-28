@@ -25,8 +25,9 @@ answers, is ``mcp_downstream``.
   ``gateway__exchange_check`` (whether Keycloak exchanges the caller's token
   for one a named application accepts: RFC 8693, the call the gateway makes
   before it forwards a tool call);
-- the registered servers the caller holds a Keycloak client role in: their
-  tools are found and called like the gateway's own, named
+- the registered servers the caller holds a Keycloak client role in, which
+  Keycloak is asked (``held_roles``: the caller's own token need not carry
+  the applications' roles): their tools are found and called like the gateway's own, named
   ``<server>__<tool>``, and a call is forwarded with a token Keycloak
   exchanged for that application, never with the caller's own.
 
@@ -48,7 +49,7 @@ import re
 import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -86,18 +87,17 @@ _exchange_pool = ThreadPoolExecutor(max_workers=_EXCHANGE_THREADS, thread_name_p
 _EXCHANGE_WAIT_S = 15.0
 _EXCHANGE_PENDING_MAX = 32
 _DETAIL_MAX = 300
+# How long a worker goes by what Keycloak said of a person's roles in the
+# applications: a role taken away closes the application after this long, and
+# one given opens it. Only an answer is kept, never a failure.
+ROLES_TTL_S = 60.0
+_ROLES_CACHE_MAX = 2000
 
 # Searching. A result carries a tool's whole description and schema, so few
 # are returned: a model that needs more searches again with better words.
 SEARCH_DEFAULT = 5
 SEARCH_MAX = 10
 _QUERY_MAX = 200
-# What a client is told of the caller's sources before it searches (the
-# search tool's description, the server instructions): each within the
-# 4,096 characters a client keeps of either. Past these, the count and
-# ``gateway__list_sources``.
-_SOURCES_LISTED = 20
-_SOURCES_TEXT_MAX = 3000
 _TRUE = frozenset({"1", "true", "on", "yes"})
 _FALSE = frozenset({"0", "false", "off", "no"})
 
@@ -278,10 +278,15 @@ class Caller:
     username: str
     client: str  # the token's azp: the program that signed the person in
     audiences: tuple[str, ...]
-    roles: dict[str, list[str]]  # Keycloak client -> the person's roles there
+    # Keycloak client -> the person's roles there, as this token carries them:
+    # the gateway's own client, which says whether they may come in at all.
+    roles: dict[str, list[str]]
     expires_at: int
     # Kept for the exchange only. Never logged, never returned.
     token: str = field(repr=False, compare=False)
+    # The same for the applications, as Keycloak says (``with_applications``).
+    # None: not asked, or no answer. Never "no role".
+    applications: dict[str, list[str]] | None = None
 
 
 def caller_from(payload: dict, token: str) -> Caller:
@@ -382,7 +387,8 @@ UNREACHABLE = "unreachable"
 def exchange(subject_token: str, audience: str) -> dict[str, Any]:
     """Ask Keycloak for a token ``audience`` accepts, for the person
     ``subject_token`` names. Blocking (async callers use ``exchange_async``).
-    Never raises.
+    Never raises. ``ALL_APPLICATIONS`` as the audience is for reading the
+    person's roles only (``held_roles``).
 
     ``{"ok": True, "access_token", "expires_in"}`` or
     ``{"ok": False, "error", "error_description"}``: Keycloak's own two
@@ -433,12 +439,13 @@ def _exchange(subject_token: str, audience: str) -> dict[str, Any]:
         "subject_token": subject_token,
         "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
         "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
-        "audience": audience,
     }
+    if audience:
+        data["audience"] = audience
     try:
         resp = _post_token(s["token_url"], data, s["ca_file"])
     except Exception as exc:
-        logger.error("MCP token exchange failed | audience={} error={}", audience, type(exc).__name__)
+        logger.error("MCP token exchange failed | audience={} error={}", audience or "(all)", type(exc).__name__)
         return {"ok": False, "error": UNREACHABLE,
                 "error_description": f"Keycloak could not be reached ({type(exc).__name__})."}
     try:
@@ -451,7 +458,7 @@ def _exchange(subject_token: str, audience: str) -> dict[str, Any]:
         return {"ok": True, "access_token": body["access_token"],
                 "expires_in": int(expires_in) if isinstance(expires_in, (int, float)) else 0}
     error = _short(body.get("error")) or f"http_{resp.status_code}"
-    logger.warning("MCP token exchange refused | audience={} status={} error={}", audience, resp.status_code, error)
+    logger.warning("MCP token exchange refused | audience={} status={} error={}", audience or "(all)", resp.status_code, error)
     return {"ok": False, "status": resp.status_code, "error": error,
             "error_description": _short(body.get("error_description"))}
 
@@ -463,14 +470,106 @@ def exchange_hint(error: str, description: str) -> str:
     text = f"{error} {description}".lower()
     if "audience" in text:
         return ("The person holds no role in that application, or the gateway's client cannot see its roles: "
-                "give the client scope with the applications' roles to the gateway's client too")
+                "the gateway's client needs Full scope allowed On and the built-in 'roles' scope as a default")
     if "not enabled" in text or "not allowed" in text or "not supported" in text or "unsupported" in text:
         return "Clients → the gateway's client → Capability config → Standard Token Exchange: On (Keycloak 26.2+)"
-    if "session" in text or "not active" in text or "expired" in text:
+    if "session" in text or "not active" in text or "expired" in text or "invalid token" in text:
         return "The token is expired or its session ended: take a fresh one (they live minutes)"
     if error in _OWN_REFUSALS:
         return "Keycloak refused the gateway's own client: KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET"
     return ""
+
+
+# ---------------------------------------------------------------------------
+# The person's roles in the applications, as Keycloak says
+# ---------------------------------------------------------------------------
+
+# The audience of the one exchange that asks for every application at once.
+# Keycloak then answers with a token that carries the person's roles in every
+# client the gateway's client can see, and that all of those applications
+# would accept: it is read here and dropped, never kept and never sent on.
+ALL_APPLICATIONS = ""
+
+
+@dataclass(frozen=True)
+class Held:
+    """The person's roles (Keycloak client -> roles), or why they are not
+    known: ``roles`` is None then, which is never "no role"."""
+
+    roles: dict[str, list[str]] | None
+    error: str = ""
+    error_description: str = ""
+
+
+def _held(result: dict[str, Any]) -> Held:
+    if not result.get("ok"):
+        return Held(None, str(result.get("error") or "")[:80], _short(result.get("error_description")))
+    try:
+        # Straight from Keycloak over TLS, for the gateway to read.
+        claims = jwt.decode(result["access_token"], options={"verify_signature": False})
+    except jwt.PyJWTError:
+        return Held(None, "not_a_token", "What Keycloak returned could not be read.")
+    return Held(keycloak._client_roles(claims))
+
+
+def held_roles(subject_token: str) -> Held:
+    """Ask Keycloak for the roles the person holds now, in every application
+    at once. Blocking (the preflight's); never raises. What it says does not
+    depend on what ``subject_token`` carries, but on what the gateway's own
+    client can see (Full scope allowed, and the built-in ``roles`` scope)."""
+    return _held(exchange(subject_token, ALL_APPLICATIONS))
+
+
+async def held_roles_async(subject_token: str) -> Held:
+    """``held_roles`` from the event loop, bounded as any exchange is."""
+    return _held(await exchange_async(subject_token, ALL_APPLICATIONS))
+
+
+# Clients every realm has of its own, with roles everybody is given.
+_KEYCLOAKS_OWN = frozenset({"account", "broker", "realm-management"})
+
+
+def application_roles(roles: dict[str, list[str]], client_id: str) -> dict[str, list[str]]:
+    """Of the roles Keycloak said, those a reader means by "in the
+    applications": not the gateway's own, nor those of Keycloak's built-in
+    clients. For showing only; ``may_use`` reads the entry's client."""
+    return {c: r for c, r in roles.items() if r and c != client_id and c not in _KEYCLOAKS_OWN}
+
+
+# username -> (the roles, time.monotonic() until which they are gone by).
+_roles_kept: dict[str, tuple[dict[str, list[str]], float]] = {}
+
+
+def reset() -> None:
+    """Forget what this worker knows of people's roles (tests)."""
+    _roles_kept.clear()
+
+
+async def with_applications(caller: Caller) -> Caller:
+    """The caller with their roles in the applications: what this worker
+    was told in the last ``ROLES_TTL_S``, else what Keycloak says now. With
+    no server switched on nothing is asked. ``applications`` stays None when
+    Keycloak gave no answer: the caller is offered no server then, and is
+    told that it could not be checked."""
+    if caller.applications is not None:
+        return caller
+    if not mcp_servers.enabled():
+        return replace(caller, applications={})
+    now = time.monotonic()
+    kept = _roles_kept.get(caller.username)
+    if kept is not None and kept[1] > now:
+        return replace(caller, applications=kept[0])
+    _roles_kept.pop(caller.username, None)
+    held = await held_roles_async(caller.token)
+    if held.roles is None:
+        return caller
+    if len(_roles_kept) >= _ROLES_CACHE_MAX:
+        for stale in [name for name, (_r, until) in _roles_kept.items() if until <= now]:
+            del _roles_kept[stale]
+        while len(_roles_kept) >= _ROLES_CACHE_MAX:
+            del _roles_kept[next(iter(_roles_kept))]   # the oldest kept
+    _roles_kept[caller.username] = (held.roles, time.monotonic() + ROLES_TTL_S)
+    return replace(caller, applications=held.roles)
 
 
 # ---------------------------------------------------------------------------
@@ -487,11 +586,14 @@ def _seconds_left(expires_at: int) -> int:
 
 async def _whoami(caller: Caller, arguments: dict) -> tuple[dict, bool]:
     s = settings()
+    held = await held_roles_async(caller.token)
     return {
         "username": caller.username,
         "signed_in_through": caller.client,
         "token_audiences": list(caller.audiences),
-        "roles": caller.roles,
+        # Asked of Keycloak now; null when it gave no answer.
+        "application_roles": None if held.roles is None else application_roles(held.roles, s["client_id"]),
+        **({"application_roles_error": held.error} if held.roles is None else {}),
         "token_expires_in_s": _seconds_left(caller.expires_at),
         "gateway_audience": s["client_id"],
         "gateway_roles": caller.roles.get(s["client_id"], []),
@@ -572,7 +674,8 @@ DIAGNOSTIC_TOOLS: tuple[Tool, ...] = (
         title="Who the gateway thinks you are",
         description=(
             "Diagnostic. Shows what the MCP gateway read from your sign-in: your username, the program "
-            "that signed you in, who the token is for, and your roles per application. Never shows the token."
+            "that signed you in, who the token is for, and your roles per application, as Keycloak says now. "
+            "Never shows the token."
         ),
         input_schema=_NO_ARGUMENTS,
         run=_whoami,
@@ -606,8 +709,8 @@ DIAGNOSTIC_TOOLS: tuple[Tool, ...] = (
 # ---------------------------------------------------------------------------
 
 def may_use(server: mcp_servers.Server, roles: dict[str, list[str]]) -> bool:
-    """Whether a person with these roles (Keycloak client -> roles, as their
-    token carries them) is offered the server: a role of the application's
+    """Whether a person with these roles (Keycloak client -> roles, as
+    Keycloak says: ``held_roles``) is offered the server: a role of the application's
     client, one of the registry's ``roles`` when it names some. The one
     rule: a search, a call and the preflight all ask it."""
     held = roles.get(server.audience) or []
@@ -616,8 +719,9 @@ def may_use(server: mcp_servers.Server, roles: dict[str, list[str]]) -> bool:
 
 def servers_for(caller: Caller) -> list[mcp_servers.Server]:
     """The registered servers this caller may use: switched on, and the
-    caller holds a role there (``may_use``), read from the caller's token."""
-    return [server for server in mcp_servers.enabled() if may_use(server, caller.roles)]
+    caller holds a role there (``may_use``). None for a caller whose roles
+    in the applications are not known (``with_applications`` looks them up)."""
+    return [server for server in mcp_servers.enabled() if may_use(server, caller.applications or {})]
 
 
 def source_of(server: mcp_servers.Server) -> Source:
@@ -766,13 +870,13 @@ async def try_source(server: mcp_servers.Server, caller: Caller | None, why_not:
     - ``address``: one request without a token, of which only the status is
       read (``mcp_downstream.reach``);
     - ``role``: whether ``caller``, the admin who pressed the button, would
-      be offered the server (``may_use``, their own sign-in's token);
+      be offered the server (``may_use``, by what Keycloak says of them now);
     - ``exchange``: Keycloak exchanges that token for the application's;
     - ``tools``: the server answers ``initialize`` and ``tools/list`` with
       the exchanged token (``mcp_downstream.fetch_catalog``).
 
-    The last two are asked only for a caller who may use the server: nobody
-    is asked about in a name that would not be offered it (``why_not`` says
+    The last two are asked only for a caller who may use the server: the
+    server is asked nothing in a name that would not be offered it (``why_not`` says
     why there is no caller at all). **No tool is called**, and nothing the
     worker remembers of the server changes. Never raises; no token, address
     or exception text is in what it returns."""
@@ -864,23 +968,33 @@ async def token_to_try(
 ) -> tuple[str, list[dict[str, str]]]:
     """The token a check may ask ``server`` with, in ``caller``'s name, and
     how that went (the steps ``role`` and ``exchange``). "" when there is
-    none: nobody signed in, the gateway would not offer them the server
-    (then nothing is asked of Keycloak either), or Keycloak refused."""
+    none: nobody signed in, the gateway would not offer them the server, or
+    Keycloak refused. Their roles are asked of Keycloak each time, never
+    taken from what the worker kept."""
     steps: list[dict[str, str]] = []
     if caller is None:
         steps.append(_step("role", "skip", why_not or "Your sign-in carries no token to test with."))
         return "", steps
-    held = caller.roles.get(server.audience) or []
-    if not may_use(server, caller.roles):
+    asked = await held_roles_async(caller.token)
+    if asked.roles is None:
+        steps.append(_step(
+            "role", "fail",
+            f"Keycloak did not say which roles you hold: {asked.error or 'no reason given'}"
+            + (f" ({asked.error_description})" if asked.error_description else "") + ".",
+            exchange_hint(asked.error, asked.error_description),
+        ))
+        return "", steps
+    held = asked.roles.get(server.audience) or []
+    if not may_use(server, asked.roles):
         wanted = f"one of {', '.join(server.roles)}" if server.roles else "a role"
         steps.append(_step(
             "role", "skip",
-            f"Your own sign-in holds {('only ' + ', '.join(held)) if held else 'no role'} in the Keycloak client "
+            f"Keycloak says you hold {('only ' + ', '.join(held)) if held else 'no role'} in the client "
             f"'{server.audience}' (the entry asks for {wanted}), so the gateway would not offer you this server "
             "and nothing more was asked in your name.",
             "Test it as someone who holds a role there: an owner of the entry on their own dashboard, or the MCP "
-            f"preflight script with --token FILE --source {server.id}. If you do hold one, the application's roles are not in the gateway's token "
-            "(docs/mcp-gateway/keycloak.md).",
+            f"preflight script with --token FILE --source {server.id}. If you do hold one, the gateway's own Keycloak client cannot see it: "
+            "it needs Full scope allowed On and the built-in 'roles' scope as a default (docs/mcp-gateway/keycloak.md).",
         ))
         return "", steps
     steps.append(_step("role", "ok", f"You hold {', '.join(held)} in the Keycloak client '{server.audience}'."))
@@ -964,24 +1078,6 @@ def search(caller: Caller, query: str, source: str = "", limit: int = SEARCH_DEF
     return out
 
 
-def _source_line(source: Source) -> str:
-    said = ". ".join(part for part in (source.title if source.title != source.id else "", source.description) if part)
-    return f"- {source.id}: {said}" if said else f"- {source.id}"
-
-
-def sources_text(caller: Caller) -> str:
-    """What a model is told of the caller's sources before it searches: one
-    line each, or only the count when they are many."""
-    sources = sources_for(caller)
-    if not sources:
-        return "No data source is available to you yet."
-    lines = [_source_line(s) for s in sources]
-    text = "\n".join(lines)
-    if len(sources) > _SOURCES_LISTED or len(text) > _SOURCES_TEXT_MAX:
-        return f"You can use {len(sources)} data sources: list them with {LIST_SOURCES}."
-    return "Data sources you can use:\n" + text
-
-
 # ---------------------------------------------------------------------------
 # The tools a client is listed (meta-tools): find, name, call
 # ---------------------------------------------------------------------------
@@ -989,6 +1085,24 @@ def sources_text(caller: Caller) -> str:
 SEARCH_TOOLS = f"{OWN_SERVER}{SEPARATOR}search_tools"
 LIST_SOURCES = f"{OWN_SERVER}{SEPARATOR}list_sources"
 CALL_TOOL = f"{OWN_SERVER}{SEPARATOR}call_tool"
+# What a client is told of the sources when it connects and lists the tools:
+# the same for everyone. Neither may wait for Keycloak, and which sources a
+# person has only Keycloak can say.
+SOURCES_TEXT = (
+    f"Which data sources there are depends on who you are: call {LIST_SOURCES} first to see yours "
+    "and what each one holds."
+)
+
+# When Keycloak did not say what the caller may use. It names no source: the
+# answer is the same for one that exists and one that does not.
+_NOT_CHECKED = (
+    "Which applications you may use could not be checked at Keycloak just now. Try again in a moment; "
+    "if it stays so, sign in to this MCP server again."
+)
+
+
+def _access_unknown() -> dict[str, str]:
+    return {"error": "access_unknown", "message": _NOT_CHECKED}
 
 
 async def _search_tools(caller: Caller, arguments: dict) -> tuple[dict, bool]:
@@ -1004,6 +1118,10 @@ async def _search_tools(caller: Caller, arguments: dict) -> tuple[dict, bool]:
     query, source = query.strip(), source.strip()
     if not query and not source:
         raise ToolError("Give 'query' (what you are looking for), or 'source' to see one source's tools.")
+    if source != OWN_SERVER:
+        caller = await with_applications(caller)
+        if source and caller.applications is None:
+            return _access_unknown(), True
     if source and source not in {s.id for s in sources_for(caller)}:
         # The same answer for a source that does not exist and one the
         # caller may not use: a search must not tell which systems there are.
@@ -1019,10 +1137,13 @@ async def _search_tools(caller: Caller, arguments: dict) -> tuple[dict, bool]:
             f" {len(missing)} data source{'' if len(missing) == 1 else 's'} could not be reached just now "
             "and was not searched: try again in a moment."
         )
+    if source != OWN_SERVER and caller.applications is None:
+        found["not_checked"] = _NOT_CHECKED
     return found, False
 
 
 async def _list_sources(caller: Caller, arguments: dict) -> tuple[dict, bool]:
+    caller = await with_applications(caller)
     missing = set(await load_catalogs(caller))
     counts: dict[str, int] = {}
     for tool in catalog_for(caller):
@@ -1036,7 +1157,10 @@ async def _list_sources(caller: Caller, arguments: dict) -> tuple[dict, bool]:
         elif mcp_downstream.paused(s.id):
             entry["note"] = "Not answering just now."
         sources.append(entry)
-    return {"sources": sources}, False
+    out: dict[str, Any] = {"sources": sources}
+    if caller.applications is None:
+        out["not_checked"] = _NOT_CHECKED
+    return out, False
 
 
 async def _call_found_tool(caller: Caller, arguments: dict) -> tuple[dict, bool]:
@@ -1052,6 +1176,13 @@ async def _call_found_tool(caller: Caller, arguments: dict) -> tuple[dict, bool]
     # The source a name says it is of, when the caller may use it: this
     # worker may not have its tools yet (the search ran on another one).
     prefix = name.split(SEPARATOR, 1)[0] if SEPARATOR in name else ""
+    if prefix and prefix != OWN_SERVER:
+        caller = await with_applications(caller)
+        if caller.applications is None:
+            # Whatever the name: not whether there is such a source.
+            logger.info("MCP tool call | user={} client={} tool=unknown ok=False kind=access_unknown",
+                        caller.username, caller.client or "-")
+            return _access_unknown(), True
     server = next((s for s in servers_for(caller) if s.id == prefix), None)
     # A catalogue past its time is good enough to call from: only a missing
     # one is fetched here, so a call does not wait for a refresh.
@@ -1088,10 +1219,9 @@ async def _call_found_tool(caller: Caller, arguments: dict) -> tuple[dict, bool]
     return content, is_error
 
 
-def tools_for(caller: Caller) -> list[Tool]:
-    """The tools this caller is listed: the gateway's own, the same three
-    however many data sources there are. What differs per caller is what the
-    search tool's description says of their sources."""
+def listed_tools() -> list[Tool]:
+    """The tools a client is listed: the gateway's own, the same three for
+    everyone however many data sources there are."""
     return [
         Tool(
             name=SEARCH_TOOLS,
@@ -1099,7 +1229,7 @@ def tools_for(caller: Caller) -> list[Tool]:
             description=(
                 "Find tools in the company's data sources by what you need (the kind of data, a system's name). "
                 f"Returns each tool's name, description and inputSchema; then call it with {CALL_TOOL}. "
-                "Search before you say something cannot be looked up.\n\n" + sources_text(caller)
+                "Search before you say something cannot be looked up.\n\n" + SOURCES_TEXT
             ),
             input_schema={
                 "type": "object",
@@ -1137,8 +1267,9 @@ def tools_for(caller: Caller) -> list[Tool]:
                 "additionalProperties": False,
             },
             run=_call_found_tool,
-            # Whether calling it can change anything is whatever can be called.
-            read_only=all(tool.read_only for tool in catalog_for(caller)),
+            # It can call whatever a registered server has, which may write;
+            # the gateway's own tools only read.
+            read_only=not mcp_servers.enabled(),
             logs_itself=True,
         ),
     ]
@@ -1156,7 +1287,7 @@ def _result(message_id: Any, result: dict) -> dict:
     return {"jsonrpc": "2.0", "id": message_id, "result": result}
 
 
-def _initialize(params: dict, caller: Caller) -> dict:
+def _initialize(params: dict) -> dict:
     asked = params.get("protocolVersion")
     return {
         "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
@@ -1166,7 +1297,7 @@ def _initialize(params: dict, caller: Caller) -> dict:
             "One endpoint in front of the company's data sources (beta). Their tools are not listed: "
             f"find one with {SEARCH_TOOLS}, then call it with {CALL_TOOL} by the name the search "
             "returned (<source>__<tool>) and arguments that follow its inputSchema. If nothing "
-            "matches, search again with other words.\n\n" + sources_text(caller)
+            "matches, search again with other words.\n\n" + SOURCES_TEXT
         ),
     }
 
@@ -1188,7 +1319,7 @@ async def _call_tool(params: dict, caller: Caller) -> dict:
         arguments = {}
     if not isinstance(name, str) or not isinstance(arguments, dict):
         raise ToolError("'name' must be a string and 'arguments' an object.")
-    tool = next((t for t in tools_for(caller) if t.name == name), None)
+    tool = next((t for t in listed_tools() if t.name == name), None)
     if tool is None:
         # Not the name the client sent: that is its text, not ours to log.
         logger.info("MCP tool call | user={} client={} tool=unknown", caller.username, caller.client or "-")
@@ -1233,11 +1364,11 @@ async def handle(message: Any, caller: Caller) -> dict | None:
 
     try:
         if method == "initialize":
-            return _result(message_id, _initialize(params, caller))
+            return _result(message_id, _initialize(params))
         if method == "ping":
             return _result(message_id, {})
         if method == "tools/list":
-            return _result(message_id, {"tools": [_tool_entry(t) for t in tools_for(caller)]})
+            return _result(message_id, {"tools": [_tool_entry(t) for t in listed_tools()]})
         if method == "tools/call":
             return _result(message_id, await _call_tool(params, caller))
     except ToolError as exc:

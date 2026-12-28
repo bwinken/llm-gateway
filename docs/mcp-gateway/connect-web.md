@@ -8,7 +8,7 @@
 
 ## 先請管理員做三件事
 
-1. 在 Keycloak 把 `llm-gateway-access` 這個 client scope 指給你網頁的 client（設成 Default）。這樣使用者登入後拿到的 token 才是「發給 gateway 的」，並且帶著他的角色。
+1. 在 Keycloak 把 `llm-gateway-access` 這個 client scope 指給你網頁的 client（設成 Default）。這樣使用者登入後拿到的 token 才是「發給 gateway 的」，並且帶著他在 gateway 的角色。他在各應用程式的角色由 gateway 向 Keycloak 問，不必放進 token。
 2. 把你網頁的 client id 加進 gateway 的 `MCP_ALLOWED_CLIENTS`。沒加的話每個人都是 `403`。
 3. 確認使用者有 gateway 的 `read` 角色。
 

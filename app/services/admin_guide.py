@@ -997,8 +997,9 @@ SECTIONS: tuple[Section, ...] = (
                 why=(
                     "Most sign-ins that fail do so because of the token, and the token is made in Keycloak. The "
                     "roles that let a person in are the ones listed in KEYCLOAK_USER_ROLES, "
-                    "KEYCLOAK_SUBSIDIARY_ROLES and KEYCLOAK_ADMIN_ROLES; a role missing from the "
-                    "llm-gateway-access scope's Scope tab is missing from the token, whoever holds it."
+                    "KEYCLOAK_SUBSIDIARY_ROLES and KEYCLOAK_ADMIN_ROLES; one of those missing from the "
+                    "llm-gateway-access scope's Scope tab is missing from the token, whoever holds it. The "
+                    "applications' roles need not be in it: the gateway asks Keycloak for them."
                 ),
                 tradeoffs=(
                     "What is pasted is read once: not stored, not logged, not in the audit log, and sent nowhere. "
@@ -1054,8 +1055,8 @@ SECTIONS: tuple[Section, ...] = (
                     "The page writes the whole file again, so comments in it are not kept. It starts from the "
                     "file on disk: one that does not validate (a hand edit gone wrong) is not overwritten, and "
                     "the card says what to correct.",
-                    "What Keycloak needs per server: the application's client with a role, that client's roles "
-                    "in the scope of the gateway's tokens, the role given to each person, and an application "
+                    "What Keycloak needs per server: the application's client with a role, the role given to "
+                    "each person (it counts within a minute, without a new sign-in), and an application "
                     "that checks a token's aud rather than its azp (docs/mcp-gateway/keycloak.md).",
                     "Every change and every test is in the audit log.",
                     "On the panel's MCP gateway card, a token exchange Keycloak refuses for one application (the "

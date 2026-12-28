@@ -182,9 +182,13 @@ async def mcp_endpoint(
       result is a tool error (`isError`) with a fixed sentence and an `error` code (`source_timeout`,
       `source_busy`, `source_unavailable`, `source_refused_credential`, `source_refused`,
       `no_credential`, `credential_unavailable`, `tool_refused`, `result_too_large`).
+    - Which applications a person may use is asked of Keycloak when they search, list the sources or
+      call a tool, and kept for a minute: the token need not carry the applications' roles. When
+      Keycloak does not say, a call is a tool error `access_unknown`, and a search and the list of
+      sources carry `not_checked`.
     - A search may name sources whose tools could not be read in time (`not_loaded`): search again.
-    - The search is by keywords, over the tools of the sources the caller may use and no others; its
-      description and the `initialize` instructions name those sources (the count, when they are many).
+    - The search is by keywords, over the tools of the sources the caller may use and no others.
+      Connecting and `tools/list` name no source and ask Keycloak nothing: `gateway__list_sources` does.
     - A tool that is not there, or arguments it refuses, come back from `gateway__call_tool` as a
       tool result with `isError`, not as a JSON-RPC error: a model reads it and tries again.
     - Stateless: no `Mcp-Session-Id`, no server-sent events (`GET /mcp` is a 405), one message per

@@ -117,19 +117,33 @@ def behind(mcp_env, tmp_path):  # noqa: F811
     """The gateway with two servers registered. The tests' caller (alice)
     holds a role in app-a's client and none in app-b's."""
     servers = {"app-a.internal.test": FakeServer(), "app-b.internal.test": FakeServer(title="App B", name="app-b")}
-    exchanges: list[dict] = []
+    exchanges: list[dict] = []       # for one application's token
+    asked: list[dict] = []           # for the person's roles: no audience
     keycloak_says: dict = {}
+    # What a person holds in the applications, which their own token does not say
+    # (someone not named here: what their token does say, as a web sign-in's).
+    held = {name: {"app-a": ["viewer"], "app-c": ["editor"]} for name in ("alice", "bob")}
 
     def transport(request: httpx.Request) -> httpx.Response:
         return servers[request.url.host].handle(request)
 
     def post_token(url, data, ca_file):
-        exchanges.append(dict(data))
+        (exchanges if "audience" in data else asked).append(dict(data))
         if keycloak_says.get("raise"):
             raise keycloak_says["raise"]
+        if "audience" in data and keycloak_says.get("raise_exchange"):
+            raise keycloak_says["raise_exchange"]
+        if "audience" in data and keycloak_says.get("refuse_exchange"):
+            return httpx.Response(400, json={"error": keycloak_says["refuse_exchange"], "error_description": "no"})
         if keycloak_says.get("refuse"):
             return httpx.Response(400, json={"error": keycloak_says["refuse"], "error_description": "no"})
-        who = pyjwt.decode(data["subject_token"], options={"verify_signature": False})["preferred_username"]
+        claims = pyjwt.decode(data["subject_token"], options={"verify_signature": False})
+        who = claims["preferred_username"]
+        if "audience" not in data:
+            roles = held.get(who) or {c: r["roles"] for c, r in claims["resource_access"].items() if c != AUDIENCE}
+            return httpx.Response(200, json={"expires_in": 300, "access_token": _token(
+                azp=AUDIENCE, aud=[*roles, "account"], preferred_username=who, jti="every-application",
+                resource_access={AUDIENCE: {"roles": ["read"]}, **{c: {"roles": r} for c, r in roles.items()}})})
         token = _token(azp=AUDIENCE, aud=data["audience"], preferred_username=who,
                        resource_access={data["audience"]: {"roles": ["viewer"]}}, jti=f"t2-{len(exchanges)}")
         return httpx.Response(200, json={"access_token": token, "expires_in": keycloak_says.get("expires_in", 300)})
@@ -146,7 +160,7 @@ def behind(mcp_env, tmp_path):  # noqa: F811
         register(REGISTRY)
         yield SimpleNamespace(
             a=servers["app-a.internal.test"], b=servers["app-b.internal.test"], servers=servers,
-            exchanges=exchanges, keycloak=keycloak_says, register=register,
+            exchanges=exchanges, asked=asked, held=held, keycloak=keycloak_says, register=register,
         )
     mcp_servers.reset_cache()
 
@@ -194,13 +208,13 @@ class TestWhoFindsWhat:
         called = _tool(client, "app-b__search_orders", {"customer": "ACME"})
         assert called["isError"] is True and called["structuredContent"]["error"] == "unknown_tool"
         assert called == _tool(client, "nowhere__search_orders")
-        # Nothing reached the server, and Keycloak was asked nothing about it.
+        # Nothing reached the server, and no token for it was asked for.
         assert behind.b.requests == []
         assert "app-b" not in [exchange["audience"] for exchange in behind.exchanges]
 
     def test_a_role_in_that_application_is_what_opens_it(self, client, behind):
-        result = _as(client, "bob", "gateway__list_sources",
-                     resource_access={"llm_gateway": {"roles": ["read"]}, "app-b": {"roles": ["viewer"]}})
+        behind.held["bob"] = {"app-b": ["viewer"]}
+        result = _as(client, "bob", "gateway__list_sources")
         assert {s["id"] for s in result["structuredContent"]["sources"]} == {"gateway", "app-b"}
 
     def test_the_registry_can_name_the_roles_that_count(self, client, behind):
@@ -229,30 +243,112 @@ class TestWhoFindsWhat:
         instructions = _call(client, "initialize", {}).json()["result"]["instructions"]
         listed = _call(client, "tools/list").json()["result"]["tools"]
         assert [tool["name"] for tool in listed] == list(META)
-        assert behind.a.requests == [] and behind.exchanges == []
-        # Not fetched yet on this worker: the source is named by its id alone.
-        assert "- app-a\n" in instructions + "\n"
-        _sources(client)
-        assert "- app-a: App A 知識庫. 客戶、訂單與出貨紀錄。" in _call(client, "initialize", {}).json()["result"]["instructions"]
+        assert behind.a.requests == [] and behind.exchanges == [] and behind.asked == []
+        assert "app-a" not in instructions and "app-a" not in listed[0]["description"]
+        assert "gateway__list_sources" in instructions
 
     def test_the_tool_list_does_not_grow_with_the_servers(self, client, behind):
         behind.register("".join(
             f'[servers.app-{n}]\nurl = "https://app-a.internal.test/mcp"\naudience = "app-{n}"\n' for n in range(25)
         ))
-        roles = {"llm_gateway": {"roles": ["read"]}, **{f"app-{n}": {"roles": ["viewer"]} for n in range(25)}}
-        r = client.post("/mcp", json=_rpc("tools/list"), headers=_bearer(_token(resource_access=roles)))
-        listed = r.json()["result"]["tools"]
-        assert [tool["name"] for tool in listed] == list(META)
-        assert "26 data sources" in listed[0]["description"] and "app-7" not in listed[0]["description"]
+        behind.held["alice"] = {f"app-{n}": ["viewer"] for n in range(25)}
+        listed = _call(client, "tools/list").json()["result"]["tools"]
+        assert [tool["name"] for tool in listed] == list(META) and "app-7" not in listed[0]["description"]
+        # However many applications, one question to Keycloak says which are the person's.
+        assert len(_sources(client)) == 26 and len(behind.asked) == 1
 
-    def test_whether_calling_can_change_something_is_what_can_be_called(self, client, behind):
+    def test_calling_can_change_something_once_a_server_is_there(self, client, behind):
         def read_only():
             tools = {t["name"]: t for t in _call(client, "tools/list").json()["result"]["tools"]}
             return tools["gateway__call_tool"]["annotations"]["readOnlyHint"]
 
-        assert read_only() is True          # nothing fetched: the gateway's own tools only
-        _sources(client)
-        assert read_only() is False         # create_shipment does not say it only reads
+        assert read_only() is False
+        behind.register("")
+        assert read_only() is True          # the gateway's own tools only
+
+
+class TestWhatKeycloakSaysTheyHold:
+    """The roles in the applications are asked of Keycloak, once for all of
+    them: the person's own token carries none (``_claims``)."""
+
+    def _is_let_in(self, client) -> bool:
+        return _tool(client, "app-a__search_orders", {"customer": "ACME"}) == FOUND
+
+    def test_one_question_without_an_audience_with_the_persons_token(self, client, behind):
+        assert self._is_let_in(client)
+        (asked,) = behind.asked
+        assert "audience" not in asked and asked["client_id"] == AUDIENCE
+        assert pyjwt.decode(asked["subject_token"], options={"verify_signature": False})["preferred_username"] == "alice"
+
+    def test_roles_in_the_persons_own_token_open_nothing(self, client, behind):
+        behind.held["alice"] = {"app-c": ["editor"]}
+        token = _token(resource_access={AUDIENCE: {"roles": ["read"]}, "app-a": {"roles": ["viewer"]}})
+        r = client.post("/mcp", headers=_bearer(token), json=_rpc("tools/call", {
+            "name": "gateway__call_tool", "arguments": {"name": "app-a__search_orders", "arguments": {}}}))
+        assert r.json()["result"]["structuredContent"]["error"] == "unknown_tool" and behind.a.requests == []
+
+    def test_a_role_taken_away_or_given_counts_within_the_time(self, client, behind):
+        with patch.object(mcp_gateway, "ROLES_TTL_S", 0.0):
+            assert self._is_let_in(client)
+            behind.held["alice"] = {"app-c": ["editor"]}
+            # The token kept for app-a is still good; the person may not use it any more.
+            assert _tool(client, "app-a__search_orders")["structuredContent"]["error"] == "unknown_tool"
+            behind.held["alice"] = {"app-a": ["viewer"]}
+            assert self._is_let_in(client)
+
+    def test_the_answer_is_kept_for_that_person_only(self, client, behind):
+        for _ in range(3):
+            _sources(client)
+        assert len(behind.asked) == 1
+        behind.held["bob"] = {"app-b": ["viewer"]}
+        result = _as(client, "bob", "gateway__list_sources")
+        assert {s["id"] for s in result["structuredContent"]["sources"]} == {"gateway", "app-b"}
+        assert len(behind.asked) == 2
+
+    def test_the_token_that_every_application_takes_goes_nowhere(self, client, behind):
+        with patch.object(mcp_gateway, "logger") as log:
+            said = json.dumps([_sources(client), _tool(client, "app-a__search_orders"), _tool(client, "gateway__whoami")])
+        sent = [r["headers"]["authorization"].removeprefix("Bearer ") for r in behind.a.requests]
+        assert sent
+        for token in sent:
+            assert pyjwt.decode(token, options={"verify_signature": False})["aud"] == "app-a"
+        assert "eyJ" not in said and "eyJ" not in str(log.mock_calls)
+        assert "eyJ" not in str(mcp_gateway._roles_kept)
+        assert {audience for _who, audience in mcp_downstream._tokens} == {"app-a"}
+
+    @pytest.mark.parametrize("fault", [{"raise": httpx.ConnectError("sso.internal")}, {"refuse": "invalid_request"}])
+    def test_no_answer_is_not_told_as_no_access(self, client, behind, fault):
+        behind.keycloak.update(fault)
+        listed = _tool(client, "gateway__list_sources")["structuredContent"]
+        found = _search(client, "orders")
+        assert [s["id"] for s in listed["sources"]] == ["gateway"]
+        assert "could not be checked" in listed["not_checked"] and "could not be checked" in found["not_checked"]
+        # The same words for a source that is there, one that is not theirs, and none at all.
+        calls = [_tool(client, name) for name in ("app-a__search_orders", "app-b__search_orders", "nowhere__x")]
+        assert calls[0]["isError"] is True and calls[0]["structuredContent"]["error"] == "access_unknown"
+        assert calls[0] == calls[1] == calls[2]
+        asked = [_tool(client, "gateway__search_tools", {"source": source}) for source in ("app-a", "nowhere")]
+        assert asked[0] == asked[1] and asked[0]["structuredContent"]["error"] == "access_unknown"
+        for word in ("app-a", "app-b", "sso.internal"):
+            assert word not in json.dumps([listed, found, calls, asked])
+        assert behind.a.requests == behind.b.requests == []
+        # The gateway's own tools need no answer, and a failure is not kept.
+        assert _tool(client, "gateway__whoami")["isError"] is False
+        behind.keycloak.clear()
+        assert "app-a" in _sources(client)
+
+    def test_nothing_is_asked_with_no_server_or_for_the_gateways_own(self, client, behind):
+        _search(client, "", source="gateway")
+        assert behind.asked == []
+        behind.register("")
+        assert set(_sources(client)) == {"gateway"} and "not_checked" not in _search(client, "orders")
+        assert behind.asked == []
+
+    def test_what_is_kept_is_bounded(self, client, behind):
+        with patch.object(mcp_gateway, "_ROLES_CACHE_MAX", 1):
+            _sources(client)
+            _as(client, "bob", "gateway__list_sources")
+            assert list(mcp_gateway._roles_kept) == ["bob"]
 
 
 class TestACall:
@@ -503,7 +599,7 @@ class TestWhenKeycloakDoesNot:
         assert _tool(client, "app-a__search_orders") == FOUND
 
     def test_a_search_without_a_credential_says_what_was_left_out(self, client, behind):
-        behind.keycloak["refuse"] = "access_denied"
+        behind.keycloak["refuse_exchange"] = "access_denied"
         found = _search(client, "orders")
         assert found["not_loaded"] == ["app-a"] and "could not be reached" in found["hint"]
         assert behind.a.requests == []
@@ -585,7 +681,6 @@ class TestTheCatalogue:
         behind.a.info, behind.a.instructions = {"name": "orders-mcp"}, ""
         source = _sources(client)["app-a"]
         assert source["title"] == "orders-mcp" and source["description"] == ""
-        assert "- app-a: orders-mcp\n" in _call(client, "initialize", {}).json()["result"]["instructions"] + "\n"
 
     def test_a_changed_address_is_a_server_not_read_yet(self, client, behind):
         _search(client, "orders")

@@ -386,7 +386,7 @@ class TestConnection:
         assert result["proved"] == "tools" and len(behind.a.sent("tools/list")) == 1
 
     def test_an_exchange_keycloak_refuses(self, client, admin_user, behind, monkeypatch):  # noqa: F811
-        behind.keycloak["refuse"] = "invalid_client"
+        behind.keycloak["refuse_exchange"] = "invalid_client"
         result = _test(client, _signed_in(monkeypatch))
         assert result["ok"] is False and result["proved"] == "address"
         assert _states(result) == [("address", "ok"), ("role", "ok"), ("exchange", "fail")]
@@ -394,10 +394,17 @@ class TestConnection:
         assert behind.a.requests == []      # no token: the server is asked nothing
 
     def test_keycloak_not_reached(self, client, admin_user, behind, monkeypatch):  # noqa: F811
-        behind.keycloak["raise"] = httpx.ConnectError("no route to sso.example.test")
+        behind.keycloak["raise_exchange"] = httpx.ConnectError("no route to sso.example.test")
         result = _test(client, _signed_in(monkeypatch))
         assert _states(result)[-1] == ("exchange", "fail")
         assert "unreachable" in result["steps"][-1]["text"] and "sso.example.test" not in str(result)
+
+    def test_roles_keycloak_does_not_say_are_a_fault_and_not_no_role(self, client, admin_user, behind, monkeypatch):  # noqa: F811
+        behind.keycloak["raise"] = httpx.ConnectError("no route to sso.example.test")
+        result = _test(client, _signed_in(monkeypatch))
+        assert _states(result) == [("address", "ok"), ("role", "fail")] and result["ok"] is False
+        assert "unreachable" in result["steps"][-1]["text"] and "sso.example.test" not in str(result)
+        assert behind.exchanges == [] and behind.a.requests == []
 
     @pytest.mark.parametrize("answer, said", [
         (httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b"data: {}\n\n"), "event stream"),
