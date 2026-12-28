@@ -574,6 +574,7 @@ def _patch_all():
     import app.services.mcp_servers as mcp_servers
     mcp_servers.reset_cache()  # so is the registry of MCP servers,
     mcp_downstream.reset()  # what a worker keeps of each (tokens, catalogues, failures)
+    mcp_gateway.reset()  # what Keycloak said of people's roles,
     mcp_gateway._exchange_pending = 0  # and how many token exchanges are under way
     auth_throttle.reset()  # so are failed-auth counts and locks
     app.services.concurrency.reset()  # and the leases a worker holds for its running requests

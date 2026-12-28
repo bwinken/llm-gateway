@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。下游在管理頁上登記、測試、開關：admin 分成 LLM gateway（`/admin`）和 MCP gateway（`/admin/mcp`）兩個面板，MCP 的狀態燈和下游清單都在後者。還沒有對真的 Keycloak 與真的下游驗證過；工具呼叫的稽核與指標是階段 3 |
+| **狀態** | 登入、協定、三個 meta-tool、兩個診斷工具，以及下游的登記、換 token、找工具與轉發都已在 repo 裡（預設關閉；沒有登記下游時和以前一樣只有 gateway 自己的工具）。下游在管理頁上登記、測試、開關：admin 分成 LLM gateway（`/admin`）和 MCP gateway（`/admin/mcp`）兩個面板，MCP 的狀態燈和下游清單都在後者。換 token 與問角色在拋棄式的 Keycloak 26.8.2 上試過；還沒有對正式的 realm、真的 MCP client 與真的下游驗證過；工具呼叫的稽核與指標是階段 3 |
 | **今天程式實際做的事** | [architecture.md 的 MCP gateway 章節](../architecture.md#mcp-gateway-appservicesmcp_gatewaypy)（英文，跟著程式改） |
 | **Roadmap** | [MCP-1](../roadmap.md#主題mcp-gateway) |
 
@@ -38,13 +38,15 @@ sequenceDiagram
     Note over U,K: 一、登入（只有第一次；之後 client 自己續期）
     U->>C: 設定一次：gateway 的 URL
     C->>K: 開瀏覽器登入（Kerberos：不用輸入帳密）
-    K-->>C: token 1（給 gateway 的，寫著他是誰、有哪些角色）
+    K-->>C: token 1（給 gateway 的，寫著他是誰、能不能用 gateway）
     end
 
     rect rgba(128, 128, 128, 0.12)
     Note over C,G: 二、找工具（client 只看得到 gateway 的幾個固定工具）
     C->>G: gateway__search_tools「訂單」（token 1）
-    G->>G: 驗 token 1，看他在哪些應用程式有角色<br/>只在那些資料來源的工具裡找
+    G->>K: 他在哪些應用程式有角色？（記 60 秒）
+    K-->>G: 角色
+    G->>G: 只在那些資料來源的工具裡找
     G-->>C: app-a__search_orders：說明與參數格式
     end
 

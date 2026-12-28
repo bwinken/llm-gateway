@@ -245,10 +245,8 @@ def _mcp(w: _Writer) -> None:
         w.individual("mcp.method." + method.replace("/", "."), "McpMethod", method)
     for version in mcp_gateway.PROTOCOL_VERSIONS:
         w.individual("mcp.protocol." + version, "McpProtocolVersion", version)
-    # What tools/list answers, for a caller with no role anywhere: the names
-    # and titles are the same for everyone.
-    nobody = mcp_gateway.Caller(username="", client="", audiences=(), roles={}, expires_at=0, token="")
-    for tool in mcp_gateway.tools_for(nobody):
+    # What tools/list answers, the same for everyone.
+    for tool in mcp_gateway.listed_tools():
         s = w.individual("mcp.tool." + tool.name, "McpMetaTool", tool.name)
         w.add(s, "rdfs:comment", _lit(tool.title, "en"))
     source = mcp_gateway.OWN_SOURCE

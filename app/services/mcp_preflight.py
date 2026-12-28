@@ -22,6 +22,9 @@ is no:
 - **token**: one person's access token for the gateway's client, claim by
   claim and then by the gateway's own checks (``keycloak.decode_for``,
   ``mcp_gateway.sign_in_refusal``);
+- **roles**: which roles Keycloak says this person holds in the
+  applications (``mcp_gateway.held_roles``, what the gateway asks before it
+  offers a server): the token itself need not carry them;
 - **exchange**: for each application named, whether Keycloak exchanges that
   token for one the application accepts (``mcp_gateway.exchange``, the call
   the gateway makes before it forwards a tool call), and what is in it;
@@ -298,6 +301,22 @@ def check_gateway_client(client: dict, client_id: str) -> list[Check]:
         out.append(Check("clients", f"{client_id}: token exchange", WARN, "not seen as on",
                          "Capability config → Standard Token Exchange: On (Keycloak 26.2+). "
                          "The exchange check with a real token is the proof either way"))
+    # What this client can see is what the gateway learns of a person's roles
+    # and what an exchanged token carries.
+    unseen = []
+    if client.get("fullScopeAllowed") is False:
+        unseen.append("Full scope allowed is off")
+    scopes = client.get("defaultClientScopes")
+    if isinstance(scopes, list) and "roles" not in scopes:
+        unseen.append("the built-in 'roles' scope is not a default")
+    if unseen:
+        out.append(Check("clients", f"{client_id}: the applications' roles", WARN, "; ".join(unseen),
+                         "The gateway then sees only the roles mapped to this client one by one, and a person with a "
+                         "role in another application is not offered it. Turn Full scope allowed on, and keep 'roles' "
+                         "a default scope of this client (not of the clients people's programs sign in with)"))
+    elif client.get("fullScopeAllowed") and isinstance(scopes, list):
+        out.append(Check("clients", f"{client_id}: the applications' roles", OK,
+                         "Full scope allowed is on and 'roles' is a default scope: it sees every application's roles"))
     return out
 
 
@@ -533,13 +552,9 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
                          f"client scope does not map it: Client scopes → the scope → Scope → add {sign_in}'s {' and '.join(counted)}"))
 
     apps = {c: r for c, r in seen["roles"].items() if c != sign_in and r}
-    if apps:
-        out.append(Check("token", "application roles", OK,
-                         "; ".join(f"{c}: {', '.join(r)}" for c, r in sorted(apps.items()))))
-    else:
-        out.append(Check("token", "application roles", WARN, "none: the person will find no application's tools",
-                         "Expected once applications are connected: the MCP client scope must map their roles "
-                         "(Scope tab), and the person must hold one"))
+    out.append(Check("token", "application roles", OK, (
+        "; ".join(f"{c}: {', '.join(r)}" for c, r in sorted(apps.items())) if apps else "none"
+    ) + " (not needed: the gateway asks Keycloak which roles the person holds)"))
 
     issued, expires = claims.get("iat"), claims.get("exp")
     if isinstance(issued, (int, float)) and isinstance(expires, (int, float)):
@@ -578,6 +593,31 @@ def check_token(text: str, s: dict[str, Any], session: Session | None = None) ->
     if seen["sub"] and session is not None:
         out.append(_account(session, seen["sub"]))
     return out, accepted
+
+
+# ---------------------------------------------------------------------------
+# The person's roles in the applications, as Keycloak says
+# ---------------------------------------------------------------------------
+
+def check_roles(token: str, s: dict[str, Any]) -> tuple[list[Check], dict[str, list[str]] | None]:
+    """Which roles Keycloak says the person holds in the applications, asked
+    as the gateway asks. Returns the check and the roles (None: no answer)."""
+    name = "the person's roles in the applications"
+    if not s["client_secret"]:
+        return [Check("roles", name, SKIP, "KEYCLOAK_CLIENT_SECRET is not set")], None
+    held = mcp_gateway.held_roles(token)
+    if held.roles is None:
+        said = f"{held.error}: {held.error_description}" if held.error_description else held.error
+        return [Check("roles", name, FAIL, f"Keycloak did not say ({said})",
+                      mcp_gateway.exchange_hint(held.error, held.error_description)
+                      or "The person is offered no application until it does; the secret check says whether the "
+                         "gateway's client is accepted")], None
+    apps = mcp_gateway.application_roles(held.roles, s["client_id"])
+    if apps:
+        return [Check("roles", name, OK, "; ".join(f"{c}: {', '.join(r)}" for c, r in sorted(apps.items())))], held.roles
+    return [Check("roles", name, WARN, "none: the person will find no application's tools",
+                  "Give the person a role in the application's client. If they hold one, the gateway's client cannot "
+                  "see it: it needs Full scope allowed On and the built-in 'roles' scope as a default")], held.roles
 
 
 # ---------------------------------------------------------------------------
@@ -626,7 +666,8 @@ def check_exchange(token: str, application: str, s: dict[str, Any], username: st
     out.append(Check("exchange", f"{name}: roles there", OK if there else WARN,
                      ", ".join(there) if there else "none in the token",
                      "" if there else "The application will know who it is, but not what they may do: "
-                                      "the gateway's client must be able to see the application's roles"))
+                                      "the gateway's client must be able to see the application's roles "
+                                      "(Full scope allowed On, 'roles' a default scope)"))
     extra = sorted(c for c, r in roles.items() if c != application and r)
     if extra:
         out.append(Check("exchange", f"{name}: other roles", WARN, f"it also carries roles of: {', '.join(extra)}",
@@ -732,8 +773,8 @@ def check_source(token: str, server_id: str, roles: dict[str, list[str]]) -> lis
             "source", f"{name}: this person", FAIL,
             f"holds {', '.join(held) if held else 'no role'} of {server.audience}, and the registry asks for {wanted}",
             "The gateway does not offer them this server, and answers as if it did not exist. Give the person "
-            f"a role of the client {server.audience} in Keycloak; the next token carries it. Nothing was asked of "
-            "Keycloak or of the server")]
+            f"a role of the client {server.audience} in Keycloak; the gateway sees it within "
+            f"{mcp_gateway.ROLES_TTL_S:g} s. The server was asked nothing")]
     out.append(Check("source", f"{name}: this person", OK, f"is offered it ({', '.join(held)} of {server.audience})"))
 
     result = mcp_gateway.exchange(token, server.audience)
@@ -870,6 +911,7 @@ def run(
 
     applications = applications or []
     sources = sources or []
+    roles: dict[str, list[str]] | None = None
     if not token_text:
         checks.append(Check(
             "token", "a real access token", SKIP, "none given",
@@ -880,6 +922,9 @@ def run(
         return checks
     token_checks, accepted = check_token(token_text, s, session)
     checks += token_checks
+    if accepted:
+        role_checks, roles = check_roles(accepted, s)
+        checks += role_checks
     if not applications:
         checks.append(Check("exchange", "an application", SKIP, "none named",
                             "Add --exchange <the application's Keycloak client id>, once for each"))
@@ -900,9 +945,10 @@ def run(
     elif not accepted:
         checks.append(Check("source", "a registered server", SKIP,
                             "the token is not one the gateway lets in, so nothing was asked of Keycloak or of a server"))
+    elif roles is None:
+        checks.append(Check("source", "a registered server", SKIP,
+                            "Keycloak did not say which roles the person holds, so no server was asked"))
     else:
-        claims, _ = _unverified_claims(accepted)
-        roles = keycloak._client_roles(claims or {})
         for source in sources:
             checks += check_source(accepted, source, roles)
     return checks

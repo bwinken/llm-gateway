@@ -4,7 +4,7 @@
 
 這份文件是給**應用程式團隊**看的：要把自己的 MCP server 接到 gateway 後面，要做什麼、要遵守什麼、為什麼。
 
-> 登記、換 token、抓工具目錄、轉發都已經在程式裡了（`app/services/mcp_servers.py`、`mcp_downstream.py`），但還沒有對真的 Keycloak 和真的下游驗證過：第一個下游接上來時，照 [接一個下游的步驟](#接一個下游的步驟) 一步一步試，每一步都有對應的檢查。
+> 登記、換 token、抓工具目錄、轉發都已經在程式裡了（`app/services/mcp_servers.py`、`mcp_downstream.py`），但還沒有對真的下游驗證過：第一個下游接上來時，照 [接一個下游的步驟](#接一個下游的步驟) 一步一步試，每一步都有對應的檢查。
 
 先講分工，因為整個契約就是從這張表來的：
 
@@ -85,7 +85,7 @@ sequenceDiagram
     rect rgba(128, 128, 128, 0.12)
     Note over G,A: 二、呼叫工具：每一次
     C->>G: gateway__call_tool name=app-a__search_orders（lin 的 token 1）
-    G->>G: lin 的 token 1 有 app-a 的角色？目錄裡有這個工具？
+    G->>G: lin 有 app-a 的角色？目錄裡有這個工具？
     G->>K: 換 token（lin 的 token 2 不在快取或快過期時）
     K-->>G: lin 的 token 2
     G->>A: POST tools/call<br/>name=search_orders（前綴拿掉）、arguments 原樣<br/>Bearer lin 的 token 2
@@ -198,8 +198,7 @@ sequenceDiagram
 
     T->>T: 照上面的要求寫好 MCP server，部署成獨立的服務
     T->>GA: 提出：網址、Keycloak client id（app-a）、<br/>哪些角色可以用、工具說明請管理者看過
-    GA->>KA: 請把 app-a 的角色加進 llm-gateway-access scope
-    KA->>KA: llm-gateway-access scope 的 Scope 分頁：加入 app-a 的角色<br/>（token 1 才會帶著這個人在 app-a 的角色）
+    GA->>KA: app-a 的 client 有角色、該給的人有給嗎？
     T->>A: 網路只放行 gateway 的主機
 
     Note over GA,G: 先驗 Keycloak 這一段，不必等 gateway 接上
@@ -227,7 +226,7 @@ sequenceDiagram
 |---|---|---|---|
 | 1 | 應用程式團隊 | 照 [要求](#要求) 寫 MCP server；用一張 `aud` 是自己的 token 直接測通 | 能 |
 | 2 | 應用程式團隊 → gateway 管理者 | 提供網址、Keycloak client id、可以使用的角色、工具說明 | 能 |
-| 3 | Keycloak 管理者 | `llm-gateway-access` scope 的 Scope 分頁加入這個應用程式的角色（[Keycloak 設定的步驟 2](keycloak.md#步驟)）。應用程式自己的 client 不用改 | 能 |
+| 3 | Keycloak 管理者 | 確認應用程式的 client 上有角色、要用的人有那個角色。client scope 和應用程式自己的 client 都不用改 | 能 |
 | 4 | 應用程式團隊 | 網路層只讓 gateway 的主機連進來 | 能 |
 | 5 | gateway 管理者 | 驗證換得到 token：preflight 的 `--exchange app-a`，或 `gateway__exchange_check` | 能 |
 | 6 | gateway 管理者 | 登記一筆，先關著：Admin → *MCP gateway* 面板（`/admin/mcp`）→ *MCP servers* → *+ Add server*（彈出的視窗，預設 switched off），或在 `mcp_servers.toml` 加一筆並寫 `enabled = false`（[下游登記表](#下游登記表)）。這時沒有人看得到它 | 能 |

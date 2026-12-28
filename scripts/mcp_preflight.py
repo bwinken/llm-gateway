@@ -18,6 +18,8 @@ called. It reads:
   redirect to the web sign-in;
 - with ``--token``: one person's access token for the gateway's client (MCP
   has no client of its own), claim by claim and by the gateway's own check;
+- with it, which roles Keycloak says that person holds in the applications,
+  asked as the gateway asks (the token need not carry them);
 - with ``--exchange``: whether Keycloak exchanges that token for one the
   named application accepts, and what is in it;
 - the registry of the MCP servers behind the gateway (``mcp_servers.toml``);
@@ -71,6 +73,7 @@ _AREAS = {
     "clients": "The Keycloak clients",
     "endpoint": "The endpoint, without a credential",
     "token": "A real token",
+    "roles": "The person's roles in the applications, as Keycloak says",
     "exchange": "The exchange for an application",
     "servers": "The MCP servers behind the gateway (mcp_servers.toml)",
     "source": "A registered server, as far as its tool list",

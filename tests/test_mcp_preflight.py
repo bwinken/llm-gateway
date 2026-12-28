@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -263,6 +264,7 @@ _AUDIENCE_CLIENT = {
     "standardFlowEnabled": True, "implicitFlowEnabled": False,
     "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
     "attributes": {"standard.token.exchange.enabled": "true"},
+    "fullScopeAllowed": True, "defaultClientScopes": ["basic", "roles", "profile"],
 }
 _TOOLS_CLIENT = {
     "clientId": TOOLS, "enabled": True, "publicClient": True,
@@ -295,6 +297,16 @@ def _clients(clients, s, status=200):
 
 
 class TestClients:
+    @pytest.mark.parametrize("over, said", [
+        ({"fullScopeAllowed": False}, "Full scope allowed is off"),
+        ({"defaultClientScopes": ["basic", "profile"]}, "'roles' scope is not a default"),
+    ])
+    def test_a_gateway_client_that_cannot_see_the_applications_roles(self, mcp_env, over, said):
+        checks = _clients([{**_AUDIENCE_CLIENT, **over}], mcp_gateway.settings())
+        seen = _by(checks, f"{AUDIENCE}: the applications' roles")
+        assert seen.status == pf.WARN and said in seen.detail and "Full scope allowed on" in seen.fix
+        assert _by(_clients([_AUDIENCE_CLIENT], mcp_gateway.settings()), f"{AUDIENCE}: the applications' roles").status == pf.OK
+
     def test_as_the_design_wants_them(self, mcp_env):
         mcp_env.setenv("MCP_ALLOWED_CLIENTS", TOOLS)
         checks = _clients([_AUDIENCE_CLIENT, _TOOLS_CLIENT], mcp_gateway.settings())
@@ -527,13 +539,13 @@ class TestToken:
         checks, _ = pf.check_token(_token(iss="https://sso.example.test/realms/other"), mcp_gateway.settings())
         assert _by(checks, "iss").status == pf.FAIL
 
-    def test_a_long_lived_token_and_no_application_roles_are_warnings(self, mcp_env):
+    def test_a_long_lived_token_is_a_warning_and_no_application_roles_are_none(self, mcp_env):
         import time
         now = int(time.time())
         checks, accepted = pf.check_token(
             _token(iat=now, exp=now + 3600, resource_access={SIGN_IN_CLIENT: {"roles": ["read"]}}), mcp_gateway.settings())
         assert _by(checks, "lifetime").status == pf.WARN
-        assert _by(checks, "application roles").status == pf.WARN
+        assert _by(checks, "application roles").status == pf.OK
         assert accepted
 
     def test_the_claims_as_json_are_read_and_never_passed(self, mcp_env):
@@ -652,6 +664,8 @@ def quiet(mcp_env, monkeypatch):
         posts.append(data)
         if data["subject_token"] == pf._MADE_UP_TOKEN:
             return _response(400, {"error": "invalid_request", "error_description": "Invalid token"})
+        if "audience" not in data:     # which roles the person holds, in every application
+            return _response(200, {"access_token": _token(azp=AUDIENCE, resource_access=_HELD), "expires_in": 300})
         second = _token(azp=AUDIENCE, aud=data["audience"], resource_access={data["audience"]: {"roles": ["viewer"]}})
         return _response(200, {"access_token": second, "expires_in": 300})
 
@@ -699,7 +713,12 @@ def registered(quiet, tmp_path):
     mcp_servers.reset_cache()
 
 
+_HELD = {SIGN_IN_CLIENT: {"roles": ["read"]}, "app-a": {"roles": ["viewer"]}, "app-c": {"roles": ["editor"]}}
+
+
 def _roles(**over) -> dict:
+    """What Keycloak says alice holds, for a check that is handed it."""
+    over.setdefault("resource_access", _HELD)
     return keycloak._client_roles(_claims(**over))
 
 
@@ -787,7 +806,7 @@ class TestSource:
 
     def test_a_person_without_a_role_there_is_asked_about_nowhere(self, registered):
         """The gateway answers such a person as if the server did not exist,
-        so the preflight asks neither Keycloak nor the server for them."""
+        so the preflight asks for no token and nothing of the server for them."""
         checks = pf.check_source(_token(), "app-b", _roles())
         refused = _by(checks, "app-b: this person")
         assert refused.status == pf.FAIL and "no role of app-b" in refused.detail and "any role" in refused.detail
@@ -805,12 +824,10 @@ class TestSource:
         from .test_mcp_gateway import _bearer, _rpc
         for roles in ({"app-a": {"roles": ["viewer"]}}, {"app-b": {"roles": ["x"]}}, {}):
             access = {SIGN_IN_CLIENT: {"roles": ["read"]}, **roles}
-            caller = mcp_gateway.caller_from(
-                keycloak.decode_for(_token(resource_access=access), mcp_gateway.settings()["client_id"]),
-                "t")
+            caller = replace(mcp_gateway.caller_from({"sub": "alice"}, "t"), applications=_roles(resource_access=access))
             offered = {server.id for server in mcp_gateway.servers_for(caller)}
             for server_id in ("app-a", "app-b"):
-                checks = pf.check_source(_token(resource_access=access), server_id, _roles(resource_access=access))
+                checks = pf.check_source(_token(), server_id, _roles(resource_access=access))
                 assert (_by(checks, f"{server_id}: this person").status == pf.OK) == (server_id in offered)
         assert _bearer and _rpc
 
@@ -895,7 +912,21 @@ class TestRun:
         checks = pf.run(db_session, token_text=_token(), applications=["app-a", "app-c"], url=URL)
         assert pf.FAIL not in {c.status for c in checks}, _text([c for c in checks if c.status == pf.FAIL])
         assert _by(checks, "for app-a").status == pf.OK and _by(checks, "for app-c").status == pf.OK
-        assert [d["audience"] for d in quiet] == [AUDIENCE, "app-a", "app-c"]
+        # The secret, the person's roles (no audience), then each application.
+        assert [d.get("audience") for d in quiet] == [AUDIENCE, None, "app-a", "app-c"]
+        assert _by(checks, "the person's roles in the applications").detail == "app-a: viewer; app-c: editor"
+
+    @pytest.mark.parametrize("answer, status", [
+        (_response(400, {"error": "invalid_request", "error_description": "Invalid token"}), pf.FAIL),
+        (_response(200, {"access_token": "no.token.here", "expires_in": 300}), pf.FAIL),
+        (_response(200, {"access_token": _token(resource_access={
+            SIGN_IN_CLIENT: {"roles": ["read"]}, "account": {"roles": ["view-profile"]}}), "expires_in": 1}), pf.WARN),
+    ])
+    def test_the_persons_roles_as_keycloak_says(self, quiet, answer, status):
+        with patch.object(mcp_gateway, "_post_token", return_value=answer):
+            (check,), roles = pf.check_roles(_token(), mcp_gateway.settings())
+        assert check.status == status and check.fix and (roles is None) == (status == pf.FAIL)
+        assert "eyJ" not in check.detail and "no.token.here" not in check.detail
 
     def test_a_token_the_gateway_refuses_is_never_taken_to_keycloak(self, quiet):
         checks = pf.run(None, token_text=_token(resource_access={}), applications=["app-a"], url=URL)
@@ -944,7 +975,7 @@ class TestRun:
         checks = pf.run(db_session, token_text=_token(), sources=["app-a"], url=URL)
         assert pf.FAIL not in {c.status for c in checks}, _text([c for c in checks if c.status == pf.FAIL])
         assert _by(checks, "app-a: the server").status == pf.OK
-        assert [d["audience"] for d in registered.posts] == [AUDIENCE, "app-a"]
+        assert [d.get("audience") for d in registered.posts] == [AUDIENCE, None, "app-a"]
 
     def test_a_token_the_gateway_refuses_reaches_no_server(self, registered):
         checks = pf.run(None, token_text=_token(resource_access={}), sources=["app-a"], url=URL)
@@ -1014,6 +1045,6 @@ class TestItOnlyReads:
         source = Path(pf.__file__).read_text(encoding="utf-8")
         for name in ("mcp_gateway.unavailable_reason(", "keycloak.decode_for(", "mcp_gateway.sign_in_refusal(",
                      "mcp_gateway.exchange(", "keycloak._issued_for(", "mcp_servers.status(",
-                     "mcp_gateway.may_use(", "mcp_downstream.fetch_catalog("):
+                     "mcp_gateway.may_use(", "mcp_gateway.held_roles(", "mcp_downstream.fetch_catalog("):
             assert name in source, name
         assert keycloak.decode_for is not None

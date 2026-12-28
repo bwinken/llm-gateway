@@ -78,8 +78,8 @@
     <summary class="cursor-pointer select-none text-xs text-t3">What Keycloak needs before a server works</summary>
     <ol class="mt-2 text-xs text-t3 list-decimal pl-5 space-y-1 max-w-3xl">
         <li><span class="text-t2">Once, for the gateway:</span> <span class="font-mono">Standard Token Exchange</span> is on for the gateway's own client, and its secret is in <span class="font-mono">KEYCLOAK_CLIENT_SECRET</span>.</li>
+        <li><span class="text-t2">Once, for the gateway:</span> its own client sees the applications' roles: <span class="text-t2">Full scope allowed</span> is on, and the built-in <span class="font-mono">roles</span> scope is one of its default client scopes. Without it nobody appears to hold a role anywhere, and nobody is offered a server.</li>
         <li><span class="text-t2">Per server:</span> the application has a client in the same realm (the entry's <span class="text-t2">Keycloak client ID</span>) with at least one client role.</li>
-        <li><span class="text-t2">Per server:</span> that client's roles are in the scope of the tokens people sign in to the gateway with (the <span class="font-mono">llm-gateway-access</span> client scope's Scope tab, or <span class="text-t2">Full scope allowed</span> on the gateway's client). Without it nobody appears to hold a role there, and nobody is offered the server.</li>
         <li><span class="text-t2">Per person:</span> a role of the application's client, given as it is given for the application's own pages.</li>
         <li><span class="text-t2">The application:</span> checks that a token's <span class="font-mono">aud</span> names its own client, not that <span class="font-mono">azp</span> does: the token it is sent was issued to the gateway's client.</li>
     </ol>

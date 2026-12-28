@@ -175,7 +175,7 @@ sequenceDiagram
 |---|---|---|
 | 1 | 沒帶 token 打 `/mcp` | 401（不是 302），header 有 `resource_metadata` |
 | 2 | 帶 API key 打 `/mcp` | 401 |
-| 3 | `whoami` | 帳號、`signed_in_through=llm_gateway_tools`、`token_audiences` 只有 `llm_gateway`、`gateway_roles` 有 `read`、其餘角色和 Keycloak 上的一致 |
+| 3 | `whoami` | 帳號、`signed_in_through=llm_gateway_tools`、`token_audiences` 只有 `llm_gateway`、`gateway_roles` 有 `read`、`application_roles` 和 Keycloak 上的一致 |
 | 4 | `exchange_check app-a` | `exchanged: true`、`issued_to: llm_gateway`、`token_audiences: ["app-a"]`、角色正確 |
 | 5 | `exchange_check app-b`（沒有角色） | `exchanged: false`，附 Keycloak 的原因 |
 | 6 | Claude Code 登入 | 瀏覽器開啟後自動完成（Kerberos），不用輸入帳密 |
@@ -192,7 +192,7 @@ sequenceDiagram
 
 | 工具 | 看什麼 | 對應到哪個驗證 |
 |---|---|---|
-| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、各應用程式的角色、在 gateway 的角色（`gateway_roles`）、剩餘秒數 | 登入、`llm-gateway-access` scope 的兩個 mapper |
+| `gateway__whoami` | gateway 從 token 1 讀到的：帳號、`azp`、`aud`、在 gateway 的角色（`gateway_roles`）、剩餘秒數；以及當場向 Keycloak 問的各應用程式的角色（`application_roles`，問不到是 `null` 加上錯誤代碼） | 登入、`llm-gateway-access` scope 的兩個 mapper、`llm_gateway` 看不看得到應用程式的角色 |
 | `gateway__exchange_check`（`audience`） | Keycloak 肯不肯為這個人換一張給該應用程式的 token；成功時顯示 token 2 的 `azp`、`aud`、角色 | `llm_gateway` 的 token exchange 設定 |
 
 兩個都不會顯示 token 本身，`exchange_check` 也不會去連應用程式。
@@ -233,7 +233,7 @@ flowchart LR
    | 步驟 | 做什麼 | ✕ 或沒做時通常是 |
    |---|---|---|
    | 位址 | 對登記的位址送一個**不帶 token** 的請求，只看狀態碼 | 連不上（位址、防火牆、憑證：`MCP_CA_FILE`）、5xx。這一步沒過就不往下做 |
-   | 你的角色 | 你在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一），gateway 自己的規則 | 你沒有角色：這時 gateway 本來就不會把這個下游給你，所以**不會用你的名義再問任何東西**，只測到位址。要測完整條路，用有角色的人的 token 跑下面的 script。你明明有角色卻說沒有：gateway 的 token 沒帶應用程式的角色（[keycloak.md](keycloak.md#每接一個下游keycloak-要有的東西)） |
+   | 你的角色 | 你在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一），gateway 自己的規則 | 你沒有角色：這時 gateway 本來就不會把這個下游給你，所以**不會用你的名義再問任何東西**，只測到位址。要測完整條路，用有角色的人的 token 跑下面的 script。你明明有角色卻說沒有：`llm_gateway` 看不到應用程式的角色，要 Full scope allowed On 並保留 `roles` scope（[keycloak.md](keycloak.md#每接一個下游keycloak-要有的東西)） |
    | 換 token | 以 gateway 的身分向 Keycloak 換一張 `aud` 是它的 token 2 | Keycloak 的錯誤代碼原樣顯示：`llm_gateway` 沒開 Standard Token Exchange、密鑰不對、`audience` 不是 realm 裡的 client |
    | 工具清單 | 帶著 token 2 對下游送 `initialize` 和 `tools/list`，列出工具名稱 | 401（下游沒認 `aud`，或要求 `azp` 是自己）、回的是 event stream 或登入頁、不是 MCP 的回應 |
 
@@ -249,7 +249,7 @@ flowchart LR
 
    | 那一行 | 在檢查什麼 | FAIL 時通常是 |
    |---|---|---|
-   | `orders: this person` | 這個人在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一）。用的是 gateway 自己的規則 | 沒給角色；或 `llm-gateway-access` scope 的 Scope 分頁沒加這個應用程式的角色，所以 token 1 沒帶（[keycloak.md](keycloak.md#步驟)） |
+   | `orders: this person` | 這個人在 `audience` 那個 Keycloak client 有沒有角色（登記了 `roles` 就要是其中之一）。用的是 gateway 自己的規則 | 沒給角色；或 `llm_gateway` 看不到應用程式的角色（[keycloak.md](keycloak.md#步驟) 步驟 4） |
    | `orders: the exchange` | Keycloak 肯不肯換一張 `aud` 是它的 token 2 | `llm_gateway` 沒開 Standard Token Exchange、密鑰不對、`audience` 打錯。`--exchange orders-app` 會把 token 2 的內容逐項列出來 |
    | `orders: the server` | 帶著 token 2 對下游送 `initialize` 和 `tools/list`，它回了幾個工具 | 連不上（位址、防火牆、憑證：`MCP_CA_FILE`）；401（下游沒認 `aud`，或要求 `azp` 是自己）；回的是 event stream 或登入頁（位址不是 MCP 端點，或下游沒開 JSON 回應） |
    | `orders: tools left out` | 有幾個工具因為名稱或參數格式不合格而不列入 | 見[契約](downstream.md#要求)第 14 點 |
@@ -313,7 +313,8 @@ grep 'MCP gateway (beta)' <LOG_DIR>/*.log | tail
 | 現象 | 原因 | 怎麼確認與處理 |
 |---|---|---|
 | Status 頁 *Registry* 那一列是紅的 | `mcp_servers.toml` 有一筆寫錯；整個檔案沒被採用，沿用上一份 | 那一列（和 `scripts/mcp_preflight.py`）會說是哪一筆、哪個欄位 |
-| 某個人在 `gateway__list_sources` 看不到某個下游 | 他的 token 1 沒有那個應用程式的角色，或下游是關著的 | `gateway__whoami` 看 token 1 帶了哪些角色；preflight 的 `--source` |
+| 某個人在 `gateway__list_sources` 看不到某個下游 | 他沒有那個應用程式的角色、`llm_gateway` 看不到應用程式的角色，或下游是關著的 | `gateway__whoami` 的 `application_roles` 是 Keycloak 現在說的；preflight 的 `--source` |
+| 每個人都看不到任何下游，或結果裡有 `not_checked` / `access_unknown` | 前者：`llm_gateway` 的 Full scope allowed 關著，或拿掉了 `roles` scope。後者：Keycloak 沒回答，或那個人的 session 已結束 | [keycloak.md](keycloak.md#步驟) 步驟 4；log 的 `MCP token exchange` 那一行有錯誤代碼 |
 | 搜尋結果有 `not_loaded` | 那幾個下游的工具目錄這次沒抓到（太慢、連不上、換不到 token） | 稍後再搜尋；一直如此就看 Status 頁那一列的原因 |
 | 呼叫回 `source_refused_credential` | 下游回 401：它不接受 token 2 | `audience` 是否就是下游檢查的那個 client id；下游是否要求 `azp` 是自己（[契約](downstream.md#要求)第 2 點） |
 | 呼叫回 `no_credential` | Keycloak 拒絕交換 | preflight 的 `--exchange <audience>` |

@@ -60,9 +60,9 @@ def _claims(**over) -> dict:
         "name": "Alice Chen",
         "org_code": "RD-7",
         "resource_access": {
-            SIGN_IN_CLIENT: {"roles": ["read"]},  # may use the gateway at all, as on the web UI
-            "app-a": {"roles": ["viewer"]},
-            "app-c": {"roles": ["editor"]},
+            # May use the gateway at all, as on the web UI. What the person holds in
+            # the applications is not in it: the gateway asks Keycloak.
+            SIGN_IN_CLIENT: {"roles": ["read"]},
         },
     }
     claims.update(over)
@@ -119,7 +119,11 @@ def mcp_env(monkeypatch):
     monkeypatch.setenv("MCP_GATEWAY_ENABLED", "true")
     monkeypatch.setenv("KEYCLOAK_CLIENT_SECRET", "s3cret-of-the-gateway")
     keycloak.reset_keys()
-    with patch.object(keycloak, "_fetch_jwks", return_value={"keys": [_JWK]}):
+    with (
+        patch.object(keycloak, "_fetch_jwks", return_value={"keys": [_JWK]}),
+        # No test reaches for a real token endpoint: one that needs an answer patches it.
+        patch.object(mcp_gateway, "_post_token", side_effect=httpx.ConnectError("no Keycloak in this test")),
+    ):
         yield monkeypatch
     keycloak.reset_keys()
 
@@ -423,7 +427,7 @@ class TestMetaTools:
             assert len(tool["name"]) <= 40
             # What a client keeps of a description.
             assert len(tool["description"]) < 4096
-        assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
+        assert all(t["annotations"]["readOnlyHint"] is True for t in tools)   # no server is registered
 
     def test_the_list_does_not_grow_with_the_sources(self, client, mcp_env):
         before = _call(client, "tools/list").json()["result"]["tools"]
@@ -431,16 +435,14 @@ class TestMetaTools:
         with patch.object(mcp_gateway, "sources_for", return_value=many):
             after = _call(client, "tools/list").json()["result"]["tools"]
             told = _call(client, "initialize", {}).json()["result"]["instructions"]
-        assert [t["name"] for t in after] == [t["name"] for t in before]
-        search = after[0]["description"]
-        assert "200 data sources" in search and "app-7" not in search and len(search) < 4096
-        assert "200 data sources" in told and len(told) < 4096
+        assert after == before
+        assert "app-7" not in told and len(told) < 4096
 
-    def test_the_model_is_told_its_sources_before_it_searches(self, client, mcp_env):
+    def test_the_model_is_told_where_its_sources_are_listed(self, client, mcp_env):
         search = _call(client, "tools/list").json()["result"]["tools"][0]["description"]
         told = _call(client, "initialize", {}).json()["result"]["instructions"]
         for text in (search, told):
-            assert "- gateway: Gateway diagnostics" in text
+            assert "call gateway__list_sources first" in text
         assert "gateway__search_tools" in told and "gateway__call_tool" in told
 
     def test_the_sources(self, client, mcp_env):
@@ -544,20 +546,30 @@ class TestMetaTools:
         assert _tool(client, "gateway__list_sources")["structuredContent"] == {"sources": []}
         assert _tool(client, "gateway__search_tools", {"query": "who am i"})["structuredContent"]["tools"] == []
         assert _tool(client, "gateway__whoami")["structuredContent"]["error"] == "unknown_tool"
-        assert "No data source" in _call(client, "initialize", {}).json()["result"]["instructions"]
 
 
 class TestWhoami:
     def test_what_the_gateway_read_from_the_sign_in(self, client, mcp_env):
-        result = _tool(client, "gateway__whoami")
+        held = _token(azp=AUDIENCE, aud=["app-a", "app-c"], resource_access={
+            SIGN_IN_CLIENT: {"roles": ["read"]}, "account": {"roles": ["view-profile"]},   # Keycloak's own: not shown
+            "app-a": {"roles": ["viewer"]}, "app-c": {"roles": ["editor"]}})
+        with _keycloak_answers(200, {"access_token": held, "expires_in": 300}) as post:
+            result = _tool(client, "gateway__whoami")
+        assert "audience" not in post.call_args.args[1]
         seen = result["structuredContent"]
-        assert result["isError"] is False
+        assert result["isError"] is False and held not in json.dumps(result)
         assert seen["username"] == "alice" and seen["signed_in_through"] == TOOLS
         assert seen["token_audiences"] == [AUDIENCE] and seen["gateway_audience"] == AUDIENCE
-        assert seen["roles"] == {SIGN_IN_CLIENT: ["read"], "app-a": ["viewer"], "app-c": ["editor"]}
+        # Asked of Keycloak: the person's own token carries only the gateway's role.
+        assert seen["application_roles"] == {"app-a": ["viewer"], "app-c": ["editor"]}
         assert seen["gateway_roles"] == ["read"]
         assert 0 < seen["token_expires_in_s"] <= 300
         assert json.loads(result["content"][0]["text"]) == seen
+
+    def test_roles_keycloak_did_not_say_are_not_told_as_none(self, client, mcp_env):
+        with _keycloak_answers(400, {"error": "invalid_request", "error_description": "Invalid token"}):
+            seen = _tool(client, "gateway__whoami")["structuredContent"]
+        assert seen["application_roles"] is None and seen["application_roles_error"] == "invalid_request"
 
     def test_the_token_is_never_part_of_an_answer_or_a_log_line(self, client, mcp_env):
         token = _token()
