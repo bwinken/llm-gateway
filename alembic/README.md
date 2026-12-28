@@ -83,8 +83,8 @@ alembic/
 | `e8b4f1a23c05` | Replace `ix_usage_user_created` with covering index `ix_usage_user_date_cost` (CONCURRENTLY). Branches from `c7f3e9b45a02` | 2026-03-15 |
 | `5d538cdf0e8b` | Merge `app_owners` and covering index branches | 2026-03-15 |
 | `f3a91c5b8d27` | Add `is_disabled` and `can_use_azure` boolean columns to `users` (`server_default=false`; PG 11+ adds these as a metadata-only operation, no table rewrite) | 2026-05-05 |
-| `a9d4e7c31b06` | Add `usage_logs.backend` (`server_default='vllm'`; historical Azure rows backfilled to `'azure'` in batches from `endpoint LIKE '/azure/%'`, after the schema transaction commits) and nullable `users.azure_daily_limit_usd` (now retired, unread) | 2026-07-07 |
-| `b7c8d9e2f410` | Add `users.can_use_bedrock` (`server_default=false`) and nullable `users.bedrock_daily_limit_usd` (now retired, unread) | 2026-07-17 |
+| `a9d4e7c31b06` | Add `usage_logs.backend` (`server_default='vllm'`; historical Azure rows backfilled to `'azure'` in batches from `endpoint LIKE '/azure/%'`, after the schema transaction commits) and nullable `users.azure_daily_limit_usd` (dropped in `c8e1a4f27d90`) | 2026-07-07 |
+| `b7c8d9e2f410` | Add `users.can_use_bedrock` (`server_default=false`) and nullable `users.bedrock_daily_limit_usd` (dropped in `c8e1a4f27d90`) | 2026-07-17 |
 | `c2e5f8a91d33` | Create `anomaly_events` table (unique `(scope, rule, window_start)`, indexes `ix_anomaly_status_created`, `ix_anomaly_events_user_id`) | 2026-08-05 |
 | `d9f2a6b14c07` | Create `concurrency_leases` table (indexes `ix_concurrency_user_expires`, `ix_concurrency_leases_worker_id`) and add `users.concurrency_waived` (`server_default=false`) | 2026-10-02 |
 | `e4b7c2d91a58` | Data-only: set `concurrency_waived = true` on existing `app_*` accounts. Downgrade is a no-op | 2026-10-02 |
@@ -92,6 +92,7 @@ alembic/
 | `b81f4c2a6d35` | Create `usage_daily` (per-local-day rollup of `usage_logs`, composite PK `(day, user_id, backend, model, model_type, endpoint)`, index `ix_usage_daily_user_day`) and `usage_rollup_state` (watermark). Both start empty; the gateway backfills in the background. Pure `CREATE TABLE`, safe under live traffic | 2026-10-31 |
 | `d6e3a9f17b42` | Create `scheduled_jobs` (claims of the in-gateway periodic jobs). | 2026-10-31 |
 | `b3d7f15a8c24` | Give `users.password_hash` a default (empty string): first of the two steps that drop six retired columns | 2026-12-24 |
+| `c8e1a4f27d90` | Drop the six retired columns: `users.password_hash`, `azure_daily_limit_usd`, `bedrock_daily_limit_usd`, `acts_for_users`, `client_rule_settings.auto_email`, `email_repeat_days`. Every instance must already run 0.7.4 | 2026-12-28 |
 
 ## Database Schema
 
@@ -102,11 +103,8 @@ erDiagram
     users {
         int id PK
         varchar username UK "Username"
-        varchar password_hash "Unused, legacy field"
         varchar api_key UK "API key (sk-internal-...)"
         float daily_limit_usd "Daily usage limit (USD)"
-        float azure_daily_limit_usd "Retired, unread"
-        float bedrock_daily_limit_usd "Retired, unread"
         float cloud_daily_limit_usd "Cloud cap (NULL = [app] default)"
         boolean is_admin "Admin flag"
         boolean is_disabled "Disabled (rejects auth)"
@@ -209,11 +207,8 @@ erDiagram
 |---|---|---|
 | `id` | `INTEGER` PK | Auto-increment primary key |
 | `username` | `VARCHAR` UNIQUE | Username (OAuth2 SSO `sub` claim); app accounts start with `app_` |
-| `password_hash` | `VARCHAR` | **Retired:** not in the code since 0.7.4; defaults to an empty string; the next release drops it |
 | `api_key` | `VARCHAR` UNIQUE | Auto-generated, format `sk-internal-{timestamp}-{hex8}` |
 | `daily_limit_usd` | `FLOAT` | Daily usage limit, default 10.0 USD. `0` is a $0 budget, not unlimited |
-| `azure_daily_limit_usd` | `FLOAT` NULL | **Retired:** not in the code since 0.7.4; the next release drops it |
-| `bedrock_daily_limit_usd` | `FLOAT` NULL | **Retired:** not in the code since 0.7.4; the next release drops it |
 | `cloud_daily_limit_usd` | `FLOAT` NULL | Per-user cap on Azure + Bedrock spend together. NULL follows `[app].cloud_daily_limit_usd` (not "no cap") |
 | `is_admin` | `BOOLEAN` | Admin flag in DB (Web UI admin determined by JWT scope) |
 | `is_disabled` | `BOOLEAN` | Default `false`. When `true`, both API key and JWT auth reject the user with 403 (admins bypass) |

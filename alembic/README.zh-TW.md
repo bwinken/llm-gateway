@@ -83,8 +83,8 @@ alembic/
 | `e8b4f1a23c05` | 替換 `ix_usage_user_created` 為 covering index `ix_usage_user_date_cost`（CONCURRENTLY）。自 `c7f3e9b45a02` 分支 | 2026-03-15 |
 | `5d538cdf0e8b` | 合併 `app_owners` 和 covering index 兩條分支 | 2026-03-15 |
 | `f3a91c5b8d27` | 新增 `is_disabled` 與 `can_use_azure` boolean 欄位至 `users`(`server_default=false`;PG 11+ 為 metadata-only 操作,不會 rewrite 資料表) | 2026-05-05 |
-| `a9d4e7c31b06` | 新增 `usage_logs.backend`（`server_default='vllm'`；schema 交易提交後，依 `endpoint LIKE '/azure/%'` 分批回填歷史 Azure 資料列為 `'azure'`）與 nullable 的 `users.azure_daily_limit_usd`（現已停用、不再讀取） | 2026-07-07 |
-| `b7c8d9e2f410` | 新增 `users.can_use_bedrock`（`server_default=false`）與 nullable 的 `users.bedrock_daily_limit_usd`（現已停用、不再讀取） | 2026-07-17 |
+| `a9d4e7c31b06` | 新增 `usage_logs.backend`（`server_default='vllm'`；schema 交易提交後，依 `endpoint LIKE '/azure/%'` 分批回填歷史 Azure 資料列為 `'azure'`）與 nullable 的 `users.azure_daily_limit_usd`（已於 `c8e1a4f27d90` 移除） | 2026-07-07 |
+| `b7c8d9e2f410` | 新增 `users.can_use_bedrock`（`server_default=false`）與 nullable 的 `users.bedrock_daily_limit_usd`（已於 `c8e1a4f27d90` 移除） | 2026-07-17 |
 | `c2e5f8a91d33` | 建立 `anomaly_events` 表（`(scope, rule, window_start)` 唯一，索引 `ix_anomaly_status_created`、`ix_anomaly_events_user_id`） | 2026-08-05 |
 | `d9f2a6b14c07` | 建立 `concurrency_leases` 表（索引 `ix_concurrency_user_expires`、`ix_concurrency_leases_worker_id`），並新增 `users.concurrency_waived`（`server_default=false`） | 2026-10-02 |
 | `e4b7c2d91a58` | 僅資料變更：將既有 `app_*` 帳號的 `concurrency_waived` 設為 `true`。Downgrade 不做任何事 | 2026-10-02 |
@@ -92,6 +92,7 @@ alembic/
 | `b81f4c2a6d35` | 建立 `usage_daily`（`usage_logs` 以台北日為單位的彙總，複合主鍵 `(day, user_id, backend, model, model_type, endpoint)`，索引 `ix_usage_daily_user_day`）與 `usage_rollup_state`（結算進度）。兩張表一開始都是空的，由 gateway 在背景回填。純 `CREATE TABLE`，可在線上流量中執行 | 2026-10-31 |
 | `d6e3a9f17b42` | 建立 `scheduled_jobs`（gateway 內建週期性工作的認領紀錄）。 | 2026-10-31 |
 | `b3d7f15a8c24` | `users.password_hash` 加上預設值（空字串）：移除六個停用欄位的第一步 | 2026-12-24 |
+| `c8e1a4f27d90` | 移除六個停用欄位：`users.password_hash`、`azure_daily_limit_usd`、`bedrock_daily_limit_usd`、`acts_for_users`，`client_rule_settings.auto_email`、`email_repeat_days`。套用前每一台都要已經是 0.7.4 | 2026-12-28 |
 
 ## 資料庫 Schema
 
@@ -102,11 +103,8 @@ erDiagram
     users {
         int id PK
         varchar username UK "使用者名稱"
-        varchar password_hash "未使用，保留欄位"
         varchar api_key UK "API 金鑰 (sk-internal-...)"
         float daily_limit_usd "每日用量上限 (USD)"
-        float azure_daily_limit_usd "已停用，不再讀取"
-        float bedrock_daily_limit_usd "已停用，不再讀取"
         float cloud_daily_limit_usd "雲端上限 (NULL = [app] 預設)"
         boolean is_admin "管理員標記"
         boolean is_disabled "已停用 (拒絕認證)"
@@ -209,11 +207,8 @@ erDiagram
 |---|---|---|
 | `id` | `INTEGER` PK | 自動遞增主鍵 |
 | `username` | `VARCHAR` UNIQUE | 使用者名稱（OAuth2 SSO 的 `sub` claim）；App 帳號以 `app_` 開頭 |
-| `password_hash` | `VARCHAR` | **已停用**：0.7.4 起程式不再有它，預設空字串，下一版移除 |
 | `api_key` | `VARCHAR` UNIQUE | 自動產生，格式 `sk-internal-{timestamp}-{hex8}` |
 | `daily_limit_usd` | `FLOAT` | 每日用量上限，預設 10.0 USD。`0` 代表 $0 預算，不是無上限 |
-| `azure_daily_limit_usd` | `FLOAT` NULL | **已停用**：0.7.4 起程式不再有它，下一版移除 |
-| `bedrock_daily_limit_usd` | `FLOAT` NULL | **已停用**：0.7.4 起程式不再有它，下一版移除 |
 | `cloud_daily_limit_usd` | `FLOAT` NULL | 每人 Azure + Bedrock 合計的花費上限。NULL 沿用 `[app].cloud_daily_limit_usd`（不是「無上限」） |
 | `is_admin` | `BOOLEAN` | 資料庫中的管理員標記（Web UI admin 由 JWT scope 決定） |
 | `is_disabled` | `BOOLEAN` | 預設 `false`。`true` 時 API key 與 JWT 認證皆會回 403(admin 免檢查) |
