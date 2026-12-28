@@ -309,7 +309,7 @@ flowchart TB
 | Q5 | Keycloak 的使用者是從 AD 同步的嗎？AD 停用有對應到 Keycloak 的 enabled 嗎？ | 離職生效時間 | 在 Keycloak 停用一個測試用的 AD 帳號後跑 [keycloak.md](keycloak.md#通過條件) 的第 9 點 |
 | Q6 | 要支援哪些外面的軟體？它們能填預先建立的 client id 嗎？ | 階段 4 | 逐一查它們的 MCP 設定 |
 | Q7 | Linux 主機上的使用者平常有 Kerberos ticket 嗎（`klist`）？ | 只影響體驗 | 沒有也能用：登入發生在自己電腦的瀏覽器 |
-| Q8 | refresh token / SSO session 要多久？要不要 `offline_access`？ | 使用者多久要重新登入一次 | realm 的 SSO Session Idle / Max。有 Kerberos 時重新登入也是無感的，不必為此拉長 |
+| Q8 | refresh token / SSO session 要多久？要不要 `offline_access`？ | 使用者多久要重新登入一次 | 建議要：把 `offline_access` 設成 `llm_gateway_tools` 的 Default scope，不動 realm 的 SSO Session（[做法與代價](keycloak.md#多久要重新登入一次)）。閒置期限（預設 30 天）由各站台決定 |
 | Q9 | 工具呼叫紀錄保存多久、誰能看？ | 階段 3 | 治理決定；和 `usage_logs` 的保存期限一起看 |
 | Q10 | 第一個要接的下游是哪一個？ | 階段 2 的驗證 | 建議選資料權限有差異、團隊願意配合的 |
 | Q11 | 搜尋用關鍵字就夠，還是要語意搜尋？ | 階段 2 的第 8、9 點 | 先做關鍵字，用真的問題量；不夠再接 gateway 的 embedding 模型（多一個相依：搜尋會打地端模型） |

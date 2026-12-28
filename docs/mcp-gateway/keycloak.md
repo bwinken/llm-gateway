@@ -71,7 +71,7 @@ flowchart LR
 
 | Client | 類型 | 重點設定 | 為什麼 |
 |---|---|---|---|
-| `llm_gateway_tools` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `llm-gateway-access`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE，也因此不能直接用 `llm_gateway` 登入。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `llm_gateway`（那個 scope 的 audience resolve 會把有角色的 client 都加進 `aud`，token 1 就能直接拿去打 App A，繞過 gateway） |
+| `llm_gateway_tools` | 公開（Client authentication **Off**） | Standard flow **On**，其餘流程 Off；PKCE 方法 `S256`；Valid redirect URIs `http://localhost/callback`、`http://127.0.0.1/callback`；Consent **Off**；預設 scope 加 `llm-gateway-access` 和 `offline_access`、**拿掉 `roles`**；Full scope allowed **Off** | 裝在使用者電腦上，不能有密鑰，所以靠 PKCE，也因此不能直接用 `llm_gateway` 登入。拿掉預設的 `roles` scope，token 1 的 `aud` 才只有 `llm_gateway`（那個 scope 的 audience resolve 會把有角色的 client 都加進 `aud`，token 1 就能直接拿去打 App A，繞過 gateway） |
 | `llm_gateway`（既有） | 機密（Client authentication **On**） | 登入的設定不動（它本來就是 oauth2-proxy 用的）；**Standard token exchange On**；**Full scope allowed On**（預設值）；預設 scope 保留 **`roles`** | 它是 token 1 的 audience，也是換 token 的請求者。換出來的 token 的角色是照**這個** client 的 scope 算出來的，和 token 1 帶了什麼無關：這兩個設定少一個，gateway 就看不到任何人在應用程式的角色，Keycloak 的回應和「沒有角色」一樣。密鑰就是 oauth2-proxy 用的那一把，gateway 另外放在 `KEYCLOAK_CLIENT_SECRET` |
 | `llm-gateway-access`（client scope） | Default | Mapper 1：Audience → `llm_gateway`（加到 access token）；Mapper 2：User Client Role → `resource_access.${client_id}.roles`；Scope 分頁：對應 `llm_gateway` 的 `read`、`admin`，不放應用程式的角色 | 一個 scope 同時決定「token 是給 gateway 的」和「這個人能不能用 gateway」 |
 | `app-a` … | 既有 | 不動。**要確認的只有一件事**：它驗證 token 時看的是 `aud` 包含自己（token 2 會符合），而不是 `azp` 等於自己（token 2 的 `azp` 是 `llm_gateway`，不會符合） | 見[未決問題 Q1](design.md#未決問題) |
@@ -125,7 +125,7 @@ sequenceDiagram
    - Mapper：Audience，Included Client Audience = `llm_gateway`，Add to access token On。
    - Mapper：User Client Role，Token Claim Name = `resource_access.${client_id}.roles`，Multivalued On，Add to access token On。
    - Scope 分頁：加入 `llm_gateway` 的 `read` 和 `admin`（gateway 用它判斷這個人能不能用 MCP）。應用程式的角色不用加。
-3. 建 `llm_gateway_tools`：Client authentication Off，只開 Standard flow，Valid redirect URIs `http://localhost/callback` 和 `http://127.0.0.1/callback`，PKCE Method `S256`，Consent Off。Client scopes：加入 `llm-gateway-access`（Default），**移除 `roles`**。Dedicated scope 的 Full scope allowed Off。
+3. 建 `llm_gateway_tools`：Client authentication Off，只開 Standard flow，Valid redirect URIs `http://localhost/callback` 和 `http://127.0.0.1/callback`，PKCE Method `S256`，Consent Off。Client scopes：加入 `llm-gateway-access`（Default），把內建的 `offline_access` 從 Optional 改成 **Default**（[為什麼](#多久要重新登入一次)），**移除 `roles`**。Dedicated scope 的 Full scope allowed Off。
 4. 確認 `llm_gateway` 看得到應用程式的角色：Client scopes → 它的 dedicated scope → Scope → **Full scope allowed 是 On**（預設），而且 Client scopes 裡 **`roles` 是 Default**。Full scope allowed 一定要關著的站台，就得把每個應用程式的角色逐一加進 `llm_gateway` 自己的 dedicated scope。
    scope 的名稱只是給管理者看的標籤：gateway 不讀它，只看 token 的 `aud`、`azp` 和角色。叫 `llm-gateway-access` 是因為它做的事就是「帶著它的 token 可以用 gateway」，不只 MCP：同一張 token 也讀這個人的帳號端點，開了 API token 時也呼叫模型（[keycloak-setup.zh-TW.md](../keycloak-setup.zh-TW.md#11-api-token選用)）。接下游不會改到這個 scope。
 5. 用 `llm_gateway_tools` 的 **Client scopes → Evaluate**，選一個測試使用者，看 Generated access token：`aud` 應該只有 `llm_gateway`（出現 `app-a` 之類的應用程式，就是 `roles` scope 沒拿掉），`resource_access` 有 `llm_gateway: ["read"]`。沒有應用程式的角色是對的。
@@ -205,6 +205,33 @@ rm /tmp/t1.txt
 
 第 5 點沒過最常見的原因是應用程式檢查 `azp` 等於自己。那是[Q1](design.md#未決問題)，要和應用程式團隊談（改成檢查 `aud`），不是改 gateway。
 
+## 多久要重新登入一次
+
+access token 過期（預設 5 分鐘）不用重新登入：client 自己拿 refresh token 向 Keycloak 換新的。要重新登入，是因為 **refresh token 也失效了**，而它能活多久看它綁在哪一種 session 上：
+
+| `llm_gateway_tools` 的 `offline_access` | refresh token 綁在 | 什麼時候要重新登入（Keycloak 預設值） |
+|---|---|---|
+| Optional（Keycloak 的預設） | 登入時的 SSO session | 閒置 30 分鐘、登入滿 10 小時，或 SSO session 被結束（登出） |
+| **Default**（建議） | 另外建立的一筆 offline session | 30 天沒有續期過（每次續期重新起算），或管理者撤銷它 |
+
+**只要在 Keycloak 設定，gateway 不用改**，`MCP_SCOPES` 也留空：
+
+1. 確認使用者有 realm role `offline_access`（Users → 使用者 → Role mapping，要顯示繼承來的角色）。它預設包在 `default-roles-<realm>` 裡；改過預設角色的 realm，挑一個 AD 同步進來的人看。**先做這一步**：沒有這個角色的人會整個登入失敗（`Offline tokens not allowed for the user or client`），不會退回一般的 refresh token。
+2. `llm_gateway_tools` → Client scopes：`offline_access` 改成 **Default**。只改這個 client，不要改 realm 的預設 scope，也不要加在 `llm_gateway` 上，不然其他應用程式和網頁登入也會產生 offline session。
+3. 決定閒置多久要重新登入（不設就是 realm 的 30 天）。只改這個 client：`llm_gateway_tools` → Advanced → Advanced settings 的 **Client Offline Session Idle**，例如 7 天。要整個 realm 一起改：Realm settings → Sessions 的 Offline Session Idle。要「不管有沒有在用，滿幾天一定重新登入」，先開 realm 的 Offline Session Max Limited、設 Offline Session Max（影響所有 offline session），要更短再設 client 的 Client Offline Session Max。改了之後，已經登入的人下次續期就照新的算（實測），不必重新登入。
+4. 已經登入的人重新登入一次才會換成新的：Claude Code 裡 `/mcp` → 選這個 server → Clear authentication，再登入。
+
+設好後，登入拿到的 `refresh_expires_in` 從 1800 變成 2592000（秒），Keycloak 上這個 client 的 Sessions 會有 Offline 的 session。
+
+**代價。** 這張 refresh token 長期放在使用者的電腦上，拿到它的人可以用那個人的身分換 access token；在瀏覽器登出也不再讓它失效。電腦遺失時，管理者要撤銷那個人的 offline session。帳號在 Keycloak 停用後，續期和 token exchange 都會被拒，和原本一樣。
+
+**為什麼不用別的做法**
+
+- 在 `llm_gateway_tools` 上把 client session 調長：Keycloak 不接受超過 realm 的 SSO Session 的值。
+- 調長 realm 的 SSO Session Idle / Max：有效，但整個 realm 的應用程式一起變長。
+- 調長 Access Token Lifespan：沒有幫助，過期的不是它。
+- gateway 設 `MCP_SCOPES="openid offline_access"`，讓 client 自己要求：也有效，只影響會照登入資訊要求 scope 的 client。已經設成 Default 就不需要。要用時以**空格**分隔，寫成逗號 Keycloak 會回 `invalid_scope`。
+
 ## 每接一個下游，Keycloak 要有的東西
 
 gateway 這邊登記一個下游只要位址和 audience；它能不能用，取決於 Keycloak 裡這五件事。前兩件是整個 gateway 做一次，後三件每個下游各一次。少了哪一件，管理頁的 *Test*（Admin → *Settings* → *MCP servers*）和 preflight 的 `--source` 會停在對應的那一步。
@@ -242,4 +269,5 @@ gateway 這邊登記一個下游只要位址和 audience；它能不能用，取
 - 不帶 `audience` 時，換到的 token 帶著這個人在每個應用程式的角色，`aud` 也是那些應用程式全部（實測）。gateway 用它一次問完角色，讀完就丟，不快取也不送出去。一次帶好幾個 `audience` 不行：有一個沒角色，整個就是 400（實測）。
 - 不帶 `audience` 換到的 token 還會有 Keycloak 內建的 `account` client 的角色（每個人預設都有）。gateway 判斷下游時只看登記的 `audience`，`whoami` 與 preflight 顯示時略過它（實測）。
 - 使用者登出後，舊的 token 1 換不到東西：400 `Invalid token`（實測）。
+- `offline_access` 是 `llm_gateway_tools` 的 Default scope 時，登入沒有要求任何 scope 也會拿到 offline 的 refresh token；SSO session 結束後仍能續期，換來的 token 1 的 `aud` 仍只有 `llm_gateway`，也照樣能換 token 2（實測，瀏覽器登入流程）。
 - 撤銷 token 1 不會連帶撤銷已換出的 token 2，所以 token 2 的期限要短（它不超過 token 1 的到期時間）。

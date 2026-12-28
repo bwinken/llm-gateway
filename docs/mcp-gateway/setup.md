@@ -70,7 +70,7 @@ sequenceDiagram
 | `MCP_ALLOWED_CLIENTS` | 不限 | 只接受這些 `azp`（例如 `llm_gateway_tools,chat-web`） |
 | `MCP_CLIENT_NAME` | `company` | dashboard *MCP* 分頁那行指令裡，這個 gateway 在使用者 client 中的名字。英數字、`-`、`_`（不能連續兩個 `_`），最長 32 字元；不合格就用預設值，preflight 會標 `WARN`。已經加過的人不受影響，要換名字得移除再加、重新登入 |
 | `MCP_PUBLIC_URL` | 依請求 | 對外的 `/mcp` 位址，gateway 看不到正確的 scheme / host 時設定 |
-| `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。`llm-gateway-access` 是預設 scope 時留空 |
+| `MCP_SCOPES` | 無 | 登入資訊裡告訴 client 要求哪些 scope。以空格分隔。`llm-gateway-access` 和 `offline_access` 是 `llm_gateway_tools` 的 Default scope 時留空 |
 | `MCP_KEYCLOAK_TOKEN_URL` | 跟著金鑰位址 | Keycloak 的 token 端點 |
 | `MCP_DIAGNOSTIC_TOOLS` | 開 | `false` 拿掉兩個診斷工具（三個 meta-tool 還在；沒有登記下游時就沒有東西可找） |
 | `MCP_CA_FILE` | 用 `KEYCLOAK_CA_FILE` | 下游 MCP 的憑證由公司內部 CA 簽發時，那個 CA 的檔案。兩個都沒設就只信任系統的 CA |
@@ -304,6 +304,8 @@ grep 'MCP gateway (beta)' <LOG_DIR>/*.log | tail
 | 每個人登入後都是 401 | token 不是發給 `llm_gateway` 的 | `llm-gateway-access` scope 的 Audience mapper，或 `llm_gateway_tools` 沒帶這個 scope（[keycloak.md](keycloak.md#步驟) 步驟 2、3） |
 | 每個人登入後都是 403 `The program that signed you in is not one this gateway accepts.` | `MCP_ALLOWED_CLIENTS` 和 Keycloak 上的 client id 不一致 | 兩邊要一字不差 |
 | 某個人 403 `Insufficient scope: 'read' required.` | 他沒有 `llm_gateway` 的 `read` 角色，或 `llm-gateway-access` scope 沒把這個角色帶進 token | 給角色；或檢查 `llm-gateway-access` scope 的 Scope 分頁 |
+| 隔一段時間就要手動重新登入（Claude Code 的 Re-authenticate） | refresh token 綁在 SSO session 上，閒置 30 分鐘（Keycloak 預設）就失效 | 在 Keycloak 把 `llm_gateway_tools` 的 `offline_access` 改成 Default（[keycloak.md](keycloak.md#多久要重新登入一次)）。已經這樣設的話：更新 Claude Code，並看 realm 有沒有開 Revoke Refresh Token |
+| 登入時 Keycloak 回 `Offline tokens not allowed for the user or client` | 這個人沒有 realm role `offline_access` | 給他這個角色（通常在 `default-roles-<realm>` 裡） |
 | `gateway__exchange_check` 回 `not_configured` | 沒設 `KEYCLOAK_CLIENT_SECRET` | 設定後重啟 |
 | `gateway__exchange_check` 回 Keycloak 的拒絕 | `llm_gateway` 沒開 Standard Token Exchange、這個人在該應用程式沒有角色，或密鑰不對 | 訊息裡有 Keycloak 的原因；跑 `scripts/mcp_preflight.py --token <檔案> --exchange <應用程式>` |
 | `gateway__whoami` 的 `token_audiences` 多出各應用程式 | `llm_gateway_tools` 的 `roles` scope 沒拿掉 | 照 [keycloak.md](keycloak.md#步驟) 步驟 3 移除 |
