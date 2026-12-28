@@ -267,7 +267,7 @@ sequenceDiagram
 | 在同一個下游換成另一個角色 | 下游看到新角色：最長到快取的 token 2 過期 | token 2 帶的是換它那時的角色 |
 | Keycloak 停用帳號 | 最長 60 秒：問角色和換 token 都被拒 | Keycloak 在續期和交換時都檢查使用者狀態 |
 | gateway 停用帳號 | 立刻 | `get_mcp_caller` 每個請求都查 |
-| 使用者登出 / session 結束 | 最長 60 秒 | session 結束後，舊的 token 1 問角色和換 token 都被拒；refresh token 也綁在 session 上 |
+| 使用者登出 / session 結束 | 最長 60 秒 | session 結束後，舊的 token 1 問角色和換 token 都被拒；refresh token 也綁在 session 上。`llm_gateway_tools` 的 `offline_access` 是 Default 時，綁的是另一筆 offline session：在瀏覽器登出不影響它，要由管理者撤銷（[說明](keycloak.md#多久要重新登入一次)） |
 
 用 AD 同步進來的使用者要另外確認：AD 的停用狀態有對應到 Keycloak 的 enabled（[Q5](design.md#未決問題)）。
 

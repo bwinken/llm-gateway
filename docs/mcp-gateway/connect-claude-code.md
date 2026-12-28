@@ -60,7 +60,7 @@ claude mcp add --scope user --transport http --client-id llm_gateway_tools compa
 
 1. 在 Claude Code 裡輸入 `/mcp`，選 `company`，選登入。
 2. 瀏覽器開啟公司的 Keycloak 登入頁。登入後自動跳回，Claude Code 顯示已連線。
-3. 之後 token 過期由 Claude Code 自己換新，不用再登入，直到 Keycloak 的登入階段結束（多久由管理員設定）。
+3. 之後 token 過期由 Claude Code 自己換新，不用再登入，直到 Keycloak 上的 session 結束（多久由管理員設定）。閒置幾十分鐘就要重新登入的話，請管理員看[多久要重新登入一次](keycloak.md#多久要重新登入一次)；管理員改好後，在 `/mcp` 選 `company` → Clear authentication，再登入一次。
 
 在 SSH 進去的主機上沒有瀏覽器：Claude Code 會印出一個網址。在自己電腦的瀏覽器開它、登入，再把瀏覽器最後停住的那個網址整段貼回終端機。
 
