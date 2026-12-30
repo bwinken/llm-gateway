@@ -406,7 +406,14 @@ def guardrails_settings(**raw: Any) -> dict[str, Any]:
     return config.normalize_guardrails(raw)
 
 
+# The one downstream client every httpx client getter returns. ``_patch_all``
+# makes a new one for each test, before the patches below look it up: tests
+# replace its methods (``client.__httpx_mock__.post = ...``), which
+# ``reset_mock()`` does not undo, so a shared one carried a test's downstream
+# into whichever test ran next.
 _mock_httpx_client = AsyncMock(spec=httpx.AsyncClient)
+
+
 def _inline_background(fn, *args):
     """Run the usage-log DB write (and the Langfuse generation) inline instead
     of on the thread executor.
@@ -551,6 +558,8 @@ _ALL_PATCHES = [
 @pytest.fixture(autouse=True)
 def _patch_all():
     """Apply all patches for every test."""
+    global _mock_httpx_client
+    _mock_httpx_client = AsyncMock(spec=httpx.AsyncClient)
     import app.services.vllm_proxy  # noqa: F811 — ensure module is loaded before patching
     import app.services.billing  # noqa: F401 — same, for the maps / engine / background patches
     import app.services.concurrency  # noqa: F401 — same, for the lease-store engine patch
@@ -652,9 +661,6 @@ def client(db_session, test_user):
         yield db_session
 
     app.dependency_overrides[get_session] = _override_session
-
-    # Reset the shared mock
-    _mock_httpx_client.reset_mock()
 
     with TestClient(app, raise_server_exceptions=False) as tc:
         tc.__httpx_mock__ = _mock_httpx_client  # type: ignore[attr-defined]
