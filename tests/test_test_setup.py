@@ -22,3 +22,16 @@ class TestTheDownstreamMock:
 
         mock.post = replaced
         mock.send.side_effect = replaced
+
+
+class TestTheRequestTimer:
+    @pytest.mark.parametrize("turn", ["first", "second"])
+    def test_no_test_starts_inside_another_ones_request(self, turn):
+        """The second turn is not in the request the first began. The marker used
+        to stay for the rest of the run, so a test two minutes later saw its own
+        fast request logged as a slow one."""
+        from app.services import observability
+
+        assert observability.request_latency_ms() is None
+        observability.set_request_meta(user_agent="another test's client")
+        assert observability.request_latency_ms() is not None

@@ -599,6 +599,8 @@ def _patch_all():
     reset_key_use_cache()  # and which users' key use was stamped recently
     from app.services.stats import reset_rank_cache
     reset_rank_cache()  # and the month's standings a rank is read from
+    from app.services import observability
+    observability._request_meta.set({})  # and the request a test began (set_request_meta) outside any request
     with ExitStack() as stack:
         for make_patch in _ALL_PATCHES:
             stack.enter_context(make_patch())
