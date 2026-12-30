@@ -54,7 +54,7 @@ from app.routers.admin.users import (
     _table_state,
     _user_table,
 )
-from app.services import client_rules, client_settings, concurrency, guardrails, offboarding, overflow, unused_keys
+from app.services import access_review, client_rules, client_settings, concurrency, guardrails, offboarding, overflow, unused_keys
 from app.services import system_status as status_view
 from app.services.stats import (
     get_budget_pressure,
@@ -320,6 +320,7 @@ def admin_page(
             "overflow": overflow_view,
             "overflow_local": _local_label,
             "special_access": _special_access_summary(session),
+            "access_review_departments": access_review.departments(session),
             "user_total": users_table["total"],
             "app_total": apps_table["total"],
         },

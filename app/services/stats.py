@@ -611,6 +611,20 @@ def get_withheld_apps(session: Session, owner_id: int) -> list[dict]:
     )
 
 
+def last_request_column():
+    """``SELECT User, last_request_column()``: when each account's newest
+    usage row was written (NULL without any), for the lists of accounts an
+    admin downloads. A correlated subquery: one backwards probe of
+    ``ix_usage_user_date_cost`` per account, instead of a GROUP BY over the
+    whole (unbounded) ``usage_logs`` table."""
+    return (
+        select(func.max(UsageLog.created_at))
+        .where(UsageLog.user_id == User.id)
+        .correlate(User)
+        .scalar_subquery()
+    )
+
+
 def owners_to_review(session: Session) -> list[dict]:
     """For the admin: the service accounts with an owner who should no
     longer be one as things stand. Per account ``id``, ``username``,

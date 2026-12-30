@@ -775,6 +775,14 @@ lists / acks / resolves (admin only) and the admin page shows open anomalies.
 | `TestExportEndpoint` | `GET /admin/api/export/usage.xlsx`: admin can download (including the cost-by-backend sheet), non-admin denied, invalid `month` → 400, reversed range → 400, range > 12 months → 400 |
 | `TestUserBackendCostsCsv` | `GET /admin/api/export/user-backend-costs.csv`: one row per month × account with per-backend columns; admin only; invalid month / too-wide range → 400 |
 
+### `test_access_review.py` — Access review for a manager (xlsx)
+
+| Test class | What it covers |
+|---|---|
+| `TestWhatItSays` | A person's permissions, limits, key age and owned service accounts; what is put under *To check* (unused key, older format, leaver, no owner, an owner to review) and that it is the gateway's own test; a disabled account has nothing to check and its flags are not counted |
+| `TestDepartments` | One department however it is written; accounts without one come last |
+| `TestTheFile` | `GET /admin/api/export/access-review.xlsx`: the sheets, no API key (masked neither), a name is never a formula, dates in Asia/Taipei, one department only, an unknown one is a 404, admins only, audited and changes nothing, offered on the Users tab |
+
 ### `test_dashboard_models.py` — dashboard model list
 
 On-prem / Azure / Bedrock sections shown only to users with the matching

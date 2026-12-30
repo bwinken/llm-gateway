@@ -333,6 +333,7 @@ Behavior is described in [docs/architecture.md](../../docs/architecture.md) (Adm
 | `GET` | `/admin/api/export/usage.xlsx` | Monthly usage report workbook (4 sheets) for `?from=YYYY-MM&to=YYYY-MM` (inclusive, at most 24 months) |
 | `GET` | `/admin/api/export/user-backend-costs.csv` | One row per month × account (users and service accounts), cost split into vLLM / Azure / Bedrock columns; same `from` / `to` |
 | `GET` | `/admin/api/export/users.csv` | All human users (no service accounts) with flags, daily limit, this month's cost/requests and last activity |
+| `GET` | `/admin/api/export/access-review.xlsx` | Access review for a manager: every account (people and service accounts) with permissions, limits, key age and last use, owners and what to check; `?department=` for one department (404 when nobody is in it). No API key in it |
 | `GET` | `/admin/api/export/audit-log.csv` | The audit trail of the last `?days=` days (default 365), newest first |
 
 CSV exports start with a UTF-8 BOM so Excel opens CJK text correctly.

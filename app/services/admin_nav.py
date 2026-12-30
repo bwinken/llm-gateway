@@ -75,7 +75,7 @@ SECTIONS: tuple[NavSection, ...] = (
     NavSection("status", "status-services", "Outside services and files", "langfuse mail exchange guardrails judge ad detector directory events on-behalf lookup config.toml client_settings prometheus metrics 外部服務"),
     NavSection("status", "keycloak-status", "Keycloak connections", "sso sign-in jwks signing keys realm directory client leaver check api tokens 連線 登入"),
     # Users
-    NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions 特殊權限", fold=False),
+    NavSection("users", "special-access", "Special access", "azure aws waiver overflow disabled permissions access review report download department 特殊權限 存取審查 權限審查 部門", fold=False),
     NavSection("users", "user-management", "Accounts", "users service accounts api key daily limit search bulk 帳號 使用者 額度", fold=False),
     NavSection("users", "create-app", "Create service account", "new app account owner program 新增 服務帳號"),
     # Clients

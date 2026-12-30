@@ -102,6 +102,7 @@ class TestReportPagesRunOffTheEventLoop:
             admin.page.admin_page, admin.users.user_table_panel, admin.users.user_detail_panel,
             admin.overview.export_usage_report,
             admin.overview.export_user_backend_costs_csv, admin.users.export_users_csv,
+            admin.users.export_access_review,
             dashboard.page.dashboard, dashboard.api.model_breakdown_api,
             account_api.usage_history, account_api.owned_service_accounts, account_api.client_notices,
         ):
