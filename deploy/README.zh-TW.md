@@ -451,7 +451,7 @@ bash ~/opt/llm-gateway/deploy/restore-drill.sh              # 把最新一份備
 
 ### 加密
 
-設定 `BACKUP_GPG_RECIPIENT_FILE` 指向一把 GnuPG **公鑰**，每份備份就會寫成 `llm-gateway-<日期>_<時間>.dump.gpg`。gateway 主機上只放公鑰，私鑰由備份負責人離線保管，所以就算磁碟、NAS 或異地備份被拿走，也讀不到內容。備份會先驗證再加密，未加密的暫存檔驗證完立刻刪除（只在 `700` 的備份目錄裡存在幾秒，和資料庫本身在同一顆磁碟上）；只有加密檔會被保留、另存到 `monthly/`、複製到 `BACKUP_COPY_TO`。公鑰無法加密（檔案錯誤、已過期）時，在開始 dump 之前就會失敗。沒設公鑰時照常備份，但會提醒備份沒有加密。
+設定 `BACKUP_GPG_RECIPIENT_FILE` 指向一把 GnuPG **公鑰**，每份備份就會寫成 `llm-gateway-<日期>_<時間>.dump.gpg`。gateway 主機上只放公鑰，私鑰由備份負責人離線保管，所以就算磁碟、NAS 或異地備份被拿走，也讀不到內容。備份會先驗證再加密，未加密的暫存檔驗證完立刻刪除（只在 `700` 的備份目錄裡存在幾秒，和資料庫本身在同一顆磁碟上）；只有加密檔會被保留、另存到 `monthly/`、複製到 `BACKUP_COPY_TO`。公鑰無法加密（檔案錯誤、已過期）時，在開始 dump 之前就會失敗。沒設公鑰時資料庫照常備份，但會提醒備份沒有加密；設定檔則不備份（見下一節）。
 
 金鑰在負責人的電腦上產生一次，不要在 gateway 主機上產生：
 
@@ -469,6 +469,31 @@ gpg --armor --export-secret-keys dba@your-company.com > llm-gateway-backup.key.a
 30 2 * * * BACKUP_GPG_RECIPIENT_FILE=$HOME/opt/llm-gateway/keys/backup.pub.asc BACKUP_COPY_TO=user@nas:/backup/llmgw/ bash $HOME/opt/llm-gateway/deploy/backup-db.sh >> $HOME/backup/llm-gateway/backup.log 2>&1
 ```
 
+### 設定檔
+
+同一支腳本在資料庫之後，把設定檔也備份成 `daily/config-<同一個日期>_<時間>.tar.gz.gpg`，和那一次的 dump 是一對；每月另存、保留份數、`BACKUP_COPY_TO` 都一樣，cron 不用改。裡面是：
+
+| 解開後的位置 | 來源 |
+|---|---|
+| `config/` | gateway 實際讀的 `CONFIG_DIR` 裡的 `config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml` |
+| `.env`、`deploy/.env` | gateway 的環境變數；PostgreSQL 與 oauth2-proxy 的設定 |
+| `deploy/llm-gateway.nginx.conf` | 這個站的 nginx 設定（有的話） |
+
+- **一定要設公鑰**：這些檔有下游的金鑰與所有密碼，所以沒設 `BACKUP_GPG_RECIPIENT_FILE`（或 `BACKUP_GPG_RECIPIENT`）時不備份設定檔，只在輸出裡提醒。明文不會寫到磁碟，連暫存檔都沒有。
+- `config.toml` 和 `.env` 一定要有，其他的沒有就略過並列出來。設定檔備份失敗時，資料庫的備份照樣完成、照樣複製到異地，但腳本最後以非 0 結束。
+- 目錄是自動找的：執行中的 gateway 容器掛載的目錄、`.env` 的 `CONFIG_DIR`、安裝目錄的 `config/`、安裝目錄，依這個順序；用了哪一個寫在輸出裡。這台主機只有資料庫、沒有 gateway 時設 `BACKUP_CONFIG=0`。
+- **不在裡面的**：TLS 憑證與私鑰（重新簽發，或另外保管）、公司 CA 的憑證檔、程式本身（在 git）。一天只有一份：同一天改了兩次，中間那一版找不回來。
+
+取回舊的設定（在有私鑰的電腦上做；解出來的是明文，用完刪掉）：
+
+```bash
+gpg --decrypt config-<日期>_<時間>.tar.gz.gpg | tar -tzf -                                   # 看裡面有什麼
+gpg --decrypt config-<日期>_<時間>.tar.gz.gpg | tar -xzOf - config/config.toml > config.toml  # 只取一個檔
+mkdir -m 700 restored && gpg --decrypt config-<日期>_<時間>.tar.gz.gpg | tar -xzf - -C restored # 全部，解到空目錄
+```
+
+把要的檔放回原位（`config/` 裡的放到 `CONFIG_DIR`；沒設時就是安裝目錄），再重啟 gateway。
+
 ### 還原演練
 
 `pg_restore --list` 只證明檔案讀得出來，不證明還原得回來。`deploy/restore-drill.sh` 會真的還原一次：建議每季跑一次，以及每次改動備份方式之後。它不會連線到正式資料庫。
@@ -480,7 +505,7 @@ DRILL_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
     bash ~/opt/llm-gateway/deploy/restore-drill.sh                 # 加密備份：帶私鑰來
 ```
 
-它用和 `llm-gateway-pg` **相同的映像**（或 `DRILL_IMAGE`）起一個沒有網路的一次性容器，解密後以 `pg_restore --exit-on-error` 還原，再檢查 schema 版本、`users` / `usage_logs` / `usage_daily` / `audit_log` 的筆數、最新一筆用量時間，以及 `audit_log` 的防竄改觸發器是否一起還原。不論成功或失敗，容器都會連同資料 volume 一起刪除。`DRILL_GPG_KEY` 會匯入一個暫時的 GnuPG 目錄，結束時刪除，私鑰不會留在主機上；沒設時用目前使用者的 keyring。gpg 會在終端機詢問私鑰密碼。
+它用和 `llm-gateway-pg` **相同的映像**（或 `DRILL_IMAGE`）起一個沒有網路的一次性容器，解密後以 `pg_restore --exit-on-error` 還原，再檢查 schema 版本、`users` / `usage_logs` / `usage_daily` / `audit_log` 的筆數、最新一筆用量時間，以及 `audit_log` 的防竄改觸發器是否一起還原。接著打開同一次備份的設定檔：確認 `config.toml` 與 `.env` 都在、每個 TOML / JSON 都解析得了（只在記憶體裡讀，不寫到磁碟、不顯示內容）；紀錄裡是 `config=<檔案數>files`，那次備份沒有設定檔時是 `config=missing`。不論成功或失敗，容器都會連同資料 volume 一起刪除。`DRILL_GPG_KEY` 會匯入一個暫時的 GnuPG 目錄，結束時刪除，私鑰不會留在主機上；沒設時用目前使用者的 keyring。gpg 會在終端機詢問私鑰密碼。
 
 每次演練（成功或失敗）都會在 `<BACKUP_DIR>/restore-drill.log`（`DRILL_LOG`）附加一行：時間、結果、檔案與 SHA-256 前綴、執行者、還原與整體耗時、schema 版本與筆數。這個檔案就是稽核要的證據（ISO 27001 A.8.13），還原耗時也是 RTO 的實測數字。只有還原和每項檢查都通過時才回傳 0。
 
@@ -489,6 +514,44 @@ DRILL_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
 ```bash
 docker exec -i llm-gateway-pg pg_restore -U "$PG_USER" --create -d postgres < FILE
 ```
+
+## 主機檢查
+
+`deploy/host-check.sh` 檢查會讓服務停掉、或讓資料救不回來的幾件事，有問題就通知：
+
+| 檢查 | 什麼時候算問題 |
+|---|---|
+| gateway | 某個 instance 的 `/readyz` 連問三次（隔 5 秒）都不是 200；正在跑 `rolling-restart.sh` 時不算，除非全部都不在 |
+| 容器 | `llm-gateway-pg`、`llm-gateway-oauth2-proxy` 沒在執行，或 Docker 沒回應 |
+| TLS 憑證 | nginx **現在送出**的憑證剩不到 `CERT_WARN_DAYS`（30）天，或本機的 443 沒回應 |
+| 磁碟 | 系統、`PGDATA_DIR`、備份、log、Docker 所在的磁碟用了 `DISK_WARN_PCT`（85）% 以上 |
+| 備份 | 最近一份資料庫備份或設定檔備份超過 `BACKUP_MAX_AGE_H`（26）小時，或根本沒有 |
+| log | 上次檢查之後，又有用量沒寫進資料庫（`Failed to log usage`）或排程工作失敗 |
+
+先手動跑一次，每一項的結果都會列出來（只讀，不寫任何檔案）；確認它看的 port、網域、目錄都對：
+
+```bash
+bash ~/opt/llm-gateway/deploy/host-check.sh
+```
+
+再加進 cron。`--notify` 平常安靜，只在出現新問題、問題恢復、log 有新的失敗時輸出一次；沒解決的每 `REMIND_HOURS`（24）小時再提醒一次。cron 會把輸出寄給 `MAILTO`（主機要有能寄信的 MTA）：
+
+```bash
+MAILTO=ops@your-company.com
+*/10 * * * * bash $HOME/opt/llm-gateway/deploy/host-check.sh --notify
+```
+
+主機不能寄信，或要送到聊天室時，把 `HOST_CHECK_NOTIFY` 設成一行指令，通知的內容會從它的 stdin 進去；它失敗時，下一次會重送。指令長的話寫成自己的腳本，crontab 裡的 `%` 有特別的意思：
+
+```bash
+*/10 * * * * HOST_CHECK_NOTIFY="$HOME/bin/notify-team" bash $HOME/opt/llm-gateway/deploy/host-check.sh --notify >> $HOME/backup/llm-gateway/host-check.log 2>&1
+```
+
+- 和其他腳本共用的設定要一致：改過 `GATEWAY_PORTS`、`BACKUP_DIR`、`BACKUP_CONFIG` 的話，這裡也要帶。TLS 在別台機器上時設 `CHECK_TLS=0`，備份在別台做時設 `CHECK_BACKUP=0`；其他的變數在腳本開頭。
+- 通知裡只有主機名稱、路徑和數字，沒有使用者、金鑰或 log 原文。
+- **它看不到的**：它跑在同一台主機上，整台關機或斷網時也發不出通知。請另一台機器定期問 `https://<gateway>/readyz`。vLLM 主機 DOWN、5xx 比例、延遲也不在這裡（見 Prometheus 指標與 admin 的 *Status*）。
+
+結束碼：0 沒有問題，1 有問題，2 用法錯誤、通知送不出去，或上一次還沒跑完。
 
 ## PostgreSQL 資料遷移（更換 Volume）
 
@@ -532,7 +595,8 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── .env                  # Docker 服務環境變數（範本：.env.example）
     ├── pgdata/               # PostgreSQL 資料
     ├── setup.sh              # 部署腳本
-    ├── backup-db.sh          # 資料庫線上備份（pg_dump、驗證、加密、保留期）
+    ├── backup-db.sh          # 線上備份：資料庫（pg_dump、驗證、加密、保留期）與設定檔（只有加密時）
+    ├── host-check.sh         # 主機檢查：gateway、容器、憑證、磁碟、備份、log，有變化就通知（cron）
     ├── restore-drill.sh      # 把備份還原到一次性容器演練，留下紀錄
     ├── migration/            # gateway 容器、搬到新主機與演練（有自己的 README）
     ├── gen-selfsigned-cert.sh               # 產生 :443 用的自簽 TLS 憑證
@@ -549,7 +613,7 @@ docker compose -f deploy/docker-compose.yml up -d
 | `deploy/.env` | Docker 服務設定：PG 帳密/port/`PGDATA_DIR`、OIDC issuer、oauth2-proxy client、redirect URL、cookie |
 | `.env` | Gateway 應用環境變數，見下方 |
 | `config.toml` | 模型路由（vLLM、Azure、Bedrock）、定價、fallback、`[app]` 執行期設定 |
-| `guardrails.toml` | Guardrails 的設定：裁判模型、兩組政策（DLP、Conduct）、類別。由管理面板的 *Guardrails* 卡片寫入，和 `config.toml` 放在同一個目錄；沒有這個檔時 Guardrails 是關閉的。和 `config.toml` 一起備份：裡面有裁判模型的 API key 與政策內容。每個欄位的說明在 [`guardrails.toml.example`](../guardrails.toml.example) |
+| `guardrails.toml` | Guardrails 的設定：裁判模型、兩組政策（DLP、Conduct）、類別。由管理面板的 *Guardrails* 卡片寫入，和 `config.toml` 放在同一個目錄；沒有這個檔時 Guardrails 是關閉的。`backup-db.sh` 會把它和 `config.toml` 一起備份；裡面有裁判模型的 API key 與政策內容。每個欄位的說明在 [`guardrails.toml.example`](../guardrails.toml.example) |
 
 `.env` 由 systemd unit 讀入（`EnvironmentFile`），修改後要重啟 gateway。[`.env.example`](../.env.example) 說明了每個變數，根目錄 [README](../README.zh-TW.md) 的環境變數表列有預設值。摘要如下：
 

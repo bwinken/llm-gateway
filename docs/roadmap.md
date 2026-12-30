@@ -72,8 +72,8 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 | 2 | AUD-3 | 風險登錄表：先記錄已決定的三項風險接受，再加上清單裡的 ⬜ | 文件 |
 | 3 | CMP-6 | `usage_logs` 保存 1 年（一個設定值）+ 資料保存期限表 | 設定 + 文件 |
 | 4 | CMP-10 | 開啟 HSTS | nginx 設定一行 |
-| 5 | REL-5 | 設定檔納入備份 | 主機 cron |
-| 6 | REL-4 | TLS 憑證到期監控 | 主機 cron |
+| 5 | REL-5 | 設定檔納入備份 | 主機 cron；程式已完成，待確認正式環境設了公鑰 |
+| 6 | REL-4 | TLS 憑證到期監控 | 主機 cron；程式已完成（`host-check.sh`），待正式環境加進 cron |
 | 7 | REL-2 | 訂出 SLO、RTO、RPO 的目標值 | 文件 |
 | 8 | AUD-5 | 模型上架 / 下架檢查清單 | 文件 |
 | 9 | AUD-4 | AI 系統清冊與影響評估，人工整理第一版 | 文件 |
@@ -87,7 +87,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 | 順序 | 編號 | 做什麼 | 工作性質 |
 |---|---|---|---|
-| 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | Prometheus 規則，不改 gateway |
+| 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | 主機層已完成（`host-check.sh`），待加進 cron；Prometheus 規則未做 |
 | 16 | CMP-9 | CI 加上映像掃描與 SAST | workflow |
 | 17 | AUD-2 | 存取審查報表 | 新的唯讀匯出 |
 | 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作；程式已完成（做法是換掉 key），待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
@@ -246,10 +246,10 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 **目標**：在還是單台的期間，把「出事時知道、知道後有文件可以照做、資料救得回來」先做好。這些大多不需要新硬體。逐項盤點在 [checklists/reliability.md](checklists/reliability.md)。
 
-### REL-1　告警規則 — 階段 2 · 未開始
+### REL-1　告警規則 — 階段 2 · 進行中（主機層已完成，待正式環境加進 cron；Prometheus 規則未做）
 
-- **現況**：Prometheus 指標有（要設 `METRICS_ENABLED=true`）、log 有，但 repo 裡沒有任何告警規則。gateway 掛掉、備份失敗、排程工作失敗、磁碟快滿，都沒有人會被通知。
-- **方向**：在 `deploy/` 放一份 Prometheus 告警規則範例：gateway 不 ready、5xx 比例、`llm_gateway_rejections_total` 異常、vLLM 主機 DOWN、連線池 ≥ 80%。主機層的另外處理：磁碟、備份腳本的結束碼、`Failed to log usage` 與 `Scheduled job ... failed` 這兩行 log。先確認公司有沒有現成的監控平台可以接。
+- **現況**：主機層有 `deploy/host-check.sh`（2026-12-30，見 deploy/README 的 *Host Check*）：每個 instance 的 `/readyz`、PostgreSQL 與 oauth2-proxy 容器、TLS 憑證、磁碟、備份多久以前、log 裡新的 `Failed to log usage` 與排程工作失敗。由主機的 cron 跑，有變化才通知。Prometheus 指標有（要設 `METRICS_ENABLED=true`），還沒有規則。
+- **剩下的**：(1) 正式環境手動跑一次確認它看的東西對，再加進 cron，並決定通知送到哪裡（`MAILTO` 或 `HOST_CHECK_NOTIFY`）；(2) 它在同一台主機上，整台停掉時說不出來：要有另一台機器定期問 `/readyz`；(3) 5xx 比例、`llm_gateway_rejections_total` 異常、vLLM 主機 DOWN、連線池 ≥ 80%：放一份 Prometheus 告警規則範例，先確認公司有沒有現成的監控平台可以接。
 
 ### REL-2　SLO、RTO、RPO — 階段 1 · 未開始
 
@@ -261,15 +261,16 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 - **現況**：不知道單台能撐多少並行 stream。連線池上限（每個 worker 35 條 DB 連線，PG `max_connections=200`）沒有對照過實際尖峰。
 - **方向**：有測試環境後做壓測；在那之前先從現有資料看尖峰（Langfuse、`pool_snapshot` 的 log、vLLM 排隊數）。
 
-### REL-4　憑證到期監控 — 階段 1 · 未開始
+### REL-4　憑證到期監控 — 階段 1 · 進行中（程式已完成，待正式環境加進 cron）
 
-- **現況**：TLS 憑證到期會讓所有 client 連不上，目前沒有監控。（登入的簽章金鑰由 gateway 自己向 Keycloak 讀取，輪替時不需要人工步驟。）
-- **方向**：主機 cron 每天檢查憑證剩餘天數，少於 30 天發通知。
+- **現況**：`deploy/host-check.sh` 檢查 nginx 現在送出的憑證（不是磁碟上的檔案，所以換了檔案卻沒 reload 也看得出來），剩不到 30 天就通知，每天再提醒一次（2026-12-30）。登入的簽章金鑰由 gateway 自己向 Keycloak 讀取，輪替時不需要人工步驟。
+- **剩下的**：和 REL-1 的第 (1) 點是同一件事。
 
-### REL-5　設定檔納入備份 — 階段 1 · 未開始
+### REL-5　設定檔納入備份 — 階段 1 · 進行中（程式已完成，待確認正式環境設了公鑰）
 
-- **現況**：`backup-db.sh` 只備份資料庫。`CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）和 `.env` 都不在每日備份裡；搬遷演練的 `1-bundle.sh` 只打包 `config.toml`、`guardrails.toml` 與清理過的 `.env`，另外兩個檔是照文件手動複製（2026-12-18 對照程式更正）。
-- **方向**：每日備份時一併打包 `CONFIG_DIR`（上面四個檔）與 `.env`，用同一把 GPG 公鑰加密、同樣的保留份數。`.env` 含機密，不能有未加密的副本。這也是 CMP-4 完成前唯一能回到舊設定的方法。
+- **現況**：`backup-db.sh` 在資料庫之後，把 `CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）、`.env`、`deploy/.env` 與站上的 nginx 設定打包成 `config-<時間>.tar.gz.gpg`（2026-12-30），用同一把 GPG 公鑰、同樣的保留份數與異地複製；`restore-drill.sh` 會打開它檢查。見 deploy/README 的 *Settings files*。
+- **剩下的**：(1) 確認正式環境的 cron 有設 `BACKUP_GPG_RECIPIENT_FILE`：沒設時設定檔不會備份，只在 `backup.log` 裡提醒；(2) 升版後跑一次 `backup-db.sh`，再帶私鑰跑一次 `restore-drill.sh`，紀錄要有 `config=<檔案數>files`。
+- **限制**：一天一份，同一天改兩次時中間那一版找不回來；要等 CMP-4。TLS 私鑰不在裡面。
 
 ### REL-6　故障排除文件 — 階段 1 · 未開始
 
@@ -602,8 +603,8 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 ### PRJ-2　gateway 讀 `X-Project`：Langfuse 標籤 — 階段 2 · 未開始
 
-- **現況**：gateway 不讀 `X-Project`；Langfuse 的紀錄只有帳號，看不出 project。另外 gateway 讀的 session 是 `x-session-id`，Claude Code 送的是 `x-claude-code-session-id`，所以 Langfuse 的 session 和 server 上的對話檔對不起來。
-- **方向**：把 `X-Project`（限制成短代號）送到 Langfuse 當 tag，`x-claude-code-session-id` 當 session id。只動觀測，不碰計費。可以依 project 篩選請求與 Guardrails 判定。
+- **現況**：gateway 不讀 `X-Project`；Langfuse 的紀錄只有帳號，看不出 project。session 已經對得起來（2026-12-30，從這一項拆出來先做）：沒有 `x-session-id` 時改讀 Claude Code 的 `x-claude-code-session-id`，值就是對話檔的檔名。
+- **方向**：把 `X-Project`（限制成短代號）送到 Langfuse 當 tag。只動觀測，不碰計費。可以依 project 篩選請求與 Guardrails 判定。
 - **⚠ 牽動規則**：目前 client 自己的標籤（`X-Gateway-Tags`）只從代表使用者的 service account 讀；這裡要從個人的 key 讀一個。project 永遠不能是 Prometheus 的 label。
 
 ### PRJ-3　用量依 project 歸戶 — 階段 3 · 未開始

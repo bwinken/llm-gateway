@@ -6,6 +6,8 @@ paths:
   - "scripts/preflight_all.py"
   - "tests/test_rolling_restart.py"
   - "tests/test_nginx_example.py"
+  - "tests/test_config_backup.py"
+  - "tests/test_host_check.py"
 ---
 # Containers, migration drill and backups
 
@@ -35,7 +37,9 @@ Each of these has broken production or a test before. The parenthesized test pin
 
 **Backups**
 - An encrypted backup never leaves plaintext behind: verify the dump, encrypt it, delete the plaintext, and only then `mv` the `.gpg` into place. In-progress files start with `.` so the monthly copy and pruning (which glob `llm-gateway-*`) never take one for a backup. The gateway host holds the public key only; nothing there may need the private key.
+- `backup-db.sh` also backs up the settings files (`config-<the dump's time>.tar.gz.gpg`: `CONFIG_DIR`'s four, both `.env` files, the site's nginx config), and only encrypted: they hold every downstream key, so without a public key they are left out with a warning, and `tar` is piped into `gpg`, never written to a file first. A new settings file of the gateway goes in that list. It runs after the dump and its failure is reported last: the database's backup is finished and copied off the host first, then the script ends non-zero. Its name must not start with `llm-gateway-`, which the drill and `1-bundle.sh` read as a dump, and each kind is pruned by its own count. The drill opens it in memory and says which file is wrong, never what is in it (`tests/test_config_backup.py`).
 - `db-health.sh` is run on production while it serves, so it only ever sends `SELECT`: no `VACUUM`, `ANALYZE`, `REINDEX` or setting change, however useful next to a finding (the read-only connection it opens refuses data and schema changes, but not those). It counts rows from `pg_class.reltuples`, never `count(*)` on `usage_logs`, and writes no file.
+- `host-check.sh` is only worth having while its messages are read. From cron it speaks when something changes: a problem has a fixed key (never a number in it, or 86% → 87% is a new one), and a check that could not be done calls `unknown` for the keys it hides, so they are carried over and never reported as recovered. What it cannot check is a problem, not a silence, unless the site turned that check off. A message that was not sent is not recorded as sent. It carries counts and paths, never a line of the log (those name users), and by hand it writes no file. Its log patterns are the gateway's own messages: change both together (`tests/test_host_check.py`).
 - `restore-drill.sh` removes its container with `docker rm -f -v`: without `-v` the image's data volume survives even a `--rm` container, leaving a full restored copy of the database on the host. Every run, failed ones included, appends to the drill log; that line is the audit evidence.
 
 **Deploy script**

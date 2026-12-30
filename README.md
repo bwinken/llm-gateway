@@ -283,7 +283,8 @@ A weekly report can only be turned on while Langfuse tracing is on (the three se
 | Feature | Switched on by | `.env` |
 |---|---|---|
 | Periodic jobs inside the gateway (usage rollup, anomaly scan, retention, mail, weekly reports): no cron or systemd timer | Always on | the interval variables above; `0` turns one off |
-| Database backup and restore drill | Host cron: `deploy/backup-db.sh`, `deploy/restore-drill.sh` | see [deploy/README.md](deploy/README.md) |
+| Backup (database, settings files) and restore drill | Host cron: `deploy/backup-db.sh`, `deploy/restore-drill.sh` | see [deploy/README.md](deploy/README.md) |
+| Host check (instances, containers, certificate, disks, backups) | Host cron: `deploy/host-check.sh` | see [deploy/README.md](deploy/README.md#host-check) |
 | Running as a container, moving to a new server | `deploy/migration/` | see [its README](deploy/migration/README.md) |
 
 ## Environment variables

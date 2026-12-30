@@ -854,7 +854,7 @@ sequenceDiagram
 |---|---|
 | 不讀 `X-Project` | 送了沒有作用。Langfuse 與 `usage_logs` 都沒有 project |
 | 沒有 project 的報表、預算、權限 | gateway 裡沒有「project」這個東西 |
-| Langfuse 的 session 和 Claude Code 的對話對不起來 | gateway 讀的是 `x-session-id`；Claude Code 送的是 `x-claude-code-session-id`（實測） |
+| Langfuse 的 session 和 Claude Code 的對話對不起來 | gateway 原本只讀 `x-session-id`；Claude Code 送的是 `x-claude-code-session-id`（實測）。已解決（2026-12-30）：沒有前者時讀後者 |
 | 同一個位址後面是很多人 | 錯誤 key 的鎖定是按來源位址算「不同的無效 key」；整台 server 是同一個位址，幾個人的 key 同時失效時可能鎖住所有人 |
 
 ### 10.3 client rules 在這裡怎麼修
@@ -883,7 +883,7 @@ apiKeyHelper 要回答三件事，目前都還沒定：
 | 階段 | gateway 做什麼 | 得到什麼 | 規模 |
 |---|---|---|---|
 | 0 | 不改 | server 端可以先上線；歸戶仍然只到人 | – |
-| 1 | 讀 `X-Project`（限制成短代號），送到 Langfuse 當 tag（`project:<code>`）；同時把 `x-claude-code-session-id` 當成 session id | 在 Langfuse 依 project 篩選請求與 Guardrails 判定；session 對得起來 | 小，只動觀測，不碰計費 |
+| 1 | 讀 `X-Project`（限制成短代號），送到 Langfuse 當 tag（`project:<code>`）（`x-claude-code-session-id` 當成 session id 已完成，2026-12-30） | 在 Langfuse 依 project 篩選請求與 Guardrails 判定；session 對得起來 | 小，只動觀測，不碰計費 |
 | 2 | `usage_logs` 與 `usage_daily` 加 project 維度；admin 報表與匯出依 project | 每個 project 的 token 與費用，數字和帳一致 | 中：migration、rollup 的鍵、報表 |
 | 3 | 登記這台 server 的位址、核准的 project 與各自的成員。從那裡來的請求：必須帶 `X-Project`、值在核准名單上、帳號是成員，否則 403（D14）；只走地端模型（D17） | 繞過 wrapper 沒有意義；標籤不會是亂填的，也填不了別人的；內容不送到雲端 | 中：project 與成員的登記、管理頁、分派與模型清單 |
 | 4 | project 的預算、綁定 project 的憑證 | project 預算；project 不再是 client 說的 | 大；牽涉「模型 API 只收 key」 |
@@ -1337,7 +1337,7 @@ flowchart TD
 - 記憶體：剛啟動、閒置的 session 約 165 MB（RSS）；連續工作 30 分鐘、對話很長的約 350 MB。非互動模式量的。
 - 第 12.5 節的掃描腳本：以 root 執行，列出同一個使用者在兩個 project 的三個 session，project、工作目錄、session id 各自正確；以一般使用者執行看不到別人的。對其中一個送 SIGTERM，只有它結束。
 - `<狀態目錄>/sessions/<pid>.json` 存在，內容有 `pid`、`sessionId`、`cwd`、`status`、`updatedAt`。
-- gateway 的程式：只讀 `x-title` 與 `x-session-id`（`app/services/observability.py`），沒有任何地方讀 `X-Project`。
+- gateway 的程式：讀 `x-title`、`x-session-id` 與 `x-claude-code-session-id`（最後一個 2026-12-30 加上；`app/services/observability.py`），沒有任何地方讀 `X-Project`。
 - 啟動目錄上層的 `.claude/`：4.4 的表（git repo、repo 的子目錄、非 git 的目錄各送一個請求，看送出的 prompt 裡有沒有各個檔案的標記字串；上層 `settings.json` 的 `env` 沒有變成 header、它的 SessionStart hook 沒有執行）。
 - `.claude/` 設 `3750` 加 `g:<lead>:rwx`、`users/` 與 `shared/` 設 `3770`、`users/` 加 default ACL：lead 建得了 `.claude/CLAUDE.md` 與 `rules/`，一般成員建不了、也改不了 lead 的檔案；成員在 `users/` 建得了自己的目錄；別的成員讀不到、寫不進、改不了名；lead 讀得到、寫不進；lead 改不了 `users/` 的名字、刪不掉 `shared/`。
 - 狀態目錄設在 `.claude/users/<user>` 可以正常運作；放在 `users/alice/skills/` 的 skill 出現在 alice 的請求裡，不在 bob 的請求裡。
