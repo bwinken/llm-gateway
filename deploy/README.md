@@ -479,7 +479,7 @@ It reads `PG_USER` / `PG_DB` from `deploy/.env`, checks free space against the d
 
 ### Encryption
 
-Set `BACKUP_GPG_RECIPIENT_FILE` to a GnuPG **public** key and every backup is written as `llm-gateway-<date>_<time>.dump.gpg`. Only the public key lives on the gateway host; the private key is kept offline by whoever owns the backups, so a stolen disk, NAS or offsite copy yields nothing readable. The dump is verified before it is encrypted, and the plaintext temporary file is deleted right after (it sits for seconds in the `700` backup directory, on the same disk as the database itself); only the encrypted file is kept, copied to `monthly/` and sent to `BACKUP_COPY_TO`. A key that cannot encrypt (wrong file, expired) fails the run before the dump starts. Without a key the script still backs up, and warns that the backup is not encrypted.
+Set `BACKUP_GPG_RECIPIENT_FILE` to a GnuPG **public** key and every backup is written as `llm-gateway-<date>_<time>.dump.gpg`. Only the public key lives on the gateway host; the private key is kept offline by whoever owns the backups, so a stolen disk, NAS or offsite copy yields nothing readable. The dump is verified before it is encrypted, and the plaintext temporary file is deleted right after (it sits for seconds in the `700` backup directory, on the same disk as the database itself); only the encrypted file is kept, copied to `monthly/` and sent to `BACKUP_COPY_TO`. A key that cannot encrypt (wrong file, expired) fails the run before the dump starts. Without a key the script still backs up the database, and warns that the backup is not encrypted; the settings files are then left out (next section).
 
 Create the key pair once, on the key owner's machine, not on the gateway host:
 
@@ -497,6 +497,31 @@ Run it before every upgrade, and daily from cron at an off-peak hour. A database
 30 2 * * * BACKUP_GPG_RECIPIENT_FILE=$HOME/opt/llm-gateway/keys/backup.pub.asc BACKUP_COPY_TO=user@nas:/backup/llmgw/ bash $HOME/opt/llm-gateway/deploy/backup-db.sh >> $HOME/backup/llm-gateway/backup.log 2>&1
 ```
 
+### Settings files
+
+After the database, the same script backs up the settings files as `daily/config-<same date>_<time>.tar.gz.gpg`, the pair of that run's dump. The monthly copy, the retention counts and `BACKUP_COPY_TO` are the same, and the cron line does not change. In it:
+
+| Where it unpacks | What it is |
+|---|---|
+| `config/` | `config.toml`, `guardrails.toml`, `client_settings.json` and `mcp_servers.toml` of the `CONFIG_DIR` the gateway really reads |
+| `.env`, `deploy/.env` | The gateway's environment; the settings of PostgreSQL and oauth2-proxy |
+| `deploy/llm-gateway.nginx.conf` | The site's nginx config, when there is one |
+
+- **It needs the public key.** These files hold the downstream keys and every password, so without `BACKUP_GPG_RECIPIENT_FILE` (or `BACKUP_GPG_RECIPIENT`) they are not backed up, and the output says so. Plaintext is never written to disk, not even as a temporary file.
+- `config.toml` and `.env` must be there; any other file the site does not have is skipped and named. When this part fails, the database's backup is still finished and copied off the host, and the script ends non-zero.
+- The directory is found by itself: the one the running gateway container mounts, `.env`'s `CONFIG_DIR`, `config/` in the install directory, the install directory, in that order; the output says which. On a host with only the database, set `BACKUP_CONFIG=0`.
+- **Not in it**: the TLS certificate and its private key (reissue them, or keep them elsewhere), the company CA's file, the code (it is in git). There is one a day: of two changes on the same day, the version in between is not kept.
+
+To get old settings back (on the machine with the private key; what comes out is plaintext, delete it afterwards):
+
+```bash
+gpg --decrypt config-<date>_<time>.tar.gz.gpg | tar -tzf -                                   # what is in it
+gpg --decrypt config-<date>_<time>.tar.gz.gpg | tar -xzOf - config/config.toml > config.toml  # one file
+mkdir -m 700 restored && gpg --decrypt config-<date>_<time>.tar.gz.gpg | tar -xzf - -C restored # all, into an empty directory
+```
+
+Put the files back where they belong (those of `config/` in `CONFIG_DIR`, the install directory when it is not set) and restart the gateway.
+
 ### Restore drill
 
 `pg_restore --list` proves a file is readable, not that it restores. `deploy/restore-drill.sh` does the real thing: run it quarterly and after any change to how backups are taken. It never connects to the production database.
@@ -508,7 +533,7 @@ DRILL_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
     bash ~/opt/llm-gateway/deploy/restore-drill.sh                 # encrypted: bring the private key
 ```
 
-It starts a throwaway container from the **same image** as `llm-gateway-pg` (or `DRILL_IMAGE`) with no network, decrypts and restores with `pg_restore --exit-on-error`, then checks the schema version, the row counts of `users` / `usage_logs` / `usage_daily` / `audit_log`, the newest usage row, and that `audit_log`'s append-only triggers came back. The container is removed with its data volume whatever the outcome. `DRILL_GPG_KEY` is imported into a temporary GnuPG directory that is deleted on exit, so the private key does not stay on the host; without it the user's own keyring is used. gpg asks for the passphrase on the terminal.
+It starts a throwaway container from the **same image** as `llm-gateway-pg` (or `DRILL_IMAGE`) with no network, decrypts and restores with `pg_restore --exit-on-error`, then checks the schema version, the row counts of `users` / `usage_logs` / `usage_daily` / `audit_log`, the newest usage row, and that `audit_log`'s append-only triggers came back. Then it opens the settings files of the same backup: `config.toml` and `.env` are there and every TOML / JSON file parses (read in memory, never written to disk or shown). The log line says `config=<number>files`, or `config=missing` when that backup has none. The container is removed with its data volume whatever the outcome. `DRILL_GPG_KEY` is imported into a temporary GnuPG directory that is deleted on exit, so the private key does not stay on the host; without it the user's own keyring is used. gpg asks for the passphrase on the terminal.
 
 Every run, passed or failed, appends one line to `<BACKUP_DIR>/restore-drill.log` (`DRILL_LOG`): time, result, file and its SHA-256 prefix, who ran it, restore and total time, schema version and counts. That file is the evidence an auditor asks for (ISO 27001 A.8.13), and the restore time is a measured figure for your RTO. Exit code 0 only when the restore and every check passed.
 
@@ -578,7 +603,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── .env                  # Docker services env vars (template: .env.example)
     ├── pgdata/               # PostgreSQL data
     ├── setup.sh              # Deployment script
-    ├── backup-db.sh          # Online database backup (pg_dump, verify, encrypt, retention)
+    ├── backup-db.sh          # Online backup: the database (pg_dump, verify, encrypt, retention) and the settings files (encrypted only)
     ├── db-health.sh          # Read-only report: disk and memory use, what blocks space reclaim, usage_logs
     ├── restore-drill.sh      # Restore a backup into a throwaway container, log the result
     ├── migration/            # Gateway container, move to a new server, and its drill (own README)
@@ -596,7 +621,7 @@ docker compose -f deploy/docker-compose.yml up -d
 | `deploy/.env` | Docker services: PG credentials/port/`PGDATA_DIR`, OIDC issuer, oauth2-proxy client, redirect URL, cookie |
 | `.env` | Gateway app environment; see below |
 | `config.toml` | Model routing (vLLM, Azure, Bedrock), pricing, fallback, `[app]` runtime settings |
-| `guardrails.toml` | Guardrails' settings: the judge model, the policies of the two groups (DLP, Conduct), the categories. Written by the admin panel's *Guardrails* card, beside `config.toml`; without it Guardrails is off. Back it up with `config.toml`: it holds the judge's API key and the policies. [`guardrails.toml.example`](../guardrails.toml.example) explains every key |
+| `guardrails.toml` | Guardrails' settings: the judge model, the policies of the two groups (DLP, Conduct), the categories. Written by the admin panel's *Guardrails* card, beside `config.toml`; without it Guardrails is off. `backup-db.sh` backs it up with `config.toml`; it holds the judge's API key and the policies. [`guardrails.toml.example`](../guardrails.toml.example) explains every key |
 
 `.env` is read by the systemd unit (`EnvironmentFile`); restart the gateway after editing it. [`.env.example`](../.env.example) documents every variable, and the root [README](../README.md#env-environment) has a table with defaults. In short:
 

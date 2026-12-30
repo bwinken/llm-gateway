@@ -72,7 +72,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 | 2 | AUD-3 | 風險登錄表：先記錄已決定的三項風險接受，再加上清單裡的 ⬜ | 文件 |
 | 3 | CMP-6 | `usage_logs` 保存 1 年（一個設定值）+ 資料保存期限表 | 設定 + 文件 |
 | 4 | CMP-10 | 開啟 HSTS | nginx 設定一行 |
-| 5 | REL-5 | 設定檔納入備份 | 主機 cron |
+| 5 | REL-5 | 設定檔納入備份 | 主機 cron；程式已完成，待確認正式環境設了公鑰 |
 | 6 | REL-4 | TLS 憑證到期監控 | 主機 cron |
 | 7 | REL-2 | 訂出 SLO、RTO、RPO 的目標值 | 文件 |
 | 8 | AUD-5 | 模型上架 / 下架檢查清單 | 文件 |
@@ -266,10 +266,11 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 - **現況**：TLS 憑證到期會讓所有 client 連不上，目前沒有監控。（登入的簽章金鑰由 gateway 自己向 Keycloak 讀取，輪替時不需要人工步驟。）
 - **方向**：主機 cron 每天檢查憑證剩餘天數，少於 30 天發通知。
 
-### REL-5　設定檔納入備份 — 階段 1 · 未開始
+### REL-5　設定檔納入備份 — 階段 1 · 進行中（程式已完成，待確認正式環境設了公鑰）
 
-- **現況**：`backup-db.sh` 只備份資料庫。`CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）和 `.env` 都不在每日備份裡；搬遷演練的 `1-bundle.sh` 只打包 `config.toml`、`guardrails.toml` 與清理過的 `.env`，另外兩個檔是照文件手動複製（2026-12-18 對照程式更正）。
-- **方向**：每日備份時一併打包 `CONFIG_DIR`（上面四個檔）與 `.env`，用同一把 GPG 公鑰加密、同樣的保留份數。`.env` 含機密，不能有未加密的副本。這也是 CMP-4 完成前唯一能回到舊設定的方法。
+- **現況**：`backup-db.sh` 在資料庫之後，把 `CONFIG_DIR` 裡的四個檔（`config.toml`、`guardrails.toml`、`client_settings.json`、`mcp_servers.toml`）、`.env`、`deploy/.env` 與站上的 nginx 設定打包成 `config-<時間>.tar.gz.gpg`（2026-12-30），用同一把 GPG 公鑰、同樣的保留份數與異地複製；`restore-drill.sh` 會打開它檢查。見 deploy/README 的 *Settings files*。
+- **剩下的**：(1) 確認正式環境的 cron 有設 `BACKUP_GPG_RECIPIENT_FILE`：沒設時設定檔不會備份，只在 `backup.log` 裡提醒；(2) 升版後跑一次 `backup-db.sh`，再帶私鑰跑一次 `restore-drill.sh`，紀錄要有 `config=<檔案數>files`。
+- **限制**：一天一份，同一天改兩次時中間那一版找不回來；要等 CMP-4。TLS 私鑰不在裡面。
 
 ### REL-6　故障排除文件 — 階段 1 · 未開始
 

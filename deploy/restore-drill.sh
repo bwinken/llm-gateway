@@ -13,7 +13,9 @@
 #   1. 用和正式 PostgreSQL 容器相同的映像，起一個沒有網路（--network none）的一次性容器
 #   2. 解密（.gpg）後以 pg_restore --exit-on-error 還原，記下花費時間（RTO 的參考）
 #   3. 檢查：schema 版本、主要資料表筆數、最新一筆用量時間、audit_log 的防竄改觸發器
-#   4. 刪除容器與它的資料 volume（不留任何還原出來的資料），結果附加到演練紀錄檔
+#   4. 同一次備份的設定檔（config-<同一個時間>.tar.gz.gpg）：解密，確認該有的檔都在、TOML / JSON
+#      解析得了。只在記憶體裡讀，不寫到磁碟，也不顯示內容。沒有這個檔時記為 config=missing
+#   5. 刪除容器與它的資料 volume（不留任何還原出來的資料），結果附加到演練紀錄檔
 # 不會連線或改動正式資料庫。
 #
 # 加密備份需要私鑰：
@@ -196,8 +198,62 @@ fi
 users="$(psql_drill "SELECT count(*) FROM users")"
 [ "$users" -gt 0 ] || warn "users 是 0 筆：確認這份備份是正式環境的"
 
+# ── 同一次備份的設定檔 ──
+# 從 stdin 讀 tar，全部在記憶體裡：這些檔有下游金鑰，錯誤也只說哪個檔、哪一種錯
+CONFIG_CHECK='
+import json, sys, tarfile
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
+files = {}
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as tar:
+    for m in tar:
+        if m.isfile():
+            files[m.name] = tar.extractfile(m).read()
+for name in ("config/config.toml", ".env"):
+    if not files.get(name, b"").strip():
+        sys.exit(f"{name} 不在裡面，或是空的")
+skipped = False
+for name, data in files.items():
+    try:
+        if name.endswith(".json"):
+            json.loads(data)
+        elif name.endswith(".toml"):
+            if tomllib is None:
+                skipped = True
+            else:
+                tomllib.loads(data.decode("utf-8"))
+    except ValueError as e:
+        sys.exit(f"{name} 解析失敗（{type(e).__name__}）")
+print(f"{len(files)}files" + ("(toml-not-parsed)" if skipped else ""))
+'
+config="missing"
+config_file="$(basename "$FILE")"
+config_file="$(dirname "$FILE")/config-${config_file#llm-gateway-}"
+config_file="${config_file%.gpg}"
+config_file="${config_file%.dump}.tar.gz.gpg"
+if [ -f "$config_file" ]; then
+    info "檢查設定檔的備份 $config_file"
+    # 有 tomllib（Python 3.11 以上）的優先：gateway 自己的環境一定有
+    PY=""
+    for p in "$(dirname "$0")/../.venv/bin/python" python3; do
+        command -v "$p" >/dev/null 2>&1 || continue
+        [ -n "$PY" ] || PY="$p"
+        "$p" -c 'import tomllib' 2>/dev/null && { PY="$p"; break; }
+    done
+    [ -n "$PY" ] || die "找不到 python3，無法檢查設定檔的備份"
+    config_err="$(mktemp)"
+    config="$(gpg --quiet --decrypt "$config_file" 2>> "$config_err" | "$PY" -c "$CONFIG_CHECK" 2>> "$config_err")" \
+        || { msg="$(tail -n 2 "$config_err" | tr '\n' ' ')"; rm -f "$config_err"; die "設定檔的備份檢查失敗: $msg"; }
+    rm -f "$config_err"
+    ok "設定檔的備份可以還原：$config"
+else
+    warn "這份備份沒有對應的設定檔（$(basename "$config_file")）：沒有設公鑰、當時失敗，或是舊版腳本做的"
+fi
+
 elapsed=$(( $(date +%s) - DRILL_START ))
-detail="elapsed=${elapsed}s restore=${restore_s}s schema=$schema $counts latest_usage=${latest// /T} audit_triggers=$triggers image=$IMAGE"
+detail="elapsed=${elapsed}s restore=${restore_s}s schema=$schema $counts latest_usage=${latest// /T} audit_triggers=$triggers config=$config image=$IMAGE"
 record OK "$detail"
 
 ok "演練成功：schema=$schema，$counts"
