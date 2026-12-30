@@ -73,7 +73,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 | 3 | CMP-6 | `usage_logs` 保存 1 年（一個設定值）+ 資料保存期限表 | 設定 + 文件 |
 | 4 | CMP-10 | 開啟 HSTS | nginx 設定一行 |
 | 5 | REL-5 | 設定檔納入備份 | 主機 cron；程式已完成，待確認正式環境設了公鑰 |
-| 6 | REL-4 | TLS 憑證到期監控 | 主機 cron |
+| 6 | REL-4 | TLS 憑證到期監控 | 主機 cron；程式已完成（`host-check.sh`），待正式環境加進 cron |
 | 7 | REL-2 | 訂出 SLO、RTO、RPO 的目標值 | 文件 |
 | 8 | AUD-5 | 模型上架 / 下架檢查清單 | 文件 |
 | 9 | AUD-4 | AI 系統清冊與影響評估，人工整理第一版 | 文件 |
@@ -87,7 +87,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 | 順序 | 編號 | 做什麼 | 工作性質 |
 |---|---|---|---|
-| 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | Prometheus 規則，不改 gateway |
+| 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | 主機層已完成（`host-check.sh`），待加進 cron；Prometheus 規則未做 |
 | 16 | CMP-9 | CI 加上映像掃描與 SAST | workflow |
 | 17 | AUD-2 | 存取審查報表 | 新的唯讀匯出 |
 | 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作；程式已完成（做法是換掉 key），待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
@@ -246,10 +246,10 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 **目標**：在還是單台的期間，把「出事時知道、知道後有文件可以照做、資料救得回來」先做好。這些大多不需要新硬體。逐項盤點在 [checklists/reliability.md](checklists/reliability.md)。
 
-### REL-1　告警規則 — 階段 2 · 未開始
+### REL-1　告警規則 — 階段 2 · 進行中（主機層已完成，待正式環境加進 cron；Prometheus 規則未做）
 
-- **現況**：Prometheus 指標有（要設 `METRICS_ENABLED=true`）、log 有，但 repo 裡沒有任何告警規則。gateway 掛掉、備份失敗、排程工作失敗、磁碟快滿，都沒有人會被通知。
-- **方向**：在 `deploy/` 放一份 Prometheus 告警規則範例：gateway 不 ready、5xx 比例、`llm_gateway_rejections_total` 異常、vLLM 主機 DOWN、連線池 ≥ 80%。主機層的另外處理：磁碟、備份腳本的結束碼、`Failed to log usage` 與 `Scheduled job ... failed` 這兩行 log。先確認公司有沒有現成的監控平台可以接。
+- **現況**：主機層有 `deploy/host-check.sh`（2026-12-30，見 deploy/README 的 *Host Check*）：每個 instance 的 `/readyz`、PostgreSQL 與 oauth2-proxy 容器、TLS 憑證、磁碟、備份多久以前、log 裡新的 `Failed to log usage` 與排程工作失敗。由主機的 cron 跑，有變化才通知。Prometheus 指標有（要設 `METRICS_ENABLED=true`），還沒有規則。
+- **剩下的**：(1) 正式環境手動跑一次確認它看的東西對，再加進 cron，並決定通知送到哪裡（`MAILTO` 或 `HOST_CHECK_NOTIFY`）；(2) 它在同一台主機上，整台停掉時說不出來：要有另一台機器定期問 `/readyz`；(3) 5xx 比例、`llm_gateway_rejections_total` 異常、vLLM 主機 DOWN、連線池 ≥ 80%：放一份 Prometheus 告警規則範例，先確認公司有沒有現成的監控平台可以接。
 
 ### REL-2　SLO、RTO、RPO — 階段 1 · 未開始
 
@@ -261,10 +261,10 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 - **現況**：不知道單台能撐多少並行 stream。連線池上限（每個 worker 35 條 DB 連線，PG `max_connections=200`）沒有對照過實際尖峰。
 - **方向**：有測試環境後做壓測；在那之前先從現有資料看尖峰（Langfuse、`pool_snapshot` 的 log、vLLM 排隊數）。
 
-### REL-4　憑證到期監控 — 階段 1 · 未開始
+### REL-4　憑證到期監控 — 階段 1 · 進行中（程式已完成，待正式環境加進 cron）
 
-- **現況**：TLS 憑證到期會讓所有 client 連不上，目前沒有監控。（登入的簽章金鑰由 gateway 自己向 Keycloak 讀取，輪替時不需要人工步驟。）
-- **方向**：主機 cron 每天檢查憑證剩餘天數，少於 30 天發通知。
+- **現況**：`deploy/host-check.sh` 檢查 nginx 現在送出的憑證（不是磁碟上的檔案，所以換了檔案卻沒 reload 也看得出來），剩不到 30 天就通知，每天再提醒一次（2026-12-30）。登入的簽章金鑰由 gateway 自己向 Keycloak 讀取，輪替時不需要人工步驟。
+- **剩下的**：和 REL-1 的第 (1) 點是同一件事。
 
 ### REL-5　設定檔納入備份 — 階段 1 · 進行中（程式已完成，待確認正式環境設了公鑰）
 

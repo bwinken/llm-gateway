@@ -275,6 +275,7 @@ Gateway 的所有功能、在哪裡開啟，以及在 `.env` 需要設什麼。�
 |---|---|---|
 | Gateway 內建的週期工作（用量 rollup、異常掃描、清理、寄信、週報），不需要 cron 或 systemd timer | 一律開啟 | 上面的間隔變數；設 `0` 關閉該項 |
 | 備份（資料庫、設定檔）與還原演練 | 主機的 cron：`deploy/backup-db.sh`、`deploy/restore-drill.sh` | 見 [deploy/README.zh-TW.md](deploy/README.zh-TW.md) |
+| 主機檢查（instance、容器、憑證、磁碟、備份） | 主機的 cron：`deploy/host-check.sh` | 見 [deploy/README.zh-TW.md](deploy/README.zh-TW.md#主機檢查) |
 | 以容器執行、搬移到新主機 | `deploy/migration/` | 見[該目錄的 README](deploy/migration/README.md) |
 
 ## 環境變數

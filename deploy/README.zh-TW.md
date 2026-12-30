@@ -515,6 +515,44 @@ DRILL_GPG_KEY=/media/usb/llm-gateway-backup.key.asc \
 docker exec -i llm-gateway-pg pg_restore -U "$PG_USER" --create -d postgres < FILE
 ```
 
+## 主機檢查
+
+`deploy/host-check.sh` 檢查會讓服務停掉、或讓資料救不回來的幾件事，有問題就通知：
+
+| 檢查 | 什麼時候算問題 |
+|---|---|
+| gateway | 某個 instance 的 `/readyz` 連問三次（隔 5 秒）都不是 200；正在跑 `rolling-restart.sh` 時不算，除非全部都不在 |
+| 容器 | `llm-gateway-pg`、`llm-gateway-oauth2-proxy` 沒在執行，或 Docker 沒回應 |
+| TLS 憑證 | nginx **現在送出**的憑證剩不到 `CERT_WARN_DAYS`（30）天，或本機的 443 沒回應 |
+| 磁碟 | 系統、`PGDATA_DIR`、備份、log、Docker 所在的磁碟用了 `DISK_WARN_PCT`（85）% 以上 |
+| 備份 | 最近一份資料庫備份或設定檔備份超過 `BACKUP_MAX_AGE_H`（26）小時，或根本沒有 |
+| log | 上次檢查之後，又有用量沒寫進資料庫（`Failed to log usage`）或排程工作失敗 |
+
+先手動跑一次，每一項的結果都會列出來（只讀，不寫任何檔案）；確認它看的 port、網域、目錄都對：
+
+```bash
+bash ~/opt/llm-gateway/deploy/host-check.sh
+```
+
+再加進 cron。`--notify` 平常安靜，只在出現新問題、問題恢復、log 有新的失敗時輸出一次；沒解決的每 `REMIND_HOURS`（24）小時再提醒一次。cron 會把輸出寄給 `MAILTO`（主機要有能寄信的 MTA）：
+
+```bash
+MAILTO=ops@your-company.com
+*/10 * * * * bash $HOME/opt/llm-gateway/deploy/host-check.sh --notify
+```
+
+主機不能寄信，或要送到聊天室時，把 `HOST_CHECK_NOTIFY` 設成一行指令，通知的內容會從它的 stdin 進去；它失敗時，下一次會重送。指令長的話寫成自己的腳本，crontab 裡的 `%` 有特別的意思：
+
+```bash
+*/10 * * * * HOST_CHECK_NOTIFY="$HOME/bin/notify-team" bash $HOME/opt/llm-gateway/deploy/host-check.sh --notify >> $HOME/backup/llm-gateway/host-check.log 2>&1
+```
+
+- 和其他腳本共用的設定要一致：改過 `GATEWAY_PORTS`、`BACKUP_DIR`、`BACKUP_CONFIG` 的話，這裡也要帶。TLS 在別台機器上時設 `CHECK_TLS=0`，備份在別台做時設 `CHECK_BACKUP=0`；其他的變數在腳本開頭。
+- 通知裡只有主機名稱、路徑和數字，沒有使用者、金鑰或 log 原文。
+- **它看不到的**：它跑在同一台主機上，整台關機或斷網時也發不出通知。請另一台機器定期問 `https://<gateway>/readyz`。vLLM 主機 DOWN、5xx 比例、延遲也不在這裡（見 Prometheus 指標與 admin 的 *Status*）。
+
+結束碼：0 沒有問題，1 有問題，2 用法錯誤、通知送不出去，或上一次還沒跑完。
+
 ## PostgreSQL 資料遷移（更換 Volume）
 
 當需要將 PG 資料搬移到其他 volume（例如掛錯磁碟、擴容）時，使用 `pg_dumpall` 邏輯備份最安全，不受檔案系統或權限差異影響。
@@ -558,6 +596,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── pgdata/               # PostgreSQL 資料
     ├── setup.sh              # 部署腳本
     ├── backup-db.sh          # 線上備份：資料庫（pg_dump、驗證、加密、保留期）與設定檔（只有加密時）
+    ├── host-check.sh         # 主機檢查：gateway、容器、憑證、磁碟、備份、log，有變化就通知（cron）
     ├── restore-drill.sh      # 把備份還原到一次性容器演練，留下紀錄
     ├── migration/            # gateway 容器、搬到新主機與演練（有自己的 README）
     ├── gen-selfsigned-cert.sh               # 產生 :443 用的自簽 TLS 憑證

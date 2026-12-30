@@ -561,6 +561,44 @@ It ends with one line saying where the space is and a list of anything it flagge
 
 It sends `SELECT` statements only, on a read-only connection with a 15-second statement limit and a 2-second lock wait, counts rows from PostgreSQL's statistics rather than scanning a table, and writes no file. It reads `PG_USER` / `PG_DB` from `deploy/.env` like `backup-db.sh` (`ENV_FILE`, `PG_CONTAINER` to override).
 
+## Host Check
+
+`deploy/host-check.sh` looks at what stops the service or loses data, and says when something is wrong:
+
+| Check | It is a problem when |
+|---|---|
+| gateway | An instance's `/readyz` is not 200 three times in a row (5 s apart); not while `rolling-restart.sh` runs, unless every instance is gone |
+| containers | `llm-gateway-pg` or `llm-gateway-oauth2-proxy` is not running, or Docker does not answer |
+| TLS certificate | The one nginx **serves now** has less than `CERT_WARN_DAYS` (30) days left, or 443 on this host does not answer |
+| disk | The disk of the system, `PGDATA_DIR`, the backups, the logs or Docker is `DISK_WARN_PCT` (85) % full or more |
+| backups | The newest database backup or settings backup is older than `BACKUP_MAX_AGE_H` (26) hours, or there is none |
+| log | Since the last check, usage was not written to the database (`Failed to log usage`) or a scheduled job failed |
+
+Run it by hand first. It lists the result of every check (it reads only and writes no file), so you can see that it looks at the right ports, name and directories:
+
+```bash
+bash ~/opt/llm-gateway/deploy/host-check.sh
+```
+
+Then add it to cron. With `--notify` it is quiet, and prints once when a problem starts, when one ends and when the log has new failures; what is not solved is said again every `REMIND_HOURS` (24). cron mails what it prints to `MAILTO` (the host needs an MTA that can send):
+
+```bash
+MAILTO=ops@your-company.com
+*/10 * * * * bash $HOME/opt/llm-gateway/deploy/host-check.sh --notify
+```
+
+When the host cannot send mail, or the message belongs in a chat, set `HOST_CHECK_NOTIFY` to a command that takes the message on its stdin; when it fails, the message is sent again the next time. Put a long command in a script of your own (`%` has a meaning in a crontab):
+
+```bash
+*/10 * * * * HOST_CHECK_NOTIFY="$HOME/bin/notify-team" bash $HOME/opt/llm-gateway/deploy/host-check.sh --notify >> $HOME/backup/llm-gateway/host-check.log 2>&1
+```
+
+- What it shares with the other scripts must agree: if you changed `GATEWAY_PORTS`, `BACKUP_DIR` or `BACKUP_CONFIG`, give them here too. `CHECK_TLS=0` when TLS ends on another machine, `CHECK_BACKUP=0` when the backups are made elsewhere; the other variables are at the top of the script.
+- A message holds the host's name, paths and numbers, never a user, a key or a line of the log.
+- **What it cannot see**: it runs on the same host, so when the host is off or cut off it cannot say so. Have another machine ask `https://<gateway>/readyz`. A vLLM server that is down, the share of 5xx and the latency are not here either (see Prometheus Metrics and the admin's *Status* tab).
+
+Exit status: 0 nothing wrong, 1 something is, 2 wrong usage, a message that could not be sent, or a previous run that has not finished.
+
 ## PostgreSQL Data Migration (Volume Change)
 
 When moving PG data to a different volume (e.g., wrong disk mount, capacity expansion), using `pg_dumpall` logical backup is safest — unaffected by filesystem or permission differences.
@@ -605,6 +643,7 @@ docker compose -f deploy/docker-compose.yml up -d
     ├── setup.sh              # Deployment script
     ├── backup-db.sh          # Online backup: the database (pg_dump, verify, encrypt, retention) and the settings files (encrypted only)
     ├── db-health.sh          # Read-only report: disk and memory use, what blocks space reclaim, usage_logs
+    ├── host-check.sh         # Host check: gateway, containers, certificate, disks, backups, log; speaks when something changes (cron)
     ├── restore-drill.sh      # Restore a backup into a throwaway container, log the result
     ├── migration/            # Gateway container, move to a new server, and its drill (own README)
     ├── gen-selfsigned-cert.sh               # Self-signed TLS cert for :443
