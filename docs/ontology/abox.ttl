@@ -118,6 +118,12 @@
     gw:path "/admin/api/config" ;
     rdfs:label "GET /admin/api/config" .
 
+<https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/api/export/access-review.xlsx> a gw:Route , owl:NamedIndividual ;
+    gw:handledBy gw:mod.app.routers.admin.users ;
+    gw:onSurface gw:AdminPanel ;
+    gw:path "/admin/api/export/access-review.xlsx" ;
+    rdfs:label "GET /admin/api/export/access-review.xlsx" .
+
 <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/api/export/audit-log.csv> a gw:Route , owl:NamedIndividual ;
     gw:handledBy gw:mod.app.routers.admin.security ;
     gw:onSurface gw:AdminPanel ;
@@ -1088,6 +1094,9 @@
     gw:path "/admin/api/config" ;
     rdfs:label "PUT /admin/api/config" .
 
+gw:AccessReview gw:atRoute <https://github.com/bwinken/llm-gateway/tree/HEAD/docs/ontology#route/GET/admin/api/export/access-review.xlsx> ;
+    gw:implementedIn gw:mod.app.routers.admin.users , gw:mod.app.services.access_review .
+
 gw:Account gw:implementedIn gw:mod.app.core.deps , gw:mod.app.models.schema ;
     gw:inTable gw:table.users .
 
@@ -1746,6 +1755,11 @@ gw:mod.app.routers.webhooks_api a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.routers ;
     gw:path "app/routers/webhooks_api.py" ;
     rdfs:label "app/routers/webhooks_api.py" .
+
+gw:mod.app.services.access_review a gw:Module , owl:NamedIndividual ;
+    gw:inPackage gw:pkg.app.services ;
+    gw:path "app/services/access_review.py" ;
+    rdfs:label "app/services/access_review.py" .
 
 gw:mod.app.services.account_schema a gw:Module , owl:NamedIndividual ;
     gw:inPackage gw:pkg.app.services ;

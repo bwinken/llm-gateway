@@ -61,6 +61,8 @@ SEARCHES = [
     ("雲端預算用完怎麼辦", "rule", 3, lambda p: p.title.startswith("An exhausted cloud cap is a 429")),
     ("金鑰 替換", "code", 4, lambda p: p.path == "app/services/unused_keys.py"),
     ("金鑰 替換", "concept", 2, lambda p: p.title.startswith("Unused-key replacement")),
+    ("存取審查", "concept", 1, lambda p: p.title.startswith("Access review")),
+    ("存取審查", "code", 3, lambda p: p.path == "app/services/access_review.py"),
     ("who may use mcp", "code", 3, lambda p: p.title == "may_use"),
     ("which file holds the database tables", "code", 4, lambda p: p.path == "app/models/schema.py" and p.line == 1),
 ]

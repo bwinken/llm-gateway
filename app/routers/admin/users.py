@@ -23,12 +23,12 @@ from app.core.auth import get_web_user
 from app.core.config import get_cloud_daily_limit
 from app.core.database import get_session
 from app.core.logger import logger
+from app.core.timeutil import local_today
 from app.core.util import wants_json
 from app.models.schema import (
     AnomalyEvent,
     AppOwner,
     User,
-    UsageLog,
     department_of,
     in_department,
     same_department,
@@ -47,8 +47,13 @@ from app.routers.admin.common import (
     router,
     templates,
 )
-from app.services import audit, concurrency, offboarding, overflow, unused_keys
-from app.services.stats import get_monthly_all_users_usage, get_on_behalf_month, owners_to_review
+from app.services import access_review, audit, concurrency, offboarding, overflow, unused_keys
+from app.services.stats import (
+    get_monthly_all_users_usage,
+    get_on_behalf_month,
+    last_request_column,
+    owners_to_review,
+)
 
 
 _PAGE_SIZE = 15
@@ -1411,17 +1416,8 @@ def export_users_csv(session: Session = Depends(get_session)):
     import csv
     import io
 
-    # Last activity as a correlated subquery: one backwards probe of
-    # ix_usage_user_date_cost per user, instead of a GROUP BY over the whole
-    # (unbounded) usage_logs table.
-    last_active_col = (
-        select(func.max(UsageLog.created_at))
-        .where(UsageLog.user_id == User.id)
-        .correlate(User)
-        .scalar_subquery()
-    )
     rows = session.exec(
-        select(User, last_active_col)
+        select(User, last_request_column())
         .where(~service_account_clause())
         .order_by(User.org_code, User.username)
     ).all()
@@ -1467,5 +1463,36 @@ def export_users_csv(session: Session = Depends(get_session)):
     return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/api/export/access-review.xlsx")
+def export_access_review(
+    admin_user: User = Security(get_web_user, scopes=["admin"]),
+    session: Session = Depends(get_session),
+    department: str = Query("", description="Only the accounts of this department; empty = every department"),
+):
+    """Every account with what it may do and when its key was last used, by
+    department, for a manager to go through (``app/services/access_review.py``).
+
+    A department no account is in is a 404: an empty report would read as
+    "nobody has access"."""
+    department = department.strip()
+    report = access_review.build(session, department)
+    if department and not report["departments"]:
+        raise HTTPException(status_code=404, detail=f"No account is in department {department!r}.")
+    audit.note(
+        department=department or "all",
+        people=len(report["people"]),
+        service_accounts=len(report["service_accounts"]),
+    )
+    # The name goes in a header: ASCII letters, digits, "-" and "_" only.
+    part = re.sub(r"[^A-Za-z0-9_-]+", "_", department).strip("_")
+    today = local_today().strftime("%Y%m%d")
+    filename = f"access_review_{part + '_' if part else ''}{today}.xlsx"
+    return Response(
+        content=access_review.workbook(report, prepared_by=admin_user.username),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

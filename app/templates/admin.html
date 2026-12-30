@@ -737,6 +737,19 @@
         <a href="/admin/guide#accounts" class="ml-auto text-[11px] text-ab hover:underline whitespace-nowrap gw-tip"
            data-tip="What each per-account switch does, why it exists and what was traded for what">Why?</a>
     </div>
+    {# ── Access review: the same facts per account, as a file for a manager ── #}
+    <form id="accessReview" action="/admin/api/export/access-review.xlsx" method="GET"
+          class="flex flex-wrap items-center gap-2 mt-3">
+        <span class="text-[11px] font-bold text-t3 uppercase tracking-wider mr-1 gw-tip gw-tip-wide"
+              data-tip="An xlsx for a manager to go through: every account with its permissions, limits, key age and last use, a service account's owners, and what to check. It holds no API key and changes nothing. Who is an admin is a role in Keycloak and is not in it. Each download is recorded in the audit log.">Access review</span>
+        <select name="department" aria-label="Department to review" class="gw-input text-xs py-1.5 px-2">
+            <option value="">All departments</option>
+            {% for name in access_review_departments %}
+            <option value="{{ name }}">{{ name }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="gw-btn gw-btn-ghost text-xs px-3 py-1.5">Download xlsx</button>
+    </form>
 </div>
 
 {# ── User Management ── #}

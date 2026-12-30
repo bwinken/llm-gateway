@@ -239,3 +239,19 @@ gw:AnomalyRule a owl:Class ;
     gw:rationale "The first rules were statistics over usage_logs aimed at leaked keys (cost_spike, off_hours, burst_rate), repurposed keys (behavior_shift) and model regressions (empty_turn_rate). They were loose enough that the admin's list was mostly ordinary use: a long working day beat the 30-day median several times over, and no fixed count tells an agent left running overnight from a key used by someone else, so a rule about an account now compares it with its own busy day."@en ,
                  "最早的規則是對 usage_logs 做統計，針對外洩的 key（cost_spike、off_hours、burst_rate）、被挪作他用的 key（behavior_shift）與模型退化（empty_turn_rate）。這些規則太鬆，admin 的清單大多是正常使用：一個長工作天就是 30 天中位數的好幾倍，而固定的次數分不出「整夜開著的 agent」和「被別人拿去用的 key」，所以帳號類的規則現在改和該帳號自己的忙碌日比較。"@zh-TW ;
     gw:history "#161" , "8fd1047" , "c7a63ef" .
+
+gw:AccessReview a owl:Class ;
+    rdfs:label "Access review"@en , "存取審查"@zh-TW ;
+    skos:altLabel "entitlement review"@en , "權限審查"@zh-TW , "權限盤點"@zh-TW ;
+    rdfs:comment "A workbook for a manager to go through: every account of a department (or of all) with its permissions, limits, key age and last use, a service account's owners, and what to check. Downloaded by an admin; read-only."@en ,
+                 "給主管逐一確認的活頁簿：一個部門（或全部）的每個帳號，連同權限、額度、key 年齡與最後使用時間、服務帳號的擁有者，以及該確認的事。由管理員下載，只讀不改。"@zh-TW ;
+    gw:area "security-and-ops" ;
+    gw:code "app/services/access_review.py" , "app/routers/admin/users.py" ;
+    gw:route "GET /admin/api/export/access-review.xlsx" ;
+    gw:doc "docs/architecture.md#admin-users-tab-apptemplates_admin_user_tablehtml" ;
+    gw:test "tests/test_access_review.py" ;
+    gw:caution "Holds no API key, and does not say who is an administrator: that is a role in Keycloak, reviewed there."@en ,
+               "不含 API key，也不會列出誰是管理員：那是 Keycloak 的角色，要在 Keycloak 審查。"@zh-TW ;
+    gw:rationale "The ISO 27001 checklist (A.5.18) found that the facts for a review were all on the admin page, but in no form a manager could go through and sign. The file is read-only for now: mailing it and writing the decisions back are later steps of the same roadmap item (AUD-2)."@en ,
+                 "ISO 27001 清單（A.5.18）指出，審查需要的資料在管理頁上都有，但沒有一份可以交給主管逐一確認並簽核。目前這份檔案只讀：寄送與把決定寫回來是同一個 roadmap 項目（AUD-2）之後的步驟。"@zh-TW ;
+    gw:history "9b8b763" , "89103f3" .

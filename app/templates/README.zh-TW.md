@@ -83,6 +83,7 @@ disabled.html        → 已停用使用者開啟任何 HTML 路由時，由 Acc
 | **User Leaderboard** | Overview | 使用者排行榜，按月費用降序 top-10，顯示 display_name、org_code badge |
 | **Department Usage** | Overview | 依 org_code 分組：Users、Cost、Input / Output Tokens、Reqs；超過 15 列時前端分頁 |
 | **Export Usage Report** | Overview | 選擇月份區間（最多 24 個月）→ **Download xlsx**（`GET /admin/api/export/usage.xlsx`，4 個工作表）或 **Backend costs (CSV)**（`GET /admin/api/export/user-backend-costs.csv`，每列為「月份 × 帳號」，分 On-prem / Azure / Bedrock 費用欄） |
+| **Access review** | Users | 在 *Special access* 列下方：選部門（或全部）→ **Download xlsx**（`GET /admin/api/export/access-review.xlsx`），給主管逐一確認的活頁簿：權限、額度、key 年齡與最後使用時間、擁有者、該確認的事。不含 API key |
 | **User Management** | Users | Users / Apps 子切換、後端搜尋（`q`，對 username / display_name / org_code 做 ILIKE）、後端分頁（`limit/offset`、`app_limit/app_offset`）、**Export Users (CSV)**（`GET /admin/api/export/users.csv`）。Users 表格：User、API Key（View Key，下方顯示 *used N d ago* / *never used* — 超過 90 天變琥珀色 — 舊格式 key 另標 *old format*；滑鼠移上去可看 key 的發放與最後使用時間）、Total Spend、Daily Limit（+ *Cloud $*）、Actions。Apps 表格另有可編輯的 Owner 欄。狀態篩選多了 **Older-format API key**（`legacy_key`）與 **Key unused 90+ days**（`stale_key`），供權限審查使用 |
 | **Concurrency Limit** | Limits | 模式（`off` / `monitor` / `enforce`）+ 每帳號上限（≥ 1）→ `POST /admin/concurrency-limit`；顯示目前進行中的請求數、帳號數與最忙的帳號。切到 Enforce 前會要求確認 |
 | **Default Daily Limit** | Limits | `POST /admin/default-limit` — 寫入 `[app].default_daily_limit_usd`，並批次將 `0 < daily_limit_usd < new_floor` 的使用者拉高到新 floor（`daily_limit_usd = 0` 的使用者是刻意設成 $0，不會被改動） |

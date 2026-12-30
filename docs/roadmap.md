@@ -89,7 +89,7 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 |---|---|---|---|
 | 15 | REL-1 | 告警規則（gateway 不 ready、5xx、PG、vLLM DOWN、備份失敗、磁碟） | 主機層已完成（`host-check.sh`），待加進 cron；Prometheus 規則未做 |
 | 16 | CMP-9 | CI 加上映像掃描與 SAST | workflow |
-| 17 | AUD-2 | 存取審查報表 | 新的唯讀匯出 |
+| 17 | AUD-2 | 存取審查報表 | 唯讀匯出已完成（2026-12-30）；寄給主管、確認結果回寫未做 |
 | 18 | CMP-3 | 長期未用的 key 自動停用 | 一個排程工作；程式已完成（做法是換掉 key），待正式環境開啟（先 `monitor`，穩定後 `enforce`） |
 | 19 | CMP-7 | 離職者帳號自動停用、調職者部門更新、失去角色的人暫停 | 一個排程工作，向 Keycloak 查詢；加上 AD 偵測服務的 webhook 與角色檢查（v0.6.0）。程式都已完成，待正式環境接上與開啟（先 `monitor`，穩定後 `enforce`） |
 | 20 | GRD-3 | 供應商原生的內容過濾：在 Azure / AWS 端設定，gateway 記錄結果 | 雲端設定 + 小改動 |
@@ -400,10 +400,11 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
   - 一份索引頁：每個檔案對應 CMP-1 對照表的哪個控制項
 - 匯出要進稽核紀錄（`audit._AUDITED_READS`），檔案內不得含 API key 或下游金鑰。
 
-### AUD-2　存取審查報表 — 階段 2 · 未開始
+### AUD-2　存取審查報表 — 階段 2 · 進行中（唯讀匯出已完成；寄送與回寫未做）
 
-- **現況**：資料都有（`is_disabled`、`can_use_azure` / `can_use_bedrock`、`concurrency_waived`、*Special access* 統計、key 發行與最後使用時間、舊格式 key 篩選），但沒有一份可以交給主管簽核的報表。
-- **方向**：依部門（`org_code`）產出：每個帳號的權限、key 年齡、最後使用時間、N 天未使用、特殊權限、service account 擁有者；可寄給各部門主管確認（照 *Weekly reports* 的寄信規則：一封信、公司網域收件人、寫入 mail log）。確認結果（保留 / 移除）回寫並進稽核紀錄。
+- **現況**：admin 的 Users 分頁可以下載 xlsx（*Access review*，`GET /admin/api/export/access-review.xlsx`，2026-12-30），全部部門或單一部門：每個帳號的權限、額度、和預設不同的設定、key 年齡與最後使用時間、service account 的擁有者，以及該確認的事（key 太久沒用、舊格式 key、登入已停用、沒有擁有者、擁有者不在部門或已停用）。不含 API key。每次下載都進稽核紀錄。程式與說明見 [architecture.md](architecture.md#admin-users-tab-apptemplates_admin_user_tablehtml) 的 *Access review*。
+- **缺口**：gateway 沒有 admin 名單（那是 Keycloak 的角色），審查時要另外從 Keycloak 取得；*Keep / remove* 欄是給主管填的，gateway 不讀回來，要由 admin 手動處理。
+- **方向**：寄給各部門主管確認（照 *Weekly reports* 的寄信規則：一封信、公司網域收件人、寫入 mail log）。確認結果（保留 / 移除）回寫並進稽核紀錄。要先有「哪個部門由誰確認」的名單，並決定多久審查一次。
 
 ### AUD-3　風險登錄表 — 階段 1 · 未開始
 

@@ -332,6 +332,7 @@ Dashboard 的資料不在這裡：獨立的前端讀帳號端點（`GET /v1/me`�
 | `GET` | `/admin/api/export/usage.xlsx` | 月用量報表活頁簿（4 個工作表），範圍 `?from=YYYY-MM&to=YYYY-MM`（含頭尾，最多 24 個月） |
 | `GET` | `/admin/api/export/user-backend-costs.csv` | 每個月 × 帳號一列（含使用者與服務帳號），費用拆成 vLLM / Azure / Bedrock 欄位；同樣用 `from` / `to` |
 | `GET` | `/admin/api/export/users.csv` | 所有真人使用者（不含服務帳號），附旗標、每日額度、本月費用/requests 與最後活動時間 |
+| `GET` | `/admin/api/export/access-review.xlsx` | 給主管看的存取審查報表：每個帳號（使用者與服務帳號）的權限、額度、key 年齡與最後使用時間、擁有者、該確認的事；`?department=` 只取一個部門（沒有人在那個部門時回 404）。不含 API key |
 | `GET` | `/admin/api/export/audit-log.csv` | 最近 `?days=` 天（預設 365）的稽核紀錄，新的在前 |
 
 CSV 開頭帶 UTF-8 BOM，Excel 開啟中文才不會亂碼。

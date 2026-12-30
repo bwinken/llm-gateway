@@ -38,6 +38,15 @@ gw:q.auditor.exports a owl:NamedIndividual , gw:Concern ;
     gw:involves gw:AuditRow ;
     gw:answeredAt "GET /admin/api/audit-log" .
 
+gw:q.auditor.access-review a owl:NamedIndividual , gw:Concern ;
+    gw:askedBy gw:role.auditor ;
+    rdfs:label "Who may use what, and does each account still need it?"@en ,
+        "誰有哪些權限？每個帳號現在還需要嗎？"@zh-TW ;
+    gw:involves gw:AccessReview , gw:Account , gw:Department , gw:CloudAccess , gw:ApiKey ;
+    gw:answeredAt "GET /admin/api/export/access-review.xlsx" ;
+    gw:caution "The list of administrators is in Keycloak, not in this file."@en ,
+        "管理員名單在 Keycloak，不在這份檔案裡。"@zh-TW .
+
 gw:q.auditor.job-changes a owl:NamedIndividual , gw:Concern ;
     gw:askedBy gw:role.auditor ;
     rdfs:label "What did a background job change on its own (a leaver disabled, a department updated)?"@en ,
