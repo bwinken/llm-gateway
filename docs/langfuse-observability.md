@@ -35,7 +35,7 @@ endpoints, and the on-disk JSONL under `monitor/` are removed.
 |---|---|
 | Deployment | **Self-hosted** Langfuse (payloads stay on internal network) |
 | Phase 2 I/O capture gating | **Global env flag** (`LANGFUSE_CAPTURE_IO`) |
-| Conversation/session grouping | **Per-request independent trace** (model A). `sessionId` defaults to null; only filled opportunistically from `x-session-id`. No state introduced, no per-request field changed by it. |
+| Conversation/session grouping | **Per-request independent trace** (model A). `sessionId` defaults to null; only filled opportunistically from `x-session-id`, else Claude Code's `x-claude-code-session-id`. No state introduced, no per-request field changed by it. |
 | `monitor.py` | **Removed** by this spec (Phase 3), after Langfuse I/O is verified |
 | Phase 2 I/O shape | Send the gateway's **internal OpenAI chat `messages` shape** as `input` (incl. for `/v1/messages` — the Anthropic request is translated via `anthropic_to_openai_request` before sending). Langfuse renders OpenAI chat format as a conversation view natively. |
 | Phase 2 images | **Option B** — pass image content through and let **Langfuse v3 media handling** store/render it (base64 auto-extracted to blob storage; trace stays light, image viewable). Not the `[image]` placeholder. |
@@ -112,7 +112,7 @@ class GenerationRecord:
     latency_ms: float | None  # Phase 1 — monotonic clock at the proxy
     timing: dict | None      # request_timing(): gateway_overhead_ms, upstream_ttfb_ms, ttft_ms, ...
     error: str | None        # statusMessage when downstream/translation failed
-    session_id: str | None   # from x-session-id header, else None
+    session_id: str | None   # from x-session-id, else x-claude-code-session-id, else None
     input_payload: Any = None    # Phase 2 only (LANGFUSE_CAPTURE_IO)
     output_payload: Any = None   # Phase 2 only
 
@@ -154,7 +154,7 @@ that can actually analyse it — confirmed against Langfuse Metrics API v2:
 | `user.username` | `userId` | identity for the built-in Users view; filterable (not a group-by dim). See User-identity decision. |
 | `user.id` (immutable) | `metadata.user_id` | stable anchor to survive any username change |
 | `display_name` (IdP-synced) | `metadata.display_name` | readable label; mutable — never the identity key |
-| `x-session-id` header (if present) | `sessionId` | conversation drill-down |
+| `x-session-id` header, else `x-claude-code-session-id` (if present) | `sessionId` | conversation drill-down |
 | model **alias** | `model` (`providedModelName`) | primary group-by dimension for cost/usage |
 | **the path the client called**, as it arrived (`/chat/completions` stays without its `/v1`; a `/v1/messages` request served by Azure is `/v1/messages`) | generation **`name`** and the trace's name | **groupable** dimension → which endpoints are really called, with requests, tokens and cost per path |
 | **endpoint** (the route that served it, always with its `/v1`: `/azure/v1/messages` for that same request) | `metadata.endpoint` | filter; with the `backend:` tag it says who served the path |

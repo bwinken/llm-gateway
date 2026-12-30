@@ -986,6 +986,29 @@ class TestRequestMetaMiddleware:
         assert seen.get("session_id") == "sess-123"
         assert seen.get("path") is None  # this scope has none
 
+    @pytest.mark.parametrize("sent, session", [
+        ({"x-claude-code-session-id": "cc-1"}, "cc-1"),
+        ({"x-session-id": "own", "x-claude-code-session-id": "cc-1"}, "own"),
+        ({"x-session-id": "", "x-claude-code-session-id": "cc-1"}, "cc-1"),
+        ({"x-session-id": "s" * 201}, None),
+        ({}, None),
+    ])
+    def test_the_session_a_client_names(self, sent, session):
+        """Claude Code names its conversation in a header of its own: without
+        it every request of one conversation stood alone in Langfuse."""
+        import asyncio
+
+        from app.services.observability import RequestMetaMiddleware, get_request_meta
+
+        seen: dict = {}
+
+        async def inner(scope, receive, send):
+            seen.update(get_request_meta())
+
+        headers = [(k.encode(), v.encode()) for k, v in sent.items()]
+        asyncio.run(RequestMetaMiddleware(inner)({"type": "http", "headers": headers}, None, None))
+        assert seen["session_id"] == session
+
     def test_non_http_scope_is_passthrough(self):
         import asyncio
 

@@ -262,9 +262,25 @@ def get_request_meta() -> dict:
     return _request_meta.get()
 
 
+# The headers a client names its conversation in, the first one present wins:
+# the general one, then Claude Code's own, whose value is the name of its
+# transcript file and the ``session_id`` its hooks send.
+_SESSION_HEADERS = ("x-session-id", "x-claude-code-session-id")
+
+
+def _session_of(headers: dict[str, str]) -> str | None:
+    """The conversation a request belongs to, None when the client names none.
+    One over 200 characters counts as none: Langfuse does not take it."""
+    for name in _SESSION_HEADERS:
+        value = headers.get(name, "").strip()
+        if 0 < len(value) <= 200:
+            return value
+    return None
+
+
 class RequestMetaMiddleware:
     """Pure-ASGI middleware that stashes request headers (User-Agent, x-app,
-    x-title, x-session-id) and the path the client called into the
+    x-title, the session's) and the path the client called into the
     request-meta contextvar for the observability hook.
 
     Must be pure ASGI (NOT BaseHTTPMiddleware) and NOT a sync FastAPI
@@ -289,7 +305,7 @@ class RequestMetaMiddleware:
             set_request_meta(
                 user_agent=headers.get("user-agent"),
                 x_app=headers.get("x-app"),
-                session_id=headers.get("x-session-id"),
+                session_id=_session_of(headers),
                 x_title=headers.get("x-title"),
                 path=scope.get("path"),
             )

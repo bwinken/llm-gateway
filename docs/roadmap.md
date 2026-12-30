@@ -603,8 +603,8 @@ Owner 的方向（2026-12-14）：guardrail 之後的 Guardrails 後端直接用
 
 ### PRJ-2　gateway 讀 `X-Project`：Langfuse 標籤 — 階段 2 · 未開始
 
-- **現況**：gateway 不讀 `X-Project`；Langfuse 的紀錄只有帳號，看不出 project。另外 gateway 讀的 session 是 `x-session-id`，Claude Code 送的是 `x-claude-code-session-id`，所以 Langfuse 的 session 和 server 上的對話檔對不起來。
-- **方向**：把 `X-Project`（限制成短代號）送到 Langfuse 當 tag，`x-claude-code-session-id` 當 session id。只動觀測，不碰計費。可以依 project 篩選請求與 Guardrails 判定。
+- **現況**：gateway 不讀 `X-Project`；Langfuse 的紀錄只有帳號，看不出 project。session 已經對得起來（2026-12-30，從這一項拆出來先做）：沒有 `x-session-id` 時改讀 Claude Code 的 `x-claude-code-session-id`，值就是對話檔的檔名。
+- **方向**：把 `X-Project`（限制成短代號）送到 Langfuse 當 tag。只動觀測，不碰計費。可以依 project 篩選請求與 Guardrails 判定。
 - **⚠ 牽動規則**：目前 client 自己的標籤（`X-Gateway-Tags`）只從代表使用者的 service account 讀；這裡要從個人的 key 讀一個。project 永遠不能是 Prometheus 的 label。
 
 ### PRJ-3　用量依 project 歸戶 — 階段 3 · 未開始
